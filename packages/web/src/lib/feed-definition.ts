@@ -640,6 +640,30 @@ export function buildCreateFeedPayload(form: FeedFormDefinition, fields: FieldsI
   };
 }
 
+/** The definition to send, or null when this wiki or this reader cannot send it, so the saved one stays. */
+function sendableDefinition(form: FeedFormDefinition, catalog: FeedRoleCatalogInput, keywordBlocked: boolean): FeedDefinition | null {
+  if (form.lockedDefinition) return null;
+  const next = toFeedRequestDefinition(form, catalog);
+  return keywordBlocked || next.blockedByDeletedUser || next.blockedByHiddenRole ? null : next.definition;
+}
+
+/** Everything the form shows, changed or not: replacing a newer copy must not keep any of its changes. */
+export function buildOverwriteFeedPayload(
+  form: FeedFormDefinition,
+  fields: FieldsInput,
+  _limits: FeedLimits,
+  catalog: FeedRoleCatalogInput,
+  keywordBlocked = false,
+): UpdateFeedRequest {
+  const definition = sendableDefinition(form, catalog, keywordBlocked);
+  return {
+    name: fields.name,
+    description: descriptionOf(fields.description),
+    visibility: fields.visibility,
+    ...(definition ? { definition } : {}),
+  };
+}
+
 export function buildUpdateFeedPayload(
   initial: { name: string; description: string | null; visibility: FeedVisibility; definition: FeedResponseDefinition },
   form: FeedFormDefinition,
@@ -656,11 +680,8 @@ export function buildUpdateFeedPayload(
   if (description !== initial.description) payload.description = description;
   if (fields.visibility !== initial.visibility) payload.visibility = fields.visibility;
 
-  if (!form.lockedDefinition) {
-    const next = toFeedRequestDefinition(form, catalog);
-    const sendable = !keywordBlocked && !next.blockedByDeletedUser && !next.blockedByHiddenRole;
-    if (sendable && comparisonKey(form) !== comparisonKey(toFeedFormDefinition(initial.definition).definition)) payload.definition = next.definition;
-  }
+  const definition = sendableDefinition(form, catalog, keywordBlocked);
+  if (definition && comparisonKey(form) !== comparisonKey(toFeedFormDefinition(initial.definition).definition)) payload.definition = definition;
   return Object.keys(payload).length > 0 ? payload : null;
 }
 

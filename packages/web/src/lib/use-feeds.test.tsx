@@ -36,6 +36,7 @@ import {
   FeedNotFoundError,
   FeedRateLimitError,
   FeedUnavailableError,
+  FeedVersionConflictError,
   feedKeys,
   useAdminDeleteFeed,
   useCreateFeed,
@@ -158,7 +159,7 @@ describe('feed queries', () => {
     const { result, client } = setup(() => ({ create: useCreateFeed(), update: useUpdateFeed('feed-1') }));
     const invalidate = vi.spyOn(client, 'invalidateQueries');
     const created = { name: 'Daily', visibility: 'private' as const, definition: A };
-    const changes = { name: 'Weekly', description: null };
+    const changes = { name: 'Weekly', description: null, version: 0 };
 
     await act(() => result.current.create.mutateAsync(created));
     expect(api.create).toHaveBeenCalledWith({ json: created });
@@ -176,7 +177,7 @@ describe('feed queries', () => {
     const { result } = setup(() => ({ feed: useFeed('feed-1'), update: useUpdateFeed('feed-1') }));
     await waitFor(() => expect(result.current.feed.isSuccess).toBe(true));
 
-    await act(() => result.current.update.mutateAsync({ name: 'Weekly' }));
+    await act(() => result.current.update.mutateAsync({ name: 'Weekly', version: 0 }));
     await waitFor(() => expect(result.current.feed.isFetching).toBe(false));
     expect(api.get).toHaveBeenCalledTimes(2);
   });
@@ -433,5 +434,37 @@ describe('useSidebarFeeds', () => {
     expect(api.list).toHaveBeenCalledWith({ query: { scope: 'all', limit: '8' } });
     const query = client.getQueryCache().find({ queryKey: feedKeys.sidebar('u1') });
     expect((query?.meta?.handlesInline as (error: unknown) => boolean)(result.current.error)).toBe(true);
+  });
+});
+
+describe('saving over a newer copy', () => {
+  it('sends the version and hands the current feed to the caller', async () => {
+    const current = makeFeed({ version: 4 });
+    api.update.mockResolvedValue(makeApiResponse(409, { error: { code: 'FEED_VERSION_CONFLICT', message: 'x', details: { feed: current } } }));
+    const { result } = setup(() => useUpdateFeed('feed-1'));
+
+    const error = await act(() => result.current.mutateAsync({ name: 'Mine', version: 3 }).catch((thrown: unknown) => thrown));
+
+    expect(api.update.mock.lastCall?.[0]).toEqual({ param: { id: 'feed-1' }, json: { name: 'Mine', version: 3 } });
+    expect(error).toBeInstanceOf(FeedVersionConflictError);
+    expect((error as FeedVersionConflictError).currentFeed).toEqual(current);
+  });
+});
+
+describe('the preview count', () => {
+  it('comes with the first page of four and is kept while further pages are added', async () => {
+    const count = { value: 7, capped: false };
+    api.preview
+      .mockResolvedValueOnce(makeApiResponse(200, { ...makeFeedPage(1, { nextCursor: 'next' }), count }))
+      .mockResolvedValueOnce(makeApiResponse(200, makeFeedPage(1)));
+    const { result } = setup(() => useFeedPreview());
+
+    await act(() => result.current.request(A));
+    expect(api.preview.mock.lastCall?.[0].json).toEqual({ definition: A, limit: 4 });
+    expect(result.current.state.count).toEqual(count);
+    await act(() => result.current.request(A, 'next'));
+
+    expect(result.current.state.items).toHaveLength(2);
+    expect(result.current.state.count).toEqual(count);
   });
 });

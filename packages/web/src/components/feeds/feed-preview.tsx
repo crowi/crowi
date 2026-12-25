@@ -17,6 +17,7 @@ import {
 import { cn } from '@/lib/utils';
 import { FeedDegradedNote } from './feed-degraded-note';
 import { FeedLoadMore } from './feed-load-more';
+import { FeedPreviewCount } from './feed-preview-count';
 import { FeedPreviewRows } from './feed-preview-rows';
 
 export type { FeedPreviewProps };
@@ -97,7 +98,12 @@ export function FeedPreview({ state, definitionKey, onRequestMore, onRetry }: Fe
 
       {showSkeleton && <PageRowsSkeleton rows={FEED_PREVIEW_PAGE_SIZE} />}
 
-      {shown.length > 0 && <FeedPreviewRows pages={shown} />}
+      {shown.length > 0 && (
+        <>
+          <FeedPreviewRows pages={shown} />
+          <FeedPreviewCount count={state.count} shown={shown.length} />
+        </>
+      )}
 
       {empty && (
         <div className="flex flex-col items-center gap-2.5 rounded-lg border bg-card px-5 py-11 text-center">

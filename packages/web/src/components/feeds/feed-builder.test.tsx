@@ -1,6 +1,7 @@
 import type { Feed } from '@crowi/api-contract';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { Suspense } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makePage } from '@/lib/test-utils/factories';
 import {
@@ -16,9 +17,10 @@ import {
 } from '@/lib/test-utils/feed-factories';
 import { makeApiResponse, nextLinkMockModule } from '@/lib/test-utils/mocks';
 
-const { schema, list, create, patch, preview, autocomplete, users, push, info, useAuth } = vi.hoisted(() => ({
+const { schema, list, get, create, patch, preview, autocomplete, users, push, info, useAuth } = vi.hoisted(() => ({
   schema: vi.fn(),
   list: vi.fn(),
+  get: vi.fn(),
   create: vi.fn(),
   patch: vi.fn(),
   preview: vi.fn(),
@@ -30,7 +32,7 @@ const { schema, list, create, patch, preview, autocomplete, users, push, info, u
 }));
 vi.mock('@/lib/api-client', () => ({
   apiClient: {
-    feeds: { $get: list, $post: create, schema: { $get: schema }, preview: { $post: preview }, ':id': { $patch: patch } },
+    feeds: { $get: list, $post: create, schema: { $get: schema }, preview: { $post: preview }, ':id': { $get: get, $patch: patch } },
     pages: { autocomplete: { $get: autocomplete } },
     users: { $get: users },
   },
@@ -42,11 +44,14 @@ vi.mock('next/link', () => nextLinkMockModule());
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
 
 import { m } from '@paraglide/messages.js';
+import EditFeedPage from '@/app/(auth)/%5Ffeeds/[id]/edit/page';
 import { feedKeys } from '@/lib/use-feeds';
 import { FeedBuilder, type FeedBuilderProps } from './feed-builder';
 import { FeedScopeFilter } from './feed-scope-filter';
 
 const errorBody = (details: Record<string, unknown> = {}) => ({ error: { code: 'VALIDATION_ERROR', message: 'English server text', details } });
+
+const conflictResponse = (feed: Feed) => makeApiResponse(409, { error: { code: 'FEED_VERSION_CONFLICT', message: 'x', details: { feed } } });
 
 function renderBuilder(props: FeedBuilderProps = { mode: 'create' }) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -346,6 +351,23 @@ describe('FeedBuilder preview', () => {
     expect(screen.queryByTitle('/docs/1')).not.toBeInTheDocument();
   });
 
+  it('keeps to one request per pause and one per two seconds through a run of edits', async () => {
+    await start();
+    for (let i = 1; i <= 20; i += 1) {
+      type(pathInput(), `/a${i}`);
+      await tick(100);
+    }
+    expect(preview).not.toHaveBeenCalled();
+    await tick(1200);
+    expect(preview).toHaveBeenCalledTimes(1);
+
+    type(pathInput(), '/b');
+    await tick(1200);
+    expect(preview).toHaveBeenCalledTimes(1);
+    await tick(800);
+    expect(preview).toHaveBeenCalledTimes(2);
+  });
+
   it('drops the previous rows and pager as soon as the definition changes', async () => {
     preview.mockResolvedValue(makeApiResponse(200, makeFeedPage(1, { nextCursor: 'next' })));
     await start();
@@ -451,7 +473,7 @@ describe('FeedBuilder save', () => {
     type(screen.getByLabelText(m['feeds.builder.description']()), '');
     await save();
 
-    expect(patch.mock.lastCall?.[0]).toEqual({ param: { id: 'feed-1' }, json: { description: null } });
+    expect(patch.mock.lastCall?.[0]).toEqual({ param: { id: 'feed-1' }, json: { description: null, version: 0 } });
   });
 
   it('renders feed text as text', async () => {
@@ -587,7 +609,7 @@ describe('FeedBuilder blocked conditions', () => {
     type(nameInput(), 'Renamed');
     await save();
 
-    expect(patch.mock.lastCall?.[0].json).toEqual({ name: 'Renamed' });
+    expect(patch.mock.lastCall?.[0].json).toEqual({ name: 'Renamed', version: 0 });
   });
 
   it.each([
@@ -722,7 +744,7 @@ describe('FeedBuilder role conditions', () => {
     type(screen.getByLabelText(m['feeds.builder.description']()), 'new text');
     await save();
 
-    expect(patch.mock.lastCall?.[0].json).toEqual({ description: 'new text' });
+    expect(patch.mock.lastCall?.[0].json).toEqual({ description: 'new text', version: 0 });
   });
 
   it('blocks a hidden role in an editable row until its chip is removed', async () => {
@@ -745,7 +767,7 @@ describe('FeedBuilder role conditions', () => {
     type(nameInput(), 'Renamed');
     await save();
 
-    expect(patch.mock.lastCall?.[0].json).toEqual({ name: 'Renamed' });
+    expect(patch.mock.lastCall?.[0].json).toEqual({ name: 'Renamed', version: 0 });
   });
 
   it('saves a path-only definition after the last role condition is removed', async () => {
@@ -879,7 +901,7 @@ describe('FeedBuilder keyword condition', () => {
     expect(screen.getByText(m['feeds.builder.keyword_blocked_banner']())).toBeInTheDocument();
     fireEvent.click(screen.getByRole('radio', { name: m['feeds.builder.visibility_private']() }));
     await save();
-    expect(patch.mock.lastCall?.[0].json).toEqual({ visibility: 'private' });
+    expect(patch.mock.lastCall?.[0].json).toEqual({ visibility: 'private', version: 0 });
     expect(preview).not.toHaveBeenCalled();
   });
 
@@ -1032,7 +1054,7 @@ describe('FeedBuilder leaving with changes', () => {
 });
 
 describe('FeedBuilder feed read again', () => {
-  const changed = () => makeFeed({ name: 'Changed elsewhere', updatedAt: '2026-06-01T00:00:00.000Z' });
+  const changed = () => makeFeed({ name: 'Changed elsewhere', version: 1, updatedAt: '2026-06-01T00:00:00.000Z' });
   const notice = () => screen.queryByText(m['feeds.builder.updated_notice']());
 
   it('takes the new copy while there is no draft', async () => {
@@ -1044,6 +1066,8 @@ describe('FeedBuilder feed read again', () => {
     expect(nameInput()).toHaveValue('Changed elsewhere');
     expect(notice()).not.toBeInTheDocument();
     expect(saveButton()).toBeDisabled();
+    expect(info).toHaveBeenCalledExactlyOnceWith(m['feeds.sync.applied']());
+    expect(screen.getByText(m['feeds.sync.applied']())).toBeInTheDocument();
   });
 
   it('keeps the draft, tells, and replaces it on request', async () => {
@@ -1069,21 +1093,35 @@ describe('FeedBuilder feed read again', () => {
     await ready();
     await addCondition(m['feeds.builder.add_depth']());
 
-    rerender({ mode: 'edit', feed: { ...feed, name: 'Changed elsewhere' } });
+    rerender({ mode: 'edit', feed: { ...feed, version: 1, name: 'Changed elsewhere' } });
 
     expect(notice()).toBeInTheDocument();
     expect(nameInput()).toHaveValue('Daily reports');
   });
 
-  it('ignores a copy that differs only by a blank description', async () => {
-    const feed = makeFeed({ description: undefined });
-    const { rerender } = renderBuilder({ mode: 'edit', feed });
+  it('ignores a copy whose version did not rise', async () => {
+    const { rerender } = renderBuilder({ mode: 'edit', feed: makeFeed({ version: 2 }) });
     await ready();
-    type(nameInput(), 'My draft');
 
-    rerender({ mode: 'edit', feed: { ...feed, description: '  ' } });
+    rerender({ mode: 'edit', feed: makeFeed({ version: 2, name: 'Same version' }) });
+    rerender({ mode: 'edit', feed: makeFeed({ version: 1, name: 'Cached' }) });
 
-    expect(notice()).not.toBeInTheDocument();
+    expect(nameInput()).toHaveValue('Daily reports');
+    expect(info).not.toHaveBeenCalled();
+  });
+
+  it('keeps the preview rows when only the name changed elsewhere', async () => {
+    const { rerender } = renderBuilder({ mode: 'edit', feed: makeFeed() });
+    await ready();
+    const path = editPath('/projects');
+    type(path, '/docs');
+    await autoPreview(() => type(path, '/projects'));
+    expect(screen.getByTitle('/docs/1')).toBeInTheDocument();
+
+    rerender({ mode: 'edit', feed: changed() });
+
+    expect(screen.getByTitle('/docs/1')).toBeInTheDocument();
+    expect(saveButton()).toBeDisabled();
   });
 
   it('ignores a copy while saving and after the save', async () => {
@@ -1101,6 +1139,201 @@ describe('FeedBuilder feed read again', () => {
     await act(async () => answer(makeApiResponse(200, { feed: makeFeed() })));
     expect(notice()).not.toBeInTheDocument();
     expect(nameInput()).toHaveValue('My draft');
+    expect(info).not.toHaveBeenCalledWith(m['feeds.sync.applied']());
+  });
+
+  it('tells once a save that failed is no longer in flight', async () => {
+    let answer: (value: unknown) => void = () => {};
+    patch.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const { rerender } = renderBuilder({ mode: 'edit', feed: makeFeed() });
+    await ready();
+    type(nameInput(), 'My draft');
+    await save();
+    rerender({ mode: 'edit', feed: changed() });
+
+    await act(async () => answer(conflictResponse(changed())));
+    fireEvent.click(await screen.findByRole('button', { name: m['feeds.sync.keep_editing']() }));
+
+    expect(notice()).toBeInTheDocument();
+    expect(nameInput()).toHaveValue('My draft');
+  });
+});
+
+describe('FeedBuilder save conflict', () => {
+  const theirs = () =>
+    makeFeed({
+      version: 3,
+      name: 'Their name',
+      description: 'Their description',
+      definition: makeFeedResponseDefinition({ match: [{ field: 'path', op: 'prefix', values: ['/theirs'] }] }),
+    });
+  const choose = (key: 'keep_editing' | 'load' | 'overwrite') =>
+    act(async () => fireEvent.click(screen.getByRole('button', { name: m[`feeds.sync.${key}`]() })));
+  const conflicted = async () => {
+    patch.mockResolvedValueOnce(conflictResponse(theirs()));
+    renderBuilder({ mode: 'edit', feed: makeFeed({ version: 2 }) });
+    await ready();
+    type(nameInput(), 'My draft');
+    await save();
+    await screen.findByRole('alertdialog');
+  };
+
+  it('asks instead of overwriting, then sends everything the form shows over the newer version', async () => {
+    await conflicted();
+    expect(patch.mock.lastCall?.[0].json).toEqual({ name: 'My draft', version: 2 });
+
+    await choose('overwrite');
+
+    expect(patch.mock.lastCall?.[0].json).toEqual({
+      name: 'My draft',
+      description: 'Reports of the team',
+      visibility: 'private',
+      definition: { schemaVersion: 1, match: [{ field: 'path', op: 'prefix', values: ['/projects'] }], sort: { by: 'updatedAt', dir: 'desc' } },
+      version: 3,
+    });
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/_feeds/feed-1'));
+  });
+
+  it('loads the newer feed and stays on the screen', async () => {
+    await conflicted();
+
+    await choose('load');
+
+    expect(nameInput()).toHaveValue('Their name');
+    expect(pathChip('/theirs')).toBeInTheDocument();
+    await waitFor(() => expect(nameInput()).toHaveFocus());
+    expect(saveButton()).toBeDisabled();
+    expect(patch).toHaveBeenCalledTimes(1);
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it('keeps the form and its version, so that saving again asks again', async () => {
+    await conflicted();
+
+    await choose('keep_editing');
+    expect(nameInput()).toHaveValue('My draft');
+    patch.mockResolvedValueOnce(conflictResponse(theirs()));
+    await save();
+
+    expect(patch.mock.lastCall?.[0].json).toEqual({ name: 'My draft', version: 2 });
+    expect(await screen.findByRole('alertdialog')).toBeInTheDocument();
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it('asks again when the overwrite is refused too', async () => {
+    await conflicted();
+    patch.mockResolvedValueOnce(conflictResponse({ ...theirs(), version: 4 }));
+
+    await choose('overwrite');
+    expect(await screen.findByRole('alertdialog')).toBeInTheDocument();
+    await choose('overwrite');
+
+    expect(patch.mock.lastCall?.[0].json.version).toBe(4);
+  });
+
+  it('shows the ordinary save failure for a 409 that carries no feed', async () => {
+    patch.mockResolvedValueOnce(makeApiResponse(409, { error: { code: 'FEED_VERSION_CONFLICT', message: 'x' } }));
+    renderBuilder({ mode: 'edit', feed: makeFeed({ version: 2 }) });
+    await ready();
+    type(nameInput(), 'My draft');
+    await save();
+
+    expect(await screen.findByText(m['feeds.builder.save_error']())).toBeInTheDocument();
+    expect(dialog()).not.toBeInTheDocument();
+    expect(nameInput()).toHaveValue('My draft');
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it.each(['overwrite', 'load'] as const)('asks the same after a save from the leave dialog, and %s answers it', async (choice) => {
+    patch.mockResolvedValueOnce(conflictResponse(theirs()));
+    renderBuilder({ mode: 'edit', feed: makeFeed({ version: 2 }) });
+    await ready();
+    type(nameInput(), 'My draft');
+    follow(screen.getByRole('link', { name: m['feeds.builder.ai_setup_link']() }));
+    await act(async () => fireEvent.click(dialogButton('save')));
+    await screen.findByRole('button', { name: m['feeds.sync.overwrite']() });
+
+    await choose(choice);
+
+    if (choice === 'overwrite') await waitFor(() => expect(push).toHaveBeenCalledExactlyOnceWith('/_feeds/feed-1'));
+    else {
+      expect(nameInput()).toHaveValue('Their name');
+      expect(push).not.toHaveBeenCalled();
+    }
+  });
+});
+
+describe('FeedBuilder draft that cannot be saved', () => {
+  it('is not replaced by a newer copy while a deleted person is named', async () => {
+    const match = [{ field: 'author', users: [DELETED_FEED_USER] }] as Feed['definition']['match'];
+    const feed = makeFeed({ definition: makeFeedResponseDefinition({ match }) });
+    const { rerender } = renderBuilder({ mode: 'edit', feed });
+    await ready();
+    await addCondition(m['feeds.builder.add_depth']());
+    type(screen.getByLabelText(m['feeds.builder.depth_min']()), '2');
+
+    rerender({ mode: 'edit', feed: { ...feed, version: 1 } });
+
+    expect(screen.getByLabelText(m['feeds.builder.depth_min']())).toHaveValue('2');
+    expect(screen.getByText(m['feeds.builder.updated_notice']())).toBeInTheDocument();
+  });
+});
+
+describe('FeedBuilder on the edit screen', () => {
+  const open = async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(async () => {
+      render(
+        <QueryClientProvider client={client}>
+          <Suspense>
+            <EditFeedPage params={Promise.resolve({ id: 'feed-1' })} />
+          </Suspense>
+        </QueryClientProvider>,
+      );
+    });
+    await ready();
+    const reread = () => act(() => client.refetchQueries({ queryKey: feedKeys.detailOf('feed-1') }));
+    return { reread };
+  };
+
+  beforeEach(() => {
+    useAuth.mockReturnValue({ user: { id: 'u1' } });
+    get.mockReset().mockResolvedValue(makeApiResponse(200, { feed: makeFeed() }));
+  });
+
+  it('shows the new visibility and its note once a newer copy is read', async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    schema.mockResolvedValue(makeApiResponse(200, makeRoleSchemaResponse()));
+    const match = [{ field: 'author', roles: [{ id: FEED_ROLES[0].id, name: FEED_ROLES[0].name }] }] as Feed['definition']['match'];
+    const feed = makeFeed({ definition: makeFeedResponseDefinition({ match }) });
+    get.mockResolvedValue(makeApiResponse(200, { feed }));
+    const { reread } = await open();
+    expect(screen.queryByRole('note')).not.toBeInTheDocument();
+
+    get.mockResolvedValue(makeApiResponse(200, { feed: { ...feed, version: 1, visibility: 'workspace' } }));
+    await reread();
+
+    await waitFor(() => expect(screen.getByRole('radio', { name: m['feeds.builder.visibility_workspace']() })).toBeChecked());
+    expect(screen.getByRole('note')).toHaveTextContent(m['feeds.builder.disclosure_roles']());
+  });
+
+  it('says the feed is gone when reading it again answers 404', async () => {
+    const { reread } = await open();
+
+    get.mockResolvedValue(makeApiResponse(404, errorBody()));
+    await reread();
+
+    expect(await screen.findByText(m['feeds.view.not_found_body']())).toBeInTheDocument();
+  });
+
+  it('says the feed is gone when saving answers 404', async () => {
+    patch.mockResolvedValue(makeApiResponse(404, errorBody()));
+    await open();
+    type(nameInput(), 'My draft');
+
+    await save();
+
+    expect(await screen.findByText(m['feeds.view.not_found_body']())).toBeInTheDocument();
   });
 });
 

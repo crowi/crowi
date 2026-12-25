@@ -6,6 +6,8 @@ import type {
   FeedDefinition,
   FeedDegraded,
   FeedItemsResponse,
+  FeedPreviewCount,
+  FeedPreviewResponse,
   FeedSchemaResponse,
   PageListRowWithCallerAccess,
   UpdateFeedRequest,
@@ -25,6 +27,7 @@ export {
   FeedRateLimitError,
   FeedUnavailableError,
   FeedValidationError,
+  FeedVersionConflictError,
   feedKeys,
   toFeedApiError,
   useSidebarFeeds,
@@ -42,6 +45,7 @@ export type FeedPreviewState = {
   items: PageListRowWithCallerAccess[];
   nextCursor?: string;
   degraded?: FeedDegraded;
+  count?: FeedPreviewCount; // of the first page; a later page does not count again
   definitionKey?: string; // serializeFeedDefinition key of the definition that produced these items
   status: 'idle' | 'loading' | 'ready' | 'error';
   error?: FeedApiError;
@@ -176,10 +180,13 @@ export function useCreateFeed() {
   });
 }
 
+/** `version` is the one of the copy the edit started from, so a save over a newer one is refused. */
+export type FeedEditUpdateRequest = UpdateFeedRequest & { version: number };
+
 export function useUpdateFeed(id: string) {
   const invalidate = useInvalidateFeeds();
   return useMutation({
-    mutationFn: async (request: UpdateFeedRequest) => {
+    mutationFn: async (request: FeedEditUpdateRequest) => {
       const response = await apiClient.feeds[':id'].$patch({ param: { id }, json: request });
       if (!response.ok) throw await toFeedApiError(response);
       return response.json();
@@ -263,7 +270,7 @@ export function useFeedPreview() {
           { init: { signal: current.signal } },
         );
         if (!response.ok) throw await toFeedApiError(response);
-        const body = await response.json();
+        const body: FeedPreviewResponse = await response.json();
         if (stale()) return;
         definitionKey.current = key;
         rateLimitedUntil.current = 0;
@@ -271,6 +278,7 @@ export function useFeedPreview() {
           items: cursor === undefined ? body.items : [...previous.items, ...body.items],
           nextCursor: body.nextCursor,
           degraded: cursor === undefined ? body.degraded : mergeDegraded(previous.degraded, body.degraded),
+          count: cursor === undefined ? body.count : previous.count,
           definitionKey: key,
           status: 'ready',
         }));
