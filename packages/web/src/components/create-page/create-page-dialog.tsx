@@ -1,6 +1,6 @@
 'use client';
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { FilePlus } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useId, useRef, useState } from 'react';

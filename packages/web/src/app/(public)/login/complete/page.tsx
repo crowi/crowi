@@ -1,7 +1,7 @@
 import { Suspense } from 'react';
 import { LoginPreferences } from '@/components/login-preferences';
 import { LoginCompleteForm } from './login-complete-form';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { initRequestLocale } from '@/lib/request-locale';
 
 export async function generateMetadata() {

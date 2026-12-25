@@ -9,7 +9,7 @@ import { Switch } from '@/components/ui/switch';
 import { Input } from '@/components/ui/input';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { useUpdateAdminArtifactSettings } from '@/lib/use-admin-artifact';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 export interface ArtifactFormProps {
   settings: GetArtifactSettingsResponse;

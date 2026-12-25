@@ -2,7 +2,7 @@
 
 import { memo, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Plus } from 'lucide-react';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { PageContentBoundary, usePageContentOverlay } from '@/components/page-view/page-content-boundary';
 import { cn } from '@/lib/utils';

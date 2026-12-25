@@ -1,7 +1,7 @@
 'use client';
 
 import type { PageWithRevision } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { SharePanelContent } from './link-share-popover';
 

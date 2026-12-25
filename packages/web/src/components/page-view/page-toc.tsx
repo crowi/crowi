@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { type TocEntryResponse, stripKnownHtmlTags } from '@crowi/api-contract';
 import { isReservedChromeId } from '@crowi/api-contract/html-sanitizer';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { cn } from '@/lib/utils';
 import { findPageContentElementById } from '@/components/page-view/page-content-boundary';
 

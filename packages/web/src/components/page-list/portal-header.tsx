@@ -1,7 +1,7 @@
 'use client';
 
 import { PageStatusEnum, type PageWithRevision } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { Compass, Edit2 } from 'lucide-react';
 import Link from 'next/link';
 import { PageAccessEntry, usePageAccessEntry } from '@/components/editor/page-access-entry';

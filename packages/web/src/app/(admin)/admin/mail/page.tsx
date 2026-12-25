@@ -1,6 +1,6 @@
 import { MailSettingsForm } from '@/components/admin/mail-settings-form';
 import { initRequestLocale } from '@/lib/request-locale';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 export default async function AdminMailSettingsPage() {
   await initRequestLocale();

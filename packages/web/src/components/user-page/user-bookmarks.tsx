@@ -1,7 +1,7 @@
 'use client';
 
 import type { BookmarkListRow as BookmarkType } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { Bookmark } from 'lucide-react';
 import Link from 'next/link';
 import { LoadMoreButton, PageListEmptyCard, PageListSectionHeader, PageRowsCard, PageRowsSkeleton } from '@/components/page-list/page-list-shared';

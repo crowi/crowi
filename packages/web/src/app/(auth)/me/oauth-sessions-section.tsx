@@ -17,7 +17,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { useDeleteOAuthSession, useOAuthSessions } from '@/lib/use-oauth-sessions';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
 
 export function OAuthSessionsSection() {

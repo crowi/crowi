@@ -9,7 +9,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { apiClient } from '@/lib/api-client';
 import { storeTokens } from '@/lib/auth-token';
 import { defaultLandingPath } from '@/lib/login-redirect';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 type Phase = 'activating' | 'error';
 

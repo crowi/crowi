@@ -8,7 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { completeAuthHandoff } from '@/lib/auth-handoff';
 import { buildLoginRedirectUrl, defaultLandingPath, safeContinueUrl } from '@/lib/login-redirect';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 /**
  * RFC-0014 phase 4 — the landing page the api redirects to after a

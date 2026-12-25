@@ -1,7 +1,7 @@
 'use client';
 
 import { getLocale, type Locale, locales, setLocale } from '@paraglide/runtime.js';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { cn } from '@/lib/utils';
 
 /** Native-name labels for each paraglide locale (kept in their own language). */

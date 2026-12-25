@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ISSUABLE_SCOPES, isExplicitPermissionScope } from '@crowi/api-contract';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 // Hooks are mocked so this stays a pure component test; Paraglide messages are the real compiled output (aliased in vitest.config.ts), so assertions match the rendered copy.
 const { useAccessTokens, useCreateAccessToken, useDeleteAccessToken, createMutateAsync } = vi.hoisted(() => ({

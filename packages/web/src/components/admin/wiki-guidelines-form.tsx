@@ -19,7 +19,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { useUpdateWikiGuidelines, useWikiGuidelines } from '@/lib/use-wiki-guidelines';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 export function WikiGuidelinesForm() {
   const { data, isLoading, isError, refetch } = useWikiGuidelines();

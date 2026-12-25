@@ -1,6 +1,6 @@
 'use client';
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { Button } from '@/components/ui/button';
 import type { HeldPageAccessOperation, PageAccessOutcome } from '@/lib/page-access-operation-store';
 import { usePageAccessOperationRunner } from '@/lib/use-page-access';

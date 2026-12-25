@@ -8,7 +8,7 @@ import { useAttachmentList, useRemoveAttachment } from '@/lib/use-attachments';
 import { AttachmentDetailModal } from './attachment-detail-modal';
 import { AttachmentThumbnail } from './attachment-thumbnail';
 import type { Attachment } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 interface AttachmentListProps {
   pageId: string;

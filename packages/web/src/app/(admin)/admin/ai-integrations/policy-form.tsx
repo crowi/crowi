@@ -1,7 +1,7 @@
 'use client';
 
 import type { AiIntegrationPolicy } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { Check, Plus, Save } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 

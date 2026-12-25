@@ -1,7 +1,7 @@
 'use client';
 
 import type { PageWithRevision, PresenceViewer } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, Loader2, Save, X } from 'lucide-react';
 import Link from 'next/link';

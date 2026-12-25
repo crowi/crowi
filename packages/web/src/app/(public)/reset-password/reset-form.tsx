@@ -14,7 +14,7 @@ import { apiClient } from '@/lib/api-client';
 import { errorMessage } from '@/lib/error-message';
 import { storeTokens } from '@/lib/auth-token';
 import { defaultLandingPath } from '@/lib/login-redirect';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 export function ResetPasswordForm() {
   const router = useRouter();

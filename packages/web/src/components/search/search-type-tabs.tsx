@@ -2,7 +2,7 @@
 
 import type { SearchPageType } from '@crowi/api-contract';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 /**
  * "All" is encoded as the empty string so that radix Tabs (which expects a

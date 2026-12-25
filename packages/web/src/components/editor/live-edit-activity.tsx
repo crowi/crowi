@@ -1,7 +1,7 @@
 'use client';
 
 import { type CollabLiveActor, type CollabLiveEdit, CollabLiveEditSchema, CollabLiveReadSchema } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { Bot } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { toast } from 'sonner';

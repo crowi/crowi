@@ -14,7 +14,7 @@ vi.mock('@/lib/use-admin-security', () => ({
 }));
 vi.mock('@/lib/use-auth-providers', () => ({ useAuthProviders }));
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import AdminAuthPage from './page';
 import { RegistrationForm } from './registration-form';
 

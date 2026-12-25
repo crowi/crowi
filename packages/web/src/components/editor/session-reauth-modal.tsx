@@ -12,7 +12,7 @@ import { loginWithPassword } from '@/lib/auth-login';
 import { buildLoginRedirectUrl } from '@/lib/login-redirect';
 import { useSessionReauthRequired } from '@/lib/session-reauth-context';
 import { clearTokens } from '@/lib/auth-token';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 /**
  * Editor-only inline re-authentication modal.

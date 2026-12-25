@@ -1,7 +1,7 @@
 'use client';
 
 import type { TocEntryResponse } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { ChevronDown, List } from 'lucide-react';
 import { useRef } from 'react';
 import { Button } from '@/components/ui/button';

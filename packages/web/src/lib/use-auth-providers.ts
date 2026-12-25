@@ -1,7 +1,7 @@
 'use client';
 
 import { encodeProviderRouteSegment, ProviderRouteSegmentError } from './provider-route-codec';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from './api-client';
 import { errorMessage } from './error-message';

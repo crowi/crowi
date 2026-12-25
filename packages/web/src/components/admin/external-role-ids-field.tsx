@@ -2,7 +2,7 @@
 
 import type { ReactNode } from 'react';
 import type { ExternalRolesResponse } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { Label } from '@/components/ui/label';
 import { normalizeStringArrayText } from '@/components/admin/plugin-config-form';
 import { directoryReasonText, useExternalRoles } from '@/lib/use-admin-auth-providers';

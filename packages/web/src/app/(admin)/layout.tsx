@@ -22,7 +22,7 @@ import { AdminSidebar } from '@/components/admin/admin-sidebar';
 import { AdminBreadcrumb } from '@/components/admin/admin-breadcrumb';
 import { PluginReadinessBanner } from '@/components/admin/plugin-readiness-banner';
 import { buildLoginRedirectUrl } from '@/lib/login-redirect';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { UserMenuItems } from '@/components/user-menu-items';
 import { Toaster } from '@/components/ui/sonner';
 import { MAX_VISIBLE_TOASTS } from '@/lib/notify';

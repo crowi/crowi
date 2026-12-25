@@ -14,7 +14,7 @@ import { scrollToSectionWhenReady, SCROLL_TARGETS } from '@/lib/scroll-to-sectio
 import { NotificationActionEnum } from '@crowi/api-contract';
 import { usePageTitle } from '@/lib/use-page-title';
 import { NotificationItem } from './notification-item';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 const PAGE_SIZE = 20;
 
