@@ -1,5 +1,17 @@
 import type { MailCatalog } from './index';
 
+const twoFactorRemoved = {
+  subject: '{{ appTitle }} の 2 段階認証が解除されました',
+  preheader: '2 段階認証が解除されました',
+  heading: '2 段階認証が解除されました',
+  intro:
+    '管理者が、あなたのアカウントの認証アプリ・予備のコード・パスキーの登録をすべて解除しました。すべての端末でサインアウトされ、個人アクセストークンと認証済みアプリも使えなくなりました。送信済みのパスワード再設定のリンクは使えません。この操作でパスワードは変わりません。サインインできないときは、サインイン画面からパスワードを再設定してください。サインインしたら、設定画面で 2 段階認証を登録し直してください。',
+  ignoreNote: '依頼した覚えがない場合は、ただちにパスワードを再設定し、管理者に連絡してください。',
+};
+
+const passkeyNote =
+  '登録していたパスキーは使えなくなりました。サインイン画面の候補に出ても選ばず、パスワードか外部アカウントでサインインしてください。端末に残ったパスキーは削除できます。';
+
 export const ja: MailCatalog = {
   invite: {
     subject: '{{ appTitle }} への招待',
@@ -65,6 +77,8 @@ export const ja: MailCatalog = {
     intro: 'お使いのアカウントのパスキーは、サインインに使えなくなりました。',
     ignoreNote: '心当たりがない場合は、管理者に連絡してください。',
   },
+  twoFactorRemoved,
+  twoFactorRemovedWithPasskeys: { ...twoFactorRemoved, intro: `${twoFactorRemoved.intro}${passkeyNote}` },
   adminApprovalPending: {
     subject: '{{ appTitle }} に承認待ちのユーザーがいます',
     preheader: '自己登録したユーザーの承認が必要です。',
