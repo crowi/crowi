@@ -54,48 +54,81 @@ public struct NotificationActionUserLenient: Sendable, Equatable {
     }
 }
 
+/// The feed half of a notification: `{ _id, name }` plus the row's own
+/// `itemCount` / `truncated`. The app has no feed screen, so a tap goes to the
+/// web's.
+public struct NotificationFeedLenient: Sendable, Equatable {
+    /// `nil` when the reader can no longer see the feed — the server then
+    /// sends both `_id` and `name` as empty strings.
+    public let name: String?
+    /// `/_feeds/<id>` on the workspace's web app; `nil` makes the row
+    /// non-navigable.
+    public let webPath: String?
+    public let itemCount: Int?
+    /// `itemCount` is a lower bound.
+    public let isTruncated: Bool
+
+    static func decode(target: [String: Any]?, notification: [String: Any]) -> NotificationFeedLenient {
+        let name = (target?["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let id = (target?["_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        return NotificationFeedLenient(
+            name: name,
+            webPath: name == nil ? nil : id.map { "/_feeds/\($0)" },
+            itemCount: notification["itemCount"] as? Int,
+            isTruncated: notification["truncated"] as? Bool ?? false
+        )
+    }
+
+    func headline(action: String?) -> String {
+        guard name != nil else { return "A notification" }
+        switch action {
+        case "FEED":
+            guard let itemCount else { return "New pages" }
+            if isTruncated { return "\(itemCount)+ new pages" }
+            return itemCount == 1 ? "1 new page" : "\(itemCount) new pages"
+        case "FEED_PAUSED": return "Slack notifications"
+        default: return "Activity"
+        }
+    }
+
+    func connective(action: String?) -> String {
+        guard name != nil else { return "from" }
+        return action == "FEED_PAUSED" ? "paused for" : "in"
+    }
+}
+
 public struct NotificationLenient: Sendable, Equatable, Identifiable {
     public var id: String { notificationId }
     public let notificationId: String
-    /// The RAW action string (`COMMENT`/`LIKE`/`MENTION`/`UPDATE` today) —
+    /// The RAW action string (`COMMENT`/`LIKE`/`MENTION`/`UPDATE` on a page,
+    /// `FEED`/`FEED_PAUSED` on a feed) —
     /// kept raw rather than an enum so a future server action degrades to a
     /// generic row instead of dropping it.
     public let action: String?
     /// `UNREAD`/`UNOPENED`/`OPENED` — raw for the same reason.
-    public let status: String?
+    public private(set) var status: String?
     /// `target.path` (`PageRefSchema`) — `nil` when the target is missing or
     /// degenerate (the handler emits `path: ''` for an unpopulated target),
     /// which makes the row non-navigable but still listed.
     public let targetPath: String?
+    /// Set when the row is about a saved feed (`targetModel: "Feed"`) rather
+    /// than a page. Servers from 2.5 send these to every installed app.
+    public let feed: NotificationFeedLenient?
     public let actionUsers: [NotificationActionUserLenient]
     public let createdAt: String?
-
-    public init(
-        notificationId: String,
-        action: String?,
-        status: String?,
-        targetPath: String?,
-        actionUsers: [NotificationActionUserLenient],
-        createdAt: String?
-    ) {
-        self.notificationId = notificationId
-        self.action = action
-        self.status = status
-        self.targetPath = targetPath
-        self.actionUsers = actionUsers
-        self.createdAt = createdAt
-    }
 
     static func decode(_ object: [String: Any]) -> NotificationLenient? {
         guard let notificationId = object["_id"] as? String else { return nil }
         let target = object["target"] as? [String: Any]
-        let rawPath = target?["path"] as? String
+        let isFeed = object["targetModel"] as? String == "Feed"
+        let rawPath = isFeed ? nil : target?["path"] as? String
         let rawUsers = object["actionUsers"] as? [[String: Any]] ?? []
         return NotificationLenient(
             notificationId: notificationId,
             action: object["action"] as? String,
             status: object["status"] as? String,
             targetPath: (rawPath?.isEmpty == false) ? rawPath : nil,
+            feed: isFeed ? NotificationFeedLenient.decode(target: target, notification: object) : nil,
             actionUsers: rawUsers.map(NotificationActionUserLenient.decode),
             createdAt: object["createdAt"] as? String
         )
@@ -106,7 +139,7 @@ public struct NotificationLenient: Sendable, Equatable, Identifiable {
     /// the target: an unknown ACTION degrades only the message wording
     /// (`messageText`'s generic verb), never navigation — pinned by
     /// `testRowWithAnUnknownActionIsKeptWithTheGenericMessage`.
-    public var isNavigable: Bool { targetPath != nil }
+    public var isNavigable: Bool { targetPath != nil || feed?.webPath != nil }
 
     /// Mirror of the web's `isUnopenedNotification` — the row highlight/dot.
     /// UNREAD: never seen in any list; UNOPENED: seen but not opened (a
@@ -119,29 +152,27 @@ public struct NotificationLenient: Sendable, Equatable, Identifiable {
     /// `EngagementActions` discipline: navigation proceeds even if the POST
     /// fails, so the row reflects the intent immediately).
     public func opened() -> NotificationLenient {
-        NotificationLenient(
-            notificationId: notificationId,
-            action: action,
-            status: "OPENED",
-            targetPath: targetPath,
-            actionUsers: actionUsers,
-            createdAt: createdAt
-        )
+        var copy = self
+        copy.status = "OPENED"
+        return copy
     }
 
     /// WHO — "Bob", "Bob and 2 more", or "Someone" when the server sent no
     /// action users at all. Set in bold on its own, ahead of the verb, by the
-    /// design's row.
+    /// design's row. A feed notification has no actor, so its news takes the
+    /// same place: "3 new pages" / "in" / the feed's name.
     public var actorText: String {
+        if let feed { return feed.headline(action: action) }
         let user = actionUsers.first?.displayName ?? "Someone"
         return actionUsers.count > 1 ? "\(user) and \(actionUsers.count - 1) more" : user
     }
 
     /// WHAT — the web's `buildNotificationMessage` verbs, in this app's
     /// (currently English-only) UI voice. An action this build doesn't know
-    /// gets the generic verb; the vocabulary is exactly the server's four
-    /// types, never the richer set the design mocks.
+    /// gets the generic verb; the vocabulary is exactly the server's types,
+    /// never the richer set the design mocks.
     public var actionText: String {
+        if let feed { return feed.connective(action: action) }
         switch action {
         case "COMMENT": return "commented on"
         case "LIKE": return "liked"
@@ -155,6 +186,7 @@ public struct NotificationLenient: Sendable, Equatable, Identifiable {
     /// web's `pageDisplayName(target.path) || target.path`), or "a page" when
     /// the target is missing.
     public var pageText: String {
+        if let feed { return feed.name ?? "a feed you can't view" }
         guard let targetPath else { return "a page" }
         let display = PageRowTitleLabel.displayName(for: targetPath)
         return display.isEmpty ? targetPath : display
@@ -165,7 +197,8 @@ public struct NotificationLenient: Sendable, Equatable, Identifiable {
     /// VoiceOver still needs the sentence. Composed from the parts above so
     /// the spoken row can never drift from the drawn one.
     public var messageText: String {
-        let page = targetPath == nil ? pageText : "“\(pageText)”"
+        let isNamed = targetPath != nil || feed?.name != nil
+        let page = isNamed ? "“\(pageText)”" : pageText
         return "\(actorText) \(actionText) \(page)"
     }
 }

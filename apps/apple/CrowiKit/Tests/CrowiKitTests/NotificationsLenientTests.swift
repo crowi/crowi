@@ -194,6 +194,66 @@ final class NotificationsLenientTests: XCTestCase {
         XCTAssertEqual(row.messageText, "Bob commented on a page")
     }
 
+    // MARK: - Feed notifications (sent by 2.5 and later servers)
+
+    private func feedRow(_ fields: String) throws -> NotificationLenient {
+        let json = #"{"notifications":[{"_id":"n1","user":"u1","targetModel":"Feed","status":"UNREAD","actionUsers":[],"createdAt":"2026-12-25T01:02:03.000Z",\#(fields)}],"pager":{"prev":null,"next":null,"offset":0}}"#
+        return try XCTUnwrap(ListNotificationsResponseLenient.decode(Data(json.utf8)).notifications.first)
+    }
+
+    func testAFeedRowNamesTheFeedAndItsNewPagesAndOpensTheWeb() throws {
+        let row = try feedRow(#""target":{"_id":"f1","name":"Daily reports"},"action":"FEED","itemCount":3,"truncated":false"#)
+
+        XCTAssertEqual(row.messageText, "3 new pages in “Daily reports”")
+        XCTAssertEqual(row.feed?.webPath, "/_feeds/f1")
+        XCTAssertTrue(row.isNavigable)
+        XCTAssertNil(row.targetPath)
+        XCTAssertEqual(row.opened().feed, row.feed)
+        XCTAssertFalse(row.opened().isUnopened)
+    }
+
+    func testAFeedRowsCountHandlesOneAndALowerBound() throws {
+        let one = try feedRow(#""target":{"_id":"f1","name":"Daily"},"action":"FEED","itemCount":1,"truncated":false"#)
+        let truncated = try feedRow(#""target":{"_id":"f1","name":"Daily"},"action":"FEED","itemCount":100,"truncated":true"#)
+
+        XCTAssertEqual(one.messageText, "1 new page in “Daily”")
+        XCTAssertEqual(truncated.messageText, "100+ new pages in “Daily”")
+    }
+
+    func testAPausedFeedRowSaysSlackStopped() throws {
+        let row = try feedRow(#""target":{"_id":"f1","name":"Daily"},"action":"FEED_PAUSED","itemCount":null,"truncated":null"#)
+
+        XCTAssertEqual(row.messageText, "Slack notifications paused for “Daily”")
+        XCTAssertTrue(row.isNavigable)
+    }
+
+    func testAFeedTheReaderCanNoLongerSeeIsListedButOpensNothing() throws {
+        let row = try feedRow(#""target":{"_id":"","name":""},"action":"FEED","itemCount":3,"truncated":false"#)
+
+        XCTAssertEqual(row.messageText, "A notification from a feed you can't view")
+        XCTAssertFalse(row.isNavigable)
+    }
+
+    func testAFeedRowSurvivesMissingFields() throws {
+        let noCount = try feedRow(#""target":{"_id":"f1","name":"Daily"},"action":"FEED""#)
+        let noTarget = try feedRow(#""action":"FEED""#)
+        let unknownAction = try feedRow(#""target":{"_id":"f1","name":"Daily"},"action":"FROBNICATE""#)
+
+        XCTAssertEqual(noCount.messageText, "New pages in “Daily”")
+        XCTAssertFalse(noTarget.isNavigable)
+        XCTAssertEqual(unknownAction.messageText, "Activity in “Daily”")
+    }
+
+    func testARowWithAnUnknownTargetModelDegradesToTheGenericRow() throws {
+        var object = notificationJSON(action: "FROBNICATE", target: ["_id": "x1", "name": "Something"])
+        object["targetModel"] = "Gadget"
+        let row = try XCTUnwrap(ListNotificationsResponseLenient.decode(listJSON([object])).notifications.first)
+
+        XCTAssertNil(row.feed)
+        XCTAssertFalse(row.isNavigable)
+        XCTAssertEqual(row.messageText, "Bob acted on a page")
+    }
+
     // MARK: - The list's subtitle line
 
     func testTheSubtitleCountsUnopenedRowsAndDropsTheHintWhenThereAreNone() {

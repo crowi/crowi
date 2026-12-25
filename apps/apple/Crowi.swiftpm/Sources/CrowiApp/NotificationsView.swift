@@ -15,7 +15,9 @@ import SwiftUI
 ///     `session.openNotification`) and navigate to the target page through
 ///     the existing `ReadDestination.page(path:)`. A row whose target is
 ///     missing is listed but non-navigable — the phase's degrade pin (an
-///     unknown action degrades only the message wording, never navigation);
+///     unknown action degrades only the message wording, never navigation).
+///     A feed row opens the feed on the web, the way any external link does:
+///     the app has no feed screen;
 ///   - swipe a row to mark it read WITHOUT opening it — the same single-shot
 ///     POST, which is what makes a list of things you have already seen
 ///     elsewhere clearable;
@@ -47,6 +49,9 @@ struct NotificationsView: View {
     let session: WorkspaceSession
     let onSelectDestination: (ReadDestination) -> Void
 
+    @EnvironmentObject private var settings: AppSettings
+    @Environment(\.openURL) private var openURL
+    @State private var externalLink: ExternalLink?
     @State private var notifications: [NotificationLenient] = []
     @State private var nextOffset: Int?
     @State private var hasLoaded = false
@@ -91,6 +96,10 @@ struct NotificationsView: View {
         // second time, 60pt higher.
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $externalLink) { link in
+            SafariView(url: link.url)
+                .ignoresSafeArea()
+        }
         .task { await pollWhileVisible() }
         .refreshable { await reload() }
         .retryingFailedLoad(failure != nil) { await reloadUnlessPagedDeeper() }
@@ -150,12 +159,16 @@ struct NotificationsView: View {
                 .fill(notification.isUnopened ? AnyShapeStyle(CrowiTheme.primary) : AnyShapeStyle(.clear))
                 .frame(width: 8, height: 8)
                 .padding(.top, 6)
-            WorkspaceAvatarView(
-                imageURLString: notification.actionUsers.first?.image,
-                loader: session.imageCache,
-                size: CrowiMetrics.leadingChipSize,
-                seed: notification.actionUsers.first?.username ?? notification.actionUsers.first?.displayName
-            )
+            if notification.feed != nil {
+                CrowiRowChip(systemImage: notification.action == "FEED_PAUSED" ? "pause.circle" : "dot.radiowaves.up.forward")
+            } else {
+                WorkspaceAvatarView(
+                    imageURLString: notification.actionUsers.first?.image,
+                    loader: session.imageCache,
+                    size: CrowiMetrics.leadingChipSize,
+                    seed: notification.actionUsers.first?.username ?? notification.actionUsers.first?.displayName
+                )
+            }
             VStack(alignment: .leading, spacing: CrowiMetrics.rowLineSpacing) {
                 (
                     Text(notification.actorText).fontWeight(.bold)
@@ -199,9 +212,18 @@ struct NotificationsView: View {
     }
 
     private func open(_ notification: NotificationLenient) {
-        guard let path = notification.targetPath else { return }
-        markRead(notification)
-        onSelectDestination(.page(path: path))
+        if let path = notification.targetPath {
+            markRead(notification)
+            onSelectDestination(.page(path: path))
+        } else if let path = notification.feed?.webPath,
+                  let url = session.context.workspace.workspaceOrigin.pageURL(forPath: path) {
+            markRead(notification)
+            if settings.opensLinksInApp {
+                externalLink = ExternalLink(url: url)
+            } else {
+                openURL(url)
+            }
+        }
     }
 
     /// The optimistic row update + the loose open POST, with no navigation —
