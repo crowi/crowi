@@ -37,6 +37,24 @@ afterEach(() => {
 });
 
 describe('ActivateForm', () => {
+  it('says to sign in another way when no session is issued', async () => {
+    post.mockResolvedValue(respond(200, { user: { username: 'alice' }, signInMethodRequired: true }));
+    await renderForm();
+
+    expect(screen.getByText(m['auth.sign_in_method_required.body']())).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: m['auth.sign_in_method_required.link']() })).toHaveAttribute('href', '/login');
+    expect(storeTokens).not.toHaveBeenCalled();
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it('goes to the setup screen with a limited session', async () => {
+    post.mockResolvedValue(respond(200, { accessToken: 'a', expiresIn: 60, user: { username: 'alice' }, signInSetupRequired: true }));
+    await renderForm();
+
+    expect(storeTokens).toHaveBeenCalledTimes(1);
+    expect(router.push).toHaveBeenCalledWith('/_sign-in-setup');
+  });
+
   it('asks for the code on 202, activating only once', async () => {
     post.mockResolvedValue(respond(202, challenge));
     verifyTwoFactor.mockResolvedValue({ kind: 'authenticated', username: 'alice' });

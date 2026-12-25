@@ -54,6 +54,7 @@ import {
   getEnabledFederatedDriver,
   isFederatedDriver,
   isProviderDisabled,
+  isSignInMethodSetupAmr,
   listUsableProviderNames,
 } from 'src/auth/sign-in-policy';
 import type Crowi from 'src/crowi';
@@ -156,6 +157,12 @@ const FEDERATED_LINK_NOT_LINKED_BODY = {
  * handler) can use it independent of route registration.
  */
 export const isWebSession = (c: Context<CrowiHonoBindings>): boolean => c.get('authContext')?.kind === 'web';
+
+/** A web session that may only set up a sign-in method, which linking a provider account does. */
+const isSignInMethodSetupSession = (c: Context<CrowiHonoBindings>): boolean => {
+  const auth = c.get('authContext');
+  return auth?.kind === 'web' && isSignInMethodSetupAmr(auth.amr);
+};
 
 const NOT_WEB_SESSION_BODY = invalidRequestBody('this endpoint requires an interactive web session');
 
@@ -657,9 +664,11 @@ async function completeLinkCallback(
   if (!linkState) {
     return fail();
   }
+  // From here the signed state says whether a sign-in method setup started this, and so where to land.
+  const failLink = () => c.redirect(buildLinkFailureUrl(urls.webUrl, name, linkState), 302);
 
   if (error || !code || isProviderDisabled(crowi, name)) {
-    return fail();
+    return failLink();
   }
 
   const exchangeResult = await exchangeProviderProfile({
@@ -671,7 +680,7 @@ async function completeLinkCallback(
     state: linkState,
   });
   if (!exchangeResult.ok) {
-    return fail();
+    return failLink();
   }
   const profile = exchangeResult.profile;
 
@@ -686,9 +695,9 @@ async function completeLinkCallback(
       accountLabel: profile.email,
     });
     if (!issueOutcome.ok) {
-      return fail();
+      return failLink();
     }
-    return c.redirect(buildLinkCompletionUrl(urls.webUrl, name, issueOutcome.code), 302);
+    return c.redirect(buildLinkCompletionUrl(urls.webUrl, name, issueOutcome.code, linkState), 302);
   } catch (err) {
     debug('link callback: completion issue failed for provider=%s: %s', name, (err as Error).name);
     return c.json(INTERNAL_ERROR_BODY, 500);
@@ -840,10 +849,10 @@ export function startProviderLink(deps: FederatedAuthRouteDeps): RouteHandler<ty
     // Confirming only here is enough: the flow is bound to `authVersion`, which turning two-factor on raises.
     const account = await loadSelfServiceUser(crowi, user._id);
     if (!account) return c.json(AUTH_REQUIRED_BODY, 401);
+    const { factor, continuePath = '/' } = c.req.valid('json') ?? {};
     // Checked here but spent only once the flow is ready, so a provider or store failure costs no backup code.
     let guard: (SelfServiceGuard & { proof: SecondFactorProof }) | null = null;
     if (isTotpEnabled(account)) {
-      const { factor } = c.req.valid('json');
       if (!factor) return c.json(CONFIRMATION_REQUIRED_BODY, 409);
       const attempt = await selfServiceLimiter(crowi).hit(user._id.toString());
       if (!attempt.allowed) {
@@ -879,7 +888,18 @@ export function startProviderLink(deps: FederatedAuthRouteDeps): RouteHandler<ty
     let cookieValue: string;
     try {
       cookieValue = stateUtil.issueLink(
-        { flow: 'link', state, provider: name, userId: user._id.toString(), authVersion: user.authVersion ?? 0, codeVerifier, oidcNonce },
+        {
+          flow: 'link',
+          state,
+          provider: name,
+          userId: user._id.toString(),
+          authVersion: user.authVersion ?? 0,
+          codeVerifier,
+          oidcNonce,
+          continuePath,
+          // From the authenticated session, never from the request: it decides where the callback lands.
+          ...(isSignInMethodSetupSession(c) ? { signInSetup: true as const } : {}),
+        },
         now,
       );
     } catch (err) {
@@ -967,6 +987,12 @@ export function completeProviderLink(deps: FederatedAuthRouteDeps): RouteHandler
 
     const { name, code } = c.req.valid('param');
     const userId = user._id.toString();
+    // A session that may only set up a sign-in method is replaced by an ordinary one: the link is that method.
+    const linked = () => {
+      if (!isSignInMethodSetupSession(c)) return c.json({ result: 'linked' as const }, 200);
+      const tokens = reissueSession(crowi, { user, amr: ['ext'], authTime: unixSeconds(new Date()) });
+      return c.json({ result: 'linked' as const, tokens: { ...tokens, user: toAuthUser(user) } }, 200);
+    };
     // Before anything is consumed, so the code still works once the provider is switched back on.
     if (isProviderDisabled(crowi, name)) return c.json(LINK_COMPLETION_NOT_FOUND_BODY, 404);
 
@@ -998,7 +1024,7 @@ export function completeProviderLink(deps: FederatedAuthRouteDeps): RouteHandler
           provider: replayRecord.provider,
           providerUserId: replayRecord.providerUserId,
         });
-        if (replay.kind === 'linked') return c.json({ result: 'linked' as const }, 200);
+        if (replay.kind === 'linked') return linked();
         if (replay.kind === 'not_linked') return c.json(FEDERATED_LINK_NOT_LINKED_BODY, 409);
         return c.json(FEDERATED_IDENTITY_IN_USE_BODY, 409);
       }
@@ -1018,9 +1044,7 @@ export function completeProviderLink(deps: FederatedAuthRouteDeps): RouteHandler
         await crowi.model('UserIdentity').deleteOne({ userId: record.userId, provider: record.provider, providerUserId: record.providerUserId });
         return c.json(FEDERATED_LINK_AUTH_STATE_CHANGED_BODY, 409);
       }
-      if (outcome.kind === 'linked' || outcome.kind === 'already_linked_here') {
-        return c.json({ result: 'linked' as const }, 200);
-      }
+      if (outcome.kind === 'linked' || outcome.kind === 'already_linked_here') return linked();
       if (outcome.kind === 'owned_by_other_user' || outcome.kind === 'provider_slot_taken') {
         return c.json(FEDERATED_IDENTITY_IN_USE_BODY, 409);
       }
@@ -1206,6 +1230,11 @@ export const registerFederatedAuthRoutes = (app: CrowiRouteApp, crowi: Crowi, op
             return c.json({ error: { code: 'NOT_FOUND' as const, message: 'No identity is linked for this provider' } }, 404);
           case 'password_required':
             return c.json({ error: { code: 'PASSWORD_REQUIRED' as const, message: 'Set a password before disconnecting this provider account' } }, 409);
+          case 'last_sign_in_method_required':
+            return c.json(
+              { error: { code: 'LAST_SIGN_IN_METHOD_REQUIRED' as const, message: 'This is your only way to sign in, so it cannot be disconnected' } },
+              409,
+            );
           default: {
             const exhaustive: never = outcome;
             throw new Error(`unlinkAuthProvider: unhandled outcome ${JSON.stringify(exhaustive)}`);

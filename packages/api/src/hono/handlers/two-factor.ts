@@ -7,6 +7,7 @@ import Debug from 'debug';
 import { getCookie } from 'hono/cookie';
 import { createMiddleware } from 'hono/factory';
 
+import { resolveInteractiveSessionOutcome, signInSetupFlag } from 'src/auth/sign-in-policy';
 import type Crowi from 'src/crowi';
 import { buildAssuranceAmr, reissueSession, unixSeconds } from 'src/service/interactive-auth';
 import { consumeBackupChallenge, consumeTotpChallenge, spendAttempt } from 'src/service/mfa-challenge';
@@ -89,18 +90,20 @@ export const registerTwoFactorRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
       }
       if (!consumed.ok) return c.json(TWO_FACTOR_INVALID_BODY, 401);
 
-      const tokens = reissueSession(crowi, {
-        user: consumed.user,
-        amr: buildAssuranceAmr(challenge.firstFactorAmr, method),
-        authTime: unixSeconds(now),
-      });
+      let firstFactorAmr = challenge.firstFactorAmr;
       if (isPasswordReset) {
         void crowi
           .getMailer()
           .sendPasswordChangedNotice(consumed.user.email, consumed.user.lang)
           .catch((err) => debug('failed to send password-changed notice:', err));
+        // A login challenge already carries its verdict; a reset is judged on the account as the reset left it.
+        const outcome = await resolveInteractiveSessionOutcome(crowi, consumed.user, firstFactorAmr);
+        if (outcome.kind === 'no-session') return c.json({ user: toAuthUser(consumed.user), signInMethodRequired: true as const }, 200);
+        firstFactorAmr = outcome.amr;
       }
-      return c.json({ ...tokens, user: toAuthUser(consumed.user) }, 200);
+      const amr = buildAssuranceAmr(firstFactorAmr, method);
+      const tokens = reissueSession(crowi, { user: consumed.user, amr, authTime: unixSeconds(now) });
+      return c.json({ ...tokens, user: toAuthUser(consumed.user), ...signInSetupFlag(amr) }, 200);
     } catch (error) {
       debug('two-factor verify error:', error);
       return c.json(INTERNAL_ERROR_BODY, 500);

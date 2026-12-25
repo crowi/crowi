@@ -15,18 +15,26 @@ import {
   stoppedFailure,
 } from './passkey-browser';
 import { signInNotice } from './passkey-messages';
+import type { AuthProviderSummary } from './use-auth-providers';
 
 export type TwoFactorMethod = 'totp' | 'backup_code';
 
+/** The ways an account refused a password sign-in can sign in instead. */
+export type UsableSignInMethods = { providers: AuthProviderSummary[]; passkey: boolean };
+
+/** `signInSetupRequired`: the session may only set up a sign-in method until it has one. */
+type AuthenticatedResult = { kind: 'authenticated'; username: string; signInSetupRequired?: true };
+
 export type LoginResult =
-  | { kind: 'authenticated'; username: string }
+  | AuthenticatedResult
   | { kind: 'two_factor_required'; methods: TwoFactorMethod[]; challengeToken: string; expiresIn: number }
-  | { kind: 'error'; message: string };
+  | { kind: 'error'; message: string; signInMethods?: UsableSignInMethods };
 
 /** The pending second factor: kept in component state only, never persisted. */
 export type TwoFactorChallenge = Extract<LoginResult, { kind: 'two_factor_required' }>;
 
-export type VerifyTwoFactorResult = { kind: 'authenticated'; username: string } | { kind: 'error'; message: string; failure?: PasskeyFailure };
+/** `sign_in_method_required`: the operation went through, but this account does not sign in with a password, so no session. */
+export type VerifyTwoFactorResult = AuthenticatedResult | { kind: 'sign_in_method_required' } | { kind: 'error'; message: string; failure?: PasskeyFailure };
 
 /** The credentials were right but belong to someone other than the expected user; nothing was stored. */
 export type AccountMismatchResult = { kind: 'account_mismatch' };
@@ -63,7 +71,7 @@ export async function loginWithPassword(email: string, password: string, expecte
       // The login response already carries the signed-in user, so the
       // caller can compute its default landing path (`/user/<username>`)
       // without a follow-up `/me` round-trip.
-      return { kind: 'authenticated', username: body.user.username };
+      return { kind: 'authenticated', username: body.user.username, ...setupMark(body) };
     }
 
     if (response.status === 202) {
@@ -73,7 +81,8 @@ export async function loginWithPassword(email: string, password: string, expecte
 
     if (response.status === 401 || response.status === 403 || response.status === 503) {
       const body = await response.json();
-      return { kind: 'error', message: errorMessage(body.error?.code, body.error?.message || m['auth.login.error']()) };
+      const message = errorMessage(body.error?.code, body.error?.message || m['auth.login.error']());
+      return 'providers' in body ? { kind: 'error', message, signInMethods: { providers: body.providers, passkey: body.passkey } } : { kind: 'error', message };
     }
 
     return { kind: 'error', message: m['auth.login.unexpected_error']() };
@@ -81,6 +90,8 @@ export async function loginWithPassword(email: string, password: string, expecte
     return { kind: 'error', message: m['auth.common.server_error']() };
   }
 }
+
+const setupMark = (body: { signInSetupRequired?: true }) => (body.signInSetupRequired ? { signInSetupRequired: true as const } : {});
 
 type VerifyTwoFactorInput = { challengeToken: string; method: TwoFactorMethod; code: string };
 
@@ -94,8 +105,9 @@ export async function verifyTwoFactor(input: VerifyTwoFactorInput, expectedUserI
     if (response.status === 200) {
       const body = await response.json();
       if (isOtherAccount(body.user.id, expectedUserId)) return { kind: 'account_mismatch' };
+      if (!('accessToken' in body)) return { kind: 'sign_in_method_required' };
       storeTokens(body, body.expiresIn);
-      return { kind: 'authenticated', username: body.user.username };
+      return { kind: 'authenticated', username: body.user.username, ...setupMark(body) };
     }
 
     if (response.status === 400 || response.status === 401 || response.status === 403) {

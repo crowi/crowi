@@ -5,11 +5,12 @@ import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
 import { createJwtUtil } from 'src/util/jwt';
 import * as loggerModule from 'src/util/logger';
+import { clearPasswordSignInSettings, setPasswordSignInScope } from 'src/test/password-sign-in';
 import request from 'supertest';
 
 const listRoles = jest.fn<ReturnType<ExternalMemberDirectory['listRoles']>, []>();
 
-const NOBODY = { enabled: true, linkedUsers: 0, usersWithoutOtherSignIn: 0 };
+const NOBODY = { enabled: true, linkedUsers: 0, usersWithoutOtherSignIn: 0, usersNeedingSetup: 0 };
 
 describe('Routes /api/admin/auth/providers (Hono)', () => {
   let admin: Awaited<ReturnType<typeof createTestUser>>;
@@ -254,5 +255,95 @@ describe('sign-in provider counts and switching off yourself', () => {
     const other = await createTestUser({ name: 'Switch Member', username: 'switchMember', email: 'switch-member@example.com' });
     const res = await request(app).patch('/api/admin/auth/providers/a').set(authHeaders(other.accessToken)).send({ enabled: false });
     expect(res.status).toBe(403);
+  });
+});
+
+describe('sign-in provider counts while password sign-in is for administrators only', () => {
+  const PASSKEY_URLS = { apiUrl: 'https://web.test.example', webUrl: 'https://web.test.example' };
+  const NO_PASSKEY_URLS = { apiUrl: 'http://192.0.2.1', webUrl: 'http://192.0.2.1' };
+  const configured = () => fakeAuthDriver({ getClientConfig: () => ({ clientId: 'id', clientSecret: 'secret' }) });
+  let admin: Awaited<ReturnType<typeof createTestUser>>;
+  let savedUrls: typeof crowi.federatedAuthPublicUrls;
+
+  const User = () => crowi.model('User');
+  const UserIdentity = () => crowi.model('UserIdentity');
+  const counts = async (name: string) => {
+    const res = await request(app).get('/api/admin/auth/providers').set(authHeaders(admin.accessToken));
+    const row = res.body.items.find((item: { name: string }) => item.name === name);
+    return { linked: row.linkedUsers, stranded: row.usersWithoutOtherSignIn, setup: row.usersNeedingSetup, body: res.body };
+  };
+  const patch = (name: string) => request(app).patch(`/api/admin/auth/providers/${name}`).set(authHeaders(admin.accessToken)).send({ enabled: false });
+
+  async function member(username: string, providers: string[], options: { password?: boolean; admin?: boolean; rpId?: string } = {}) {
+    const user = new (User())({ name: username, username, email: `${username}@example.com`, status: User().STATUS_ACTIVE, admin: options.admin ?? false });
+    if (options.password !== false) user.setPassword('Password!1');
+    await user.save();
+    if (options.rpId)
+      await User().collection.updateOne({ _id: user._id }, { $set: { 'mfa.passkeys': [{ id: 'k', rpId: options.rpId, credentialId: username }] } });
+    for (const provider of providers) await UserIdentity().create({ userId: user._id, provider, providerUserId: `${username}-${provider}` });
+  }
+
+  beforeAll(async () => {
+    savedUrls = crowi.federatedAuthPublicUrls;
+    admin = await createTestUser({ name: 'Scope Switch Admin', username: 'scopeSwitchAdmin', email: 'scope-switch@example.com', admin: true });
+    admin.user.setPassword('Password!1');
+    await admin.user.save();
+    await UserIdentity().deleteMany({});
+    await member('scope-no-password', ['a'], { password: false });
+    await member('scope-no-password-admin', ['a'], { password: false, admin: true });
+    await member('scope-no-password-passkey', ['a'], { password: false, rpId: 'web.test.example' });
+    await member('scope-plain', ['a']);
+    await member('scope-old-passkey', ['a'], { rpId: 'old.example.com' });
+    await member('scope-passkey', ['a'], { rpId: 'web.test.example' });
+    await member('scope-admin', ['a'], { admin: true });
+    await member('scope-other-provider', ['a', 'b']);
+  });
+
+  beforeEach(async () => {
+    crowi.federatedAuthPublicUrls = PASSKEY_URLS;
+    useAuthRegistry(crowi, { a: configured(), b: configured() });
+    await crowi.getConfigService().saveConfig('crowi', { 'auth:disabledProviders': [], 'security:registrationMethods': 'external-only' });
+    await setPasswordSignInScope('admins-only');
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await clearPasswordSignInSettings();
+  });
+
+  afterAll(async () => {
+    crowi.federatedAuthPublicUrls = savedUrls;
+    await crowi.getConfigService().saveConfigValue('crowi', 'auth:disabledProviders', []);
+    await UserIdentity().deleteMany({});
+  });
+
+  it('splits people into those left with no way in and those who must set up another method', async () => {
+    const a = await counts('a');
+    expect(a).toMatchObject({ linked: 8, stranded: 3, setup: 2 });
+    expect(a.body).toMatchObject({ passwordSignInScope: 'admins-only', passkeyAvailable: true });
+
+    crowi.federatedAuthPublicUrls = NO_PASSKEY_URLS;
+    expect(await counts('a')).toMatchObject({ linked: 8, stranded: 6, setup: 0 });
+  });
+
+  it('counts as before while the scope is all', async () => {
+    await setPasswordSignInScope('all');
+    expect(await counts('a')).toMatchObject({ linked: 8, stranded: 3, setup: 0 });
+  });
+
+  it('refuses to switch off the last usable provider, with or without passkeys, and allows it while another remains', async () => {
+    expect((await patch('b')).status).toBe(200);
+    for (const urls of [PASSKEY_URLS, NO_PASSKEY_URLS]) {
+      crowi.federatedAuthPublicUrls = urls;
+      const res = await patch('a');
+      expect([res.status, res.body.error.code]).toEqual([409, 'NO_USABLE_PROVIDER']);
+    }
+  });
+
+  it('refuses an administrator without a password who would lose their own way in', async () => {
+    await User().updateOne({ _id: admin.user._id }, { $unset: { password: '' } });
+    await UserIdentity().create({ userId: admin.user._id, provider: 'a', providerUserId: 'scope-switch-admin-a' });
+    const res = await patch('a');
+    expect([res.status, res.body.error.code]).toEqual([409, 'WOULD_LOCK_OUT_SELF']);
   });
 });

@@ -5,14 +5,11 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { RequiredSetupPending } from '@/components/two-factor/required-setup-pending';
 import { Button } from '@/components/ui/button';
-import { buildLoginRedirectUrl, postLoginDestination, TWO_FACTOR_SETUP_PATH } from '@/lib/login-redirect';
+import { buildLoginRedirectUrl, postLoginDestination, TWO_FACTOR_SETUP_PATH, withoutSelfContinue } from '@/lib/login-redirect';
 import { useAuth } from '@/lib/use-auth';
 import { useFreshTwoFactorStatus, useRefetchOnTokenChange } from '@/lib/use-two-factor';
 import { TwoFactorDialogShell } from '../../(auth)/me/two-factor-dialog-shell';
 import { SetupFlow } from '../../(auth)/me/two-factor-setup-dialog';
-
-/** A `continue` that points back here would only loop. */
-const withoutSelf = (raw: string | null): string | null => (raw?.split(/[?#]/, 1)[0] === TWO_FACTOR_SETUP_PATH ? null : raw);
 
 const noop = () => {};
 
@@ -32,7 +29,7 @@ export default function TwoFactorSetupPage() {
 
 function TwoFactorSetup() {
   const router = useRouter();
-  const rawContinue = withoutSelf(useSearchParams().get('continue'));
+  const rawContinue = withoutSelfContinue(useSearchParams().get('continue'), TWO_FACTOR_SETUP_PATH);
   const { user, isAuthenticated, isLoading, logout } = useAuth();
   const { status, ready, failed, refetch } = useFreshTwoFactorStatus({ enabled: isAuthenticated, refetchOnWindowFocus: 'always' });
   const [held, setHeld] = useState(false);

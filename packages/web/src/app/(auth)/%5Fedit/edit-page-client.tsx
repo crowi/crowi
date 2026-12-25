@@ -115,6 +115,7 @@ export function EditPageClient() {
 interface EditorAccount {
   userId: string | null;
   email: string | undefined;
+  isAdmin?: boolean;
 }
 
 const EditorAccountContext = createContext<(EditorAccount & { userId: string; onRegistered: () => void }) | null>(null);
@@ -149,7 +150,7 @@ function EditorEntry({ pageId, children }: { pageId: string | null; children: Re
   let account = started;
   if (account === null && !otherEditorRegistered && isAuthenticated) {
     if (user && user.id === tokenUserId) {
-      account = { userId: user.id, email: user.email };
+      account = { userId: user.id, email: user.email, isAdmin: user.admin === true };
     } else if (!isVerifying && (tokenUserId === null || (user !== null && recheckedFor === tokenUserId))) {
       account = { userId: null, email: undefined };
     }
@@ -186,7 +187,7 @@ function EditorEntry({ pageId, children }: { pageId: string | null; children: Re
 
   return (
     // Keyed by the account: a change before the editor starts discards what was fetched for the previous one.
-    <EditorAccountContext.Provider key={account.userId} value={{ userId: account.userId, email: account.email, onRegistered }}>
+    <EditorAccountContext.Provider key={account.userId} value={{ userId: account.userId, email: account.email, isAdmin: account.isAdmin, onRegistered }}>
       {children}
     </EditorAccountContext.Provider>
   );
@@ -1348,7 +1349,13 @@ function UpdatePageEditor({ pageId, autoFocusOnReady = false }: UpdatePageEditor
   // inline modal instead of the `(auth)` redirect (which would unmount the Y.Doc
   // + lose the unsaved buffer), and a reauth never remounts the editor.
   return (
-    <SessionReauthProvider pageId={page._id} currentUserId={account.userId} currentEmail={account.email} onRegistered={account.onRegistered}>
+    <SessionReauthProvider
+      pageId={page._id}
+      currentUserId={account.userId}
+      currentEmail={account.email}
+      currentUserIsAdmin={account.isAdmin}
+      onRegistered={account.onRegistered}
+    >
       <MarkdownPageEditor page={page} autoFocusOnReady={autoFocusOnReady} pageQueryStatus={{ isFetching, isError }} onModified={onModified} />
       <SessionReauthModal />
     </SessionReauthProvider>

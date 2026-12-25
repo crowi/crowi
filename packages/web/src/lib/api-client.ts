@@ -474,18 +474,25 @@ const fetchWithSession = async (input: FetchArgs[0], init: FetchArgs[1], timeout
     }
   }
 
-  if (response.status === 403 && typeof window !== 'undefined') await announceTwoFactorSetup(response);
+  if (response.status === 403 && typeof window !== 'undefined') await announceRequiredSetup(response);
 
   return response;
 };
 
-/** The api holds a session that has not set two-step verification up: say so, leaving the response for the caller. */
-async function announceTwoFactorSetup(response: Response): Promise<void> {
+/** The api holds a session that still has to set something up: the codes it refuses it with, and the events that say so. */
+const SETUP_REQUIRED_EVENTS: Record<string, string> = {
+  TWO_FACTOR_SETUP_REQUIRED: 'auth:two-factor-setup-required',
+  SIGN_IN_METHOD_SETUP_REQUIRED: 'auth:sign-in-method-setup-required',
+};
+
+/** Says so with an event, leaving the response for the caller. */
+async function announceRequiredSetup(response: Response): Promise<void> {
   const body = (await response
     .clone()
     .json()
     .catch(() => null)) as { error?: { code?: string } } | null;
-  if (body?.error?.code === 'TWO_FACTOR_SETUP_REQUIRED') window.dispatchEvent(new CustomEvent('auth:two-factor-setup-required'));
+  const code = body?.error?.code;
+  if (code && Object.hasOwn(SETUP_REQUIRED_EVENTS, code)) window.dispatchEvent(new CustomEvent(SETUP_REQUIRED_EVENTS[code]));
 }
 
 // Relative base; `apiFetch` prepends the runtime origin at call time so the

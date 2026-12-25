@@ -124,6 +124,12 @@
           "PROVIDER_DISABLED",
           "NO_USABLE_PROVIDER",
           "WOULD_LOCK_OUT_SELF",
+          "PASSWORD_SIGN_IN_NOT_ALLOWED",
+          "SIGN_IN_METHOD_SETUP_REQUIRED",
+          "NO_USABLE_SIGN_IN_METHOD",
+          "PASSWORD_SIGN_IN_ADMINS_ONLY",
+          "ADMIN_PASSWORD_REQUIRED",
+          "LAST_SIGN_IN_METHOD_REQUIRED",
           "FEDERATED_HANDOFF_INVALID",
           "FEDERATED_HANDOFF_CONSUMED",
           "FEDERATED_IDENTITY_IN_USE",
@@ -1324,6 +1330,12 @@
               "name"
             ]
           },
+          "signInSetupRequired": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
           "backupCodes": {
             "type": "array",
             "items": {
@@ -1951,6 +1963,12 @@
               "username",
               "email",
               "name"
+            ]
+          },
+          "signInSetupRequired": {
+            "type": "boolean",
+            "enum": [
+              true
             ]
           },
           "passkeys": {
@@ -20544,6 +20562,13 @@
                         "model"
                       ]
                     },
+                    "passwordSignIn": {
+                      "type": "string",
+                      "enum": [
+                        "all",
+                        "admins-only"
+                      ]
+                    },
                     "htmlSanitizationEnabled": {
                       "type": "boolean"
                     }
@@ -20559,6 +20584,7 @@
                     "rendererStylesheets",
                     "artifactDelivery",
                     "authorityMode",
+                    "passwordSignIn",
                     "htmlSanitizationEnabled"
                   ]
                 }
@@ -20906,6 +20932,12 @@
                         "email",
                         "name"
                       ]
+                    },
+                    "signInSetupRequired": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
                     }
                   },
                   "required": [
@@ -20991,31 +21023,87 @@
             }
           },
           "403": {
-            "description": "User account is not active",
+            "description": "User account is not active, or (PASSWORD_SIGN_IN_NOT_ALLOWED) password sign-in is limited to administrators and this account has another way in",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
+                  "anyOf": [
+                    {
                       "type": "object",
                       "properties": {
-                        "code": {
-                          "$ref": "#/components/schemas/ErrorCode"
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "PASSWORD_SIGN_IN_NOT_ALLOWED"
+                              ]
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ]
                         },
-                        "message": {
-                          "type": "string"
+                        "providers": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "buttonLabel": {
+                                "type": "string"
+                              },
+                              "iconUrl": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "buttonLabel"
+                            ]
+                          }
                         },
-                        "details": {}
+                        "passkey": {
+                          "type": "boolean"
+                        }
                       },
                       "required": [
-                        "code",
-                        "message"
+                        "error",
+                        "providers",
+                        "passkey"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "$ref": "#/components/schemas/ErrorCode"
+                            },
+                            "message": {
+                              "type": "string"
+                            },
+                            "details": {}
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "error"
                       ]
                     }
-                  },
-                  "required": [
-                    "error"
                   ]
                 }
               }
@@ -21417,6 +21505,12 @@
                         "email",
                         "name"
                       ]
+                    },
+                    "signInSetupRequired": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
                     }
                   },
                   "required": [
@@ -21791,6 +21885,12 @@
                         "kind",
                         "scopes"
                       ]
+                    },
+                    "signInSetupRequired": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
                     }
                   },
                   "required": [
@@ -21921,57 +22021,112 @@
         },
         "responses": {
           "200": {
-            "description": "Second factor accepted; signed in",
+            "description": "Second factor accepted; signed in, or (signInMethodRequired) done without a session",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "accessToken": {
-                      "type": "string"
-                    },
-                    "refreshToken": {
-                      "type": "string"
-                    },
-                    "expiresIn": {
-                      "type": "number"
-                    },
-                    "user": {
+                  "anyOf": [
+                    {
                       "type": "object",
                       "properties": {
-                        "id": {
+                        "accessToken": {
                           "type": "string"
                         },
-                        "username": {
+                        "refreshToken": {
                           "type": "string"
                         },
-                        "email": {
-                          "type": "string",
-                          "format": "email"
+                        "expiresIn": {
+                          "type": "number"
                         },
-                        "name": {
-                          "type": "string"
+                        "user": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "username": {
+                              "type": "string"
+                            },
+                            "email": {
+                              "type": "string",
+                              "format": "email"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "image": {
+                              "type": "string"
+                            },
+                            "admin": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "username",
+                            "email",
+                            "name"
+                          ]
                         },
-                        "image": {
-                          "type": "string"
-                        },
-                        "admin": {
-                          "type": "boolean"
+                        "signInSetupRequired": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ]
                         }
                       },
                       "required": [
-                        "id",
-                        "username",
-                        "email",
-                        "name"
+                        "accessToken",
+                        "refreshToken",
+                        "expiresIn",
+                        "user"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "user": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "username": {
+                              "type": "string"
+                            },
+                            "email": {
+                              "type": "string",
+                              "format": "email"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "image": {
+                              "type": "string"
+                            },
+                            "admin": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "username",
+                            "email",
+                            "name"
+                          ]
+                        },
+                        "signInMethodRequired": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ]
+                        }
+                      },
+                      "required": [
+                        "user",
+                        "signInMethodRequired"
                       ]
                     }
-                  },
-                  "required": [
-                    "accessToken",
-                    "refreshToken",
-                    "expiresIn",
-                    "user"
                   ]
                 }
               }
@@ -22595,6 +22750,12 @@
                         "email",
                         "name"
                       ]
+                    },
+                    "signInSetupRequired": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
                     }
                   },
                   "required": [
@@ -22843,7 +23004,7 @@
         ],
         "requestBody": {
           "required": false,
-          "description": "Needed when the account has two-factor on: the current password and a second factor. Ignored otherwise.",
+          "description": "`factor` (the current password and a second factor) is needed when the account has two-factor on, and ignored otherwise. `continuePath` is where to go once a sign-in method setup is done (default `/`).",
           "content": {
             "application/json": {
               "schema": {
@@ -22875,6 +23036,11 @@
                       "method",
                       "code"
                     ]
+                  },
+                  "continuePath": {
+                    "type": "string",
+                    "maxLength": 2000,
+                    "pattern": "^\\/(?!\\/)[^\\\\\\x00-\\x1F\\x7F]*$"
                   }
                 }
               }
@@ -23526,6 +23692,62 @@
                       "enum": [
                         "linked"
                       ]
+                    },
+                    "tokens": {
+                      "type": "object",
+                      "properties": {
+                        "accessToken": {
+                          "type": "string"
+                        },
+                        "refreshToken": {
+                          "type": "string"
+                        },
+                        "expiresIn": {
+                          "type": "number"
+                        },
+                        "user": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "username": {
+                              "type": "string"
+                            },
+                            "email": {
+                              "type": "string",
+                              "format": "email"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "image": {
+                              "type": "string"
+                            },
+                            "admin": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "username",
+                            "email",
+                            "name"
+                          ]
+                        },
+                        "signInSetupRequired": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ]
+                        }
+                      },
+                      "required": [
+                        "accessToken",
+                        "refreshToken",
+                        "expiresIn",
+                        "user"
+                      ]
                     }
                   },
                   "required": [
@@ -23889,7 +24111,7 @@
             }
           },
           "409": {
-            "description": "Refused: password auth is disabled instance-wide, or this user has no password set",
+            "description": "Refused: this user has no password set (PASSWORD_REQUIRED), or it is the last sign-in method while password sign-in is limited to administrators (LAST_SIGN_IN_METHOD_REQUIRED)",
             "content": {
               "application/json": {
                 "schema": {
@@ -23901,7 +24123,8 @@
                         "code": {
                           "type": "string",
                           "enum": [
-                            "PASSWORD_REQUIRED"
+                            "PASSWORD_REQUIRED",
+                            "LAST_SIGN_IN_METHOD_REQUIRED"
                           ]
                         },
                         "message": {
@@ -24541,57 +24764,112 @@
         },
         "responses": {
           "200": {
-            "description": "Invite accepted; account activated and signed in",
+            "description": "Invite accepted; account activated and signed in, or (signInMethodRequired) done without a session",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "accessToken": {
-                      "type": "string"
-                    },
-                    "refreshToken": {
-                      "type": "string"
-                    },
-                    "expiresIn": {
-                      "type": "number"
-                    },
-                    "user": {
+                  "anyOf": [
+                    {
                       "type": "object",
                       "properties": {
-                        "id": {
+                        "accessToken": {
                           "type": "string"
                         },
-                        "username": {
+                        "refreshToken": {
                           "type": "string"
                         },
-                        "email": {
-                          "type": "string",
-                          "format": "email"
+                        "expiresIn": {
+                          "type": "number"
                         },
-                        "name": {
-                          "type": "string"
+                        "user": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "username": {
+                              "type": "string"
+                            },
+                            "email": {
+                              "type": "string",
+                              "format": "email"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "image": {
+                              "type": "string"
+                            },
+                            "admin": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "username",
+                            "email",
+                            "name"
+                          ]
                         },
-                        "image": {
-                          "type": "string"
-                        },
-                        "admin": {
-                          "type": "boolean"
+                        "signInSetupRequired": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ]
                         }
                       },
                       "required": [
-                        "id",
-                        "username",
-                        "email",
-                        "name"
+                        "accessToken",
+                        "refreshToken",
+                        "expiresIn",
+                        "user"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "user": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "username": {
+                              "type": "string"
+                            },
+                            "email": {
+                              "type": "string",
+                              "format": "email"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "image": {
+                              "type": "string"
+                            },
+                            "admin": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "username",
+                            "email",
+                            "name"
+                          ]
+                        },
+                        "signInMethodRequired": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ]
+                        }
+                      },
+                      "required": [
+                        "user",
+                        "signInMethodRequired"
                       ]
                     }
-                  },
-                  "required": [
-                    "accessToken",
-                    "refreshToken",
-                    "expiresIn",
-                    "user"
                   ]
                 }
               }
@@ -28790,6 +29068,12 @@
                         "name"
                       ]
                     },
+                    "signInSetupRequired": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
                     "backupCodes": {
                       "type": "array",
                       "items": {
@@ -29485,6 +29769,12 @@
                         "username",
                         "email",
                         "name"
+                      ]
+                    },
+                    "signInSetupRequired": {
+                      "type": "boolean",
+                      "enum": [
+                        true
                       ]
                     },
                     "backupCodes": {
@@ -30342,6 +30632,12 @@
                         "username",
                         "email",
                         "name"
+                      ]
+                    },
+                    "signInSetupRequired": {
+                      "type": "boolean",
+                      "enum": [
+                        true
                       ]
                     }
                   },
@@ -31998,6 +32294,12 @@
                         "name"
                       ]
                     },
+                    "signInSetupRequired": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
                     "passkeys": {
                       "type": "array",
                       "items": {
@@ -33263,6 +33565,12 @@
                         "username",
                         "email",
                         "name"
+                      ]
+                    },
+                    "signInSetupRequired": {
+                      "type": "boolean",
+                      "enum": [
+                        true
                       ]
                     },
                     "passkeys": {
@@ -141655,6 +141963,10 @@
                           "usersWithoutOtherSignIn": {
                             "type": "integer",
                             "minimum": 0
+                          },
+                          "usersNeedingSetup": {
+                            "type": "integer",
+                            "minimum": 0
                           }
                         },
                         "required": [
@@ -141667,17 +141979,30 @@
                           "directory",
                           "enabled",
                           "linkedUsers",
-                          "usersWithoutOtherSignIn"
+                          "usersWithoutOtherSignIn",
+                          "usersNeedingSetup"
                         ]
                       }
                     },
                     "canSendPasswordReset": {
                       "type": "boolean"
+                    },
+                    "passwordSignInScope": {
+                      "type": "string",
+                      "enum": [
+                        "all",
+                        "admins-only"
+                      ]
+                    },
+                    "passkeyAvailable": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
                     "items",
-                    "canSendPasswordReset"
+                    "canSendPasswordReset",
+                    "passwordSignInScope",
+                    "passkeyAvailable"
                   ]
                 }
               }
@@ -141888,6 +142213,10 @@
                     "usersWithoutOtherSignIn": {
                       "type": "integer",
                       "minimum": 0
+                    },
+                    "usersNeedingSetup": {
+                      "type": "integer",
+                      "minimum": 0
                     }
                   },
                   "required": [
@@ -141900,7 +142229,8 @@
                     "directory",
                     "enabled",
                     "linkedUsers",
-                    "usersWithoutOtherSignIn"
+                    "usersWithoutOtherSignIn",
+                    "usersNeedingSetup"
                   ]
                 }
               }
@@ -143646,6 +143976,468 @@
         }
       }
     },
+    "/admin/auth/password-sign-in": {
+      "get": {
+        "tags": [
+          "admin.auth"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Who may sign in with a password, and what limiting it to administrators needs",
+        "responses": {
+          "200": {
+            "description": "The setting and its conditions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "scope": {
+                      "type": "string",
+                      "enum": [
+                        "all",
+                        "admins-only"
+                      ]
+                    },
+                    "canEnable": {
+                      "type": "boolean"
+                    },
+                    "hasUsableProvider": {
+                      "type": "boolean"
+                    },
+                    "passkeyAvailable": {
+                      "type": "boolean"
+                    },
+                    "usersWithoutSignInMethod": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "adminsWithoutPassword": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "canSendPasswordReset": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "scope",
+                    "canEnable",
+                    "hasUsableProvider",
+                    "passkeyAvailable",
+                    "usersWithoutSignInMethod",
+                    "adminsWithoutPassword",
+                    "canSendPasswordReset"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTHENTICATION_REQUIRED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Authentication is required"
+                          ]
+                        },
+                        "redirectTo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin permission required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_REQUIRED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Admin permission required"
+                          ]
+                        },
+                        "redirectTo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Internal server error"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "admin.auth"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Limit password sign-in to administrators, or open it to everyone",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "scope": {
+                    "type": "string",
+                    "enum": [
+                      "all",
+                      "admins-only"
+                    ]
+                  }
+                },
+                "required": [
+                  "scope"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The setting after the change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "scope": {
+                      "type": "string",
+                      "enum": [
+                        "all",
+                        "admins-only"
+                      ]
+                    },
+                    "canEnable": {
+                      "type": "boolean"
+                    },
+                    "hasUsableProvider": {
+                      "type": "boolean"
+                    },
+                    "passkeyAvailable": {
+                      "type": "boolean"
+                    },
+                    "usersWithoutSignInMethod": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "adminsWithoutPassword": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "canSendPasswordReset": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "scope",
+                    "canEnable",
+                    "hasUsableProvider",
+                    "passkeyAvailable",
+                    "usersWithoutSignInMethod",
+                    "adminsWithoutPassword",
+                    "canSendPasswordReset"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "properties": {
+                            "fieldErrors": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "formErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "fieldErrors",
+                            "formErrors"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTHENTICATION_REQUIRED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Authentication is required"
+                          ]
+                        },
+                        "redirectTo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin permission required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_REQUIRED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Admin permission required"
+                          ]
+                        },
+                        "redirectTo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "NO_USABLE_SIGN_IN_METHOD or ADMIN_PASSWORD_REQUIRED; nothing was saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "$ref": "#/components/schemas/ErrorCode"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Internal server error"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/admin/security": {
       "get": {
         "tags": [
@@ -144072,7 +144864,7 @@
             }
           },
           "409": {
-            "description": "NO_USABLE_PROVIDER (registrationMethods external-only needs a usable sign-in provider; nothing was saved)",
+            "description": "NO_USABLE_PROVIDER (registrationMethods external-only needs a usable sign-in provider) or PASSWORD_SIGN_IN_ADMINS_ONLY (registrationMethods must stay external-only while password sign-in is for administrators only); nothing was saved",
             "content": {
               "application/json": {
                 "schema": {
@@ -150145,6 +150937,37 @@
                         "message": {
                           "type": "string"
                         }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ADMIN_PASSWORD_REQUIRED (password sign-in is for administrators only and the user has no password; nothing was saved)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "$ref": "#/components/schemas/ErrorCode"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
                       },
                       "required": [
                         "code",

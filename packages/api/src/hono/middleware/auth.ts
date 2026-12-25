@@ -44,6 +44,7 @@ import { getCookie } from 'hono/cookie';
 import { createMiddleware } from 'hono/factory';
 import type Crowi from 'src/crowi';
 import type { UserDocument } from 'src/models/user';
+import { isSignInMethodSetupAmr, isSignInMethodSetupRoute } from 'src/auth/sign-in-policy';
 import { narrowToPermittedScopes, resolveAdmittedOAuthClient } from 'src/service/oauth-client-resolver';
 import { isTwoFactorExemptAmr, isTwoFactorSetupRequired, isTwoFactorSetupRoute } from 'src/service/two-factor-requirement';
 import { createJwtUtil, INITIAL_API_CREDENTIAL_VERSION, isCurrentApiCredentialVersion, isCurrentAuthVersion } from 'src/util/jwt';
@@ -56,6 +57,10 @@ const ACCESS_TOKEN_COOKIE_NAME = 'crowi.accessToken';
 
 const TWO_FACTOR_SETUP_REQUIRED_BODY = {
   error: { code: 'TWO_FACTOR_SETUP_REQUIRED', message: 'Two-step verification setup is required' },
+} as const;
+
+const SIGN_IN_METHOD_SETUP_REQUIRED_BODY = {
+  error: { code: 'SIGN_IN_METHOD_SETUP_REQUIRED', message: 'Set up a sign-in method first' },
 } as const;
 
 export const AUTH_REQUIRED_BODY: AuthenticationRequiredError = {
@@ -135,7 +140,7 @@ export const HEADER_TOKEN_KINDS_STANDARD: ReadonlySet<HeaderTokenKind> = new Set
 export type CredentialResolution =
   | { ok: true }
   | { ok: false; status: 401 }
-  | { ok: false; status: 403; body: UserStatusError | typeof TWO_FACTOR_SETUP_REQUIRED_BODY };
+  | { ok: false; status: 403; body: UserStatusError | typeof TWO_FACTOR_SETUP_REQUIRED_BODY | typeof SIGN_IN_METHOD_SETUP_REQUIRED_BODY };
 
 /** Models + util `resolveCredential` needs — built once per middleware factory call, not per request. */
 export const createAuthDeps = (crowi: Crowi) => ({
@@ -397,8 +402,16 @@ export async function resolveCredential(c: Context<{ Variables: HonoAuthVariable
     return { ok: false, status: 403, body: { error: { code, message, redirectTo } } };
   }
 
-  // Only web sessions are held to the two-step verification requirement; PAT / OAuth credentials are not.
-  if (resolved.sessionAuthVersion !== false && twoFactorSetupRequired(user as UserDocument, resolved.amr) && !isTwoFactorSetupRoute(c.req.method, c.req.path)) {
+  // A session that may only set up a sign-in method is held to that list and nothing else: applying the two-step
+  // requirement too would leave only the routes both allow, and the setup could never be finished.
+  // Only web sessions are held to either rule; PAT / OAuth credentials are not.
+  if (resolved.sessionAuthVersion !== false && isSignInMethodSetupAmr(resolved.amr)) {
+    if (!isSignInMethodSetupRoute(c.req.method, c.req.path)) return { ok: false, status: 403, body: SIGN_IN_METHOD_SETUP_REQUIRED_BODY };
+  } else if (
+    resolved.sessionAuthVersion !== false &&
+    twoFactorSetupRequired(user as UserDocument, resolved.amr) &&
+    !isTwoFactorSetupRoute(c.req.method, c.req.path)
+  ) {
     return { ok: false, status: 403, body: TWO_FACTOR_SETUP_REQUIRED_BODY };
   }
 

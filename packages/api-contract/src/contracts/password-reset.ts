@@ -7,9 +7,9 @@
  *
  * All public: the signed reset token is the credential.
  */
-import { createRoute } from '@hono/zod-openapi';
+import { createRoute, z } from '@hono/zod-openapi';
 
-import { TokenAuthResponseSchema } from '../schemas/auth';
+import { SignInMethodRequiredResponseSchema, TokenAuthResponseSchema } from '../schemas/auth';
 import { ApiErrorSchema, InternalServerErrorSchema } from '../schemas/common';
 import { ForgotPasswordRequestSchema, ForgotPasswordResponseSchema, ResetPasswordRequestSchema } from '../schemas/password-reset';
 import { AuthRequestRejectedErrorSchema, TwoFactorChallengeResponseSchema } from '../schemas/two-factor';
@@ -76,8 +76,8 @@ export const selfResetPasswordRoute = createRoute({
   },
   responses: {
     200: {
-      description: 'Password updated; signed in',
-      content: { 'application/json': { schema: TokenAuthResponseSchema } },
+      description: 'Password updated; signed in, or (signInMethodRequired) done without a session',
+      content: { 'application/json': { schema: z.union([TokenAuthResponseSchema, SignInMethodRequiredResponseSchema]) } },
     },
     202: {
       description: 'Second factor required; a pending challenge was issued',

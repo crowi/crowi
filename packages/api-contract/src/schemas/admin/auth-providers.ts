@@ -1,5 +1,7 @@
 import { z } from '@hono/zod-openapi';
 
+import { PasswordSignInScopeSchema } from './password-sign-in';
+
 export const AuthProviderSchema = z.object({
   /** The registration name of the driver. */
   name: z.string(),
@@ -15,8 +17,13 @@ export const AuthProviderSchema = z.object({
   enabled: z.boolean(),
   /** Active users with an account of this provider linked. */
   linkedUsers: z.number().int().nonnegative(),
-  /** Of those, the ones with no password and no other provider they could sign in with. */
+  /**
+   * Of those, the ones switching this provider off leaves no way in. While everyone may use a password: no password
+   * and no other usable provider. While only administrators may: also no usable passkey.
+   */
   usersWithoutOtherSignIn: z.number().int().nonnegative(),
+  /** While only administrators may use a password: the ones who would have to set up another method at their next sign-in. */
+  usersNeedingSetup: z.number().int().nonnegative(),
 });
 export type AuthProvider = z.infer<typeof AuthProviderSchema>;
 
@@ -24,6 +31,9 @@ export const ListAuthProvidersResponseSchema = z.object({
   items: z.array(AuthProviderSchema),
   /** Whether "forgot password" can reach a user: mail can be sent and `CLIENT_URL` is set. */
   canSendPasswordReset: z.boolean(),
+  passwordSignInScope: PasswordSignInScopeSchema,
+  /** Whether this wiki can use passkeys. */
+  passkeyAvailable: z.boolean(),
 });
 export type ListAuthProvidersResponse = z.infer<typeof ListAuthProvidersResponseSchema>;
 

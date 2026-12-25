@@ -154,7 +154,7 @@ describe('LinkedAccountsSection', () => {
 
       await waitFor(() => expect(assign).toHaveBeenCalledWith('https://idp.example.com/authorize'));
       expect(confirmRun).toHaveBeenCalledWith({ password: 'secret-password', method: 'totp', code: '123456' });
-      expect(useConfirmProviderLink).toHaveBeenCalledWith('google');
+      expect(useConfirmProviderLink).toHaveBeenCalledWith('google', undefined);
       // The page may be restored from the back/forward cache: neither the password nor the spent code stays.
       expect(screen.getByLabelText('現在のパスワード')).toHaveValue('');
       expect(screen.getByLabelText('確認コード')).toHaveValue('');

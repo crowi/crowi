@@ -548,3 +548,16 @@ describe('two-factor: what each boundary accepts', () => {
     expect((await request(prodApp).post('/api/mcp').set(headers).send({ jsonrpc: '2.0', id: 1, method: 'tools/list' })).status).toBe(401);
   });
 });
+
+describe('a session limited to setting up a sign-in method', () => {
+  it('gets 403 SIGN_IN_METHOD_SETUP_REQUIRED, naming no sign-in method, on a route outside the setup ones', async () => {
+    const { user } = await createTestUser({ name: 'auth-setup', username: 'auth-setup', email: 'auth-setup@example.com' });
+    const { accessToken } = createJwtUtil(crowi).generateTokens(user, { amr: ['pwd', 'password_setup'], authTime: Math.floor(Date.now() / 1000) });
+
+    const res = await request(prodApp).get('/api/pages/list').query({ path: '/' }).set(authHeaders(accessToken));
+
+    expect(res.status).toBe(403);
+    expect(res.body).toEqual({ error: { code: 'SIGN_IN_METHOD_SETUP_REQUIRED', message: expect.any(String) } });
+    expect((await request(prodApp).get('/api/auth/me').set(authHeaders(accessToken))).status).toBe(200);
+  });
+});

@@ -12,8 +12,8 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { FormErrorList } from '@/components/ui/form-error-list';
 import { PasskeySignIn } from '@/components/passkey/passkey-sign-in';
 import { TwoFactorCodeForm } from '@/components/two-factor/two-factor-code-form';
-import { loginWithPassword, type TwoFactorChallenge } from '@/lib/auth-login';
-import { postLoginDestination } from '@/lib/login-redirect';
+import { loginWithPassword, type TwoFactorChallenge, type UsableSignInMethods } from '@/lib/auth-login';
+import { postLoginDestination, signInSetupUrl } from '@/lib/login-redirect';
 import { useAuth } from '@/lib/use-auth';
 import { useAppInfo } from '@/lib/use-app-info';
 import { useAuthProviders } from '@/lib/use-auth-providers';
@@ -69,6 +69,8 @@ export function LoginForm() {
   // An external-only wiki cannot "self register" with the form, but its register page still leads somewhere.
   const showRegisterLink = appInfo?.registration ? appInfo.registration !== 'closed' : appInfo?.canSelfRegister !== false;
   const externalOnly = appInfo?.registration === 'external-only';
+  // While only administrators may use a password, the fields are folded for everyone: who is asking is not known yet.
+  const adminsOnly = appInfo?.passwordSignIn === 'admins-only';
 
   // Federated sign-in buttons (RFC-0014 phase 4). Fail-closed, unlike the
   // register link above: while the list is loading or the fetch failed,
@@ -110,20 +112,26 @@ export function LoginForm() {
   // login also fills `user`, and a second navigation would race the first.
   const { user, isLoading } = useAuth();
   const [submitted, setSubmitted] = useState(false);
+  // The ways this account can sign in, once its password has been refused.
+  const [refused, setRefused] = useState<UsableSignInMethods | null>(null);
   const leaving = user !== null && !submitted;
 
-  const { usable: passkeyUsable } = usePasskeyCapability();
+  const { usable: passkeyUsable, isPending: passkeyPending } = usePasskeyCapability();
   const [passkeyActive, setPasskeyActive] = useState(false);
   // `ProviderButtons` keeps its own pending state, so a started external sign-in is also tracked here.
   const [providerStarting, setProviderStarting] = useState(false);
 
-  const hasProviders = authProviders !== undefined && authProviders.length > 0;
-  const externalFirst = externalOnly && hasProviders;
+  const shownProviders = refused ? refused.providers : authProviders;
+  const hasProviders = shownProviders !== undefined && shownProviders.length > 0;
+  const offersPasskey = refused ? refused.passkey && passkeyUsable : passkeyUsable;
+  const externalFirst = refused !== null || (externalOnly && hasProviders) || (adminsOnly && (hasProviders || passkeyUsable));
   // Which way round the screen goes is only known once these have answered; drawing before would move it.
   // Storing a passkey sign-in makes `useAuth` load again; the same form stays up until the sign-in has been reported.
-  const showFallback = !passkeyActive && (isLoading || leaving || isAppInfoLoading || (externalOnly && areProvidersLoading));
+  const showFallback =
+    !passkeyActive && (isLoading || leaving || isAppInfoLoading || ((externalOnly || adminsOnly) && areProvidersLoading) || (adminsOnly && passkeyPending));
 
-  const goOn = (username: string) => router.push(postLoginDestination(rawContinue, username));
+  const goOn = (username: string, signInSetupRequired?: true) =>
+    router.push(signInSetupRequired ? signInSetupUrl(rawContinue) : postLoginDestination(rawContinue, username));
   const takeOverForPasskey = () => {
     setSubmitted(true);
     setPasskeyActive(true);
@@ -181,18 +189,23 @@ export function LoginForm() {
     setIsSubmitting(true);
     setErrors([]);
     setChallengeExpired(false);
+    setRefused(null);
 
     // RFC-0006 Phase 4 Batch 1 — `POST /auth/login` (Hono). The wire
     // format + token persistence live in the shared `loginWithPassword`
     // helper, reused by the editor's inline session-reauth modal.
     const result = await loginWithPassword(formData.email, formData.password);
     if (result.kind === 'authenticated') {
-      router.push(postLoginDestination(rawContinue, result.username));
+      goOn(result.username, result.signInSetupRequired);
     } else if (result.kind === 'two_factor_required') {
       setChallenge(result);
     } else {
       setErrors([result.message]);
       setSubmitted(false);
+      if (result.signInMethods) {
+        setRefused(result.signInMethods);
+        setPasswordOpened(false);
+      }
     }
     setIsSubmitting(false);
   };
@@ -292,7 +305,7 @@ export function LoginForm() {
     />
   );
   const providerButtons = hasProviders && (
-    <ProviderButtons providers={authProviders} continueUrl={rawContinue} onStart={handleProviderStart} onError={handleProviderError} />
+    <ProviderButtons providers={shownProviders} continueUrl={rawContinue} onStart={handleProviderStart} onError={handleProviderError} />
   );
 
   return (
@@ -322,7 +335,7 @@ export function LoginForm() {
           <>
             <div className="space-y-3">
               {providerButtons}
-              {passkeyButton}
+              {(!refused || refused.passkey) && passkeyButton}
             </div>
             <div className="mt-6 space-y-4">
               {divider}
@@ -338,7 +351,7 @@ export function LoginForm() {
         ) : (
           <>
             {passwordForm}
-            {(hasProviders || passkeyUsable) && (
+            {(hasProviders || offersPasskey) && (
               <div className="mt-6 space-y-3">
                 {divider}
                 {passkeyButton}

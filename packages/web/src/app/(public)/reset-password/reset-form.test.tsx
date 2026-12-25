@@ -41,6 +41,26 @@ afterEach(() => {
 });
 
 describe('ResetPasswordForm', () => {
+  it('says to sign in another way when no session is issued', async () => {
+    post.mockResolvedValue(respond(200, { user: { username: 'alice' }, signInMethodRequired: true }));
+    render(<ResetPasswordForm />);
+
+    await submitPassword();
+
+    expect(screen.getByText(m['auth.sign_in_method_required.body']())).toBeInTheDocument();
+    expect(storeTokens).not.toHaveBeenCalled();
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it('goes to the setup screen with a limited session', async () => {
+    post.mockResolvedValue(respond(200, { accessToken: 'a', expiresIn: 60, user: { username: 'alice' }, signInSetupRequired: true }));
+    render(<ResetPasswordForm />);
+
+    await submitPassword();
+
+    expect(router.push).toHaveBeenCalledWith('/_sign-in-setup');
+  });
+
   it('signs in directly on 200', async () => {
     post.mockResolvedValue(respond(200, { accessToken: 'a', expiresIn: 60, user: { username: 'alice' } }));
     render(<ResetPasswordForm />);

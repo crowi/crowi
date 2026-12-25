@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { SignInMethodRequiredNotice } from '@/components/auth/sign-in-method-required-notice';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { FormErrorList } from '@/components/ui/form-error-list';
 import { TwoFactorCodeForm } from '@/components/two-factor/two-factor-code-form';
@@ -15,7 +16,7 @@ import { apiClient } from '@/lib/api-client';
 import { errorMessage } from '@/lib/error-message';
 import type { TwoFactorChallenge } from '@/lib/auth-login';
 import { storeTokens } from '@/lib/auth-token';
-import { defaultLandingPath } from '@/lib/login-redirect';
+import { issuedSessionPath } from '@/lib/login-redirect';
 import { m } from '@paraglide/messages.js';
 
 export function ResetPasswordForm() {
@@ -29,6 +30,7 @@ export function ResetPasswordForm() {
   const [errors, setErrors] = useState<string[]>([]);
   const [challenge, setChallenge] = useState<TwoFactorChallenge | null>(null);
   const [challengeExpired, setChallengeExpired] = useState(false);
+  const [methodRequired, setMethodRequired] = useState(false);
 
   // Preflight: detect a dead/expired link before the user types.
   useEffect(() => {
@@ -59,8 +61,13 @@ export function ResetPasswordForm() {
       const res = await apiClient.auth['reset-password'].$post({ json: { token, password } });
       if (res.status === 200) {
         const body = await res.json();
-        storeTokens(body, body.expiresIn);
-        router.push(defaultLandingPath(body.user.username));
+        // No session is issued to an account that signs in with an external account or a passkey.
+        if (!('accessToken' in body)) {
+          setMethodRequired(true);
+        } else {
+          storeTokens(body, body.expiresIn);
+          router.push(issuedSessionPath(body.user.username, body.signInSetupRequired));
+        }
       } else if (res.status === 202) {
         const { methods, challengeToken, expiresIn } = await res.json();
         setChallenge({ kind: 'two_factor_required', methods, challengeToken, expiresIn });
@@ -82,6 +89,10 @@ export function ResetPasswordForm() {
     setPassword('');
   };
 
+  if (methodRequired) {
+    return <SignInMethodRequiredNotice />;
+  }
+
   if (challenge) {
     return (
       <Card className="shadow-2xl">
@@ -94,7 +105,8 @@ export function ResetPasswordForm() {
             challengeToken={challenge.challengeToken}
             methods={challenge.methods}
             expiresIn={challenge.expiresIn}
-            onVerified={(username) => router.push(defaultLandingPath(username))}
+            onVerified={(username, signInSetupRequired) => router.push(issuedSessionPath(username, signInSetupRequired))}
+            onSignInMethodRequired={() => setMethodRequired(true)}
             onRestart={handleRestart}
           />
         </CardContent>

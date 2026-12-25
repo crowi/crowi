@@ -11,6 +11,7 @@ import { preauthCookie, verifySecondFactor, withOrigin } from 'src/test/two-fact
 import { authHeaders } from 'src/test/test-helpers';
 import { createJwtUtil } from 'src/util/jwt';
 import { toPageUser } from 'src/util/ts-rest-helpers';
+import { clearPasswordSignInSettings, linkIdentity, setPasswordSignInScope } from 'src/test/password-sign-in';
 import { createMailTokenUtil } from 'src/util/mail-token';
 import request from 'supertest';
 
@@ -1475,5 +1476,83 @@ describe('Routes /api/admin/users (Hono) — deleted accounts are not anonymised
     expect(toPageUser((await User.findById(gone._id).lean()) as never)).toMatchObject({ name: 'Gone Person', ...stored });
     expect(toPageUser((await User.findById(gone._id).lean()) as never)).not.toHaveProperty('deleted');
     await clearUsers();
+  });
+});
+
+describe('Routes /api/admin/users (Hono) while password sign-in is for administrators only', () => {
+  let adminToken: string;
+  const promote = (id: unknown) => request(app).put(`/api/admin/users/${id}/admin`).set(authHeaders(adminToken));
+  const adminsWithoutPassword = async () =>
+    (await request(app).get('/api/admin/auth/password-sign-in').set(authHeaders(adminToken))).body.adminsWithoutPassword as number;
+
+  beforeAll(async () => {
+    const { user, accessToken } = await createTestUser({ name: 'Scope Admin', username: 'scopeAdmin', email: 'scope-admin@example.com', admin: true });
+    user.setPassword('OriginalPassw0rd!');
+    await user.save();
+    adminToken = accessToken;
+  });
+
+  beforeEach(async () => {
+    await setPasswordSignInScope('admins-only');
+  });
+
+  afterAll(async () => {
+    await clearPasswordSignInSettings();
+  });
+
+  it('promotes only a user who has a password', async () => {
+    const without = await createPlainUser({ name: 'No Password', username: 'scopeNoPassword', email: 'scope-no-password@example.com' });
+    const refused = await promote(without._id);
+    expect([refused.status, refused.body.error.code]).toEqual([409, 'ADMIN_PASSWORD_REQUIRED']);
+    expect((await crowi.model('User').findById(without._id))?.admin).toBeFalsy();
+
+    const withPassword = await createPlainUser({ name: 'Has Password', username: 'scopeHasPassword', email: 'scope-has-password@example.com' });
+    withPassword.setPassword('OriginalPassw0rd!');
+    await withPassword.save();
+    expect((await promote(withPassword._id)).status).toBe(200);
+  });
+
+  it('lets an administrator reset the password of another, which the setting then reports', async () => {
+    const before = await adminsWithoutPassword();
+    const other = await createPlainUser({ name: 'Reset Admin', username: 'scopeResetAdmin', email: 'scope-reset-admin@example.com' });
+    await crowi.model('User').collection.updateOne({ _id: other._id }, { $set: { admin: true } });
+    other.admin = true;
+    other.setPassword('OriginalPassw0rd!');
+    await other.save();
+    mockMail();
+
+    const reset = await request(app).post(`/api/admin/users/${other._id}/reset-password`).set(authHeaders(adminToken)).send({});
+    jest.restoreAllMocks();
+
+    expect(reset.status).toBe(200);
+    expect(await adminsWithoutPassword()).toBe(before + 1);
+    const resave = await request(app).put('/api/admin/auth/password-sign-in').set(authHeaders(adminToken)).send({ scope: 'admins-only' });
+    expect([resave.status, resave.body.scope]).toEqual([200, 'admins-only']);
+  });
+
+  it('lets a suspended administrator without a password back in, which the setting then reports', async () => {
+    const before = await adminsWithoutPassword();
+    const User = crowi.model('User');
+    const suspended = await createPlainUser({ name: 'Suspended', username: 'scopeSuspended', email: 'scope-suspended@example.com' });
+    await User.collection.updateOne({ _id: suspended._id }, { $set: { admin: true, status: User.STATUS_SUSPENDED }, $unset: { password: '' } });
+
+    expect((await request(app).put(`/api/admin/users/${suspended._id}/status/active`).set(authHeaders(adminToken))).status).toBe(200);
+
+    expect(await adminsWithoutPassword()).toBe(before + 1);
+    const resave = await request(app).put('/api/admin/auth/password-sign-in').set(authHeaders(adminToken)).send({ scope: 'admins-only' });
+    expect(resave.status).toBe(200);
+    expect(resave.body.scope).toBe('admins-only');
+  });
+
+  it('unlinks an external account of a user with a password without needing mail', async () => {
+    const target = await createPlainUser({ name: 'Unlinked', username: 'scopeUnlinked', email: 'scope-unlinked@example.com' });
+    target.setPassword('OriginalPassw0rd!');
+    await target.save();
+    await linkIdentity(target._id, 'google');
+
+    const res = await request(app).delete(`/api/admin/users/${target._id}/identities/google`).set(authHeaders(adminToken));
+
+    expect(res.status).toBe(200);
+    expect(res.body.passwordSetup).toBeNull();
   });
 });

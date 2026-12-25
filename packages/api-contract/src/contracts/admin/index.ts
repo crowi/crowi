@@ -19,6 +19,7 @@ export * from './auth-providers';
 export * from './auth-test-sign-in';
 export * from './mail';
 export * from './page-deletion';
+export * from './password-sign-in';
 export * from './plugins';
 export * from './roles';
 export * from './search';

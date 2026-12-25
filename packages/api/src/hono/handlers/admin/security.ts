@@ -22,7 +22,7 @@ import Debug from 'debug';
 import type { Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
 
-import { hasUsableProvider, REGISTRATION_METHODS_KEY, readRegistrationMethods } from 'src/auth/sign-in-policy';
+import { hasUsableProvider, isPasswordSignInAdminOnly, REGISTRATION_METHODS_KEY, readRegistrationMethods } from 'src/auth/sign-in-policy';
 import type Crowi from 'src/crowi';
 import { countUsersToBeAsked, isTwoFactorRequired, saveTwoFactorRequirement } from 'src/service/two-factor-requirement';
 import { readTwoFactorStatus } from 'src/service/two-factor-self-service';
@@ -133,6 +133,19 @@ export const registerAdminSecurityRoutes = (app: CrowiRouteApp, crowi: Crowi) =>
       }
 
       try {
+        // Before any save, so a refused request writes none of its other fields either.
+        if (body.registrationMethods !== undefined && body.registrationMethods !== 'external-only' && isPasswordSignInAdminOnly(crowi)) {
+          return c.json(
+            {
+              error: {
+                code: 'PASSWORD_SIGN_IN_ADMINS_ONLY' as const,
+                message: 'Registration stays limited to external accounts while password sign-in is for administrators only',
+              },
+            },
+            409,
+          );
+        }
+
         if (body.linkCardEnabled !== undefined) {
           await configService.saveConfigValue('crowi', 'security:linkCardEnabled', body.linkCardEnabled);
         }
