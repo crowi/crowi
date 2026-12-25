@@ -1054,13 +1054,16 @@ const stubAuthProvider = {
   enabled: true,
   linkedUsers: 0,
   usersWithoutOtherSignIn: 0,
+  usersNeedingSetup: 0,
 };
 
 /** `admin.auth-providers` and `admin.password-sign-in` — 8 routes, on their own chain (TS2589 mitigation, see the file header). */
 const adminAuthProvidersContractApp = new OpenAPIHono()
   .openapi(adminPasswordSignInRoutes.getPasswordSignInRoute, (c) => c.json(stubPasswordSignInStatus, 200))
   .openapi(adminPasswordSignInRoutes.updatePasswordSignInRoute, (c) => c.json(stubPasswordSignInStatus, 200))
-  .openapi(adminAuthProvidersRoutes.listAuthProvidersRoute, (c) => c.json({ items: [], canSendPasswordReset: true }, 200))
+  .openapi(adminAuthProvidersRoutes.listAuthProvidersRoute, (c) =>
+    c.json({ items: [], canSendPasswordReset: true, passwordSignInScope: 'all' as const, passkeyAvailable: false }, 200),
+  )
   .openapi(adminAuthProvidersRoutes.updateAuthProviderRoute, (c) => c.json(stubAuthProvider, 200))
   .openapi(adminAuthProvidersRoutes.listExternalRolesRoute, (c) => c.json({ status: 'ok' as const, roles: [] }, 200))
   .openapi(adminAuthProvidersRoutes.createSyncRunRoute, (c) =>
