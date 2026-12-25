@@ -45,6 +45,7 @@ import { createMiddleware } from 'hono/factory';
 import type Crowi from 'src/crowi';
 import type { UserDocument } from 'src/models/user';
 import { narrowToPermittedScopes, resolveAdmittedOAuthClient } from 'src/service/oauth-client-resolver';
+import { isTwoFactorExemptAmr, isTwoFactorSetupRequired, isTwoFactorSetupRoute } from 'src/service/two-factor-requirement';
 import { createJwtUtil, INITIAL_API_CREDENTIAL_VERSION, isCurrentApiCredentialVersion, isCurrentAuthVersion } from 'src/util/jwt';
 import type { z } from 'zod';
 
@@ -52,6 +53,10 @@ type AuthenticationRequiredError = z.infer<typeof AuthenticationRequiredErrorSch
 type UserStatusError = z.infer<typeof UserStatusErrorSchema>;
 
 const ACCESS_TOKEN_COOKIE_NAME = 'crowi.accessToken';
+
+const TWO_FACTOR_SETUP_REQUIRED_BODY = {
+  error: { code: 'TWO_FACTOR_SETUP_REQUIRED', message: 'Two-step verification setup is required' },
+} as const;
 
 export const AUTH_REQUIRED_BODY: AuthenticationRequiredError = {
   error: {
@@ -127,7 +132,10 @@ export const AUDIENCE_POLICY_FORBID: AudiencePolicy = { mode: 'forbid' };
 /** Every header-Bearer credential kind — the `createJwtAuth` / `createAttachmentAuth` default. */
 export const HEADER_TOKEN_KINDS_STANDARD: ReadonlySet<HeaderTokenKind> = new Set(['pat', 'access', 'oauth_access']);
 
-export type CredentialResolution = { ok: true } | { ok: false; status: 401 } | { ok: false; status: 403; body: UserStatusError };
+export type CredentialResolution =
+  | { ok: true }
+  | { ok: false; status: 401 }
+  | { ok: false; status: 403; body: UserStatusError | typeof TWO_FACTOR_SETUP_REQUIRED_BODY };
 
 /** Models + util `resolveCredential` needs — built once per middleware factory call, not per request. */
 export const createAuthDeps = (crowi: Crowi) => ({
@@ -136,6 +144,8 @@ export const createAuthDeps = (crowi: Crowi) => ({
   admitMcpClient: (clientId: string) => resolveAdmittedOAuthClient(crowi, clientId, 'mcp'),
   OAuthTokenFamilyRevocation: crowi.model('OAuthTokenFamilyRevocation'),
   jwtUtil: createJwtUtil(crowi),
+  /** Whether a web session still has to set two-step verification up. */
+  twoFactorSetupRequired: (user: UserDocument, amr: readonly string[] | undefined) => isTwoFactorSetupRequired(crowi, user, isTwoFactorExemptAmr(amr)),
 });
 
 export type AuthDeps = ReturnType<typeof createAuthDeps>;
@@ -173,7 +183,7 @@ export type AuthDeps = ReturnType<typeof createAuthDeps>;
  * account's PAT never bumps `lastUsedAt`.
  */
 export async function resolveCredential(c: Context<{ Variables: HonoAuthVariables }>, deps: AuthDeps, policy: CredentialPolicy): Promise<CredentialResolution> {
-  const { User, PersonalAccessToken, admitMcpClient, OAuthTokenFamilyRevocation, jwtUtil } = deps;
+  const { User, PersonalAccessToken, admitMcpClient, OAuthTokenFamilyRevocation, jwtUtil, twoFactorSetupRequired } = deps;
   const authHeader = c.req.header('authorization');
 
   let token: string | null = null;
@@ -217,6 +227,8 @@ export async function resolveCredential(c: Context<{ Variables: HonoAuthVariable
     sessionAuthVersion: number | undefined | false;
     apiCredentialVersion: number | undefined | false;
     familyId?: string;
+    /** The sign-in claim of a web session; only read for one. */
+    amr?: readonly string[];
     apply: (user: UserDocument) => Promise<void>;
   } | null = null;
 
@@ -316,6 +328,7 @@ export async function resolveCredential(c: Context<{ Variables: HonoAuthVariable
       // or the cookie fallback) carries the session generation.
       sessionAuthVersion: payload.type === 'oauth_access' ? false : payload.av,
       apiCredentialVersion: payload.type === 'oauth_access' ? payload.acv : false,
+      amr: payload.type === 'oauth_access' ? undefined : payload.amr,
       apply: async (user) => {
         // Web sessions (`access`, or the cookie fallback) get every scope
         // so `requireScope` always passes and UI behaviour is unchanged.
@@ -382,6 +395,11 @@ export async function resolveCredential(c: Context<{ Variables: HonoAuthVariable
     }
 
     return { ok: false, status: 403, body: { error: { code, message, redirectTo } } };
+  }
+
+  // Only web sessions are held to the two-step verification requirement; PAT / OAuth credentials are not.
+  if (resolved.sessionAuthVersion !== false && twoFactorSetupRequired(user as UserDocument, resolved.amr) && !isTwoFactorSetupRoute(c.req.method, c.req.path)) {
+    return { ok: false, status: 403, body: TWO_FACTOR_SETUP_REQUIRED_BODY };
   }
 
   // RFC-0010 scope resolution — deferred to the credential-specific

@@ -1,5 +1,7 @@
 import { z } from '@hono/zod-openapi';
 
+import { ApiErrorSchema } from '../common';
+
 /**
  * Registration mode enum.
  *
@@ -82,3 +84,26 @@ export type GetSecuritySettingsResponse = z.infer<typeof GetSecuritySettingsResp
 
 export const UpdateSecuritySettingsResponseSchema = SecuritySettingsSchema;
 export type UpdateSecuritySettingsResponse = z.infer<typeof UpdateSecuritySettingsResponseSchema>;
+
+/** What must hold before two-step verification can be made mandatory, in the order the screen lists them. */
+export const TwoFactorRequirementConditionsSchema = z.object({
+  encryption: z.boolean(),
+  twoFactor: z.boolean(),
+  backupCodes: z.boolean(),
+  recentSignIn: z.boolean(),
+});
+export type TwoFactorRequirementConditions = z.infer<typeof TwoFactorRequirementConditionsSchema>;
+
+export const TwoFactorRequirementResponseSchema = z.object({
+  required: z.boolean(),
+  conditions: TwoFactorRequirementConditionsSchema,
+  /** Active accounts with a password and no two-step verification. */
+  usersToBeAsked: z.number().int().nonnegative(),
+});
+export type TwoFactorRequirementResponse = z.infer<typeof TwoFactorRequirementResponseSchema>;
+
+export const UpdateTwoFactorRequirementRequestSchema = z.object({ required: z.boolean() });
+export type UpdateTwoFactorRequirementRequest = z.infer<typeof UpdateTwoFactorRequirementRequestSchema>;
+
+/** 403: `ADMIN_REQUIRED`, `TWO_FACTOR_SETUP_REQUIRED` or `AUTH_REQUEST_REJECTED`; 409: `TWO_FACTOR_REQUIREMENT_NOT_MET` (`details.unmet`) or `TWO_FACTOR_COOKIE_BLOCKED`. */
+export const TwoFactorRequirementErrorSchema = ApiErrorSchema;

@@ -26,6 +26,11 @@ import dotenv from 'dotenv';
  *
  * The step before going back to a build without passkeys, with every api stopped: removes every passkey of every
  * account and every challenge. Exit 0 means none is left; 1 that it did not finish (run it again); 2 invalid input.
+ *
+ *   crowi-admin mfa require-off
+ *
+ * Stops requiring two-step verification, for when nobody can reach the admin settings. It only writes the database
+ * (so it works with `CROWI_ENCRYPTION_KEY` lost): every api process has to be restarted to pick it up. Exit 0 or 1.
  */
 
 export type MfaDisableOptions = { user?: string; reason?: string; yes?: boolean; json?: boolean };
@@ -50,6 +55,17 @@ export interface MfaDisableApi {
 export interface MfaPurgeApi {
   Crowi: MfaDisableApi['Crowi'];
   purgePasskeysWhileStopped(crowi: unknown): Promise<{ affectedAccounts: number; remainingPasskeys: number; remainingChallenges: number }>;
+}
+
+export interface MfaRequireOffApi {
+  Crowi: MfaDisableApi['Crowi'];
+  turnOffTwoFactorRequirement(crowi: unknown): Promise<void>;
+}
+
+export interface MfaRequireOffDeps {
+  loadApi(): MfaRequireOffApi | null;
+  cwd(): string;
+  env: NodeJS.ProcessEnv;
 }
 
 export interface MfaDisableDeps {
@@ -272,8 +288,28 @@ export async function runMfaPurgePasskeys(options: MfaPurgeOptions, deps: MfaPur
   }
 }
 
+const REQUIRE_OFF_PREFIX = 'crowi-admin: mfa require-off';
+const REQUIRE_OFF_DONE = [`${REQUIRE_OFF_PREFIX}: two-step verification is no longer required.`, 'Restart every api process so that it takes effect.'];
+
+export async function runMfaRequireOff(deps: MfaRequireOffDeps): Promise<MfaDisableResult> {
+  const failed: MfaDisableResult = { exitCode: 1, lines: [`${REQUIRE_OFF_PREFIX} failed.`] };
+  let crowi: InstanceType<MfaRequireOffApi['Crowi']> | undefined;
+  try {
+    const api = deps.loadApi();
+    if (!api) return failed;
+    crowi = new api.Crowi(deps.cwd(), deps.env);
+    await crowi.initForCli({ withoutConfig: true });
+    await api.turnOffTwoFactorRequirement(crowi);
+    return { exitCode: 0, lines: REQUIRE_OFF_DONE };
+  } catch {
+    return failed;
+  } finally {
+    await crowi?.teardownForCli().catch(() => undefined);
+  }
+}
+
 /** Load the api's compiled modules without triggering its `app.ts` boot, the way the sibling commands do. */
-function loadApi(): (MfaDisableApi & MfaPurgeApi) | null {
+function loadApi(): (MfaDisableApi & MfaPurgeApi & MfaRequireOffApi) | null {
   let apiPkgPath: string;
   try {
     apiPkgPath = require.resolve('@crowi/api/package.json', { paths: [process.cwd(), __dirname] });
@@ -286,8 +322,10 @@ function loadApi(): (MfaDisableApi & MfaPurgeApi) | null {
     MfaDisableApi & MfaPurgeApi,
     'resolveTwoFactorRecoveryTarget' | 'disableTwoFactorByOperator' | 'trySendOperatorPasskeyNotice' | 'purgePasskeysWhileStopped'
   >;
+  const requirement = require(path.join(distDir, 'service', 'two-factor-requirement')) as Pick<MfaRequireOffApi, 'turnOffTwoFactorRequirement'>;
   return {
     Crowi: crowiModule.default,
+    turnOffTwoFactorRequirement: requirement.turnOffTwoFactorRequirement,
     resolveTwoFactorRecoveryTarget: recovery.resolveTwoFactorRecoveryTarget,
     disableTwoFactorByOperator: recovery.disableTwoFactorByOperator,
     trySendOperatorPasskeyNotice: recovery.trySendOperatorPasskeyNotice,
@@ -328,6 +366,16 @@ export function registerMfa(program: Command): void {
       dotenv.config();
       const result = await runMfaDisable(options, { loadApi, cwd: () => process.cwd(), env: process.env, confirm: confirmOnTty });
       for (const line of result.lines) (options.json || result.exitCode === 0 ? console.log : console.error)(line);
+      process.exit(result.exitCode);
+    });
+
+  command
+    .command('require-off')
+    .description('Stop requiring two-step verification. Restart every API process afterwards.')
+    .action(async () => {
+      dotenv.config();
+      const result = await runMfaRequireOff({ loadApi, cwd: () => process.cwd(), env: process.env });
+      for (const line of result.lines) (result.exitCode === 0 ? console.log : console.error)(line);
       process.exit(result.exitCode);
     });
 

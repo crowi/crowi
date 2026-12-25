@@ -27,7 +27,10 @@ export function loadSelfServiceUser(crowi: Crowi, userId: Types.ObjectId): Promi
 }
 
 /** One aggregation: the hashes and the password are measured in the database and never loaded. */
-export async function readTwoFactorStatus(crowi: Crowi, { userId }: { userId: Types.ObjectId }): Promise<TwoFactorStatusResponse | null> {
+export async function readTwoFactorStatus(
+  crowi: Crowi,
+  { userId }: { userId: Types.ObjectId },
+): Promise<Omit<TwoFactorStatusResponse, 'required' | 'setupRequired'> | null> {
   const [row] = await crowi.model('User').aggregate<{
     enabledAt?: Date | null;
     backupCodesRemaining: number;

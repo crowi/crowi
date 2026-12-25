@@ -38,6 +38,9 @@ describe('me-two-factor schemas', () => {
       'TWO_FACTOR_PASSWORD_REQUIRED',
       'TWO_FACTOR_ENCRYPTION_UNAVAILABLE',
       'TWO_FACTOR_RATE_LIMITED',
+      'TWO_FACTOR_CONFIRMATION_REQUIRED',
+      'TWO_FACTOR_COOKIE_BLOCKED',
+      'TWO_FACTOR_REQUIRED',
     ]) {
       assert.equal(ok(TwoFactorSelfServiceErrorSchema, { error: { code, message: 'm' } }), true, code);
     }
@@ -58,6 +61,8 @@ describe('me-two-factor schemas', () => {
       backupCodesConfirmed: false,
       hasPassword: true,
       encryptionAvailable: true,
+      required: false,
+      setupRequired: false,
     };
     assert.equal(ok(TwoFactorStatusResponseSchema, status), true);
     assert.equal(ok(TwoFactorStatusResponseSchema, { ...status, backupCodesRemaining: -1 }), false);

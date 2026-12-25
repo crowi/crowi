@@ -24,6 +24,7 @@ description: Subcommands, options and exit codes of crowi-admin
 | `page-history repair` | Repair the internal state of page metadata history | [Admin panel](../operations/admin) |
 | `mfa disable` | Remove two-factor authentication and passkeys from an account locked out of them | [Admin panel](../operations/admin) |
 | `mfa purge-passkeys` | Remove every passkey before going back to a version without passkeys (stop every api first) | [Admin panel](../operations/admin) |
+| `mfa require-off` | Stop requiring two-step verification. Restart every api process afterwards (no arguments; exit `0` on success, `1` on failure) | [Admin panel](../operations/admin) |
 
 ## Options
 
@@ -91,6 +92,7 @@ The `--json` line of `mfa purge-passkeys` is `{"outcome":"purged"|"failed","affe
 | `1` | Fatal error (init failure, an invalid option value, an exception before work started) | all |
 | `2` | Partial — the run completed but at least one item failed (re-run recommended) | `rebuild storage copy` / `rebuild attachment-display-derivatives` / `replace url` / `page-history repair` |
 | `1` | Did not finish (including an interruption); run it again before starting an older version | `mfa purge-passkeys` |
+| `1` | The requirement could not be turned off | `mfa require-off` |
 | `2` | Invalid input — nothing was changed | `mfa disable` / `mfa purge-passkeys` |
 | `130` | Interrupted (Ctrl-C), after cleaning up and printing the progress summary | `rebuild attachment-display-derivatives` |
 

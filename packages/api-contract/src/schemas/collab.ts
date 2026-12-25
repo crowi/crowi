@@ -123,7 +123,7 @@ export type SerializedAccessVectorV1 = z.infer<typeof SerializedAccessVectorV1Sc
  *               credential version (`apiCredentialVersion`) moves past the one it was minted under
  */
 export const WsCredentialRefSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('web'), authVersion: z.number().int().nonnegative() }).strict(),
+  z.object({ kind: z.literal('web'), authVersion: z.number().int().nonnegative(), secondFactor: z.literal(true).optional() }).strict(),
   z.object({ kind: z.literal('pat'), tokenId: z.string().regex(/^[0-9a-f]{24}$/) }).strict(),
   z
     .object({ kind: z.literal('oauth'), clientId: z.string().min(1), expiresAt: z.number().int(), apiCredentialVersion: z.number().int().nonnegative() })

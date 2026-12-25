@@ -35,7 +35,7 @@ vi.mock('@/lib/auth-token', async (importActual) => ({ ...(await importActual<ty
 
 import { m } from '@paraglide/messages.js';
 import { getEditorOwner } from './editor-reauth-account';
-import { SessionReauthProvider, useReauthSuppressed, isReauthSuppressed } from './session-reauth-context';
+import { SessionReauthProvider, useReauthSuppressed, useSessionReauthRequired, isReauthSuppressed } from './session-reauth-context';
 import { mkAccessToken } from './test-utils/mocks';
 import { SessionReauthModal } from '@/components/editor/session-reauth-modal';
 
@@ -300,5 +300,74 @@ describe('SessionReauthProvider account pinning', () => {
 
     expect(clearTokens).not.toHaveBeenCalled();
     expect(push).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('SessionReauthProvider: two-step verification setup', () => {
+  const setupRequired = () => act(() => void window.dispatchEvent(new CustomEvent('auth:two-factor-setup-required')));
+  const invalidated = () => invalidateSpy.mock.calls.map(([filters]) => (filters as { queryKey: unknown[] }).queryKey[0]);
+
+  function Probe() {
+    const { isReauthing, reauthReason, resolveReauth } = useSessionReauthRequired();
+    return (
+      <button type="button" onClick={resolveReauth}>
+        {isReauthing ? reauthReason : 'closed'}
+      </button>
+    );
+  }
+  function renderProbe() {
+    const queryClient = new QueryClient();
+    invalidateSpy = vi.fn().mockResolvedValue(undefined);
+    queryClient.invalidateQueries = invalidateSpy as unknown as typeof queryClient.invalidateQueries;
+    render(
+      <QueryClientProvider client={queryClient}>
+        <SessionReauthProvider pageId="page-1" currentUserId="user-a" currentEmail="editor@example.com">
+          <Probe />
+        </SessionReauthProvider>
+      </QueryClientProvider>,
+    );
+    return screen.getByRole('button');
+  }
+
+  it('opens for the setup, and gives way to any reason that needs a sign-in', () => {
+    const probe = renderProbe();
+    setupRequired();
+    expect(probe.textContent).toBe('two-factor-setup');
+    dispatchSessionExpired();
+    expect(probe.textContent).toBe('expired');
+    // A later setup notice adds nothing to the open dialog.
+    setupRequired();
+    expect(probe.textContent).toBe('expired');
+    otherTabWrites(mkAccessToken('user-b'));
+    expect(probe.textContent).toBe('account-changed');
+  });
+
+  it('ignores further notices while open', () => {
+    const probe = renderProbe();
+    setupRequired();
+    setupRequired();
+    expect(probe.textContent).toBe('two-factor-setup');
+    expect(invalidateSpy).not.toHaveBeenCalled();
+  });
+
+  it('reads the status again, rather than closing, when another tab writes a token of the same account', () => {
+    const probe = renderProbe();
+    setupRequired();
+    otherTabWrites(mkAccessToken('user-a', 5));
+    expect(probe.textContent).toBe('two-factor-setup');
+    expect(invalidated()).toEqual(['two-factor']);
+  });
+
+  it('renews the notifications token too when the setup is resolved, and not after an ordinary expiry', () => {
+    const probe = renderProbe();
+    dispatchSessionExpired();
+    act(() => void fireEvent.click(probe));
+    expect(invalidated()).toEqual(['yjsToken', 'presenceToken']);
+
+    invalidateSpy.mockClear();
+    setupRequired();
+    act(() => void fireEvent.click(probe));
+    expect(probe.textContent).toBe('closed');
+    expect(invalidated()).toEqual(['yjsToken', 'presenceToken', 'notificationsToken']);
   });
 });

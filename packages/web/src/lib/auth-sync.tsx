@@ -6,6 +6,7 @@ import { getAccessToken } from './auth-token';
 import { subscribeAuthTokenChange } from './auth-token-store';
 import { useConnection } from './connection-context';
 import { readUserId } from './editor-reauth-account';
+import { TWO_FACTOR_SETUP_PATH } from './login-redirect';
 import { isReauthSuppressed, subscribeEditorRelease } from './session-reauth-context';
 import { subscribeTokenRefreshed } from './token-refresh-notifier';
 import { authKeys } from './use-auth';
@@ -98,6 +99,18 @@ export function AuthSync(): null {
     window.addEventListener('auth:session-expired', onSessionExpired);
     return () => window.removeEventListener('auth:session-expired', onSessionExpired);
   }, [queryClient]);
+
+  // The api refuses everything until two-step verification is set up (dispatched by api-client.ts). An open editor
+  // asks for it in its own dialog, so as to keep the buffer; anywhere else the setup screen takes over and leads back.
+  useEffect(() => {
+    const onSetupRequired = () => {
+      const { pathname, search } = window.location;
+      if (isReauthSuppressed() || pathname === TWO_FACTOR_SETUP_PATH) return;
+      window.location.assign(`${TWO_FACTOR_SETUP_PATH}?continue=${encodeURIComponent(`${pathname}${search}`)}`);
+    };
+    window.addEventListener('auth:two-factor-setup-required', onSetupRequired);
+    return () => window.removeEventListener('auth:two-factor-setup-required', onSetupRequired);
+  }, []);
 
   // Cross-tab token writes. `storage` fires only in OTHER tabs (never the
   // writer), so same-tab recovery is handled by the reactive token store.

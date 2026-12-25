@@ -429,3 +429,229 @@ describe('SessionReauthModal passkey autofill', () => {
     expect(sentOptions()).toHaveLength(0);
   });
 });
+
+describe('SessionReauthModal two-step verification setup', () => {
+  const PASSWORD_LABEL = () => m['me.two_factor.password_label']();
+  const status = (extra: Record<string, unknown> = {}) => ({
+    enabled: false,
+    enabledAt: null,
+    backupCodesRemaining: 0,
+    backupCodesConfirmed: false,
+    hasPassword: true,
+    encryptionAvailable: true,
+    required: true,
+    setupRequired: true,
+    ...extra,
+  });
+  let routes: Parameters<typeof fakeApi>[0];
+  let server: ReturnType<typeof fakeApi>;
+
+  beforeEach(() => {
+    routes = {
+      'GET /api/me/two-factor': () => json(status()),
+      'GET /api/auth/passkeys/capability': () => json({ available: false, reason: 'INSECURE_ORIGIN' }),
+    };
+    server = fakeApi(routes);
+  });
+
+  const render1 = () => {
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <SessionReauthProvider pageId="p" currentUserId="user-a" currentEmail="editor@example.com">
+          <SessionReauthModal />
+        </SessionReauthProvider>
+      </QueryClientProvider>,
+    );
+  };
+  const require = () => act(() => void window.dispatchEvent(new CustomEvent('auth:two-factor-setup-required')));
+  const open = () => {
+    render1();
+    require();
+    return screen.getByRole('dialog');
+  };
+  const reads = () => server.sent('GET', '/api/me/two-factor').length;
+
+  it('shows the setup steps only once the status has been read, with no sign-in offered', async () => {
+    let answer!: (response: Response) => void;
+    routes['GET /api/me/two-factor'] = () => new Promise((resolve) => (answer = resolve));
+    const dialog = open();
+
+    expect(within(dialog).getByText(m['edit.two_factor_required_description']())).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText(PASSWORD_LABEL())).toBeNull();
+    expect(within(dialog).queryByLabelText(m['edit.reauth_email_label']())).toBeNull();
+    expect(within(dialog).queryByRole('link', { name: m['passkey.s50.link']() })).toBeNull();
+    expect(within(dialog).getByRole('button', { name: m['edit.reauth_discard']() })).toBeInTheDocument();
+
+    await waitFor(() => expect(reads()).toBeGreaterThan(0));
+    await act(async () => answer(json(status())));
+    expect(await within(dialog).findByLabelText(PASSWORD_LABEL())).toBeInTheDocument();
+  });
+
+  it('offers a retry when the status cannot be read', async () => {
+    routes['GET /api/me/two-factor'] = () => json(errorBody('INTERNAL_ERROR'), 500);
+    const dialog = open();
+
+    const retry = await within(dialog).findByRole('button', { name: m['common.retry']() });
+    expect(within(dialog).queryByLabelText(PASSWORD_LABEL())).toBeNull();
+    routes['GET /api/me/two-factor'] = () => json(status());
+    fireEvent.click(retry);
+    expect(await within(dialog).findByLabelText(PASSWORD_LABEL())).toBeInTheDocument();
+  });
+
+  it.each([
+    ['two-step verification is already on', { enabled: true, setupRequired: false }],
+    ['the requirement was switched off', { required: false, setupRequired: false }],
+    ['another tab signed in with a passkey or an external service', { setupRequired: false }],
+  ])('closes when %s', async (_label, extra) => {
+    routes['GET /api/me/two-factor'] = () => json(status(extra));
+    open();
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('tells an account without a password to sign in another way', async () => {
+    routes['GET /api/me/two-factor'] = () => json(status({ hasPassword: false }));
+    const dialog = open();
+    expect(await within(dialog).findByText(m['two_factor.required_no_password']())).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText(PASSWORD_LABEL())).toBeNull();
+  });
+
+  it('reads the status each time it opens', async () => {
+    routes['GET /api/me/two-factor'] = () => json(status({ setupRequired: false }));
+    open();
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    const first = reads();
+
+    routes['GET /api/me/two-factor'] = () => json(status());
+    require();
+    expect(await within(screen.getByRole('dialog')).findByLabelText(PASSWORD_LABEL())).toBeInTheDocument();
+    expect(reads()).toBeGreaterThan(first);
+  });
+
+  it('keeps the backup codes on screen until they are dealt with, and then closes', async () => {
+    routes['POST /api/me/two-factor/setup'] = () =>
+      json({ otpauthUri: 'otpauth://totp/x?secret=A', manualEntrySecret: 'SECRET', expiresAt: new Date(Date.now() + 600_000).toISOString() });
+    routes['POST /api/me/two-factor/setup/confirm'] = () => {
+      routes['GET /api/me/two-factor'] = () => json(status({ enabled: true, setupRequired: false }));
+      return json({ ...tokenPair('user-a', 8), backupCodes: ['CODE-1'], backupCodesGeneratedAt: '2026-01-01T00:00:00.000Z' });
+    };
+    routes['POST /api/me/two-factor/backup-codes/acknowledge'] = () => json({ backupCodesConfirmed: true });
+    const dialog = open();
+
+    fireEvent.change(await within(dialog).findByLabelText(PASSWORD_LABEL()), { target: { value: 'pw' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: m['me.two_factor.enable']() }));
+    fireEvent.change(await within(dialog).findByLabelText(m['me.two_factor.setup_code_label']()), { target: { value: '123456' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: m['me.two_factor.setup_confirm']() }));
+
+    expect(await within(dialog).findByText('CODE-1')).toBeInTheDocument();
+    await waitFor(() => expect(reads()).toBeGreaterThan(1));
+    expect(within(dialog).getByText('CODE-1')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: m['me.two_factor.codes_acknowledge']() }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  const enrollment = () =>
+    json({ otpauthUri: 'otpauth://totp/x?secret=A', manualEntrySecret: 'SECRET', expiresAt: new Date(Date.now() + 600_000).toISOString() });
+  const startSetup = async (dialog: HTMLElement) => {
+    fireEvent.change(await within(dialog).findByLabelText(PASSWORD_LABEL()), { target: { value: 'pw' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: m['me.two_factor.enable']() }));
+  };
+  const writeOwnToken = () =>
+    act(() => {
+      localStorage.setItem('accessToken', mkAccessToken('user-a', 3));
+      window.dispatchEvent(new StorageEvent('storage', { key: 'accessToken' }));
+    });
+
+  it('starts at the first password in a browser that has no check cookie yet, since reading the status issues it', async () => {
+    let cookie = false;
+    routes['GET /api/me/two-factor'] = (request) => {
+      // The browser only keeps the cookie of a request made with credentials.
+      cookie ||= request.credentials === 'include';
+      return json(status());
+    };
+    routes['POST /api/me/two-factor/setup'] = () => (cookie ? enrollment() : json(errorBody('TWO_FACTOR_COOKIE_BLOCKED'), 409));
+    const dialog = open();
+
+    await startSetup(dialog);
+    expect(await within(dialog).findByText('SECRET')).toBeInTheDocument();
+    expect(server.sent('POST', '/api/me/two-factor/setup')).toHaveLength(1);
+  });
+
+  it('leaves for the sign-in screen when the edit is discarded during the setup', async () => {
+    const dialog = open();
+    await within(dialog).findByLabelText(PASSWORD_LABEL());
+    fireEvent.click(within(dialog).getByRole('button', { name: m['edit.reauth_discard']() }));
+
+    expect(clearTokens).toHaveBeenCalled();
+    expect(router.push).toHaveBeenCalledWith(expect.stringContaining('/login'));
+  });
+
+  it('keeps the QR code and the typed code when another tab of this account writes a token and the setup is still required', async () => {
+    routes['POST /api/me/two-factor/setup'] = enrollment;
+    const dialog = open();
+    await startSetup(dialog);
+    const codeField = await within(dialog).findByLabelText(m['me.two_factor.setup_code_label']());
+    fireEvent.change(codeField, { target: { value: '123' } });
+    const before = reads();
+
+    writeOwnToken();
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    expect(within(dialog).getByText('SECRET')).toBeInTheDocument();
+    expect(within(dialog).getByLabelText(m['me.two_factor.setup_code_label']())).toHaveValue('123');
+  });
+
+  it('closes when the status read after another tab writes a token no longer asks for the setup', async () => {
+    const dialog = open();
+    await within(dialog).findByLabelText(PASSWORD_LABEL());
+
+    routes['GET /api/me/two-factor'] = () => json(status({ setupRequired: false }));
+    writeOwnToken();
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('asks for no passkey while the setup is asked for', async () => {
+    stubPasskeySupport();
+    (window.PublicKeyCredential as unknown as Record<string, unknown>).isConditionalMediationAvailable = async () => true;
+    routes['GET /api/auth/passkeys/capability'] = () => json(capabilityHere());
+    routes['POST /api/auth/passkeys/options'] = () => json({ challengeToken: 'A'.repeat(43), expiresIn: 300, options: { challenge: 'c' } });
+    const dialog = open();
+
+    await within(dialog).findByLabelText(PASSWORD_LABEL());
+    await waitFor(() => expect(server.sent('GET', '/api/auth/passkeys/capability')).toHaveLength(1));
+    expect(server.sent('POST', '/api/auth/passkeys/options')).toHaveLength(0);
+  });
+
+  it('stops an earlier passkey wait before asking for the setup, and drops its late answer', async () => {
+    stubPasskeySupport();
+    (window.PublicKeyCredential as unknown as Record<string, unknown>).isConditionalMediationAvailable = async () => true;
+    let pick!: () => Promise<void>;
+    webauthn.cancelCeremony.mockReset();
+    webauthn.startAuthentication.mockReset().mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          pick = () => act(async () => resolve(assertionResponse));
+        }),
+    );
+    routes['GET /api/auth/passkeys/capability'] = () => json(capabilityHere());
+    routes['POST /api/auth/passkeys/options'] = () => json({ challengeToken: 'A'.repeat(43), expiresIn: 300, options: { challenge: 'c' } });
+    routes['POST /api/auth/passkeys/verify'] = () => json(tokenPair('user-a', 8));
+
+    render1();
+    act(() => void window.dispatchEvent(new CustomEvent('auth:session-expired')));
+    await waitFor(() => expect(webauthn.startAuthentication).toHaveBeenCalledTimes(1));
+    // The dialog is closed by another tab's sign-in, then opens for the setup.
+    act(() => {
+      localStorage.setItem('accessToken', mkAccessToken('user-a', 3));
+      window.dispatchEvent(new StorageEvent('storage', { key: 'accessToken' }));
+    });
+    require();
+    const dialog = screen.getByRole('dialog');
+    await within(dialog).findByLabelText(PASSWORD_LABEL());
+    await pick();
+
+    expect(webauthn.cancelCeremony).toHaveBeenCalled();
+    expect(localStorage.getItem('accessToken')).toBe(mkAccessToken('user-a', 3));
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+  });
+});

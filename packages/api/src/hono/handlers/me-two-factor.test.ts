@@ -6,6 +6,7 @@ import { buildHonoApp } from 'src/hono';
 import { dispatchToHonoApp } from 'src/hono/path-rewrite';
 import { listSecurityEvents } from 'src/models/security-event';
 import * as enrollment from 'src/service/mfa-enrollment';
+import { saveTwoFactorRequirement } from 'src/service/two-factor-requirement';
 import { enrollTotpForTest, totpCodeForTest } from 'src/test/mfa-fixtures';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, closeServer, cookieAuthHeaders, createTestUser } from 'src/test/test-helpers';
@@ -133,6 +134,8 @@ describe('/me/two-factor', () => {
         backupCodesConfirmed: false,
         hasPassword: true,
         encryptionAvailable: true,
+        required: false,
+        setupRequired: false,
       });
     });
 
@@ -387,6 +390,46 @@ describe('/me/two-factor', () => {
     expect((await status(res.body.accessToken)).status).toBe(200);
     expect(await profileStatus(pat)).toBe(200);
     expect(await profileStatus(oauth)).toBe(200);
+  });
+
+  describe('while two-factor is required', () => {
+    beforeEach(async () => {
+      await saveTwoFactorRequirement(crowi, true);
+    });
+    afterEach(async () => {
+      await saveTwoFactorRequirement(crowi, false);
+    });
+
+    const sessionOf = async (userId: Types.ObjectId, amr: string[]) =>
+      createJwtUtil(crowi).generateTokens((await crowi.model('User').findById(userId))!, { amr, authTime: Math.floor(Date.now() / 1000) }).accessToken;
+
+    it('refuses to turn it off without replace, spending no code', async () => {
+      const user = await newUser({ enrolled: true });
+      const before = await userRow(user.id);
+
+      const res = await disable(user.token, factor('backup_code', user.backupCodes[0]));
+      expect([res.status, codeOf(res)]).toEqual([409, 'TWO_FACTOR_REQUIRED']);
+      expect((await disable(user.token, { ...factor('backup_code', user.backupCodes[0]), replace: false })).status).toBe(409);
+      expect(await userRow(user.id)).toEqual(before);
+    });
+
+    it('turns it off with replace, after which the next password sign-in has to set it up', async () => {
+      const user = await newUser({ enrolled: true });
+      const res = await disable(user.token, { ...factor('backup_code', user.backupCodes[0]), replace: true });
+      expect([res.status, res.body]).toEqual([200, { disabled: true }]);
+
+      const fresh = await sessionOf(user.id, ['pwd']);
+      expect((await status(fresh)).body).toMatchObject({ enabled: false, required: true, setupRequired: true });
+      expect((await request(app).get('/api/me').set(authHeaders(fresh))).body.error.code).toBe('TWO_FACTOR_SETUP_REQUIRED');
+    });
+
+    it('reports setupRequired false for a passkey or external sign-in without two-factor', async () => {
+      const user = await newUser();
+      for (const amr of [['ext'], ['webauthn']]) {
+        const res = await status(await sessionOf(user.id, amr));
+        expect(res.body).toMatchObject({ enabled: false, required: true, setupRequired: false });
+      }
+    });
   });
 
   it('disable removes the secret, returns no token and leaves API credentials alive', async () => {

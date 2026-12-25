@@ -24,6 +24,7 @@ description: crowi-admin のサブコマンド・オプション・終了コー�
 | `page-history repair` | ページのメタデータ変更履歴の内部状態を修復する | [管理画面](../operations/admin) |
 | `mfa disable` | 二要素認証やパスキーから締め出されたアカウントの二要素認証とパスキーを外す | [管理画面](../operations/admin) |
 | `mfa purge-passkeys` | パスキーの無いバージョンに戻す前に、すべてのパスキーを削除する (api をすべて停止して実行) | [管理画面](../operations/admin) |
+| `mfa require-off` | 2 段階認証の必須化を解除する。実行後にすべての api プロセスを再起動する (引数なし。成功は `0`、失敗は `1`) | [管理画面](../operations/admin) |
 
 ## オプション
 
@@ -91,6 +92,7 @@ description: crowi-admin のサブコマンド・オプション・終了コー�
 | `1` | 致命的エラー (初期化失敗、オプションの値が不正、処理開始前の例外) | すべて |
 | `2` | 部分的失敗。完走したが 1 件以上失敗した (再実行を推奨) | `rebuild storage copy` / `rebuild attachment-display-derivatives` / `replace url` / `page-history repair` |
 | `1` | 完了していない (中断を含む)。古いバージョンを起動する前にもう一度実行する | `mfa purge-passkeys` |
+| `1` | 必須化を解除できなかった | `mfa require-off` |
 | `2` | 入力が不正。何も変更していない | `mfa disable` / `mfa purge-passkeys` |
 | `130` | 中断 (Ctrl-C)。片付けと進捗サマリの出力後に終了する | `rebuild attachment-display-derivatives` |
 

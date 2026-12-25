@@ -11,6 +11,10 @@ export const TwoFactorStatusResponseSchema = z.object({
   backupCodesConfirmed: z.boolean(),
   hasPassword: z.boolean(),
   encryptionAvailable: z.boolean(),
+  /** The wiki-wide switch: two-step verification is required for people who sign in with a password. */
+  required: z.boolean(),
+  /** The requirement applies to the calling session and is not yet met. */
+  setupRequired: z.boolean(),
 });
 export type TwoFactorStatusResponse = z.infer<typeof TwoFactorStatusResponseSchema>;
 
@@ -31,6 +35,10 @@ export const TwoFactorFactorRequestSchema = z.object({
   code: z.string().min(1).max(64),
 });
 export type TwoFactorFactorRequest = z.infer<typeof TwoFactorFactorRequestSchema>;
+
+/** `replace` asks to remove two-factor in order to enroll a new authenticator while it is required. */
+export const TwoFactorDisableRequestSchema = TwoFactorFactorRequestSchema.extend({ replace: z.boolean().optional() });
+export type TwoFactorDisableRequest = z.infer<typeof TwoFactorDisableRequestSchema>;
 
 /** `backupCodesGeneratedAt` names the set, so an acknowledgement cannot confirm a set made since. */
 export const TwoFactorBackupCodesResponseSchema = TokenAuthResponseSchema.extend({
@@ -57,6 +65,7 @@ export const TwoFactorSelfServiceErrorCodeSchema = z.enum([
   'TWO_FACTOR_RATE_LIMITED',
   'TWO_FACTOR_CONFIRMATION_REQUIRED',
   'TWO_FACTOR_COOKIE_BLOCKED',
+  'TWO_FACTOR_REQUIRED',
 ]);
 
 export const TwoFactorSelfServiceErrorSchema = ApiErrorSchema.extend({
