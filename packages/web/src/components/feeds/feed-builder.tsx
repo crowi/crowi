@@ -2,6 +2,7 @@
 
 import type { Feed, FeedSchemaResponse } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
+import { getLocale } from '@paraglide/runtime.js';
 import { ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -24,6 +25,7 @@ import {
   type FeedFormDefinition,
   type FeedFormFields,
   type FeedLocalizedValidation,
+  feedFormHasRoles,
   feedFormKey,
   hasGoneUser,
   hasUnavailableRoleIssue,
@@ -53,12 +55,14 @@ import {
   useUpdateFeed,
 } from '@/lib/use-feeds';
 import { usePageTitle } from '@/lib/use-page-title';
+import { cn } from '@/lib/utils';
 import { FeedAddConditionBar, type FeedAddConditionKind } from './feed-add-condition-bar';
 import { FeedAiHint } from './feed-ai-hint';
 import { FeedConditionRow, type FeedRoleChoices } from './feed-condition-row';
 import { FeedPreview } from './feed-preview';
 
 const PREVIEW_DEBOUNCE_MS = 1200;
+const HEADING = 'text-[17px] font-semibold';
 
 export type FeedBuilderProps = { mode: 'create' } | { mode: 'edit'; feed: Feed };
 
@@ -169,6 +173,7 @@ function FeedBuilderForm({
     description: useId(),
     visibility: useId(),
     disclosure: useId(),
+    help: useId(),
     nameError: useId(),
     descriptionError: useId(),
     visibilityError: useId(),
@@ -292,7 +297,7 @@ function FeedBuilderForm({
 
   useEffect(() => {
     const row = addedRow.current ? rowRefs.current.get(addedRow.current) : null;
-    row?.querySelector<HTMLElement>('input:not([type="hidden"]), [role="combobox"]')?.focus();
+    row?.querySelector<HTMLElement>('input:not([type="hidden"]), [role="combobox"], [data-add-value]')?.focus();
     addedRow.current = null;
   }, [form]);
 
@@ -484,6 +489,7 @@ function FeedBuilderForm({
         onChange={(next) => changeCondition(name, next)}
         onRemove={() => removeCondition(name, index)}
         onLeave={() => leaveRow(row.id)}
+        excluding={name === 'exclude'}
       />
     ));
   const addBar = (name: Section, label: string): ReactNode => (
@@ -502,6 +508,7 @@ function FeedBuilderForm({
       maxConditions={limits.maxConditions}
       describedBy={name === 'match' && fieldErrors.definition ? ids.definitionError : undefined}
       keyword={name === 'match' ? { disabledReason: keywordAddBlocked } : undefined}
+      variant={name === 'match' ? 'buttons' : 'menu'}
       onAdd={(kind) => addCondition(name, kind)}
     />
   );
@@ -513,9 +520,15 @@ function FeedBuilderForm({
       </p>
     );
 
+  const rolesDisclosed = fields.visibility === 'workspace' && feedFormHasRoles(form);
   const visibilityOptions = [
-    { value: 'private' as const, label: m['feeds.builder.visibility_private'](), help: m['feeds.builder.visibility_private_help']() },
-    { value: 'workspace' as const, label: m['feeds.builder.visibility_workspace'](), help: m['feeds.builder.visibility_workspace_help']() },
+    { value: 'private' as const, label: m['feeds.builder.visibility_private']() },
+    {
+      value: 'workspace' as const,
+      label: m['feeds.builder.visibility_workspace'](),
+      // Japanese sentences are written without a space between them.
+      help: [m['feeds.builder.visibility_workspace_help'](), m['feeds.builder.disclosure']()].join(getLocale() === 'ja' ? '' : ' '),
+    },
   ];
 
   const feedHref = snapshot ? `/_feeds/${snapshot.id}` : '/_feeds';
@@ -527,7 +540,7 @@ function FeedBuilderForm({
         ref={formRef}
         noValidate
         onSubmit={(event) => event.preventDefault()}
-        className="min-w-0 space-y-6 [&_a]:scroll-mb-28 [&_button]:scroll-mb-28 [&_input]:scroll-mb-28 [&_textarea]:scroll-mb-28 [&_[tabindex]]:scroll-mb-28"
+        className="min-w-0 space-y-3 [&_a]:scroll-mb-28 [&_button]:scroll-mb-28 [&_input]:scroll-mb-28 [&_textarea]:scroll-mb-28 [&_[tabindex]]:scroll-mb-28"
       >
         <Link href={feedHref} className="inline-flex max-w-full items-start gap-1 text-sm text-muted-foreground hover:text-foreground">
           <ArrowLeft className="mt-0.5 size-4 shrink-0" aria-hidden />
@@ -537,14 +550,14 @@ function FeedBuilderForm({
         </Link>
 
         {/* Edits made after the payload was sent would be lost when the save moves to the feed. */}
-        <fieldset disabled={saving || saved} className="min-w-0 space-y-6">
-          <h1 className="text-2xl font-semibold">{snapshot ? m['feeds.builder.edit_title']() : m['feeds.builder.new_title']()}</h1>
+        <fieldset disabled={saving || saved} className="min-w-0 space-y-[26px]">
+          <div className="space-y-4">
+            <h1 className="text-2xl font-semibold">{snapshot ? m['feeds.builder.edit_title']() : m['feeds.builder.new_title']()}</h1>
+            <FormErrorList errors={summary.length > 0 ? [m['feeds.builder.validation_summary'](), ...summary] : []} />
+            <FeedAiHint />
+          </div>
 
-          <FormErrorList errors={summary.length > 0 ? [m['feeds.builder.validation_summary'](), ...summary] : []} />
-
-          <FeedAiHint />
-
-          <section className="grid min-w-0 gap-4 md:grid-cols-2">
+          <section className="grid min-w-0 gap-x-4 gap-y-3 md:grid-cols-2">
             <div className="min-w-0 space-y-1">
               <Label htmlFor={ids.name}>{m['feeds.builder.name']()}</Label>
               <Input
@@ -578,8 +591,8 @@ function FeedBuilderForm({
             </div>
           </section>
 
-          <section className="min-w-0 space-y-3">
-            <h2 className="text-lg font-semibold">{locked ? m['feeds.builder.conditions']() : m['feeds.builder.match_heading']()}</h2>
+          <section className="min-w-0 space-y-2.5">
+            <h2 className={HEADING}>{locked ? m['feeds.builder.conditions']() : m['feeds.builder.match_heading']()}</h2>
             {deletedUserInRows && (
               <Alert>
                 <AlertDescription>
@@ -607,7 +620,7 @@ function FeedBuilderForm({
             {locked ? (
               <p className="rounded-md border p-3 text-sm">{m['feeds.builder.locked_definition']()}</p>
             ) : (
-              <div className="min-w-0 divide-y rounded-md border *:first:rounded-t-[inherit] *:last:rounded-b-[inherit]">
+              <div className="min-w-0 divide-y rounded-lg border bg-card *:first:rounded-t-[inherit] *:last:rounded-b-[inherit]">
                 {rows('match')}
                 {addBar('match', m['feeds.builder.add_condition']())}
               </div>
@@ -615,9 +628,9 @@ function FeedBuilderForm({
           </section>
 
           {!locked && (
-            <section className="min-w-0 space-y-3">
-              <h2 className="text-lg font-semibold">{m['feeds.builder.exclude_heading']()}</h2>
-              <div className="min-w-0 divide-y rounded-md border *:first:rounded-t-[inherit] *:last:rounded-b-[inherit]">
+            <section className="min-w-0 space-y-2.5">
+              <h2 className={HEADING}>{m['feeds.builder.exclude_heading']()}</h2>
+              <div className="min-w-0 divide-y rounded-lg border bg-card *:first:rounded-t-[inherit] *:last:rounded-b-[inherit]">
                 {rows('exclude')}
                 {addBar('exclude', m['feeds.builder.exclude_add']())}
               </div>
@@ -627,40 +640,44 @@ function FeedBuilderForm({
             <span key={announcement.count}>{announcement.text}</span>
           </div>
 
-          <fieldset className="min-w-0 space-y-2">
-            <legend className="mb-2 text-lg font-semibold">{m['feeds.builder.visibility']()}</legend>
+          <fieldset className="min-w-0">
+            <legend className={cn(HEADING, 'mb-2.5')}>{m['feeds.builder.visibility']()}</legend>
             {visibilityOptions.map((option) => (
-              <label key={option.value} className="flex items-start gap-2 text-sm">
+              <label key={option.value} className="flex items-start gap-[9px] py-[3px] text-sm">
                 <input
                   type="radio"
                   name={ids.visibility}
-                  className="mt-0.5 size-4 shrink-0"
+                  className="mt-0.5 size-4 shrink-0 accent-primary"
                   value={option.value}
                   checked={fields.visibility === option.value}
                   onChange={() => changeFields({ visibility: option.value })}
                   aria-label={option.label}
                   aria-invalid={fieldErrors.visibility ? true : undefined}
-                  aria-describedby={[
-                    `${ids.visibility}-${option.value}-help`,
-                    option.value === 'workspace' && fields.visibility === 'workspace' ? ids.disclosure : '',
-                    fieldErrors.visibility ? ids.visibilityError : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' ')}
+                  aria-describedby={
+                    [
+                      option.help ? ids.help : '',
+                      option.value === 'workspace' && rolesDisclosed ? ids.disclosure : '',
+                      fieldErrors.visibility ? ids.visibilityError : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ') || undefined
+                  }
                 />
                 <span className="min-w-0">
-                  <span className="block font-medium">{option.label}</span>
-                  <span id={`${ids.visibility}-${option.value}-help`} className="block text-muted-foreground">
-                    {option.help}
-                  </span>
+                  <span className="block">{option.label}</span>
+                  {option.help && (
+                    <span id={ids.help} className="block text-xs leading-[21px] text-muted-foreground">
+                      {option.help}
+                    </span>
+                  )}
+                  {option.value === 'workspace' && rolesDisclosed && (
+                    <span role="note" id={ids.disclosure} className="mt-1 block text-xs leading-[21px] text-muted-foreground">
+                      {m['feeds.builder.disclosure_roles']()}
+                    </span>
+                  )}
                 </span>
               </label>
             ))}
-            {fields.visibility === 'workspace' && (
-              <Alert role="note" id={ids.disclosure}>
-                <AlertDescription>{m['feeds.builder.disclosure']()}</AlertDescription>
-              </Alert>
-            )}
             {fieldError(ids.visibilityError, fieldErrors.visibility)}
           </fieldset>
 
@@ -673,16 +690,6 @@ function FeedBuilderForm({
         </fieldset>
 
         <div className="sticky bottom-0 space-y-2 border-t bg-background py-3">
-          <div role="status">
-            {updatedElsewhere && dirty && (
-              <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 text-sm">
-                <span className="min-w-0">{m['feeds.builder.updated_notice']()}</span>
-                <Button type="button" variant="outline" size="sm" className="h-auto min-h-8 max-w-full whitespace-normal" onClick={loadIncoming}>
-                  {m['feeds.builder.updated_load']()}
-                </Button>
-              </div>
-            )}
-          </div>
           {saveFailure === 'forbidden' && <ErrorAlert message={m['feeds.builder.forbidden']()} />}
           {saveFailure === 'unavailable' && <ErrorAlert message={keywordFailure ?? m['feeds.view.timeout']()} />}
           {saveFailure === 'failed' && <ErrorAlert message={m['feeds.builder.save_error']()} onRetry={save} />}
@@ -691,7 +698,17 @@ function FeedBuilderForm({
               {m['feeds.builder.conditions_not_saveable']()}
             </p>
           )}
-          <div className="flex flex-wrap justify-end gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <div role="status" className="mr-auto">
+              {updatedElsewhere && dirty && (
+                <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 text-sm">
+                  <span className="min-w-0">{m['feeds.builder.updated_notice']()}</span>
+                  <Button type="button" variant="outline" size="sm" className="h-auto min-h-8 max-w-full whitespace-normal" onClick={loadIncoming}>
+                    {m['feeds.builder.updated_load']()}
+                  </Button>
+                </div>
+              )}
+            </div>
             <Button asChild variant="outline">
               <Link href={feedHref}>{m['feeds.builder.cancel']()}</Link>
             </Button>

@@ -193,6 +193,17 @@ export function selectableRole(catalog: FeedRoleCatalogInput, ref: FeedFormRole)
 export const hasUnsendableRole = (row: FeedFormCondition, catalog: FeedRoleCatalogInput): boolean =>
   row.kind === 'author' && row.roles.some((ref) => !selectableRole(catalog, ref));
 
+const namesRoles = (clause: unknown): boolean => isRecord(clause) && Array.isArray(clause.roles) && clause.roles.length > 0;
+
+/** Whether any condition names a role, including one this screen can only keep as it was. */
+export function feedFormHasRoles(form: FeedFormDefinition): boolean {
+  if (form.lockedDefinition) {
+    const raw = isRecord(form.rawDefinition) ? form.rawDefinition : {};
+    return [raw.match, raw.exclude].some((clauses) => Array.isArray(clauses) && clauses.some(namesRoles));
+  }
+  return [...form.match, ...form.exclude].some((row) => (row.kind === 'author' && row.roles.length > 0) || (row.kind === 'locked' && namesRoles(row.raw)));
+}
+
 /** Role names are stored as written, so control characters are shown escaped. */
 export const displayRoleName = (name: string): string => name.replace(/\p{Cc}/gu, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
 

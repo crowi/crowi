@@ -3,13 +3,21 @@
 import { m } from '@paraglide/messages.js';
 import { ListFilter } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { PageListEmptyCard, PageRowsCard, PageRowsSkeleton } from '@/components/page-list/page-list-shared';
+import { PageRowsSkeleton } from '@/components/page-list/page-list-shared';
 import { ErrorAlert } from '@/components/ui/error-alert';
 import { isRoleConditionsUnavailable, keywordFailureMessage, keywordUnavailableReason } from '@/lib/feed-definition';
-import { type FeedPreviewProps, type FeedPreviewState, FeedRateLimitError, FeedUnavailableError, FeedValidationError } from '@/lib/use-feeds';
+import {
+  FEED_PREVIEW_PAGE_SIZE,
+  type FeedPreviewProps,
+  type FeedPreviewState,
+  FeedRateLimitError,
+  FeedUnavailableError,
+  FeedValidationError,
+} from '@/lib/use-feeds';
 import { cn } from '@/lib/utils';
 import { FeedDegradedNote } from './feed-degraded-note';
 import { FeedLoadMore } from './feed-load-more';
+import { FeedPreviewRows } from './feed-preview-rows';
 
 export type { FeedPreviewProps };
 
@@ -42,7 +50,9 @@ function statusText(state: FeedPreviewState): string {
     if (keyword) return keyword;
     return isRoleConditionsUnavailable(state.error.fieldErrors) ? m['feeds.view.degraded_role_legacy']() : m['feeds.validation.preview_query']();
   }
-  if (state.status === 'ready' && state.items.length > 0) return m['feeds.builder.preview_showing']({ count: state.items.length });
+  if (state.status === 'ready' && state.items.length > 0) {
+    return m['feeds.builder.preview_showing']({ count: Math.min(state.items.length, FEED_PREVIEW_PAGE_SIZE) });
+  }
   return '';
 }
 
@@ -53,10 +63,11 @@ export function FeedPreview({ state, definitionKey, onRequestMore, onRetry }: Fe
   const current = definitionKey !== null && state.definitionKey === definitionKey;
   const failed = status === 'error' && !(error instanceof FeedRateLimitError) && !(error instanceof FeedValidationError);
   const empty = status === 'ready' && items.length === 0;
+  const shown = items.slice(0, FEED_PREVIEW_PAGE_SIZE);
 
   return (
-    <section className="min-w-0 space-y-3" aria-labelledby="feed-preview-heading">
-      <h2 id="feed-preview-heading" className="text-lg font-semibold">
+    <section className="min-w-0 space-y-2.5" aria-labelledby="feed-preview-heading">
+      <h2 id="feed-preview-heading" className="text-[17px] font-semibold">
         {m['feeds.builder.preview_heading']()}
       </h2>
 
@@ -84,20 +95,24 @@ export function FeedPreview({ state, definitionKey, onRequestMore, onRetry }: Fe
       {/* The key is the definition that produced the shown rows. */}
       {state.definitionKey && <FeedDegradedNote definition={JSON.parse(state.definitionKey)} clauses={state.degraded?.clauses ?? []} />}
 
-      {showSkeleton && <PageRowsSkeleton rows={10} />}
+      {showSkeleton && <PageRowsSkeleton rows={FEED_PREVIEW_PAGE_SIZE} />}
 
-      {items.length > 0 && <PageRowsCard pages={items} />}
+      {shown.length > 0 && <FeedPreviewRows pages={shown} />}
 
       {empty && (
-        <PageListEmptyCard icon={ListFilter} message={nextCursor ? m['feeds.builder.preview_empty_page_more']() : m['feeds.builder.preview_empty']()} />
+        <div className="flex flex-col items-center gap-2.5 rounded-lg border bg-card px-5 py-11 text-center">
+          <ListFilter className="size-7 text-(--crowi-primary)" aria-hidden />
+          <p className="text-[15px] font-semibold">{nextCursor ? m['feeds.builder.preview_empty_page_more']() : m['feeds.builder.preview_empty']()}</p>
+        </div>
       )}
 
-      {current && (items.length > 0 || nextCursor !== undefined) && (
+      {/* Enough rows to fill the list need no further page; a search that stopped early still offers the rest. */}
+      {current && items.length < FEED_PREVIEW_PAGE_SIZE && nextCursor !== undefined && (
         <FeedLoadMore
           key={state.definitionKey}
-          hasNextPage={nextCursor !== undefined}
+          hasNextPage
           isLoading={status === 'loading'}
-          onLoadMore={() => nextCursor !== undefined && onRequestMore(nextCursor)}
+          onLoadMore={() => onRequestMore(nextCursor)}
           count={items.length}
           endMessage={m['feeds.builder.preview_end']()}
           loadedMessage={(count) => m['feeds.builder.preview_loaded']({ count })}

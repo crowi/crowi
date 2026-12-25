@@ -64,6 +64,12 @@ const button = (name: string) => screen.getByRole('button', { name });
 const queryButton = (name: string) => screen.queryByRole('button', { name });
 const nameInput = () => screen.getByLabelText(m['feeds.builder.name']());
 const pathInput = () => screen.getByRole('textbox', { name: m['feeds.builder.path_value']() });
+const pathChip = (path: string) => screen.getByRole('button', { name: m['feeds.builder.path_edit']({ path }) });
+/** Opens a saved path for editing; a path shows as a chip until then. */
+const editPath = (path: string) => {
+  fireEvent.click(pathChip(path));
+  return pathInput();
+};
 const type = (element: HTMLElement, value: string) => fireEvent.change(element, { target: { value } });
 const saveButton = () => screen.getByRole('button', { name: new RegExp(`^(${m['feeds.builder.save']()}|${m['feeds.builder.save_details']()})$`) });
 /** Enter as a browser handles it in a field: unless the key is taken, the form's submit button is clicked, or without one the form is submitted. */
@@ -79,8 +85,16 @@ const save = () => act(async () => fireEvent.click(saveButton()));
 const bar = (label: string = m['feeds.builder.add_condition']()) => screen.getByRole('group', { name: label });
 const addButton = (item: string, label?: string) => within(bar(label)).getByRole('button', { name: item });
 const addCondition = async (item: string, label?: string) => {
-  await act(async () => fireEvent.click(addButton(item, label)));
+  if (label !== m['feeds.builder.exclude_add']()) {
+    await act(async () => fireEvent.click(addButton(item, label)));
+    return;
+  }
+  fireEvent.keyDown(addButton(label, label), { key: 'Enter' });
+  await act(async () => fireEvent.click(screen.getByRole('menuitem', { name: item })));
+  // The row is added once the menu has closed.
+  await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
 };
+const openAuthorPanel = (index = 0) => fireEvent.click(screen.getAllByRole('button', { name: m['feeds.builder.people_roles_add']() })[index]);
 const tick = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
 /** Makes the edit under fake timers, so that the wait of the automatic preview it starts can be run out. */
 const autoPreview = async (edit: () => unknown) => {
@@ -183,7 +197,42 @@ describe('FeedBuilder conditions', () => {
 
     fireEvent.click(button(m['feeds.roles.remove']({ name: m['feeds.roles.hidden']() })));
 
-    expect(removeButton('add_author')).toHaveFocus();
+    expect(screen.getByRole('button', { name: m['feeds.builder.people_roles_add']() })).toHaveFocus();
+  });
+
+  it('adds an exclusion from the menu and moves the focus into its row', async () => {
+    renderBuilder();
+    await ready();
+    await addCondition(m['feeds.builder.add_author'](), m['feeds.builder.exclude_add']());
+
+    await waitFor(() => expect(screen.getByRole('button', { name: m['feeds.builder.people_roles_add']() })).toHaveFocus());
+  });
+
+  it('moves the focus to the add button of a new person row, and there on a row error', async () => {
+    renderBuilder();
+    await ready();
+    fillValid();
+    await addCondition(m['feeds.builder.add_author']());
+    const add = screen.getByRole('button', { name: m['feeds.builder.people_roles_add']() });
+    await waitFor(() => expect(add).toHaveFocus());
+
+    nameInput().focus();
+    await save();
+
+    expect(create).not.toHaveBeenCalled();
+    await waitFor(() => expect(add).toHaveFocus());
+    expect(add).toHaveAttribute('data-error-focus');
+  });
+
+  it('saves a path that is still being typed', async () => {
+    renderBuilder();
+    await ready();
+    fillValid();
+    fireEvent.click(button(m['feeds.builder.path_add']()));
+    type(pathInput(), '/projects');
+    await save();
+
+    expect(create.mock.lastCall?.[0].json.definition.match[0].values).toEqual(['/user', '/projects']);
   });
 
   it('sends exclusions only when there are some', async () => {
@@ -199,19 +248,38 @@ describe('FeedBuilder conditions', () => {
 });
 
 describe('FeedBuilder visibility', () => {
-  it('discloses what is shared only while sharing is chosen, in its own words', async () => {
+  const [DESIGN] = FEED_ROLES;
+  const radio = (name: 'private' | 'workspace') => screen.getByRole('radio', { name: m[`feeds.builder.visibility_${name}`]() });
+
+  it('says what sharing means under its choice, in short, and nothing under private', async () => {
     renderBuilder();
     await ready();
-    const workspace = screen.getByRole('radio', { name: m['feeds.builder.visibility_workspace']() });
+
+    expect(radio('private')).not.toHaveAttribute('aria-describedby');
+    const help = document.getElementById(radio('workspace').getAttribute('aria-describedby') ?? '');
+    expect(help).toHaveTextContent(m['feeds.builder.visibility_workspace_help']());
+    expect(help).toHaveTextContent(m['feeds.builder.disclosure']());
+    expect(screen.queryByRole('note')).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('server disclosure');
+  });
+
+  it('adds what concerns roles only while sharing a feed that names one', async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    schema.mockResolvedValue(makeApiResponse(200, makeRoleSchemaResponse()));
+    const match = [...makeFeedResponseDefinition().match, { field: 'author', roles: [{ id: DESIGN.id, name: DESIGN.name }] }] as Feed['definition']['match'];
+    renderBuilder({ mode: 'edit', feed: makeFeed({ visibility: 'private', definition: makeFeedResponseDefinition({ match }) }) });
+    await ready();
     expect(screen.queryByRole('note')).not.toBeInTheDocument();
 
-    fireEvent.click(workspace);
+    fireEvent.click(radio('workspace'));
     const note = screen.getByRole('note');
-    expect(note).toHaveTextContent(m['feeds.builder.disclosure']());
-    expect(workspace.getAttribute('aria-describedby')).toContain(note.id);
-    expect(document.body.textContent).not.toContain('server disclosure');
+    expect(note).toHaveTextContent(m['feeds.builder.disclosure_roles']());
+    expect(radio('workspace').getAttribute('aria-describedby')).toContain(note.id);
 
-    fireEvent.click(screen.getByRole('radio', { name: m['feeds.builder.visibility_private']() }));
+    fireEvent.click(radio('private'));
+    expect(screen.queryByRole('note')).not.toBeInTheDocument();
+    fireEvent.click(radio('workspace'));
+    fireEvent.click(button(m['feeds.roles.remove']({ name: DESIGN.name })));
     expect(screen.queryByRole('note')).not.toBeInTheDocument();
   });
 });
@@ -268,7 +336,7 @@ describe('FeedBuilder preview', () => {
     await tick(1);
 
     expect(preview).toHaveBeenCalledTimes(1);
-    expect(preview.mock.lastCall?.[0].json).toMatchObject({ limit: 10, definition: { match: [{ values: ['/ab'] }] } });
+    expect(preview.mock.lastCall?.[0].json).toMatchObject({ limit: 4, definition: { match: [{ values: ['/ab'] }] } });
     expect(create).not.toHaveBeenCalled();
     expect(patch).not.toHaveBeenCalled();
 
@@ -396,8 +464,8 @@ describe('FeedBuilder save', () => {
     await ready();
 
     expect(document.querySelector('img[src="x"], form b')).toBeNull();
-    expect(pathInput()).toHaveValue('/<b>x</b>');
-    for (const element of [nameInput(), screen.getByLabelText(m['feeds.builder.description']()), pathInput()]) {
+    expect(pathChip('/<b>x</b>')).toHaveTextContent('/<b>x</b>');
+    for (const element of [nameInput(), screen.getByLabelText(m['feeds.builder.description']()), editPath('/<b>x</b>')]) {
       expect(element).toHaveClass('[overflow-wrap:anywhere]');
       expect(element.className).not.toContain('break-all');
     }
@@ -589,7 +657,8 @@ describe('FeedBuilder role conditions', () => {
   const feedWith = (...match: Feed['definition']['match']) => makeFeed({ definition: makeFeedResponseDefinition({ match }) });
   const roleSelect = () => screen.getByRole('combobox', { name: m['feeds.roles.add']() });
   const removeRole = (name: string) => button(m['feeds.roles.remove']({ name }));
-  const pickRole = async (name: string) => {
+  const pickRole = async (name: string, row = 0) => {
+    openAuthorPanel(row);
     fireEvent.keyDown(roleSelect(), { key: 'Enter' });
     await act(async () => fireEvent.keyDown(screen.getByRole('option', { name }), { key: 'Enter' }));
   };
@@ -608,7 +677,8 @@ describe('FeedBuilder role conditions', () => {
     await pickRole(DESIGN.name);
     await pickRole(PLATFORM.name);
     await addCondition(m['feeds.builder.add_author'](), m['feeds.builder.exclude_add']());
-    fireEvent.keyDown(screen.getAllByRole('combobox', { name: m['feeds.roles.add']() })[1], { key: 'Enter' });
+    openAuthorPanel(1);
+    fireEvent.keyDown(roleSelect(), { key: 'Enter' });
     const option = screen.getByRole('option', { name: PLATFORM.name });
     await autoPreview(() => fireEvent.keyDown(option, { key: 'Enter' }));
     const definition = {
@@ -706,6 +776,7 @@ describe('FeedBuilder role conditions', () => {
     await act(() => view.client.refetchQueries({ queryKey: ['feeds', 'schema'] }));
 
     expect(await screen.findByText(m['feeds.roles.load_error']())).toBeInTheDocument();
+    openAuthorPanel();
     expect(roleSelect()).toBeDisabled();
 
     preview.mockClear();
@@ -851,7 +922,8 @@ describe('FeedBuilder leaving with changes', () => {
   it('asks on cancel and on a preview row, and goes there on discard', async () => {
     await edit();
     type(nameInput(), 'Draft');
-    await autoPreview(() => type(pathInput(), '/docs'));
+    const path = editPath('/projects');
+    await autoPreview(() => type(path, '/docs'));
 
     expect(follow(screen.getByTitle('/docs/1').closest('a') as HTMLElement)).toBe(false);
     expect(dialog()).not.toBeNull();
@@ -865,7 +937,7 @@ describe('FeedBuilder leaving with changes', () => {
 
   it.each<[string, () => void]>([
     ['the name', () => type(nameInput(), '')],
-    ['a condition that cannot be saved', () => type(pathInput(), '')],
+    ['a condition that cannot be saved', () => type(editPath('/projects'), '')],
   ])('asks when %s was changed into something that cannot be saved', async (_label, change) => {
     await edit();
     change();
@@ -1047,11 +1119,11 @@ describe('FeedBuilder with the worst data', () => {
     const wrapping = [
       screen.getByRole('link', { name: m['feeds.builder.back_to_feed']({ name: LONG_FEED_NAME }) }).querySelector('span'),
       nameInput(),
-      pathInput(),
-      screen.getByText('r'.repeat(100), { selector: 'span' }),
       screen.getByText(m['feeds.builder.ai_example']()),
     ];
     for (const element of wrapping) expect(element).toHaveClass('[overflow-wrap:anywhere]');
+    expect(screen.getByText(m['feeds.builder.role_chip']({ name: 'r'.repeat(100) }), { selector: 'span' })).toHaveClass('truncate');
+    expect(pathChip(LONG_FEED_PATH)).toHaveClass('truncate');
     expect(document.body.innerHTML).not.toContain('break-all');
   });
 
@@ -1085,9 +1157,9 @@ describe('FeedBuilder with the worst data', () => {
     renderBuilder({ mode: 'edit', feed: makeFeed({ definition: makeFeedResponseDefinition({ match }) }) });
     await ready();
 
-    const chosen = screen.getByTestId('user-picker-chosen');
-    expect(chosen).toHaveClass('min-w-0');
-    expect(within(chosen).getByText(username)).toHaveClass('truncate');
+    const chosen = screen.getByText(username, { selector: 'span' });
+    expect(chosen).toHaveClass('truncate', 'min-w-0');
+    expect(chosen.parentElement).toHaveClass('max-w-full', 'min-w-0');
     expectNoBreakAll();
   });
 
