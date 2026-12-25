@@ -15,6 +15,8 @@ v2 は sotarok の main 直コミット中心で開発しており、外部 PR �
 対応を場当たりにしないための手順。**公開ポリシーの正本は `CONTRIBUTING.md`**(外向き) —
 この skill はその maintainer 側の実行手順(内向き)で、両者は整合させて保守する。
 
+**Dependabot の PR はこの skill の対象外。** `/crowi-deps` の「Dependabot の PR」の手順で扱う。
+
 ## 起動例
 
 ```
