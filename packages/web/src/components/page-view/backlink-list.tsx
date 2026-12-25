@@ -9,7 +9,7 @@ import { UserAvatar } from '@/components/user-avatar';
 import { BACKLINKS_FETCH_LIMIT, useBacklinks } from '@/lib/use-backlinks';
 import { pagePathToHref } from '@/lib/page-path';
 import { SCROLL_TARGETS, scrollTargetRef } from '@/lib/scroll-to-section';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 const INITIAL_VISIBLE = 5;
 const PAGE_SIZE = 5;

@@ -21,7 +21,7 @@ import { signInNotice } from '@/lib/passkey-messages';
 import { usePasskeyAutofill } from '@/lib/use-passkey-autofill';
 import { usePasskeyCapability } from '@/lib/use-passkeys';
 import { ProviderButtons } from '@/components/auth/provider-buttons';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 /**
  * The federated failures worth naming. Everything else the callback can

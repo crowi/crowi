@@ -1,6 +1,6 @@
 'use client';
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { KeySquare, Loader2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';

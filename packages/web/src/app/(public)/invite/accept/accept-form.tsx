@@ -17,7 +17,7 @@ import { errorMessage } from '@/lib/error-message';
 import type { TwoFactorChallenge } from '@/lib/auth-login';
 import { storeTokens } from '@/lib/auth-token';
 import { issuedSessionPath } from '@/lib/login-redirect';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
 
 export function AcceptInviteForm() {

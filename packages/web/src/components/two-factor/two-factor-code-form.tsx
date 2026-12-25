@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { type TwoFactorMethod, verifyTwoFactor } from '@/lib/auth-login';
 import { halfWidthInput } from '@/lib/half-width-input';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 export interface TwoFactorCodeFormProps {
   challengeToken: string;

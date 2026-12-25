@@ -1,7 +1,7 @@
 'use client';
 
 import { type ListPagesRequest, PageStatusEnum, type PageWithRevision, type TocEntryResponse, unwrapRenderedAst } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { Compass, Folder, HelpCircle, MoreHorizontal, MoveRight, Pencil, Plus } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';

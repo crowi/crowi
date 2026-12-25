@@ -6,7 +6,7 @@ vi.mock('next/navigation', () => ({ usePathname }));
 vi.mock('@/lib/use-admin-plugins', () => ({ useAdminPlugins: vi.fn() }));
 vi.mock('@/lib/use-admin-users', () => ({ useAdminPendingUsersCount: vi.fn() }));
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { AdminBreadcrumb } from './admin-breadcrumb';
 import { isAdminSectionKey } from './admin-sections';
 import { ADMIN_NAV_GROUPS } from './admin-sidebar';

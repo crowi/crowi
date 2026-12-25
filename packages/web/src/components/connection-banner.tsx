@@ -3,7 +3,7 @@
 import { RefreshCw, WifiOff } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useConnection } from '@/lib/connection-context';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 export function ConnectionBanner() {
   const { state, error, retryIn, retry } = useConnection();

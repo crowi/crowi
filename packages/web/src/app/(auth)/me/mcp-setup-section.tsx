@@ -1,7 +1,7 @@
 'use client';
 
 import { CROWI_MCP_CLIENT_ID } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
 import { AlertCircle, Check, Copy, ExternalLink } from 'lucide-react';
 import { ClaudeMark, OpenAiMark } from '@/components/connected-app-marks';

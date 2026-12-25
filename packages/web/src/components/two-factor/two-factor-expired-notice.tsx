@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 /** Dead end of a challenge that timed out on a screen whose first step cannot be repeated. */
 export function TwoFactorExpiredNotice() {

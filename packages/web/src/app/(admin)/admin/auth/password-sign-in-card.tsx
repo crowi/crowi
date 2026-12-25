@@ -1,7 +1,7 @@
 'use client';
 
 import type { PasswordSignInScope, PasswordSignInStatusResponse } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { useId, useState } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';

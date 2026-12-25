@@ -14,7 +14,7 @@ import type { TwoFactorChallenge } from '@/lib/auth-login';
 import { storeTokens } from '@/lib/auth-token';
 import { errorMessage } from '@/lib/error-message';
 import { issuedSessionPath } from '@/lib/login-redirect';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 type Phase = 'activating' | 'two_factor' | 'expired' | 'method_required' | 'error';
 

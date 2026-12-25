@@ -1,6 +1,6 @@
 'use client';
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import { RequiredSetupPending } from '@/components/two-factor/required-setup-pending';
 import { Button } from '@/components/ui/button';

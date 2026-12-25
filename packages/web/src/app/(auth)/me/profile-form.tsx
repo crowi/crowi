@@ -10,7 +10,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { useUpdateProfile } from '@/lib/use-profile';
 import { errorMessage } from '@/lib/error-message';
 import type { UserProfileResponse, Language } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 interface ProfileFormProps {
   profile: UserProfileResponse;

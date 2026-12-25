@@ -2,7 +2,7 @@
 
 import type { PageWithRevision, TocEntryResponse } from '@crowi/api-contract';
 import { PageStatusEnum } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { ArrowUp, Edit2, LayoutFreeform } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Breadcrumb } from '@/components/breadcrumb';

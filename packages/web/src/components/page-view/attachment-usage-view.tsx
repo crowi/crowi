@@ -12,7 +12,7 @@ import { formatDateTime } from '@/lib/date-utils';
 import { AttachmentDetailModal } from './attachment-detail-modal';
 import { AttachmentThumbnail } from './attachment-thumbnail';
 import type { Attachment, PastAttachmentUsage } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 interface AttachmentUsageViewProps {
   pageId: string;

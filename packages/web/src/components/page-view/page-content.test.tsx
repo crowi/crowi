@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { PropsWithChildren } from 'react';
 import { createElement } from 'react';
 import type { PageWithRevision } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { renderMdastToReactNode } from '@/components/editor/render-mdast';
 import { previewComponents } from '@/components/editor/markdown-preview';
 import { producerHtmlFixtures } from '@/components/editor/__fixtures__/page-html';

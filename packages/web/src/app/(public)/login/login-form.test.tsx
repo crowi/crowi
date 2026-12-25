@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { type AppInfoQuery, makeAppInfo } from '@/lib/use-app-info.test-helpers';
 
 // LoginForm reads /app/info to decide whether to surface the "sign up" link.

@@ -1,7 +1,7 @@
 'use client';
 
 import type { AuthProvider, ExternalDirectoryUnavailableError, ExternalRolesResponse, ListAuthProvidersResponse, SyncRunResult } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { adminSecurityKeys } from './admin-security-keys';
 import { apiClient, apiFetchWithTimeout } from './api-client';

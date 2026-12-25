@@ -1,4 +1,4 @@
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { describe, expect, it } from 'vitest';
 
 // The wording agreed for requiring two-step verification. The screens' own tests find text through these keys.

@@ -9,7 +9,7 @@ import { useHasAccessToken } from './auth-token-store';
 import { getConnectionErrorHandlers } from './connection-error-ref';
 import { allowEditorToken, getEditorOwner, mayClearEditorTokens, readUserId } from './editor-reauth-account';
 import { isServerErrorStatus } from './is-network-error';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 interface User {
   id: string;

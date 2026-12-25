@@ -7,7 +7,7 @@ import type {
   TwoFactorSetupResponse,
   TwoFactorStatusResponse,
 } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiClient } from './api-client';

@@ -26,7 +26,7 @@ import {
   useDeleteAdminSearchMissQueries,
   useUpdateAdminSearchMissSettings,
 } from '@/lib/use-admin-search-misses';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 const QUERY_LIMIT = 100;
 

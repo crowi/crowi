@@ -26,7 +26,7 @@ vi.mock('next/navigation', () => {
   return { useRouter: () => router, usePathname: () => '/admin/plugins/edit', useSearchParams: () => params };
 });
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { AuthTestSignInPanel } from './auth-test-sign-in-panel';
 
 const provider: AuthProvider = {

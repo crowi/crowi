@@ -10,7 +10,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { useState } from 'react';
 
 interface CollabForceReloadDialogProps {

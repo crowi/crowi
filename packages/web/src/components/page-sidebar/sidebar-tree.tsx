@@ -4,7 +4,7 @@ import type { PageChildSegment } from '@crowi/api-contract';
 import { CornerLeftUp } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { usePageChildrenLevels } from '@/lib/use-page-children';
 import { cn } from '@/lib/utils';
 import { pageDisplayName, pagePathToHref } from '@/lib/page-path';

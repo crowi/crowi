@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Card, CardContent } from '@/components/ui/card';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 /** The operation went through, but no session was issued: the account signs in with an external account or a passkey. */
 export function SignInMethodRequiredNotice() {

@@ -3,7 +3,7 @@
  * only: the server's message and the authenticator's are never shown.
  */
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { errorMessage } from './error-message';
 import { DEFAULT_RETRY_AFTER_SECONDS, type PasskeyFailure } from './passkey-browser';
 

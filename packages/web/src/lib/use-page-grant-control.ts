@@ -1,7 +1,7 @@
 'use client';
 
 import { PageGrantEnum, type PageWithRevision } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { useIsMutating, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { PAGE_GRANT_MUTATION_KEY, useSetPageGrant } from './use-page-mutations';

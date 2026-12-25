@@ -30,7 +30,7 @@ vi.mock('@/lib/use-passkeys', () => ({ usePasskeyCapability }));
 vi.mock('./password-sign-in-card', () => ({ PasswordSignInCard: () => <div data-testid="password-sign-in" /> }));
 vi.mock('./two-factor-requirement-card', () => ({ TwoFactorRequirementCard: () => <div data-testid="two-factor-requirement" /> }));
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { AuthProviderRequestError } from '@/lib/use-admin-auth-providers';
 import AdminAuthPage from './page';
 import { RegistrationForm } from './registration-form';

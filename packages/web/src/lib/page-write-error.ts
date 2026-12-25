@@ -1,5 +1,5 @@
 import { InsufficientScopeErrorSchema, PageNotGrantedErrorSchema, PageWriteNotGrantedErrorSchema } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { errorMessage } from './error-message';
 
 /**

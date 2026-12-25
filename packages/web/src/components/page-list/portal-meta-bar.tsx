@@ -1,7 +1,7 @@
 'use client';
 
 import type { PageWithRevision } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { Link2, MessageSquare, Paperclip } from 'lucide-react';
 import { useState } from 'react';
 import { AttachmentList } from '@/components/page-view/attachment-list';

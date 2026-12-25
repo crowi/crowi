@@ -18,7 +18,7 @@ vi.mock('@/lib/api-client', () => ({
   apiClient: { pages: { $delete: remove, revert: { $post: revert }, 'restore-preview': { $post: restorePreview } } },
 }));
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { PageListItem } from './page-list-item';
 
 function makePage(overrides: Partial<Page> = {}): Page {

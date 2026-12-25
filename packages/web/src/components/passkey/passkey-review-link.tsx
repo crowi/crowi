@@ -1,6 +1,6 @@
 'use client';
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 /** The card's anchor. The link itself goes to the registered heading element, not to an id lookup (RFC-0026 §13 C-1). */
 export const PASSKEYS_ANCHOR = 'passkeys';

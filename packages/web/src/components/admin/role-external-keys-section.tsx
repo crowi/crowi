@@ -1,7 +1,7 @@
 'use client';
 
 import type { AuthProvider, Role, RoleExternalKey } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { useId, useRef, useState } from 'react';
 import { OptionSelect } from '@/components/page-access/binding-row-parts';
 import {

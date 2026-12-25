@@ -23,7 +23,7 @@ import { useAppInfo } from '@/lib/use-app-info';
 import { useFreshTwoFactorStatus } from '@/lib/use-two-factor';
 import { clearTokens } from '@/lib/auth-token';
 import { mayClearEditorTokens } from '@/lib/editor-reauth-account';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 /**
  * Editor-only inline re-authentication modal.

@@ -8,7 +8,7 @@ import { useRecentlyViewedPages } from '@/lib/use-recently-viewed';
 import { pagePathToHref } from '@/lib/page-path';
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
 import { SearchSuggestionItem } from './search-suggestion-item';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 const SUGGESTION_DEBOUNCE_MS = 200;
 const MOBILE_SUGGESTION_LIMIT = 12;

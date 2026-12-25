@@ -33,7 +33,7 @@ const { loginWithPassword, clearTokens } = vi.hoisted(() => ({
 vi.mock('@/lib/auth-login', () => ({ loginWithPassword }));
 vi.mock('@/lib/auth-token', async (importActual) => ({ ...(await importActual<typeof import('@/lib/auth-token')>()), clearTokens }));
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { getEditorOwner } from './editor-reauth-account';
 import { SessionReauthProvider, useReauthSuppressed, useSessionReauthRequired, isReauthSuppressed } from './session-reauth-context';
 import { mkAccessToken, mkToken } from './test-utils/mocks';

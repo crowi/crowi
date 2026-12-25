@@ -1,6 +1,6 @@
 'use client';
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
 import { Suspense } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';

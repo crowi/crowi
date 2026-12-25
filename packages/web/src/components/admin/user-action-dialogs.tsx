@@ -20,7 +20,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { EmailConflictError, useEditAdminUser, useInviteAdminUsers, useUnlinkAdminUserIdentity, useUpdateAdminUserEmail } from '@/lib/use-admin-users';
 import { cn } from '@/lib/utils';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 /**
  * Permissive email check used purely to flag obvious typos before submitting.

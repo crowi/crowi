@@ -8,7 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { ErrorAlert } from '@/components/ui/error-alert';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { useAdminSearch } from '@/lib/use-admin-search';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 export default function AdminSearchPage() {
   const { data, isLoading, error } = useAdminSearch();

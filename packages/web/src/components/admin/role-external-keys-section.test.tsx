@@ -22,7 +22,7 @@ vi.mock('@/lib/api-client', () => ({
   },
 }));
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { AdminOperationPanel } from '@/components/admin/admin-operation-status';
 import { useAdminOperationRunner } from '@/lib/use-admin-access';
 import { RoleExternalKeysSection, useMappingFlow } from './role-external-keys-section';

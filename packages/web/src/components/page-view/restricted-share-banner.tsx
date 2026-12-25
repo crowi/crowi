@@ -2,7 +2,7 @@
 
 import type { PageAccessSummary, PageWithRevision } from '@crowi/api-contract';
 import { PageStatusEnum } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { Link2 } from 'lucide-react';
 import { PageLinkShareUrl } from '@/components/page-link-share-url';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';

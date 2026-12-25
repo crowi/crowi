@@ -1,7 +1,7 @@
 'use client';
 
 import { PasskeyNameSchema, type PasskeyStatus, type PasskeySummary } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useRef, useState } from 'react';
 import { RecentSignIn } from '@/components/recent-sign-in';

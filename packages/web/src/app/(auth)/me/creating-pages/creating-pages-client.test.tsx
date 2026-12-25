@@ -1,5 +1,5 @@
 import type { DraftSummary } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { nextLinkMockModule } from '@/lib/test-utils/mocks';

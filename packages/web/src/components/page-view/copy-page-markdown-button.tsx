@@ -1,7 +1,7 @@
 'use client';
 
 import type { PageWithRevision } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { AlertCircle, Check, ClipboardCopy } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { copyFailureMessage, useCopyFeedback } from '@/lib/use-copy-feedback';

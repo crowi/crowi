@@ -1,7 +1,7 @@
 'use client';
 
 import type { TwoFactorBackupCodesResponse, TwoFactorMethod } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { useEffect, useId, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';

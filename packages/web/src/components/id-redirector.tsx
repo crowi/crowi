@@ -12,7 +12,7 @@ import { useClaimPageLinkAccess } from '@/lib/use-claim-page-link-access';
 import { usePage } from '@/lib/use-page';
 import { pagePathToHref } from '@/lib/page-path';
 import { skipRouteFocusFor } from '@/lib/use-route-focus';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 /** A value of any other shape (a share URL cut off part-way) cannot claim, so the id URL only reads the Page. */
 const ACCESS_KEY_SHAPE = /^[A-Za-z0-9_-]{22}$/;

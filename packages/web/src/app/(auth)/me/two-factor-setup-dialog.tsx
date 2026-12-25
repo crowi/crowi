@@ -11,7 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { halfWidthInput } from '@/lib/half-width-input';
 import { useConfirmTwoFactorSetup, useStartTwoFactorSetup } from '@/lib/use-two-factor';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { BackupCodesStep, TwoFactorDialogShell } from './two-factor-dialog-shell';
 
 interface Props {
