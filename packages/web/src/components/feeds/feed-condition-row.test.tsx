@@ -11,7 +11,7 @@ vi.mock('@/lib/api-client', () => ({ apiClient: { pages: { autocomplete: { $get:
 vi.mock('@/lib/use-app-info', () => ({ useAppInfo: () => ({ data: undefined }) }));
 
 import { m } from '@paraglide/messages.js';
-import type { FeedFormCondition } from '@/lib/feed-definition';
+import { type FeedFormCondition, type FeedFormDefinition, toFeedRequestDefinition } from '@/lib/feed-definition';
 import { FeedConditionRow, type FeedRoleChoices } from './feed-condition-row';
 
 const onRemove = vi.fn();
@@ -19,7 +19,9 @@ const changes = vi.fn();
 
 const NO_ROLES: FeedRoleChoices = { catalog: makeFeedSchemaResponse(), pending: false, failed: false, retry: () => {} };
 
-function Harness({ initial, error, roleChoices = NO_ROLES }: { initial: FeedFormCondition; error?: string; roleChoices?: FeedRoleChoices }) {
+type HarnessProps = { initial: FeedFormCondition; error?: string; roleChoices?: FeedRoleChoices; blockedDescribedBy?: string };
+
+function Harness({ initial, error, roleChoices = NO_ROLES, blockedDescribedBy }: HarnessProps) {
   const [row, setRow] = useState(initial);
   return (
     <FeedConditionRow
@@ -30,6 +32,7 @@ function Harness({ initial, error, roleChoices = NO_ROLES }: { initial: FeedForm
       remember={() => {}}
       roleChoices={roleChoices}
       error={error}
+      blockedDescribedBy={blockedDescribedBy}
       onRemove={onRemove}
       onChange={(next) => {
         changes(next);
@@ -39,15 +42,28 @@ function Harness({ initial, error, roleChoices = NO_ROLES }: { initial: FeedForm
   );
 }
 
-const renderRow = (initial: FeedFormCondition, error?: string, roleChoices?: FeedRoleChoices) =>
+const renderRow = (initial: FeedFormCondition, error?: string, roleChoices?: FeedRoleChoices, blockedDescribedBy?: string) =>
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <Harness initial={initial} error={error} roleChoices={roleChoices} />
+      <Harness initial={initial} error={error} roleChoices={roleChoices} blockedDescribedBy={blockedDescribedBy} />
     </QueryClientProvider>,
   );
 
+const removeCondition = (field: 'add_author' | 'conditions') =>
+  screen.getByRole('button', { name: m['feeds.builder.remove_condition_named']({ name: m[`feeds.builder.${field}`]() }) });
 const group = (name: string) => screen.getByRole('group', { name });
 const lastChange = () => changes.mock.lastCall?.[0];
+/** The clause the row would be sent as after its last change. */
+const sentClause = () => {
+  const form: FeedFormDefinition = { schemaVersion: 1, sort: { by: 'updatedAt', dir: 'desc' }, match: [lastChange()], exclude: [], lockedDefinition: false };
+  return toFeedRequestDefinition(form, NO_ROLES.catalog).definition.match[0];
+};
+/** The text a sentence message puts before and after its control. */
+const fragments = (message: (inputs: { input: string }) => string) =>
+  message({ input: '\u0000' })
+    .split('\u0000')
+    .map((part) => part.trim());
+const precedes = (a: Node, b: Node) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
 
 beforeEach(() => {
   // jsdom has no layout, and the select scrolls its chosen option into view.
@@ -79,9 +95,10 @@ describe('FeedConditionRow', () => {
     expect(screen.getByText(m['feeds.validation.keyword']({ max: 200 }))).toBeInTheDocument();
   });
 
-  it('groups a path condition in a fieldset and offers paths for what is typed', async () => {
+  it('groups a path condition under its name and offers paths for what is typed', async () => {
     renderRow({ id: 'c1', kind: 'path', op: 'prefix', values: [''] });
-    expect(group(m['feeds.builder.add_path']()).tagName).toBe('FIELDSET');
+    expect(group(m['feeds.builder.add_path']())).toHaveAttribute('data-condition-row');
+    expect(screen.getByRole('button', { name: m['feeds.builder.remove_condition_named']({ name: m['feeds.builder.add_path']() }) })).toBeInTheDocument();
     const input = screen.getByRole('textbox', { name: m['feeds.builder.path_value']() });
     expect(input).toHaveClass('[overflow-wrap:anywhere]');
 
@@ -188,6 +205,94 @@ describe('FeedConditionRow', () => {
     expect(screen.getByRole('combobox', { name: m['feeds.builder.time_unit']() })).toBeInTheDocument();
   });
 
+  it.each<[string, FeedFormCondition, (inputs: { input: string }) => string, () => HTMLElement]>([
+    [
+      'a keyword',
+      { id: 'c1', kind: 'text', query: '' },
+      m['feeds.builder.keyword_contains'],
+      () => screen.getByRole('textbox', { name: m['feeds.builder.keyword_label']() }),
+    ],
+    [
+      'an update period',
+      { id: 'c1', kind: 'updatedAt', start: 'within', within: { n: '7', unit: 'd' }, after: '', before: '' },
+      m['feeds.builder.time_period_updated'],
+      () => screen.getByLabelText(m['feeds.builder.time_number']()),
+    ],
+    [
+      'a creation period',
+      { id: 'c1', kind: 'createdAt', start: 'within', within: { n: '7', unit: 'd' }, after: '', before: '' },
+      m['feeds.builder.time_period_created'],
+      () => screen.getByLabelText(m['feeds.builder.time_number']()),
+    ],
+    [
+      'the smallest depth',
+      { id: 'c1', kind: 'depth', min: '', max: '' },
+      m['feeds.builder.depth_from'],
+      () => screen.getByLabelText(m['feeds.builder.depth_min']()),
+    ],
+    [
+      'the largest depth',
+      { id: 'c1', kind: 'depth', min: '', max: '' },
+      m['feeds.builder.depth_to'],
+      () => screen.getByLabelText(m['feeds.builder.depth_max']()),
+    ],
+  ])('words %s as a sentence around its control', (_label, initial, message, control) => {
+    renderRow(initial);
+    const [lead, tail] = fragments(message);
+
+    expect(lead || tail).toBeTruthy();
+    if (lead) expect(precedes(screen.getByText(lead), control())).toBe(true);
+    if (tail) expect(precedes(control(), screen.getByText(tail))).toBe(true);
+  });
+
+  it.each<[string, FeedFormCondition]>([
+    ['an author', { id: 'c1', kind: 'author', users: [], viewer: true, roles: [] }],
+    ['a last updater', { id: 'c1', kind: 'lastUpdater', users: [], viewer: true }],
+  ])('ends the sentence of %s after the controls that choose people', (_label, initial) => {
+    renderRow(initial);
+
+    expect(precedes(screen.getByRole('button', { name: m['feeds.builder.people_add']() }), screen.getByText(m['feeds.builder.people_any']()))).toBe(true);
+  });
+
+  it('switches between a period and dates without losing either', () => {
+    renderRow({ id: 'c1', kind: 'createdAt', start: 'within', within: { n: '30', unit: 'd' }, after: '', before: '2026-03-01T00:00:00Z' });
+    fireEvent.click(screen.getByRole('button', { name: m['feeds.builder.time_datetime_mode']() }));
+    const after = screen.getByLabelText(m['feeds.builder.time_start_after']());
+
+    expect(lastChange()).toMatchObject({ start: 'none', within: { n: '30' }, before: '2026-03-01T00:00:00Z' });
+    expect(sentClause()).toEqual({ field: 'createdAt', before: '2026-03-01T00:00:00Z' });
+    expect(after).toHaveFocus();
+    fireEvent.change(after, { target: { value: '2026-02-03T04:05:06' } });
+    expect(lastChange().start).toBe('after');
+    expect(sentClause()).toEqual({ field: 'createdAt', after: lastChange().after, before: '2026-03-01T00:00:00Z' });
+    fireEvent.change(after, { target: { value: '' } });
+    expect(lastChange().start).toBe('none');
+    expect(sentClause()).toEqual({ field: 'createdAt', before: '2026-03-01T00:00:00Z' });
+    fireEvent.change(after, { target: { value: '2026-02-03T04:05:06' } });
+
+    fireEvent.click(screen.getByRole('button', { name: m['feeds.builder.time_period_mode']() }));
+    expect(lastChange()).toMatchObject({ start: 'within', within: { n: '30' }, before: '2026-03-01T00:00:00Z' });
+    expect(lastChange().after).not.toBe('');
+    expect(sentClause()).toEqual({ field: 'createdAt', after: { within: '30d' }, before: '2026-03-01T00:00:00Z' });
+    expect(screen.getByLabelText(m['feeds.builder.time_number']())).toHaveFocus();
+
+    fireEvent.click(screen.getByRole('button', { name: m['feeds.builder.time_datetime_mode']() }));
+    expect(lastChange().start).toBe('after');
+    expect(sentClause()).toEqual({ field: 'createdAt', after: lastChange().after, before: '2026-03-01T00:00:00Z' });
+  });
+
+  it.each<[string, FeedFormCondition]>([
+    ['an editable row', { id: 'c1', kind: 'depth', min: '1', max: '' }],
+    ['a locked row', { id: 'c1', kind: 'locked', raw: {}, reason: 'unknown' }],
+  ])('outlines %s that keeps the conditions from being saved', (_label, row) => {
+    renderRow(row, undefined, undefined, 'why');
+    const flagged = document.querySelector('[data-condition-blocked]');
+
+    expect(flagged).toHaveClass('border-destructive');
+    expect(flagged).toHaveAttribute('aria-describedby', 'why');
+    expect(document.querySelector('[data-remove-condition]')).toHaveAttribute('aria-describedby', 'why');
+  });
+
   it('takes a depth range and kinds of page', () => {
     const { unmount } = renderRow({ id: 'c1', kind: 'depth', min: '', max: '' });
     fireEvent.change(screen.getByLabelText(m['feeds.builder.depth_max']()), { target: { value: '3' } });
@@ -211,10 +316,11 @@ describe('FeedConditionRow', () => {
     const raw = { field: 'commenter', query: 'secret' };
     renderRow({ id: 'c1', kind: 'locked', raw, reason: 'unknown' });
 
-    const row = group(m['feeds.builder.locked_condition']());
+    const row = group(m['feeds.builder.conditions']());
+    expect(screen.getByText(m['feeds.builder.locked_condition']())).toBeInTheDocument();
     expect(row.querySelectorAll('input, select, textarea, [role="combobox"]')).toHaveLength(0);
     expect(screen.queryByText('secret')).not.toBeInTheDocument();
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: m['feeds.builder.remove_condition']() })));
+    await act(async () => fireEvent.click(removeCondition('conditions')));
     expect(onRemove).toHaveBeenCalled();
     expect(changes).not.toHaveBeenCalled();
   });
@@ -265,7 +371,7 @@ describe('FeedConditionRow', () => {
     fireEvent.click(removeRole(DESIGN.name));
     expect(removeRole(PLATFORM.name)).toHaveFocus();
     fireEvent.click(removeRole(PLATFORM.name));
-    expect(screen.getByRole('button', { name: m['feeds.builder.remove_condition']() })).toHaveFocus();
+    expect(removeCondition('add_author')).toHaveFocus();
   });
 
   it('shows control characters in a role name as text', () => {

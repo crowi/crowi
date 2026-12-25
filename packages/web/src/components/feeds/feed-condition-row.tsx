@@ -2,8 +2,8 @@
 
 import { AutocompleteRequestSchema, FeedPathOpSchema, type FeedSchemaResponse, SearchPageTypeSchema } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
-import { X } from 'lucide-react';
-import { type FocusEvent, type Ref, useEffect, useId, useRef, useState } from 'react';
+import { Trash2, X } from 'lucide-react';
+import { type FocusEvent, type ReactNode, type Ref, useEffect, useId, useRef, useState } from 'react';
 import { OptionSelect } from '@/components/page-access/binding-row-parts';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -21,10 +21,11 @@ import {
   selectableRole,
   toLocalDateTimeInput,
 } from '@/lib/feed-definition';
-import { FIELD_LABELS, PATH_MODE_LABELS, TYPE_LABELS, UNIT_LABELS } from '@/lib/feed-labels';
+import { FIELD_ICONS, FIELD_LABELS, PATH_MODE_LABELS, TYPE_LABELS, UNIT_LABELS } from '@/lib/feed-labels';
 import { useDebouncedValue } from '@/lib/use-debounced-value';
 import { usePagePathCandidates } from '@/lib/use-page-path-candidates';
 import { memberDirectorySource, type PickerUser } from '@/lib/user-picker-sources';
+import { cn } from '@/lib/utils';
 
 const SUGGESTION_DEBOUNCE_MS = 300;
 const SUGGESTION_LIMIT = 25;
@@ -59,7 +60,23 @@ export interface FeedConditionRowProps {
   onRemove: () => void;
   /** The focus left the row, so what was typed into it can be judged. */
   onLeave?: () => void;
-  ref?: Ref<HTMLFieldSetElement>;
+  /** Id of the message saying why this row keeps the conditions from being saved; the row is outlined when given. */
+  blockedDescribedBy?: string;
+  ref?: Ref<HTMLDivElement>;
+}
+
+const SLOT = '\u0000';
+
+/** A sentence around a control. The message holds the place of the control, so each language can put it where it belongs. */
+function Sentence({ message, children }: { message: (inputs: { input: string }) => string; children: ReactNode }) {
+  const [lead, tail] = message({ input: SLOT }).split(SLOT);
+  return (
+    <>
+      {lead?.trim() && <span>{lead}</span>}
+      {children}
+      {tail?.trim() && <span>{tail}</span>}
+    </>
+  );
 }
 
 /**
@@ -80,7 +97,7 @@ function useFocusAfterRemove() {
       removes?.[index - 1] ??
       list?.querySelector<HTMLElement>('[data-add-value]:not(:disabled), [data-add-role] [role="combobox"]:not(:disabled)') ??
       removes?.[0] ??
-      list?.closest('fieldset')?.querySelector<HTMLElement>('[data-remove-condition]');
+      list?.closest('[data-condition-row]')?.querySelector<HTMLElement>('[data-remove-condition]');
     target?.focus();
   });
 
@@ -198,12 +215,6 @@ function PathFields({ row, limits, aria, onChange }: { row: RowOf<'path'>; limit
 
   return (
     <div ref={listRef} className="min-w-0 space-y-2">
-      <OptionSelect
-        label={m['feeds.builder.path_mode']()}
-        value={row.op}
-        options={FeedPathOpSchema.options.map((op) => ({ value: op, label: PATH_MODE_LABELS[op]() }))}
-        onChange={(op) => onChange({ ...row, op: FeedPathOpSchema.parse(op) })}
-      />
       {row.values.map((value, index) => (
         <FeedPathValueInput
           key={keys[index]}
@@ -232,6 +243,13 @@ function PathFields({ row, limits, aria, onChange }: { row: RowOf<'path'>; limit
       >
         {m['feeds.builder.path_add']()}
       </Button>
+      <OptionSelect
+        label={m['feeds.builder.path_mode']()}
+        value={row.op}
+        options={FeedPathOpSchema.options.map((op) => ({ value: op, label: PATH_MODE_LABELS[op]() }))}
+        onChange={(op) => onChange({ ...row, op: FeedPathOpSchema.parse(op) })}
+        className="w-auto max-w-full"
+      />
       <p className="text-xs text-muted-foreground">{m['feeds.builder.path_help']()}</p>
     </div>
   );
@@ -244,7 +262,10 @@ export function FeedPeopleFields({
   resolve,
   remember,
   onChange,
+  children,
 }: {
+  /** The roles of an author row, which belong to the same sentence as the people. */
+  children?: ReactNode;
   row: RowOf<'author' | 'lastUpdater'>;
   limits: Limits;
   aria: ErrorAria;
@@ -268,74 +289,77 @@ export function FeedPeopleFields({
   };
 
   return (
-    <div ref={listRef} className="min-w-0 space-y-2">
-      <p className="text-xs text-muted-foreground">{m['feeds.builder.people_or']()}</p>
-      <label className="flex items-start gap-2 text-sm">
-        <input
-          type="checkbox"
-          className="mt-0.5 size-4 shrink-0"
-          checked={row.viewer}
-          onChange={(event) => onChange({ ...row, viewer: event.target.checked })}
-          {...aria}
-          aria-describedby={[viewerHelpId, aria['aria-describedby']].filter(Boolean).join(' ')}
-        />
-        <span className="min-w-0">{m['feeds.builder.viewer']()}</span>
-      </label>
-      <p id={viewerHelpId} className="text-xs text-muted-foreground">
-        {m['feeds.builder.viewer_help']()}
-      </p>
-      {row.users.map((slot, index) => {
-        const gone = slot.user !== null && isGoneUser(slot.user);
-        return (
-          <div key={slot.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
-            {gone ? (
-              <div className="min-w-0 space-y-2">
-                <span className="inline-flex rounded-full bg-muted px-2 py-0.5 text-xs font-medium">{m['feeds.builder.deleted_user_chip']()}</span>
+    <div className="min-w-0 space-y-2">
+      <div ref={listRef} className="min-w-0 space-y-2">
+        <label className="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="mt-0.5 size-4 shrink-0"
+            checked={row.viewer}
+            onChange={(event) => onChange({ ...row, viewer: event.target.checked })}
+            {...aria}
+            aria-describedby={[viewerHelpId, aria['aria-describedby']].filter(Boolean).join(' ')}
+          />
+          <span className="min-w-0">{m['feeds.builder.viewer']()}</span>
+        </label>
+        {row.users.map((slot, index) => {
+          const gone = slot.user !== null && isGoneUser(slot.user);
+          return (
+            <div key={slot.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
+              {gone ? (
+                <div className="min-w-0 space-y-2">
+                  <span className="inline-flex rounded-full bg-muted px-2 py-0.5 text-xs font-medium">{m['feeds.builder.deleted_user_chip']()}</span>
+                  <UserPicker
+                    source={memberDirectorySource}
+                    value=""
+                    resolve={resolve}
+                    takenIds={taken}
+                    ariaLabel={m['feeds.builder.people_add']()}
+                    onChange={(user) => user && pick(slot.id, user)}
+                  />
+                </div>
+              ) : (
                 <UserPicker
                   source={memberDirectorySource}
-                  value=""
+                  value={slot.user?.id ?? ''}
                   resolve={resolve}
                   takenIds={taken}
                   ariaLabel={m['feeds.builder.people_add']()}
-                  onChange={(user) => user && pick(slot.id, user)}
+                  onChange={(user) => pick(slot.id, user)}
                 />
-              </div>
-            ) : (
-              <UserPicker
-                source={memberDirectorySource}
-                value={slot.user?.id ?? ''}
-                resolve={resolve}
-                takenIds={taken}
-                ariaLabel={m['feeds.builder.people_add']()}
-                onChange={(user) => pick(slot.id, user)}
-              />
-            )}
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label={m['feeds.builder.remove_user']()}
-              data-remove-value
-              onClick={() => {
-                removing(index);
-                setSlots(row.users.filter((other) => other.id !== slot.id));
-              }}
-            >
-              <X />
-            </Button>
-          </div>
-        );
-      })}
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        data-add-value
-        disabled={row.users.length >= limits.maxValuesPerCondition}
-        onClick={() => setSlots([...row.users, { id: newConditionId(), user: null }])}
-      >
-        {m['feeds.builder.people_add']()}
-      </Button>
+              )}
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={m['feeds.builder.remove_user']()}
+                data-remove-value
+                onClick={() => {
+                  removing(index);
+                  setSlots(row.users.filter((other) => other.id !== slot.id));
+                }}
+              >
+                <X />
+              </Button>
+            </div>
+          );
+        })}
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          data-add-value
+          disabled={row.users.length >= limits.maxValuesPerCondition}
+          onClick={() => setSlots([...row.users, { id: newConditionId(), user: null }])}
+        >
+          {m['feeds.builder.people_add']()}
+        </Button>
+      </div>
+      {children}
+      <p className="text-sm">{m['feeds.builder.people_any']()}</p>
+      <p id={viewerHelpId} className="text-xs text-muted-foreground">
+        {m['feeds.builder.viewer_help']()}
+      </p>
     </div>
   );
 }
@@ -465,45 +489,68 @@ export function FeedTimeFields({
   onChange: (row: FeedFormCondition) => void;
 }) {
   const numberId = useId();
+  const containerRef = useRef<HTMLDivElement>(null);
+  const switched = useRef(false);
+  const period = row.start === 'within';
+
+  useEffect(() => {
+    if (!switched.current) return;
+    switched.current = false;
+    containerRef.current?.querySelector('input')?.focus();
+  }, [period]);
+
+  const switchTo = (start: RowOf<'createdAt' | 'updatedAt'>['start']) => {
+    switched.current = true;
+    onChange({ ...row, start });
+  };
+  const before = <DateTimeField label={m['feeds.builder.time_before']()} iso={row.before} aria={aria} onChange={(before) => onChange({ ...row, before })} />;
 
   return (
-    <div className="min-w-0 space-y-2">
-      <OptionSelect
-        label={m['feeds.builder.time_start']()}
-        value={row.start}
-        options={[
-          { value: 'none', label: m['feeds.builder.time_start_none']() },
-          { value: 'within', label: m['feeds.builder.time_start_within']() },
-          { value: 'after', label: m['feeds.builder.time_start_after']() },
-        ]}
-        onChange={(start) => onChange({ ...row, start: start as RowOf<'updatedAt'>['start'] })}
-      />
-      {row.start === 'within' && (
-        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-end gap-2">
-          <div className="min-w-0 space-y-1">
-            <Label htmlFor={numberId}>{m['feeds.builder.time_number']()}</Label>
-            <Input
-              id={numberId}
-              type="text"
-              inputMode="numeric"
-              value={row.within.n}
-              onChange={(event) => onChange({ ...row, within: { ...row.within, n: event.target.value } })}
-              {...aria}
-            />
+    <div ref={containerRef} className="min-w-0 space-y-2">
+      {period ? (
+        <>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-2 text-sm">
+            <Sentence message={row.kind === 'createdAt' ? m['feeds.builder.time_period_created'] : m['feeds.builder.time_period_updated']}>
+              <Label htmlFor={numberId} className="sr-only">
+                {m['feeds.builder.time_number']()}
+              </Label>
+              <Input
+                id={numberId}
+                type="text"
+                inputMode="numeric"
+                className="w-20"
+                value={row.within.n}
+                onChange={(event) => onChange({ ...row, within: { ...row.within, n: event.target.value } })}
+                {...aria}
+              />
+              <OptionSelect
+                label={m['feeds.builder.time_unit']()}
+                value={row.within.unit}
+                options={withinUnits.map((unit) => ({ value: unit, label: UNIT_LABELS[unit]() }))}
+                onChange={(unit) => onChange({ ...row, within: { ...row.within, unit: unit as RowOf<'createdAt' | 'updatedAt'>['within']['unit'] } })}
+                className="w-auto"
+              />
+            </Sentence>
           </div>
-          <OptionSelect
-            label={m['feeds.builder.time_unit']()}
-            value={row.within.unit}
-            options={withinUnits.map((unit) => ({ value: unit, label: UNIT_LABELS[unit]() }))}
-            onChange={(unit) => onChange({ ...row, within: { ...row.within, unit: unit as RowOf<'updatedAt'>['within']['unit'] } })}
+          <Button type="button" variant="ghost" size="sm" onClick={() => switchTo(row.after !== '' ? 'after' : 'none')}>
+            {m['feeds.builder.time_datetime_mode']()}
+          </Button>
+          {before}
+        </>
+      ) : (
+        <>
+          <DateTimeField
+            label={m['feeds.builder.time_start_after']()}
+            iso={row.after}
+            aria={aria}
+            onChange={(after) => onChange({ ...row, after, start: after === '' ? 'none' : 'after' })}
           />
-        </div>
+          {before}
+          <Button type="button" variant="ghost" size="sm" onClick={() => switchTo('within')}>
+            {m['feeds.builder.time_period_mode']()}
+          </Button>
+        </>
       )}
-      {row.start === 'after' && (
-        <DateTimeField label={m['feeds.builder.time_start_after']()} iso={row.after} aria={aria} onChange={(after) => onChange({ ...row, after })} />
-      )}
-      <p className="text-sm font-medium">{m['feeds.builder.time_end']()}</p>
-      <DateTimeField label={m['feeds.builder.time_before']()} iso={row.before} aria={aria} onChange={(before) => onChange({ ...row, before })} />
       <p className="text-xs text-muted-foreground">{m['feeds.builder.time_help']()}</p>
       {row.kind === 'createdAt' && <p className="text-xs text-muted-foreground">{m['feeds.builder.created_help']()}</p>}
     </div>
@@ -514,16 +561,18 @@ export function FeedDepthFields({ row, aria, onChange }: { row: RowOf<'depth'>; 
   const minId = useId();
   const maxId = useId();
   const field = (id: string, label: string, value: string, set: (value: string) => void) => (
-    <div className="min-w-0 space-y-1">
-      <Label htmlFor={id}>{label}</Label>
-      <Input id={id} type="text" inputMode="numeric" value={value} onChange={(event) => set(event.target.value)} {...aria} />
-    </div>
+    <>
+      <Label htmlFor={id} className="sr-only">
+        {label}
+      </Label>
+      <Input id={id} type="text" inputMode="numeric" className="w-20" value={value} onChange={(event) => set(event.target.value)} {...aria} />
+    </>
   );
   return (
     <div className="min-w-0 space-y-2">
-      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2">
-        {field(minId, m['feeds.builder.depth_min'](), row.min, (min) => onChange({ ...row, min }))}
-        {field(maxId, m['feeds.builder.depth_max'](), row.max, (max) => onChange({ ...row, max }))}
+      <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
+        <Sentence message={m['feeds.builder.depth_from']}>{field(minId, m['feeds.builder.depth_min'](), row.min, (min) => onChange({ ...row, min }))}</Sentence>
+        <Sentence message={m['feeds.builder.depth_to']}>{field(maxId, m['feeds.builder.depth_max'](), row.max, (max) => onChange({ ...row, max }))}</Sentence>
       </div>
       <p className="text-xs text-muted-foreground">{m['feeds.builder.depth_help']()}</p>
     </div>
@@ -532,9 +581,9 @@ export function FeedDepthFields({ row, aria, onChange }: { row: RowOf<'depth'>; 
 
 export function FeedTypeFields({ row, aria, onChange }: { row: RowOf<'type'>; aria: ErrorAria; onChange: (row: FeedFormCondition) => void }) {
   return (
-    <div className="min-w-0 space-y-2">
+    <div className="flex min-w-0 flex-wrap gap-x-4 gap-y-2">
       {SearchPageTypeSchema.options.map((type) => (
-        <label key={type} className="flex items-start gap-2 text-sm">
+        <label key={type} className="flex min-w-0 items-start gap-2 text-sm">
           <input
             type="checkbox"
             className="mt-0.5 size-4 shrink-0"
@@ -545,7 +594,7 @@ export function FeedTypeFields({ row, aria, onChange }: { row: RowOf<'type'>; ar
           <span className="min-w-0">{TYPE_LABELS[type]()}</span>
         </label>
       ))}
-      <p className="text-xs text-muted-foreground">{m['feeds.builder.type_help']()}</p>
+      <p className="w-full text-xs text-muted-foreground">{m['feeds.builder.type_help']()}</p>
     </div>
   );
 }
@@ -572,19 +621,25 @@ function FeedTextFields({
   const reason = unavailableReason === error ? undefined : unavailableReason;
   return (
     <div className="min-w-0 space-y-1">
-      <Label htmlFor={id}>{m['feeds.builder.keyword_label']()}</Label>
-      <Input
-        id={id}
-        type="text"
-        autoComplete="off"
-        className="min-w-0"
-        maxLength={limits.maxTextQueryLength}
-        disabled={unavailableReason !== undefined}
-        value={row.query}
-        onChange={(event) => onChange({ ...row, query: event.target.value })}
-        {...aria}
-        aria-describedby={[helpId, reason ? reasonId : '', aria['aria-describedby']].filter(Boolean).join(' ')}
-      />
+      <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
+        <Sentence message={m['feeds.builder.keyword_contains']}>
+          <Label htmlFor={id} className="sr-only">
+            {m['feeds.builder.keyword_label']()}
+          </Label>
+          <Input
+            id={id}
+            type="text"
+            autoComplete="off"
+            className="min-w-0 flex-1 basis-48"
+            maxLength={limits.maxTextQueryLength}
+            disabled={unavailableReason !== undefined}
+            value={row.query}
+            onChange={(event) => onChange({ ...row, query: event.target.value })}
+            {...aria}
+            aria-describedby={[helpId, reason ? reasonId : '', aria['aria-describedby']].filter(Boolean).join(' ')}
+          />
+        </Sentence>
+      </div>
       <p className="text-right text-xs text-muted-foreground">
         {row.query.length} / {limits.maxTextQueryLength}
       </p>
@@ -600,30 +655,81 @@ function FeedTextFields({
   );
 }
 
-const rowClass = 'min-w-0 space-y-3 rounded-md border p-3';
-const legendClass = 'max-w-full px-1 text-sm font-medium [overflow-wrap:anywhere]';
-
-function RemoveConditionButton({ onRemove }: { onRemove: () => void }) {
+function RemoveConditionButton({ name, describedBy, onRemove }: { name: string; describedBy?: string; onRemove: () => void }) {
+  const label = m['feeds.builder.remove_condition_named']({ name });
   return (
-    <Button type="button" variant="ghost" size="sm" data-remove-condition onClick={onRemove}>
-      <X aria-hidden />
-      {m['feeds.builder.remove_condition']()}
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-sm"
+      className="col-start-2 row-start-1 md:col-start-3"
+      aria-label={label}
+      aria-describedby={describedBy}
+      title={label}
+      data-remove-condition
+      onClick={onRemove}
+    >
+      <Trash2 aria-hidden />
     </Button>
   );
 }
 
-/** A clause this screen cannot show: kept as the server sent it, and only removable as a whole. */
-export function FeedLockedRow({ onRemove, ref }: { onRemove: () => void; ref?: Ref<HTMLFieldSetElement> }) {
+/** One condition as one line: its name, the sentence with its controls, and the button that removes it. */
+function ConditionLine({
+  kind,
+  blockedDescribedBy,
+  onRemove,
+  onBlur,
+  children,
+  ref,
+}: {
+  kind: FeedFormCondition['kind'];
+  blockedDescribedBy?: string;
+  onRemove: () => void;
+  onBlur?: (event: FocusEvent<HTMLDivElement>) => void;
+  children: ReactNode;
+  ref?: Ref<HTMLDivElement>;
+}) {
+  const labelId = useId();
+  const Icon = FIELD_ICONS[kind];
+  const name = FIELD_LABELS[kind]();
   return (
-    <fieldset ref={ref} className={rowClass}>
-      <legend className={legendClass}>{m['feeds.builder.locked_condition']()}</legend>
-      <RemoveConditionButton onRemove={onRemove} />
-    </fieldset>
+    <div
+      ref={ref}
+      role="group"
+      aria-labelledby={labelId}
+      aria-describedby={blockedDescribedBy}
+      data-condition-row
+      data-condition-blocked={blockedDescribedBy ? true : undefined}
+      className={cn(
+        'grid min-w-0 grid-cols-[minmax(0,1fr)_2rem] gap-x-3 gap-y-2 rounded-md border p-3 md:grid-cols-[7.5rem_minmax(0,1fr)_2rem]',
+        blockedDescribedBy && 'border-destructive',
+      )}
+      onBlur={onBlur}
+    >
+      <div className="col-start-1 row-start-1 flex min-w-0 items-center gap-2 self-start text-sm font-medium md:min-h-9">
+        <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+        <span id={labelId} className="min-w-0 [overflow-wrap:anywhere]">
+          {name}
+        </span>
+      </div>
+      <div className="col-span-2 row-start-2 min-w-0 space-y-2 md:col-span-1 md:col-start-2 md:row-start-1">{children}</div>
+      <RemoveConditionButton name={name} describedBy={blockedDescribedBy} onRemove={onRemove} />
+    </div>
+  );
+}
+
+/** A clause this screen cannot show: kept as the server sent it, and only removable as a whole. */
+export function FeedLockedRow({ onRemove, blockedDescribedBy, ref }: { onRemove: () => void; blockedDescribedBy?: string; ref?: Ref<HTMLDivElement> }) {
+  return (
+    <ConditionLine ref={ref} kind="locked" blockedDescribedBy={blockedDescribedBy} onRemove={onRemove}>
+      <p className="text-sm [overflow-wrap:anywhere]">{m['feeds.builder.locked_condition']()}</p>
+    </ConditionLine>
   );
 }
 
 /** Focus moving into a select's or picker's floating list is still inside the row. */
-const staysInRow = (event: FocusEvent<HTMLFieldSetElement>) => {
+const staysInRow = (event: FocusEvent<HTMLDivElement>) => {
   const next = event.relatedTarget;
   if (!(next instanceof Element)) return false;
   return event.currentTarget.contains(next) || next.closest('[data-radix-popper-content-wrapper], [role="listbox"]') !== null;
@@ -641,27 +747,32 @@ export function FeedConditionRow({
   onChange,
   onRemove,
   onLeave,
+  blockedDescribedBy,
   ref,
 }: FeedConditionRowProps) {
   const errorId = useId();
-  if (row.kind === 'locked') return <FeedLockedRow ref={ref} onRemove={onRemove} />;
+  if (row.kind === 'locked') return <FeedLockedRow ref={ref} blockedDescribedBy={blockedDescribedBy} onRemove={onRemove} />;
   const aria: ErrorAria = error ? { 'aria-invalid': true, 'aria-describedby': errorId } : {};
   const invalidRole = row.kind === 'author' && (error === m['feeds.validation.role_unavailable']() || error === m['feeds.view.degraded_role_legacy']());
 
   return (
-    <fieldset
+    <ConditionLine
       ref={ref}
-      className={rowClass}
+      kind={row.kind}
+      blockedDescribedBy={blockedDescribedBy}
+      onRemove={onRemove}
       onBlur={(event) => {
         if (!staysInRow(event)) onLeave?.();
       }}
     >
-      <legend className={legendClass}>{FIELD_LABELS[row.kind]()}</legend>
       {row.kind === 'path' && <PathFields row={row} limits={limits} aria={aria} onChange={onChange} />}
       {(row.kind === 'author' || row.kind === 'lastUpdater') && (
-        <FeedPeopleFields row={row} limits={limits} aria={invalidRole ? {} : aria} resolve={resolve} remember={remember} onChange={onChange} />
+        <FeedPeopleFields row={row} limits={limits} aria={invalidRole ? {} : aria} resolve={resolve} remember={remember} onChange={onChange}>
+          {row.kind === 'author' && (
+            <FeedRoleFields row={row} limits={limits} choices={roleChoices} aria={aria} invalidRole={invalidRole} onChange={onChange} />
+          )}
+        </FeedPeopleFields>
       )}
-      {row.kind === 'author' && <FeedRoleFields row={row} limits={limits} choices={roleChoices} aria={aria} invalidRole={invalidRole} onChange={onChange} />}
       {(row.kind === 'createdAt' || row.kind === 'updatedAt') && <FeedTimeFields row={row} withinUnits={withinUnits} aria={aria} onChange={onChange} />}
       {row.kind === 'depth' && <FeedDepthFields row={row} aria={aria} onChange={onChange} />}
       {row.kind === 'type' && <FeedTypeFields row={row} aria={aria} onChange={onChange} />}
@@ -673,7 +784,6 @@ export function FeedConditionRow({
           {error}
         </p>
       )}
-      <RemoveConditionButton onRemove={onRemove} />
-    </fieldset>
+    </ConditionLine>
   );
 }

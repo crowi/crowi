@@ -1,4 +1,5 @@
 import { m } from '@paraglide/messages.js';
+import { Clock, LayoutTemplate, ListFilter, ListTree, Lock, Pencil, Search, User } from 'lucide-react';
 
 export const PATH_MODE_LABELS = {
   prefix: m['feeds.builder.path_mode_prefix'],
@@ -17,6 +18,18 @@ export const FIELD_LABELS = {
   text: m['feeds.builder.add_keyword'],
   locked: m['feeds.builder.conditions'],
 } as const;
+
+export const FIELD_ICONS = {
+  path: ListFilter,
+  depth: ListTree,
+  author: User,
+  lastUpdater: Pencil,
+  createdAt: Clock,
+  updatedAt: Clock,
+  type: LayoutTemplate,
+  text: Search,
+  locked: Lock,
+} satisfies Record<keyof typeof FIELD_LABELS, typeof Clock>;
 
 export const TYPE_LABELS = {
   portal: m['feeds.builder.type_portal'],
