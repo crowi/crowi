@@ -801,10 +801,18 @@ describe('published docs', () => {
   const root = join(__dirname, '..', '..', '..', '..');
   const page = (locale: string, name: string) => readFileSync(join(root, 'apps', 'crowi-site', 'content', 'docs', locale, name), 'utf8');
   const locales = ['ja', 'en'] as const;
-  const tools = ['describe_feed_schema', 'preview_feed', 'create_feed', 'update_feed', 'delete_feed', 'list_feeds', 'get_feed', 'read_feed'].map(
-    (name) => `crowi_${name}`,
-  );
-  const commands = ['list', 'show', 'read', 'preview', 'create', 'edit', 'delete', 'schema'].map((name) => `crowi feed ${name}`);
+  const tools = [
+    'describe_feed_schema',
+    'preview_feed',
+    'create_feed',
+    'update_feed',
+    'delete_feed',
+    'list_feeds',
+    'get_feed',
+    'read_feed',
+    'mark_feed_read',
+  ].map((name) => `crowi_${name}`);
+  const commands = ['list', 'show', 'read', 'preview', 'create', 'edit', 'delete', 'schema', 'mark-read', 'notify'].map((name) => `crowi feed ${name}`);
   const LOGIN_SCOPE = 'pages:read pages:write feeds:read feeds:write';
   const EXTERNAL_READ_WRITE = 'pages:read pages:write attachments:write feeds:read feeds:write';
 
@@ -819,6 +827,10 @@ describe('published docs', () => {
       for (const command of commands) expect(page(locale, name)).toContain(command);
       expect(page(locale, name)).toContain(LOGIN_SCOPE);
     }
+  });
+
+  it.each(locales)('%s: the search guide says how unread pages are read from AI and the CLI', (locale) => {
+    expect(page(locale, 'guide/search.mdx')).toContain('crowi feed read <id> --unread --body');
   });
 
   it.each(locales)('%s: the other pages mention feeds', (locale) => {

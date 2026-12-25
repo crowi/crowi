@@ -88,6 +88,7 @@ Above the list you switch between "Unread" and "All". A page is unread when it h
 - "Mark as unread" makes the open page unread again.
 - "Mark all as read" marks everything unread in the feed. The "Undo" in the notice that follows reverses that action. When there is too much to finish at once, "Continue" goes on.
 - The unread list and count cover the 500 newest pages that meet the conditions. Read older pages under "All".
+- Reading from an AI client or the command line does not mark pages as read. Ask your AI to read and summarize the unread pages of a feed, or run `crowi feed read <id> --unread --body`, and mark them as read once you have looked ([Using Crowi from AI tools (MCP)](./mcp#saved-feeds), [CLI](./cli#saved-feeds-crowi-feed)). A page updated after it was read can be left unread.
 
 Unread counts also appear on each row of the feed list and next to the feed links in the sidebar (the first 8). Counts of 100 or more show as `99+`. When not everything could be counted, you see a lower bound such as `N+`, or "Not counted".
 

@@ -263,11 +263,12 @@ The tools a client sees after connecting to `/api/mcp`.
 | `crowi_describe_feed_schema` | Describe the feed definition grammar and what this server supports | `feeds:read` |
 | `crowi_preview_feed` | Evaluate a definition without saving it | `feeds:read` and `pages:read` |
 | `crowi_create_feed` | Save a feed | `feeds:write` |
-| `crowi_update_feed` | Change a feed you own | `feeds:write` |
+| `crowi_update_feed` | Change a feed you own; with `notify`, change the Slack notification (owner only) or your own Crowi notification | `feeds:write` (Slack settings also need `pages:read`) |
 | `crowi_delete_feed` | Delete a feed you own | `feeds:write` |
 | `crowi_list_feeds` | List your own and workspace feeds | `feeds:read` |
 | `crowi_get_feed` | Read one feed with its definition | `feeds:read` |
-| `crowi_read_feed` | Read the pages of a feed (`cursor` / `since`) | `feeds:read` and `pages:read` |
+| `crowi_read_feed` | Read the pages of a feed (`cursor` / `since` / `unread` / `body` / `changes`) | `feeds:read` and `pages:read` |
+| `crowi_mark_feed_read` | Mark pages of a feed as read (`pages` or `all`; `cursor` continues `all`) | `feeds:read` and `pages:read` |
 
 ### Attachment upload URLs
 

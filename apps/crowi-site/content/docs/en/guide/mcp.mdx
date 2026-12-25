@@ -137,18 +137,19 @@ The person editing sees that an AI wrote:
 
 ### Saved feeds
 
-A feed is a saved set of conditions on page metadata and a keyword, evaluated against the pages the reader may see and ordered newest update first. Eight tools work with feeds.
+A feed is a saved set of conditions on page metadata and a keyword, evaluated against the pages the reader may see and ordered newest update first. Nine tools work with feeds.
 
 | Tool | What it does | Scope |
 | --- | --- | --- |
 | `crowi_describe_feed_schema` | The grammar, limits and which conditions this server supports | `feeds:read` |
 | `crowi_preview_feed` | Try a definition and see the matching pages; saves nothing | `feeds:read` and `pages:read` |
 | `crowi_create_feed` | Save a feed | `feeds:write` |
-| `crowi_update_feed` | Change a feed you own | `feeds:write` |
+| `crowi_update_feed` | Change a feed you own; change notification settings | `feeds:write` (Slack settings also need `pages:read`) |
 | `crowi_delete_feed` | Delete a feed you own | `feeds:write` |
 | `crowi_list_feeds` | List your own and workspace feeds | `feeds:read` |
 | `crowi_get_feed` | One feed with its definition | `feeds:read` |
-| `crowi_read_feed` | The pages of a feed; supports `cursor` and `since` | `feeds:read` and `pages:read` |
+| `crowi_read_feed` | The pages of a feed; supports `cursor`, `since`, `unread`, `body` and `changes` | `feeds:read` and `pages:read` |
+| `crowi_mark_feed_read` | Mark pages of a feed as read | `feeds:read` and `pages:read` |
 
 Work in the order describe, preview, create: read the grammar, try the definition, then save it. To poll a feed, follow `nextCursor` with the same `since` until it is absent, then store `newestCursor` as the next `since`. A result with `degraded` was not fully evaluated for you.
 
@@ -161,6 +162,37 @@ An author condition can also name roles ([Narrowing authors by role](./search#na
 </Callout>
 
 The strings written by a feed's author (name, description, definition) and the page paths and usernames in the results are fenced as untrusted wiki content, your own feeds included.
+
+#### Reading bodies and changes, and marking as read
+
+`crowi_read_feed` takes these options.
+
+- `unread: true` — only the pages you have not read. Even with none, a `nextCursor` means there is more to read.
+- `body: true` — adds the body (Markdown source) of the newest pages, up to 10. The bodies add up to 30,000 characters at most; a page that would go past that, and every page after it, comes without one. The result gives the IDs of those pages and how to read them. Without `limit`, 10 pages are read.
+- `changes: true` — says what changed since the version you read last, as short entries (added, changed or removed, with the heading above), for up to 10 pages. When the changes cannot be told, the reason and the body are returned.
+
+Reading does not mark pages as read. The first time a user's read state of feeds is fetched, though, the starting point of that state is recorded, and pages updated more than 7 days before it count as read.
+
+`crowi_mark_feed_read` marks `pages` as read: pairs of `page_id` and the `revisionId` that `crowi_read_feed` returned. A page updated since you read it is not marked, and its path is returned with a count. `all: true` marks everything unread at the time of the call, including pages the AI did not read and pages updated after it read them; it is for when you explicitly ask to mark everything as read. One call handles a limited number of pages, and the result gives a `cursor` when there is more.
+
+A "Read only" connection can still mark pages as read and switch your own Crowi notification on or off.
+
+A morning summary of unread pages goes like this, for example (to run it at a set time, use the scheduling of your AI client).
+
+1. You ask: "Read the unread pages of the team's daily reports and summarize them. Tell me first if anyone is stuck."
+2. The AI calls `crowi_read_feed` with `unread: true` and `body: true`, returns the summary and asks whether to mark the pages it read as read.
+3. When you agree, the AI passes the `page_id` and `revisionId` of those pages to `crowi_mark_feed_read`. A page updated in the meantime stays unread.
+
+#### Setting up notifications
+
+`notify` of `crowi_update_feed` changes the [notifications](./notifications) of a feed. It cannot be sent in the same call as other fields, and takes exactly one of `slack` and `crowi`.
+
+- `notify.slack` — the notification to Slack (`enabled`, `channel`, `timing`, `timeOfDay`, `timeZone`, `content`, `pageScope`). Only the owner of the feed can change it, and it also needs `pages:read`. `channel` is the name of a public channel. `timeOfDay` is read in `timeZone`, which is UTC until set.
+- `notify.crowi` — your own Crowi notification, on or off. It works on any feed you can read, yours or not.
+
+<Callout type="warn">
+  With `pageScope` set to `owner_readable`, every page the feed owner can read is sent to the channel, including pages its members cannot read. What has been sent cannot be taken back.
+</Callout>
 
 A connection over OAuth (ChatGPT, Claude.ai or a local tool) made before feeds were available has no feed scopes and every feed tool returns an error. Connect again from the service or tool to use them. A client connected with a personal access token needs a token that carries the feed scopes.
 

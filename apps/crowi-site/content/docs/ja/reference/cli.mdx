@@ -68,7 +68,9 @@ description: crowi コマンドのサブコマンド・フラグ・終了コー�
 | `me roles` | 自分が属する Role (明示と暗黙) を表示する | — | `pages:read` |
 | `feed list` | 自分の feed と workspace の feed の一覧 | `--scope <mine\|shared\|all>` / `--limit <n>` / `--cursor <c>` / `--format <mode>` / `--template <tpl>` | `feeds:read` |
 | `feed show <id>` | feed と定義を表示する | — | `feeds:read` |
-| `feed read <id>` | feed のページを読む | `--since <cursor>` / `--cursor <c>` / `--limit <n>` / `--format <mode>` / `--template <tpl>` | `feeds:read` / `pages:read` |
+| `feed read <id>` | feed のページを読む | `--since <cursor>` / `--cursor <c>` / `--limit <n>` / `--unread` / `--body` / `--changes` / `--format <mode>` / `--template <tpl>` | `feeds:read` / `pages:read` |
+| `feed mark-read <id> [page...]` | feed のページを既読にする。`page` は `<page-id>` か `<page-id>@<revision-id>` | `--all` / `--cursor <c>` | `feeds:read` / `pages:read` |
+| `feed notify <id>` | 通知の設定を表示・変更する | `--crowi on\|off` / `--slack on\|off` / `--channel <name>` / `--timing daily\|weekly\|on-update` / `--time <HH:MM>` / `--timezone <IANA>` / `--content title-and-excerpt\|title-only` / `--page-scope everyone\|owner-readable` | 表示と `--crowi` は `feeds:read`、Slack の変更は `feeds:write` / `pages:read` |
 | `feed preview` | 定義を保存せずに評価する | 定義の指定 / `--limit <n>` / `--cursor <c>` / `--format <mode>` / `--template <tpl>` | `feeds:read` / `pages:read` |
 | `feed create` | feed を保存する | `--name <name>` (必須) / `--description <text>` / `--visibility private\|workspace` / 定義の指定 | `feeds:write` |
 | `feed edit <id>` | 自分の feed を変更する | `--name` / `--description` / `--clear-description` / `--visibility` / 定義の指定 | `feeds:write` |
@@ -100,7 +102,7 @@ crowi mv /team/a /team/b --preview-token <token> --confirm-scope-change <digest>
 
 ## feed
 
-コマンドは `crowi feed list`、`crowi feed show <id>`、`crowi feed read <id>`、`crowi feed preview`、`crowi feed create`、`crowi feed edit <id>`、`crowi feed delete <id>`、`crowi feed schema` です。
+コマンドは `crowi feed list`、`crowi feed show <id>`、`crowi feed read <id>`、`crowi feed preview`、`crowi feed create`、`crowi feed edit <id>`、`crowi feed delete <id>`、`crowi feed schema`、`crowi feed mark-read <id>`、`crowi feed notify <id>` です。
 
 feed のスコープは既定のログインに含まれません。足りないコマンドは終了コード `3` で、実行するコマンド (`crowi login --scope "pages:read pages:write feeds:read feeds:write"`) を表示します。
 
@@ -121,9 +123,9 @@ feed のスコープは既定のログインに含まれません。足りない
 
 ロールの条件が使えない Wiki では、ロールを含む定義の `preview`、`create`、`edit` と、ロールを含む保存済み feed の `read` が終了コード `6` になります。使えるかどうかと選べるロールは `feed schema` で確認します。
 
-`list` と `read` は `ls` と同じく `--format` / `--template` を指定できます。`read` は人向けの出力に `Continue:` と `Newest:` の行を足し、評価できなかった条件があるときは標準エラーに警告を出します。`--json` はサーバの応答をそのまま出力します。
+`list` と `read` は `ls` と同じく `--format` / `--template` を指定できます。`read` は人向けの出力に `Continue:` と `Newest:` の行を足し、評価できなかった条件があるときは標準エラーに警告を出します。`--json` はサーバの応答をそのまま出力します。`read` に `--body` か `--changes` を付けたときだけは、各項目に `body` と `changes` を足し、`enrichment` (付けた件数と付けなかった件数) を加えて出力します。
 
-`404` の意味は 2 つあります。`show`、`read`、`edit`、`delete` では、見えない feed (存在しない、削除済み、他人の private) なので `feed not found: <id>` を表示して終了コード `4` です。`schema`、`list`、`preview`、`create` では feed に対応していないサーバなので、このインスタンスはコマンドに対応していない可能性があると表示します (こちらも終了コード `4`)。自分が所有していない workspace の feed を変更、削除しようとすると、サーバのメッセージのまま終了コード `3` になります。
+`404` の意味は 2 つあります。`show`、`read`、`edit`、`delete`、`mark-read`、`notify` では、見えない feed (存在しない、削除済み、他人の private) なので `feed not found: <id>` を表示して終了コード `4` です (`mark-read` と `notify` のメッセージには、インスタンスが対応していない可能性も書きます)。`schema`、`list`、`preview`、`create` では feed に対応していないサーバなので、このインスタンスはコマンドに対応していない可能性があると表示します (こちらも終了コード `4`)。自分が所有していない workspace の feed を変更、削除しようとすると、サーバのメッセージのまま終了コード `3` になります。
 
 ## ページの権限の JSON
 

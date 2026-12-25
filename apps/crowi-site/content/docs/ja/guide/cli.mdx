@@ -432,7 +432,7 @@ feed は、ページのメタデータへの条件を保存したものです。
 crowi login https://wiki.example.com --scope "pages:read pages:write feeds:read feeds:write"
 ```
 
-コマンドは `crowi feed list`、`crowi feed show <id>`、`crowi feed read <id>`、`crowi feed preview`、`crowi feed create`、`crowi feed edit <id>`、`crowi feed delete <id>`、`crowi feed schema` (文法と、このサーバで使える条件) です。
+コマンドは `crowi feed list`、`crowi feed show <id>`、`crowi feed read <id>`、`crowi feed preview`、`crowi feed create`、`crowi feed edit <id>`、`crowi feed delete <id>`、`crowi feed schema` (文法と、このサーバで使える条件)、`crowi feed mark-read <id>` (既読にする)、`crowi feed notify <id>` (通知の設定) です。
 
 定義は `--file <path>` か `--stdin` で JSON を渡すか、フラグから作ります。フラグは `--path-glob`、`--path-prefix`、`--author`、`--author-role`、`--last-updater` (繰り返し指定でき、フラグの種類ごとに条件が 1 つ) と `--within <n><h|d|w>` (この期間内に更新) です。この 3 つの指定方法はどれか 1 つを使い、JSON とフラグは併用できません。定義、名前、説明は送る前に検査し、誤りは `definition.match.0.field: ...` のように位置を付けて表示します。
 
@@ -484,6 +484,45 @@ crowi feed preview --author-role "開発" --within 7d
 ```bash
 crowi feed read <id> --since <cursor> --format json
 ```
+
+### 未読を読んで既読にする
+
+`crowi feed read <id>` に次のフラグを付けます。読んだだけではページを既読にしません (はじめて未読の状態を取得したときに、7 日より前に更新されたページは既読の扱いになります)。
+
+- `--unread` — まだ読んでいないページだけを表示します。
+- `--body` — 新しい順に最大 10 件の本文 (Markdown の原文) を付けます。本文の合計は 30,000 文字までで、付けなかったページの ID を表示します。
+- `--changes` — 前に読んだ版から変わったところを付けます。変更箇所を出せないページは本文を表示します。
+
+`--body` と `--changes` は `--format human` (既定) か `json` で使います。`--limit` を指定しないと 10 件を読みます。
+
+たとえば毎朝の未読の要約は、次のように進めます。
+
+```bash
+crowi feed read <id> --unread --body                       # 未読を本文つきで読む
+crowi feed mark-read <id> <page-id>@<revision-id> ...      # 読んだ内容を確かめてから、出力の Mark as read: の行を実行する
+```
+
+出力の最後の `Mark as read:` の行は、そのまま貼って実行できます。`@<revision-id>` を付けたページは、読んだ後に更新されていると既読にせず、そのことを表示します。`@<revision-id>` を付けずに ID だけを指定すると、今の版を既読にします。
+
+`crowi feed mark-read <id> --all` は、実行した時点の未読をすべて既読にします (読んだ後に更新されたページも含みます)。続きがあるときは `Continue:` の行を表示します。
+
+### 通知を設定する
+
+`crowi feed notify <id>` は、フラグが無ければ今の[通知](./notifications)の設定を表示します。
+
+```bash
+crowi feed notify <id>
+crowi feed notify <id> --slack on --channel general --timing daily --time 09:00 --timezone Asia/Tokyo
+crowi feed notify <id> --crowi off
+```
+
+Slack の設定のフラグは `--slack on|off`、`--channel <名前>` (公開チャンネル)、`--timing daily|weekly|on-update`、`--time HH:MM`、`--timezone <IANA の名前>`、`--content title-and-excerpt|title-only`、`--page-scope everyone|owner-readable` です。変えられるのは feed の作成者だけです。オフの通知を `--slack on` でオンにするときに `--timezone` を指定せず、保存されているタイムゾーンが UTC のままなら、この端末のタイムゾーンを設定します。`--crowi on|off` は自分への Crowi の通知で、Slack のフラグと同時には指定できません。
+
+<Callout type="warn">
+  `--page-scope owner-readable` は、feed の作成者が読めるページをすべてそのチャンネルに送ります。チャンネルのメンバーが読めないページも含まれ、送った内容は取り消せません。
+</Callout>
+
+サーバーが古くてこれらに対応していないときは、`read --unread` と `--changes` は結果を出さずに終了コード `4` で知らせます。`mark-read` と `notify` の「見つからない」のメッセージには、インスタンスが対応していない可能性も書かれます。
 
 ## 出力フォーマットとスクリプティング
 
