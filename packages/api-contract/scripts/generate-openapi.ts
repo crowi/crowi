@@ -71,6 +71,7 @@ import {
   federatedAuthRoutes,
   federatedRegistrationRoutes,
   feedRoutes,
+  feedNotificationRoutes,
   installerRoutes,
   inviteAcceptRoutes,
   meRoutes,
@@ -584,6 +585,7 @@ const routeGroups = [
   searchRoutes,
   // RFC-0027 — customized feeds, right after search to mirror the buildHonoApp chain.
   feedRoutes,
+  feedNotificationRoutes,
   // Batch 8 — adminCrypto. Two literal paths under `/admin/crypto/*`,
   // admin-only (first time `createJwtAdminRequired` lands on Hono).
   adminCryptoRoutes,
