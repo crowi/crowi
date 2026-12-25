@@ -43,6 +43,12 @@ The backup codes are shown only once, and each works once. If you closed the scr
 
 When you don't have your authenticator app, choose **Use a backup code** on the verification screen. **Make new backup codes** replaces the whole set, and the old codes stop working. **Turn off two-step verification** signs you out so that you can sign in again. Both ask for your current password and a verification code (or a backup code). Turning it on, turning it off and making new codes leave personal access tokens and authorized apps working.
 
+### On a wiki that requires two-step verification
+
+If your administrator requires it and you sign in with a password without having set it up, the setup screen appears. You can do nothing else until you finish, and then you go on to the screen you were opening. If it becomes required while the editor is open, a dialog lets you set it up and keeps your text. If you have a passkey, you can also log out and sign in with it. Sign-ins with an external service or a passkey are not asked.
+
+While it is required you cannot turn two-step verification off. To replace the authenticator app, use **Set up your authenticator app again**. Your current app and backup codes stop working, so sign in again and set up a new one right away.
+
 ### If you lost your device
 
 If you have **at least two** backup codes left, sign in with one, turn two-step verification off with another, and set it up again on the new device. The code you signed in with is used up, so turning it off takes a second one. With only one code left you can still sign in, but you can neither turn two-step verification off nor make new codes. In that case, or with no codes at all, ask your administrator: they can [remove it from your account in the admin panel](/docs/en/operations/admin#users). That removes your passkeys too. A removed passkey stays on your device or in your password manager and may still be suggested by the email field's autofill, but it no longer works, so delete it there.

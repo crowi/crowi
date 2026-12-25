@@ -168,6 +168,36 @@ With external accounts only, the `Restricted` mode still waits for approval and 
 
 The registration mode and the whitelist apply both to sign-up with an email address and password and to a first sign-in with an external account. The confirmation email is sent only for the former.
 
+### Requiring two-step verification
+
+Turn on **Require two-step verification for everyone who signs in with a password** on the Authentication page to make it mandatory for password sign-ins (off by default).
+
+Before turning it on, check the following.
+
+- **Tell your users**: once it is on, people who have not set it up are taken to the setup screen at once. An open editor keeps its text and asks for the setup in a dialog, but input typed in the few seconds between the connection closing and the editor becoming read-only, and other unfinished input, can be lost. Ask people to save first.
+- **Your own two-step verification and backup codes**: it must be on for your account, and you must have confirmed that your backup codes are saved.
+- **The encryption key and HTTPS**: `CROWI_ENCRYPTION_KEY` has to be set. Serve the wiki over HTTPS in production, or people cannot finish the setup.
+- **How many people**: the page shows the number of active accounts that have a password and no two-step verification.
+
+Turning it on also needs a sign-in within the last five minutes; you can sign in again on the same page. Turning it off has no conditions.
+
+What your users see:
+
+- Someone who signs in with a password and has not set it up is taken to the setup screen and can do nothing else until they finish, then goes on to the screen they were opening. The same applies to sign-ins made by accepting an invitation, activating an account or resetting a password.
+- Sign-ins with a passkey or an external service are not asked. Personal access tokens, authorized apps, the CLI and MCP keep working.
+- While it is on, two-step verification cannot be turned off. The authenticator app can still be set up again (remove it and enroll right away).
+- Open collaborative editing, presence and notification connections of a password sign-in that has not set it up are closed (editing and notifications within 15 seconds, presence within about 75 seconds).
+
+If someone loses their device and there is another administrator, use **Remove two-step verification** under [Users](#users); the person sets it up again at the next sign-in. Otherwise use [`mfa disable`](#recovering-an-account-locked-out-of-two-factor-authentication-mfa-disable).
+
+To stop requiring it, switch it off on the Authentication page. If the only administrator is locked out and cannot use the admin settings, run this on the server and then **restart every api process**.
+
+```bash
+crowi-admin mfa require-off
+```
+
+The command only writes the setting in the database. It does not connect to Redis, and it works after `CROWI_ENCRYPTION_KEY` was lost.
+
 ## AI integrations
 
 The screen for connecting external MCP clients such as ChatGPT and Claude.ai over OAuth (**AI integrations** in the admin panel).
