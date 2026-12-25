@@ -13,7 +13,11 @@ import { halfWidthInput } from '@/lib/half-width-input';
 import { useConfirmProviderLink, useDisableTwoFactor, useRegenerateBackupCodes } from '@/lib/use-two-factor';
 import { BackupCodesStep, TwoFactorDialogShell } from './two-factor-dialog-shell';
 
-type Mode = { mode: 'regenerate' | 'disable' } | { mode: 'link'; provider: string; providerLabel: string };
+type Mode =
+  | { mode: 'regenerate' }
+  /** While two-factor is required, turning it off only serves to set it up again with another authenticator. */
+  | { mode: 'disable'; required?: boolean }
+  | { mode: 'link'; provider: string; providerLabel: string };
 
 type Props = Mode & {
   open: boolean;
@@ -62,6 +66,7 @@ function FactorFlow({ target, open, setLocked, onClose }: { target: Mode; open: 
   }
 
   const isDisable = mode === 'disable';
+  const replace = target.mode === 'disable' && target.required === true;
   const action = { disable, regenerate, link }[mode];
   const text =
     target.mode === 'link'
@@ -70,9 +75,11 @@ function FactorFlow({ target, open, setLocked, onClose }: { target: Mode; open: 
           body: m['me.two_factor.link_body']({ provider: target.providerLabel }),
           confirm: m['me.two_factor.link_confirm'](),
         }
-      : target.mode === 'disable'
-        ? { title: m['me.two_factor.disable_heading'](), body: m['me.two_factor.disable_body'](), confirm: m['me.two_factor.disable_confirm']() }
-        : { title: m['me.two_factor.regenerate'](), body: m['me.two_factor.regenerate_help'](), confirm: m['me.two_factor.regenerate_confirm']() };
+      : replace
+        ? { title: m['me.two_factor.reset_app'](), body: m['me.two_factor.reset_app_body'](), confirm: m['me.two_factor.reset_app_confirm']() }
+        : target.mode === 'disable'
+          ? { title: m['me.two_factor.disable_heading'](), body: m['me.two_factor.disable_body'](), confirm: m['me.two_factor.disable_confirm']() }
+          : { title: m['me.two_factor.regenerate'](), body: m['me.two_factor.regenerate_help'](), confirm: m['me.two_factor.regenerate_confirm']() };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -88,10 +95,10 @@ function FactorFlow({ target, open, setLocked, onClose }: { target: Mode; open: 
       return;
     }
     if (isDisable) {
-      if (!(await disable.run(input))) return;
+      if (!(await disable.run(replace ? { ...input, replace } : input))) return;
       clearTokens();
       // A full navigation: the signed-out redirect of the `(auth)` layout would replace `notice`.
-      window.location.assign('/login?notice=two_factor_disabled');
+      window.location.assign(`/login?notice=${replace ? 'two_factor_reset' : 'two_factor_disabled'}`);
       return;
     }
     const result = await regenerate.run(input);

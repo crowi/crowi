@@ -520,6 +520,17 @@ describe('LoginForm on an external-only wiki', () => {
     expect(toggle()).toBeNull();
   });
 
+  it('starts with the password fields open after an authenticator was removed, and says why', () => {
+    searchParams.current = new URLSearchParams('notice=two_factor_reset');
+    mockAppInfo(externalOnly);
+    useAuthProviders.mockReturnValue(google);
+    render(<LoginForm />);
+
+    expect(emailField()).toBeInTheDocument();
+    expect(toggle()).toBeNull();
+    expect(screen.getByText(m['auth.login.two_factor_reset_notice']())).toBeInTheDocument();
+  });
+
   it('draws nothing to move until the provider list has answered', () => {
     mockAppInfo(externalOnly);
     useAuthProviders.mockReturnValue({ data: undefined, isLoading: true });

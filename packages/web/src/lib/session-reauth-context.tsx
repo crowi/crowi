@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRe
 import { useQueryClient } from '@tanstack/react-query';
 import { getAccessToken } from './auth-token';
 import { allowEditorToken, getEditorOwner, readUserId, type ReauthReason, setEditorOwner } from './editor-reauth-account';
+import { twoFactorKeys } from './two-factor-keys';
 
 /**
  * Module-level layout-suppression signal.
@@ -187,6 +188,9 @@ export function SessionReauthProvider({
   // Mirror of `isReauthing` for the window listeners to read without
   // re-subscribing on every state flip.
   const isReauthingRef = useRef(isReauthing);
+  const reasonRef = useRef(reauthReason);
+  // The dialog has asked for two-step verification since it opened, whatever it asks for now.
+  const askedForSetupRef = useRef(false);
 
   // Keep the local React state and the module-level layout signal in
   // lock-step so the modal (in-tree) and the (auth) layout (ancestor)
@@ -200,8 +204,13 @@ export function SessionReauthProvider({
   const openReauth = useCallback(
     (reason: ReauthReason) => {
       const wasOpen = isReauthingRef.current;
-      // A plain expiry notice arriving on top of an account problem must not hide it.
-      setReauthReason((previous) => (wasOpen && reason === 'expired' ? previous : reason));
+      // A setup notice adds nothing to an open dialog, and a plain expiry notice must not hide an account problem.
+      if (wasOpen && reason === 'two-factor-setup') return;
+      if (!(wasOpen && reason === 'expired' && reasonRef.current !== 'two-factor-setup')) {
+        reasonRef.current = reason;
+        setReauthReason(reason);
+      }
+      if (reason === 'two-factor-setup') askedForSetupRef.current = true;
       setIsReauthing(true);
     },
     [setIsReauthing],
@@ -229,7 +238,10 @@ export function SessionReauthProvider({
     if (!allowEditorToken(getAccessToken())) return;
     setIsReauthing(false);
     refetchTokens();
-  }, [refetchTokens, setIsReauthing]);
+    // The notifications socket has been refused a token too while setup was pending.
+    if (askedForSetupRef.current) void queryClient.invalidateQueries({ queryKey: ['notificationsToken'], refetchType: 'active' });
+    askedForSetupRef.current = false;
+  }, [queryClient, refetchTokens, setIsReauthing]);
 
   // Detection: ride the shared refresh-failure / refused-token signal.
   useLayoutEffect(() => {
@@ -237,8 +249,13 @@ export function SessionReauthProvider({
       const detail = (event as CustomEvent<{ reason?: ReauthReason } | null>).detail;
       openReauth(detail?.reason ?? 'expired');
     };
+    const handleSetupRequired = () => openReauth('two-factor-setup');
     window.addEventListener('auth:session-expired', handleSessionExpired);
-    return () => window.removeEventListener('auth:session-expired', handleSessionExpired);
+    window.addEventListener('auth:two-factor-setup-required', handleSetupRequired);
+    return () => {
+      window.removeEventListener('auth:session-expired', handleSessionExpired);
+      window.removeEventListener('auth:two-factor-setup-required', handleSetupRequired);
+    };
   }, [openReauth]);
 
   // Multi-tab: `storage` only fires in *other* tabs. The stored value is read
@@ -253,19 +270,24 @@ export function SessionReauthProvider({
       }
       if (token === null) {
         // A logout elsewhere: an open modal stays; a closed one opens at the next request that needs a session.
-        if (isReauthingRef.current) setReauthReason('expired');
+        if (isReauthingRef.current) {
+          reasonRef.current = 'expired';
+          setReauthReason('expired');
+        }
         return;
       }
       const userId = readUserId(token);
       if (userId !== owner) {
         openReauth(userId === null ? 'account-unknown' : 'account-changed');
       } else if (isReauthingRef.current) {
-        resolveReauth();
+        // A new session of this account need not have set two-step verification up: the dialog decides from the status.
+        if (reasonRef.current === 'two-factor-setup') void queryClient.invalidateQueries({ queryKey: twoFactorKeys.status() });
+        else resolveReauth();
       }
     };
     window.addEventListener('storage', handleStorage);
     return () => window.removeEventListener('storage', handleStorage);
-  }, [owner, openReauth, resolveReauth]);
+  }, [owner, openReauth, queryClient, resolveReauth]);
 
   // Register so the (auth) layout defers its redirect to the modal and the
   // send checks know whose editor this is. Children mount only afterwards.

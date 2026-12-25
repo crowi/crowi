@@ -1,15 +1,18 @@
 'use client';
 
-import { apiClient } from './api-client';
-import { createAdminSettingsHooks } from './admin-settings-factory';
-import { errorMessage } from './error-message';
-import { appInfoKeys } from './use-app-info';
-import { adminAppSettingsKeys } from './use-admin-app-settings';
-import { type SecuritySettings, type UpdateSecuritySettingsRequest, ValidationErrorSchema } from '@crowi/api-contract';
+import { type SecuritySettings, type TwoFactorRequirementResponse, type UpdateSecuritySettingsRequest, ValidationErrorSchema } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { createAdminSettingsHooks } from './admin-settings-factory';
+import { apiClient } from './api-client';
+import { errorMessage } from './error-message';
+import { twoFactorKeys } from './two-factor-keys';
+import { adminAppSettingsKeys } from './use-admin-app-settings';
+import { appInfoKeys } from './use-app-info';
 
 export const adminSecurityKeys = {
   all: ['admin', 'security'] as const,
+  twoFactorRequirement: ['admin', 'security', 'two-factor-requirement'] as const,
 };
 
 /**
@@ -46,3 +49,37 @@ const hooks = createAdminSettingsHooks<SecuritySettings, UpdateSecuritySettingsR
 
 export const useAdminSecuritySettings = hooks.useGet;
 export const useUpdateAdminSecuritySettings = hooks.useUpdate;
+
+async function requirementError(response: { json: () => Promise<unknown> }, fallback: () => string): Promise<Error> {
+  const body = (await response.json().catch(() => undefined)) as { error?: { code?: string; message?: string } } | undefined;
+  return new Error(body?.error?.code ? errorMessage(body.error.code, body.error.message) : fallback());
+}
+
+export function useTwoFactorRequirement() {
+  return useQuery({
+    queryKey: adminSecurityKeys.twoFactorRequirement,
+    // Recent sign-in ages while the page is open.
+    staleTime: 0,
+    queryFn: async (): Promise<TwoFactorRequirementResponse> => {
+      const response = await apiClient.admin.security['two-factor-requirement'].$get();
+      if (response.status !== 200) throw await requirementError(response, () => m['admin.auth.failed_to_load']());
+      return response.json();
+    },
+  });
+}
+
+export function useUpdateTwoFactorRequirement() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (required: boolean): Promise<TwoFactorRequirementResponse> => {
+      const response = await apiClient.admin.security['two-factor-requirement'].$put({ json: { required } });
+      if (response.status !== 200) throw await requirementError(response, () => m['admin.security.failed_to_save']());
+      return response.json();
+    },
+    // A refusal means what is shown is out of date as well.
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: adminSecurityKeys.twoFactorRequirement });
+      void queryClient.invalidateQueries({ queryKey: twoFactorKeys.status() });
+    },
+  });
+}

@@ -69,7 +69,7 @@ export function TwoFactorSection({ ownerId }: { ownerId: string }) {
         onRestoreFocus={restoreFocus}
       />
       <TwoFactorFactorDialog mode="regenerate" open={dialog === 'regenerate'} onOpenChange={close} onRestoreFocus={restoreFocus} />
-      <TwoFactorFactorDialog mode="disable" open={dialog === 'disable'} onOpenChange={close} onRestoreFocus={restoreFocus} />
+      <TwoFactorFactorDialog mode="disable" required={status.required} open={dialog === 'disable'} onOpenChange={close} onRestoreFocus={restoreFocus} />
     </div>
   );
 }
@@ -130,12 +130,13 @@ function TwoFactorState({ status, onOpen }: { status: TwoFactorStatusResponse; o
               <AlertDescription>{m['me.two_factor.codes_low']()}</AlertDescription>
             </Alert>
           )}
+          {status.required && <p className="text-muted-foreground">{m['me.two_factor.required_note']()}</p>}
           <div className="flex flex-wrap gap-2">
             <Button type="button" variant="outline" className="h-auto whitespace-normal" onClick={(e) => onOpen('regenerate', e.currentTarget)}>
               {m['me.two_factor.regenerate']()}
             </Button>
-            <Button type="button" variant="outline" className="h-auto whitespace-normal" onClick={(e) => onOpen('disable', e.currentTarget)}>
-              {m['me.two_factor.disable']()}
+            <Button type="button" variant="outline" className="h-auto max-w-full shrink whitespace-normal" onClick={(e) => onOpen('disable', e.currentTarget)}>
+              {status.required ? m['me.two_factor.reset_app']() : m['me.two_factor.disable']()}
             </Button>
           </div>
         </>

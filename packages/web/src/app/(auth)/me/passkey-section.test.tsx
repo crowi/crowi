@@ -129,6 +129,8 @@ beforeEach(() => {
     },
     'POST /api/auth/logout': () => json({}),
     'GET /api/auth/me': () => json({ user: { id: OWNER } }),
+    // Read by the sign-in form: two-step verification is not required here.
+    'GET /api/me/two-factor': () => json({ required: false, enabled: false }),
   };
   server = fakeApi(routes);
 });

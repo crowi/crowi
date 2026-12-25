@@ -267,6 +267,7 @@ const PREAUTH_COOKIE_PATHS = [
   '/me/passkeys/registration/authorize',
   '/me/passkeys/registration/finish',
   '/me/passkeys/registration/cancel',
+  '/admin/security/two-factor-requirement',
 ];
 const PREAUTH_COOKIE_PATH_SET = new Set(PREAUTH_COOKIE_PATHS.flatMap((path) => [path, `/api${path}`]));
 
@@ -473,8 +474,19 @@ const fetchWithSession = async (input: FetchArgs[0], init: FetchArgs[1], timeout
     }
   }
 
+  if (response.status === 403 && typeof window !== 'undefined') await announceTwoFactorSetup(response);
+
   return response;
 };
+
+/** The api holds a session that has not set two-step verification up: say so, leaving the response for the caller. */
+async function announceTwoFactorSetup(response: Response): Promise<void> {
+  const body = (await response
+    .clone()
+    .json()
+    .catch(() => null)) as { error?: { code?: string } } | null;
+  if (body?.error?.code === 'TWO_FACTOR_SETUP_REQUIRED') window.dispatchEvent(new CustomEvent('auth:two-factor-setup-required'));
+}
 
 // Relative base; `apiFetch` prepends the runtime origin at call time so the
 // cross-origin `NEXT_PUBLIC_API_URL` is honored without freezing it at module

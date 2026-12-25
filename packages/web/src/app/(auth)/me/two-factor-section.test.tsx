@@ -47,6 +47,8 @@ const OFF = {
   backupCodesConfirmed: false,
   hasPassword: true,
   encryptionAvailable: true,
+  required: false,
+  setupRequired: false,
 };
 const ON = { ...OFF, enabled: true, enabledAt: '2026-01-02T00:00:00.000Z', backupCodesRemaining: 10, backupCodesConfirmed: true };
 const SECRET = 'JBSWY3DPEHPK3PXP';
@@ -367,5 +369,52 @@ describe('TwoFactorSection and passkeys', () => {
 
     expect(screen.queryByText(m['passkey.s44']())).toBeNull();
     expect(screen.queryByRole('link', { name: m['passkey.s45']() })).toBeNull();
+  });
+});
+
+describe('while two-step verification is required', () => {
+  const REQUIRED_ON = { ...ON, required: true };
+  const openReset = () => fireEvent.click(button(m['me.two_factor.reset_app']()));
+  const confirmFactor = (submit: string) => {
+    type(m['me.two_factor.password_label'](), 'secret-password');
+    type(m['me.two_factor.factor_code_label'](), '123456');
+    fireEvent.click(button(submit));
+  };
+
+  it('offers to set the app up again instead of turning it off', async () => {
+    await renderSection(REQUIRED_ON);
+    expect(screen.getByText(m['me.two_factor.required_note']())).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: m['me.two_factor.disable']() })).toBeNull();
+    openReset();
+    expect(screen.getByText(m['me.two_factor.reset_app_body']())).toBeInTheDocument();
+  });
+
+  it('keeps the ordinary enable button while not yet enabled', async () => {
+    await renderSection({ ...OFF, required: true });
+    expect(screen.queryByText(m['me.two_factor.required_note']())).toBeNull();
+    expect(screen.queryByRole('button', { name: m['me.two_factor.reset_app']() })).toBeNull();
+    expect(button(m['me.two_factor.enable']())).toBeInTheDocument();
+  });
+
+  it('removes it with replace and leaves for the sign-in screen that says so', async () => {
+    api.disable.mockResolvedValue(makeApiResponse(200, { disabled: true }));
+    await renderSection(REQUIRED_ON);
+    openReset();
+    confirmFactor(m['me.two_factor.reset_app_confirm']());
+
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('/login?notice=two_factor_reset'));
+    expect(api.disable.mock.calls[0][0]).toEqual({ json: { password: 'secret-password', method: 'totp', code: '123456', replace: true } });
+  });
+
+  it('says why a screen older than the requirement is refused, and reads the status again', async () => {
+    api.disable.mockResolvedValue(makeApiResponse(409, { error: { code: 'TWO_FACTOR_REQUIRED', message: 'server text' } }));
+    await renderSection(ON);
+    fireEvent.click(button(m['me.two_factor.disable']()));
+    current = REQUIRED_ON;
+    confirmFactor(m['me.two_factor.disable_confirm']());
+
+    expect(await screen.findByText(m['errors.two_factor_required']())).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText(m['me.two_factor.reset_app_body']())).toBeInTheDocument());
+    expect(assign).not.toHaveBeenCalled();
   });
 });

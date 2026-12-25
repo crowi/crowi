@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { TwoFactorBackupCodesResponse, TwoFactorSetupResponse } from '@crowi/api-contract';
 import { TwoFactorQrCode } from '@/components/two-factor/qr-code';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -31,18 +31,24 @@ export function TwoFactorSetupDialog({ open, onOpenChange, onEnabled, onRestoreF
   );
 }
 
-function SetupFlow({
+export function SetupFlow({
   open,
   setLocked,
   onClose,
   onEnabled,
   hasPasskeys,
+  onHoldChange,
+  onAlreadyEnabled,
 }: {
   hasPasskeys: boolean;
   open: boolean;
   setLocked: (locked: boolean) => void;
   onClose: () => void;
   onEnabled: () => void;
+  /** `true` from sending the confirmation until the backup codes are done with: the screen must stay meanwhile. */
+  onHoldChange?: (held: boolean) => void;
+  /** The account turned out to have two-factor on already. */
+  onAlreadyEnabled?: () => void;
 }) {
   const id = useId();
   const [password, setPassword] = useState('');
@@ -51,6 +57,21 @@ function SetupFlow({
   const [enabled, setEnabled] = useState<Pick<TwoFactorBackupCodesResponse, 'backupCodes' | 'backupCodesGeneratedAt'> | null>(null);
   const start = useStartTwoFactorSetup();
   const confirm = useConfirmTwoFactorSetup();
+
+  const [sent, setSent] = useState(false);
+  const holdChange = useRef(onHoldChange);
+  const alreadyEnabled = useRef(onAlreadyEnabled);
+  useEffect(() => {
+    holdChange.current = onHoldChange;
+    alreadyEnabled.current = onAlreadyEnabled;
+  });
+  useEffect(() => {
+    holdChange.current?.(sent);
+  }, [sent]);
+  const startErrorCode = start.error?.code;
+  useEffect(() => {
+    if (startErrorCode === 'TWO_FACTOR_ALREADY_ENABLED') alreadyEnabled.current?.();
+  }, [startErrorCode]);
 
   // Closing may only hide the content for a while; the request must not land after it.
   const { cancel: cancelStart } = start;
@@ -75,8 +96,12 @@ function SetupFlow({
 
   const handleCode = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSent(true);
     const result = await confirm.run({ code });
-    if (!result) return;
+    if (!result) {
+      setSent(false);
+      return;
+    }
     setEnrollment(null);
     setEnabled({ backupCodes: result.backupCodes, backupCodesGeneratedAt: result.backupCodesGeneratedAt });
   };

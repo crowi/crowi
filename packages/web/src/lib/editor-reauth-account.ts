@@ -6,7 +6,8 @@
 
 import { getAccessToken, getRefreshToken } from './auth-token';
 
-export type ReauthReason = 'expired' | 'account-changed' | 'account-unknown';
+/** `two-factor-setup` asks for two-step verification to be set up; the others for signing in again, and outrank it. */
+export type ReauthReason = 'expired' | 'account-changed' | 'account-unknown' | 'two-factor-setup';
 
 /** `undefined`: no editor is mounted. `null`: mounted, but who opened it is unknown. */
 let editorOwner: string | null | undefined;

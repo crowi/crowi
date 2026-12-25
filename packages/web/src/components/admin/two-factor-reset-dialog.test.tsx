@@ -12,7 +12,13 @@ const { post, loginWithPassword, verifyTwoFactor, tokenUserId } = vi.hoisted(() 
   tokenUserId: { current: 'admin-1' },
 }));
 
-vi.mock('@/lib/api-client', () => ({ apiClient: { admin: { users: { ':id': { 'reset-two-factor': { $post: post } } } } } }));
+vi.mock('@/lib/api-client', () => ({
+  apiClient: {
+    admin: { users: { ':id': { 'reset-two-factor': { $post: post } } } },
+    // Read by the sign-in form: two-step verification is not required here.
+    me: { 'two-factor': { $get: async () => ({ status: 200, json: async () => ({ required: false, enabled: false }) }) } },
+  },
+}));
 vi.mock('@/lib/auth-login', () => ({ loginWithPassword, verifyTwoFactor }));
 vi.mock('@/lib/use-auth', () => ({ useAuth: () => ({ user: { id: 'admin-1', email: 'admin@example.com' } }) }));
 vi.mock('@/lib/use-token-user-id', () => ({ useTokenUserId: () => tokenUserId.current }));

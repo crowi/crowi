@@ -28,9 +28,9 @@ vi.mock('./auth-token', () => ({ storeTokens: api.storeTokens }));
 
 import { passkeyKeys } from './passkey-keys';
 import { makeApiResponse } from './test-utils/mocks';
+import { twoFactorKeys } from './two-factor-keys';
 import {
   type TwoFactorError,
-  twoFactorKeys,
   useAcknowledgeBackupCodes,
   useConfirmTwoFactorSetup,
   useDisableTwoFactor,

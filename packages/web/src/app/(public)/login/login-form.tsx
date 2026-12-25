@@ -76,8 +76,9 @@ export function LoginForm() {
   // reach a configured provider is worse than no button — password
   // sign-in below always works.
   const { data: authProviders, isLoading: areProvidersLoading } = useAuthProviders();
-  // On an external-only wiki the password fields stay folded until asked for.
-  const [passwordOpened, setPasswordOpened] = useState(false);
+  // On an external-only wiki the password fields stay folded until asked for. Someone who has just removed their
+  // authenticator is on the way to the password, so for them they start open.
+  const [passwordOpened, setPasswordOpened] = useState(() => searchParams.get('notice') === 'two_factor_reset');
   const emailRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (passwordOpened) emailRef.current?.focus();
@@ -303,6 +304,11 @@ export function LoginForm() {
         {searchParams.get('notice') === 'two_factor_disabled' && (
           <Alert className="mb-4">
             <AlertDescription>{m['auth.login.two_factor_disabled_notice']()}</AlertDescription>
+          </Alert>
+        )}
+        {searchParams.get('notice') === 'two_factor_reset' && (
+          <Alert className="mb-4">
+            <AlertDescription>{m['auth.login.two_factor_reset_notice']()}</AlertDescription>
           </Alert>
         )}
         {challengeExpired && (

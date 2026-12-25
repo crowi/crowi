@@ -8,8 +8,8 @@ vi.mock('./api-client', () => ({ apiClient: { me: { password: { $put: put } } } 
 vi.mock('./auth-token', () => ({ storeTokens: vi.fn() }));
 
 import { makeApiResponse } from './test-utils/mocks';
+import { twoFactorKeys } from './two-factor-keys';
 import { useUpdatePassword } from './use-profile';
-import { twoFactorKeys } from './use-two-factor';
 
 afterEach(cleanup);
 

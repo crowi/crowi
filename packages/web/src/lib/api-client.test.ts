@@ -721,3 +721,35 @@ describe('apiFetch — sign-in and passkey requests', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+describe('apiFetch — two-step verification setup notice', () => {
+  const refusal = (code: string, status = 403) => new Response(JSON.stringify({ error: { code, message: 'server text' } }), { status });
+
+  beforeEach(() => {
+    envMock.mockReset();
+    localStorage.clear();
+    localStorage.setItem('accessToken', mkAccessToken('user-a'));
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  it.each([
+    ['a 403 with the setup code', refusal('TWO_FACTOR_SETUP_REQUIRED'), 1],
+    ['another 403', refusal('ADMIN_REQUIRED'), 0],
+    ['the setup code on another status', refusal('TWO_FACTOR_SETUP_REQUIRED', 409), 0],
+    ['a 403 that is not JSON', new Response('<html>', { status: 403 }), 0],
+  ])('announces only %s, and leaves the body for the caller', async (_label, response, announced) => {
+    const listener = vi.fn();
+    window.addEventListener('auth:two-factor-setup-required', listener);
+    const text = await response.clone().text();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response));
+
+    const res = await apiFetch('/api/pages/list');
+
+    expect(await res.text()).toBe(text);
+    expect(listener).toHaveBeenCalledTimes(announced);
+    window.removeEventListener('auth:two-factor-setup-required', listener);
+  });
+});

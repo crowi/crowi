@@ -1,10 +1,11 @@
 'use client';
 
-import { useId, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { KeyRound, Loader2, Mail } from 'lucide-react';
 import { PasskeySignIn } from '@/components/passkey/passkey-sign-in';
+import { RequiredSetupPending } from '@/components/two-factor/required-setup-pending';
 import { TwoFactorCodeForm } from '@/components/two-factor/two-factor-code-form';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -12,11 +13,13 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { FormErrorList } from '@/components/ui/form-error-list';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { SetupFlow } from '@/app/(auth)/me/two-factor-setup-dialog';
 import { loginWithPassword, type TwoFactorChallenge } from '@/lib/auth-login';
 import { buildLoginRedirectUrl } from '@/lib/login-redirect';
 import { useSessionReauthRequired } from '@/lib/session-reauth-context';
 import { signInNotice } from '@/lib/passkey-messages';
 import { usePasskeyAutofill } from '@/lib/use-passkey-autofill';
+import { useFreshTwoFactorStatus } from '@/lib/use-two-factor';
 import { clearTokens } from '@/lib/auth-token';
 import { mayClearEditorTokens } from '@/lib/editor-reauth-account';
 import { m } from '@paraglide/messages.js';
@@ -42,16 +45,22 @@ import { m } from '@paraglide/messages.js';
  *
  * Multi-tab recovery (another tab re-authenticated) closes this modal via
  * the provider's `storage` listener — no interaction needed here.
+ *
+ * When two-step verification became required meanwhile, the same dialog asks
+ * for it to be set up instead of for a sign-in (`reauthReason` is
+ * `two-factor-setup`), with the same discard route.
  */
 export function SessionReauthModal() {
   const emailId = useId();
   const passwordId = useId();
+  const setupLeadId = useId();
   const router = useRouter();
   const { isReauthing, reauthEmail, expectedUserId, reauthReason, resolveReauth } = useSessionReauthRequired();
   let accountNotice: string | null = null;
   if (expectedUserId === null) accountNotice = m['edit.reauth_owner_unknown']();
   else if (reauthReason === 'account-changed') accountNotice = m['edit.reauth_account_changed']();
   else if (reauthReason === 'account-unknown') accountNotice = m['edit.reauth_account_unverified']();
+  const settingUp = reauthReason === 'two-factor-setup';
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -93,7 +102,8 @@ export function SessionReauthModal() {
   };
 
   const passkeyAutofill = usePasskeyAutofill({
-    open: isReauthing,
+    // Setting two-step verification up asks for no sign-in, so nothing waits for a passkey then.
+    open: isReauthing && !settingUp,
     enabled: expectedUserId !== null && !challenge && !isSubmitting && !passkeyActive,
     expectedUserId,
     onSelected: () => {
@@ -165,11 +175,18 @@ export function SessionReauthModal() {
         onEscapeKeyDown={(e) => e.preventDefault()}
         onInteractOutside={(e) => e.preventDefault()}
         onPointerDownOutside={(e) => e.preventDefault()}
+        {...(settingUp && { 'aria-describedby': setupLeadId })}
       >
-        <DialogHeader>
-          <DialogTitle>{m['edit.reauth_title']()}</DialogTitle>
-          <DialogDescription>{m['edit.reauth_description']()}</DialogDescription>
-        </DialogHeader>
+        {settingUp ? (
+          <p id={setupLeadId} className="text-sm">
+            {m['edit.two_factor_required_description']()}
+          </p>
+        ) : (
+          <DialogHeader>
+            <DialogTitle>{m['edit.reauth_title']()}</DialogTitle>
+            <DialogDescription>{m['edit.reauth_description']()}</DialogDescription>
+          </DialogHeader>
+        )}
 
         {accountNotice && (
           <Alert>
@@ -177,7 +194,9 @@ export function SessionReauthModal() {
           </Alert>
         )}
 
-        {challenge ? (
+        {settingUp ? (
+          <RequiredSetup onResolved={resolveReauth} />
+        ) : challenge ? (
           <TwoFactorCodeForm
             challengeToken={challenge.challengeToken}
             methods={challenge.methods}
@@ -285,4 +304,23 @@ export function SessionReauthModal() {
       </DialogContent>
     </Dialog>
   );
+}
+
+// The dialog never closes by itself while codes are on screen, so nothing needs locking.
+const noLock = () => {};
+
+/** Setting two-step verification up without leaving the editor. */
+function RequiredSetup({ onResolved }: { onResolved: () => void }) {
+  const { status, ready, failed, refetch } = useFreshTwoFactorStatus();
+  const [held, setHeld] = useState(false);
+  const done = ready && !held && status?.setupRequired === false;
+  useEffect(() => {
+    if (done) onResolved();
+  }, [done, onResolved]);
+  const reload = useCallback(() => void refetch(), [refetch]);
+
+  if (!ready || !status) return <RequiredSetupPending failed={failed} onRetry={reload} />;
+  if (status.setupRequired && !status.hasPassword) return <RequiredSetupPending noPassword failed={failed} onRetry={reload} />;
+
+  return <SetupFlow open hasPasskeys={false} setLocked={noLock} onClose={onResolved} onEnabled={noLock} onHoldChange={setHeld} onAlreadyEnabled={reload} />;
 }
