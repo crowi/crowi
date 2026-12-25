@@ -8,7 +8,7 @@ import { expect, test } from '../src/fixtures';
  * runs as a frame inside the Markdown body. Delivery needs configuring; the
  * admin setting is switched to same-origin for the test and restored after.
  */
-const ARTIFACT_HTML = '<!doctype html><html><head><meta charset="utf-8"></head><body><p>hello from the embedded e2e</p></body></html>';
+const ARTIFACT_HTML = '<!doctype html><html><head><meta charset="utf-8"></head><body><p>hello from the embedded e2e</p><input></body></html>';
 
 interface ArtifactSettings {
   sameOriginEnabled: boolean;
@@ -66,11 +66,13 @@ test.describe('embedded artifact', () => {
     }
   });
 
-  test('runs inside the body, opens full screen without reloading, reloads on request, and degrades to a link once deleted', async ({ userAPage }) => {
+  test('runs inside the body, maximizes within the window without reloading, reloads on request, and degrades to a link once deleted', async ({
+    userAPage,
+  }) => {
     const context = userAPage.context();
     const pageId = await createPageViaApi(context, { path: `/e2e/embedded-artifact/${Date.now()}`, body: '# Embedded' });
     const attachment = await uploadArtifact(context, pageId);
-    await updatePageViaApi(context, { pageId, body: `# Embedded\n\nBefore the chart.\n\n${attachment.markdown}\n\nAfter the chart.\n` });
+    await updatePageViaApi(context, { pageId, body: `# Embedded\n\n${'Before the chart.\n\n'.repeat(40)}${attachment.markdown}\n\nAfter the chart.\n` });
 
     await userAPage.goto(`/${pageId}`);
     const embed = userAPage.locator('[data-crowi-content-boundary="document"] [data-testid="embedded-artifact"]');
@@ -81,12 +83,30 @@ test.describe('embedded artifact', () => {
     const mark = () => content.evaluate((element) => element.setAttribute('data-e2e-mark', 'kept'));
     await mark();
 
-    await embed.getByRole('button', { name: /^(開く|Open)$/ }).click();
-    await expect.poll(() => userAPage.evaluate(() => document.fullscreenElement !== null)).toBe(true);
+    const input = embed.frameLocator('iframe').frameLocator('iframe').locator('input');
+    await input.fill('typed');
+    const scrollY = () => userAPage.evaluate(() => window.scrollY);
+    const maximize = embed.getByRole('button', { name: /^(最大化|Maximize)$/ });
+    await maximize.scrollIntoViewIfNeeded();
+    const before = await scrollY();
+    expect(before).toBeGreaterThan(0);
+
+    await maximize.click();
+    const overlay = userAPage.getByRole('dialog', { name: 'chart.html' });
+    const viewport = userAPage.viewportSize();
+    expect(await overlay.boundingBox()).toEqual({ x: 0, y: 0, ...viewport });
+    // The corner belongs to the application header when the body's containment holds the overlay in.
+    expect(await overlay.evaluate((element) => element.contains(document.elementFromPoint(2, 2)))).toBe(true);
+    expect(await userAPage.evaluate(() => document.fullscreenElement)).toBeNull();
     await expect(content).toHaveAttribute('data-e2e-mark', 'kept');
-    await embed.getByRole('button', { name: /^(元に戻す|Restore)$/ }).click();
-    await expect.poll(() => userAPage.evaluate(() => document.fullscreenElement === null)).toBe(true);
+
+    // Focus inside the artifact: the page hears this Escape only because the artifact forwards it.
+    await input.press('Escape');
+    await expect(overlay).toHaveCount(0);
+    await expect(maximize).toBeFocused();
+    await expect(input).toHaveValue('typed');
     await expect(content).toHaveAttribute('data-e2e-mark', 'kept');
+    expect(await scrollY()).toBe(before);
 
     await embed.getByRole('button', { name: /^(再読み込み|Reload)$/ }).click();
     await expect(content).not.toHaveAttribute('data-e2e-mark', 'kept');

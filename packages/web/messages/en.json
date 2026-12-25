@@ -1516,7 +1516,6 @@
   "page.artifact.delivery_unavailable_title": "This page can't run here",
   "page.artifact.embedded_default_title": "Embedded content",
   "page.artifact.embedded_held_body": "Not run automatically because this page already has as many embeds running as it allows.",
-  "page.artifact.embedded_open": "Open",
   "page.artifact.embedded_show": "Show",
   "page.artifact.embedded_unavailable_body": "You can still open it from the attachment link.",
   "page.artifact.embedded_unavailable_title": "This embed can't be displayed",

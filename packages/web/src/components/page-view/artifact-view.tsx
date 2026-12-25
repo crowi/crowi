@@ -1,10 +1,10 @@
 'use client';
 
-import { ARTIFACT_ESCAPE_MESSAGE_TYPE, type PageWithRevision } from '@crowi/api-contract';
+import type { PageWithRevision } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
-import { Fullscreen, Maximize2, Minimize2 } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArtifactNavigateConfirm, isFromArtifact, normalizeOrigin, useArtifactFrameBridge } from '@/components/page-view/artifact-frame-bridge';
+import { normalizeOrigin } from '@/components/page-view/artifact-frame-bridge';
+import { MaximizableArtifactFrame } from '@/components/page-view/maximizable-artifact-frame';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
@@ -12,7 +12,6 @@ import { env } from '@/lib/runtime-env';
 import { useAppInfo } from '@/lib/use-app-info';
 import { pageDisplayName } from '@/lib/page-path';
 import { ArtifactUrlUnavailableFailure, useMintArtifactUrl } from '@/lib/use-artifact-url';
-import { cn } from '@/lib/utils';
 
 interface ArtifactViewProps {
   page: PageWithRevision;
@@ -58,137 +57,6 @@ function FailureAlert({ reason, canRetry, onRetry }: { reason: FailureReason; ca
         )}
       </AlertDescription>
     </Alert>
-  );
-}
-
-function isForwardedEscape(data: unknown): boolean {
-  return typeof data === 'object' && data !== null && (data as { type?: unknown }).type === ARTIFACT_ESCAPE_MESSAGE_TYPE;
-}
-
-/**
- * A running artifact: the outer iframe, the sandbox notice under it, and the
- * maximise control. Inline, the frame is sized to the artifact's content
- * height once the artifact reports it (delivery appends a frame bridge to
- * every served artifact); until then — or if it never does — it keeps a
- * fixed viewport-relative height and the artifact scrolls inside it.
- *
- * Maximising restyles this same block into a viewport-filling overlay
- * instead of moving the iframe into a dialog: moving an iframe reloads it,
- * which would drop whatever the reader did inside the artifact and, once the
- * one-minute signed URL has expired, fail to load at all.
- */
-function RunningArtifact({ src, title, pagePath }: { src: string; title: string; pagePath: string }) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const frameRef = useRef<HTMLIFrameElement>(null);
-  const toggleRef = useRef<HTMLButtonElement>(null);
-  const { height, pending, confirmPending, dismissPending } = useArtifactFrameBridge(frameRef, pagePath);
-  const [maximized, setMaximized] = useState(false);
-  const [fullscreen, setFullscreen] = useState(false);
-
-  // iPhone Safari cannot put an arbitrary element into full screen; there the
-  // overlay is as far as it goes.
-  const fullscreenAvailable = typeof document !== 'undefined' && document.fullscreenEnabled === true;
-
-  useEffect(() => {
-    const onFullscreenChange = () => setFullscreen(document.fullscreenElement === containerRef.current);
-    document.addEventListener('fullscreenchange', onFullscreenChange);
-    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
-  }, []);
-
-  useEffect(() => {
-    if (!maximized) return;
-    const root = document.documentElement;
-    const previousOverflow = root.style.overflow;
-    root.style.overflow = 'hidden';
-    // Escape in full screen belongs to the browser, which leaves full screen
-    // first; the overlay closes on the next one. Focus goes back to the
-    // control that opened the overlay: on an Escape pressed inside the
-    // artifact it would otherwise stay in the frame, and on one pressed on
-    // the full screen control it would be dropped when that control unmounts.
-    const restoreFromEscape = () => {
-      if (document.fullscreenElement != null) return;
-      setMaximized(false);
-      toggleRef.current?.focus();
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') restoreFromEscape();
-    };
-    // Keys pressed inside the artifact never reach this page; the artifact
-    // forwards the Escapes it leaves unhandled instead.
-    const onMessage = (event: MessageEvent) => {
-      if (isFromArtifact(frameRef.current, event) && isForwardedEscape(event.data)) restoreFromEscape();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('message', onMessage);
-    return () => {
-      root.style.overflow = previousOverflow;
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('message', onMessage);
-    };
-  }, [maximized]);
-
-  const toggleMaximized = () => {
-    if (fullscreen) void document.exitFullscreen();
-    setMaximized(!maximized);
-  };
-
-  const toggleFullscreen = () => {
-    if (fullscreen) void document.exitFullscreen();
-    // A refused request (the browser's own policy) leaves the overlay as it is.
-    else void containerRef.current?.requestFullscreen().catch(() => undefined);
-  };
-
-  return (
-    <div
-      ref={containerRef}
-      role={maximized ? 'dialog' : undefined}
-      aria-modal={maximized || undefined}
-      aria-label={maximized ? title : undefined}
-      // `m-0`: the page body spaces its children with margins, and an
-      // inherited margin would leave a strip of the page showing.
-      className={cn(maximized ? 'fixed inset-0 z-50 m-0 flex flex-col bg-background' : 'space-y-2')}
-      data-testid="artifact-running"
-    >
-      {/* Tab past the last control wraps to the first and back, so focus
-          cannot reach the page hidden behind the overlay. The frame's own
-          content is cross-origin, so its keystrokes never reach a handler
-          here; these stops catch focus as it leaves the frame instead. */}
-      {maximized && <span tabIndex={0} data-testid="artifact-focus-start" onFocus={() => frameRef.current?.focus()} />}
-      <div className={cn('flex items-center justify-end gap-1', maximized && 'shrink-0 border-b px-4 py-2')}>
-        {maximized && <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">{title}</h2>}
-        {maximized && fullscreenAvailable && (
-          <Button variant="ghost" size="sm" onClick={toggleFullscreen} className="text-muted-foreground hover:text-foreground">
-            <Fullscreen className="mr-1 h-4 w-4" />
-            {fullscreen ? m['page.artifact.exit_fullscreen']() : m['page.artifact.enter_fullscreen']()}
-          </Button>
-        )}
-        <Button ref={toggleRef} variant="ghost" size="sm" onClick={toggleMaximized} className="text-muted-foreground hover:text-foreground">
-          {maximized ? <Minimize2 className="mr-1 h-4 w-4" /> : <Maximize2 className="mr-1 h-4 w-4" />}
-          {maximized ? m['page.artifact.restore']() : m['page.artifact.maximize']()}
-        </Button>
-      </div>
-      {/* Maximized, the frame takes exactly the height under the title bar
-          and the notice follows it inside one scroll region: a footer held at
-          the bottom of the screen ate a large share of a phone's height for as
-          long as the overlay stayed open. */}
-      <div className={cn(maximized ? 'min-h-0 flex-1 overflow-y-auto' : 'space-y-2')}>
-        <iframe
-          ref={frameRef}
-          src={src}
-          title={m['page.artifact.iframe_title']()}
-          className={cn('w-full', maximized ? 'block h-full' : height === null && 'h-[70vh] min-h-[480px]')}
-          style={maximized || height === null ? undefined : { height }}
-        />
-        {pending && (
-          <ArtifactNavigateConfirm pending={pending} onConfirm={confirmPending} onDismiss={dismissPending} className={cn(maximized && 'mx-4 mt-2')} />
-        )}
-        <div className={cn('text-sm text-muted-foreground', maximized && 'border-t px-4 py-2')}>
-          <p>{m['page.artifact.sandbox_notice_generated']()}</p>
-          <p>{m['page.artifact.sandbox_notice_input_note']()}</p>
-        </div>
-      </div>
-      {maximized && <span tabIndex={0} data-testid="artifact-focus-end" onFocus={() => toggleRef.current?.focus()} />}
-    </div>
   );
 }
 
@@ -338,8 +206,10 @@ export function ArtifactView({ page }: ArtifactViewProps) {
 
   if (effectiveState === 'running' && runningUrl) {
     return (
-      <RunningArtifact
+      <MaximizableArtifactFrame
         key={runningUrl}
+        variant="page"
+        iframeTitle={m['page.artifact.iframe_title']()}
         src={`/_artifact-frame?src=${encodeURIComponent(runningUrl)}`}
         title={pageDisplayName(page.path) || page.path}
         pagePath={page.path}

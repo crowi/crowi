@@ -1516,7 +1516,6 @@
   "page.artifact.delivery_unavailable_title": "このページはここでは実行できません",
   "page.artifact.embedded_default_title": "埋め込みコンテンツ",
   "page.artifact.embedded_held_body": "表示数の上限に達しているので自動では実行していません。",
-  "page.artifact.embedded_open": "開く",
   "page.artifact.embedded_show": "表示する",
   "page.artifact.embedded_unavailable_body": "添付ファイルのリンクから開けます。",
   "page.artifact.embedded_unavailable_title": "この埋め込みは表示できません",

@@ -1,4 +1,4 @@
-import { ARTIFACT_HEIGHT_MESSAGE_TYPE, ARTIFACT_NAVIGATE_MESSAGE_TYPE } from '@crowi/api-contract';
+import { ARTIFACT_ESCAPE_MESSAGE_TYPE, ARTIFACT_HEIGHT_MESSAGE_TYPE, ARTIFACT_NAVIGATE_MESSAGE_TYPE } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { StrictMode } from 'react';
@@ -20,6 +20,7 @@ vi.mock('next/navigation', () => {
 
 import { MAX_ARTIFACT_FRAME_HEIGHT } from './artifact-frame-bridge';
 import { EMBEDDED_ARTIFACT_AUTO_MOUNT_LIMIT, EmbeddedArtifactBlock, EmbeddedArtifactProvider } from './embedded-artifact-frame';
+import { PageContentOverlayProvider, useClosePageContentOverlays } from './page-content-boundary';
 
 const ORIGIN = 'https://artifacts.example';
 const PAGE_ID = 'a'.repeat(24);
@@ -330,72 +331,126 @@ describe('EmbeddedArtifactBlock — reload', () => {
   });
 });
 
-describe('EmbeddedArtifactBlock — open', () => {
-  let fullscreenElement: Element | null = null;
-  const enterFullscreen = (element: Element) => {
-    fullscreenElement = element;
-    document.dispatchEvent(new Event('fullscreenchange'));
-  };
-  const requestFullscreen = vi.fn();
+describe('EmbeddedArtifactBlock — maximize', () => {
+  const showPopover = vi.fn();
+  const maximizeButtons = () => screen.getAllByRole('button', { name: m['page.artifact.maximize']() });
+  const place = () => screen.getByTestId('artifact-running').parentElement as HTMLElement;
 
-  function stubFullscreen(enabled: boolean) {
-    fullscreenElement = null;
-    Object.defineProperty(document, 'fullscreenEnabled', { value: enabled, configurable: true });
-    Object.defineProperty(document, 'fullscreenElement', { get: () => fullscreenElement, configurable: true });
-    Object.defineProperty(HTMLElement.prototype, 'requestFullscreen', {
+  beforeEach(() => {
+    Object.defineProperty(HTMLElement.prototype, 'showPopover', {
       configurable: true,
       value(this: HTMLElement) {
-        requestFullscreen();
-        enterFullscreen(this);
-        return Promise.resolve();
+        showPopover(this, this.getAttribute('popover'));
+        // jsdom hides an element with the attribute and has no open state to show it again.
+        this.style.display = 'flex';
       },
     });
-    Object.defineProperty(document, 'exitFullscreen', {
-      value: async () => {
-        fullscreenElement = null;
-        document.dispatchEvent(new Event('fullscreenchange'));
-      },
-      configurable: true,
-    });
-  }
-
-  afterEach(() => {
-    for (const name of ['fullscreenEnabled', 'fullscreenElement', 'exitFullscreen']) Reflect.deleteProperty(document, name);
-    Reflect.deleteProperty(HTMLElement.prototype, 'requestFullscreen');
+    // Available on purpose: the overlay must not reach for it.
+    Object.defineProperty(document, 'fullscreenEnabled', { value: true, configurable: true });
   });
 
-  it('AC-33: goes full screen with the same iframe element', async () => {
-    stubFullscreen(true);
+  afterEach(() => {
+    vi.useRealTimers();
+    Reflect.deleteProperty(HTMLElement.prototype, 'showPopover');
+    Reflect.deleteProperty(document, 'fullscreenEnabled');
+  });
+
+  it('AC-33: raises the same iframe to the top layer in place, without the Fullscreen API, and restores it', async () => {
     render(embeds([1]));
     await scrollTo();
     const [frame] = frames();
+    const src = frame.getAttribute('src');
+    const around = frame.parentElement;
+    post(nestedWindow(frame), { type: ARTIFACT_HEIGHT_MESSAGE_TYPE, height: 500 });
 
-    fireEvent.click(button(m['page.artifact.embedded_open']()));
-    await flush();
-    expect(requestFullscreen).toHaveBeenCalledTimes(1);
-    expect(frames()[0]).toBe(frame);
+    fireEvent.click(maximizeButtons()[0]);
+    const dialog = screen.getByRole('dialog', { name: 'Chart 1' });
+    expect(showPopover).toHaveBeenCalledExactlyOnceWith(dialog, 'manual');
+    expect(blocks()[0].contains(dialog)).toBe(true);
+    expect(document.documentElement.style.overflow).toBe('hidden');
+    expect(frame.style.height).toBe('');
+    expect(queryButtons(m['page.artifact.enter_fullscreen']())).toHaveLength(0);
 
     fireEvent.click(button(m['page.artifact.restore']()));
-    await flush();
-    expect(frames()[0]).toBe(frame);
-    expect(button(m['page.artifact.embedded_open']())).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByTestId('artifact-running').hasAttribute('popover')).toBe(false);
+    expect(document.documentElement.style.overflow).toBe('');
+    expect(frame.style.height).toBe('500px');
+    expect(frames()).toEqual([frame]);
+    expect(frame.parentElement).toBe(around);
+    expect(frame.getAttribute('src')).toBe(src);
     expect(mutateAsync).toHaveBeenCalledTimes(1);
   });
 
-  it('AC-33: grows the frame where full screen is unavailable, and restores its height', async () => {
-    stubFullscreen(false);
+  it('keeps its height in the body while maximized, and until the artifact has measured itself again', async () => {
     render(embeds([1]));
     await scrollTo();
-    const [frame] = frames();
-    post(nestedWindow(frame), { type: ARTIFACT_HEIGHT_MESSAGE_TYPE, height: 500 });
+    vi.useFakeTimers();
+    vi.spyOn(place(), 'getBoundingClientRect').mockReturnValue({ height: 640 } as DOMRect);
 
-    fireEvent.click(button(m['page.artifact.embedded_open']()));
-    expect(requestFullscreen).not.toHaveBeenCalled();
-    expect(frame.getAttribute('style')).toContain('calc(100dvh - 6rem)');
-
+    fireEvent.click(maximizeButtons()[0]);
+    expect(place().style.height).toBe('640px');
     fireEvent.click(button(m['page.artifact.restore']()));
-    expect(frame.style.height).toBe('500px');
-    expect(frames()[0]).toBe(frame);
+    expect(place().style.height).toBe('');
+    expect(place().style.minHeight).toBe('640px');
+    act(() => vi.runAllTimers());
+    expect(place().style.minHeight).toBe('');
+  });
+
+  it('maximizes only the pressed one, and restores it on Escape from the page or from its own artifact', async () => {
+    render(embeds([1, 2]));
+    await scrollTo();
+    const [first, second] = frames();
+
+    fireEvent.click(maximizeButtons()[1]);
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(screen.getByRole('dialog').contains(second)).toBe(true);
+
+    post(nestedWindow(first), { type: ARTIFACT_ESCAPE_MESSAGE_TYPE });
+    expect(screen.queryByRole('dialog')).not.toBeNull();
+    post(nestedWindow(second), { type: ARTIFACT_ESCAPE_MESSAGE_TYPE });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(maximizeButtons()[1]);
+
+    fireEvent.click(maximizeButtons()[0]);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('closes when the application opens a dialog of its own, which the top layer would cover', async () => {
+    let closeOverlays!: () => void;
+    function Application() {
+      closeOverlays = useClosePageContentOverlays();
+      return null;
+    }
+    render(
+      <PageContentOverlayProvider>
+        <Application />
+        {embeds([1])}
+      </PageContentOverlayProvider>,
+    );
+    await scrollTo();
+    fireEvent.click(maximizeButtons()[0]);
+    act(() => closeOverlays());
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('stays maximized across a reload', async () => {
+    render(embeds([1]));
+    await scrollTo();
+    fireEvent.click(maximizeButtons()[0]);
+    fireEvent.click(button(m['page.artifact.reload']()));
+    await flush();
+    expect(screen.getByRole('dialog').contains(frames()[0])).toBe(true);
+    expect(showPopover).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers no maximize control where the browser has no top layer for it', async () => {
+    Reflect.deleteProperty(HTMLElement.prototype, 'showPopover');
+    render(embeds([1]));
+    await scrollTo();
+    expect(queryButtons(m['page.artifact.maximize']())).toHaveLength(0);
+    expect(button(m['page.artifact.reload']())).toBeInTheDocument();
   });
 });
 
