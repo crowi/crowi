@@ -36,6 +36,9 @@ import {
 } from '@crowi/api-contract';
 import { validArtifactHtml, VALID_ARTIFACT_HTML } from '../test/artifact-fixtures';
 
+// The `unit` project keeps jest's 5 s default, which the cases at the size limits exceed on a CI runner.
+jest.setTimeout(60000);
+
 const SCRIPT_MARKER_NAME = ARTIFACT_SCRIPT_DIGEST_META_NAME;
 const STYLE_MARKER_NAME = ARTIFACT_STYLE_DIGEST_META_NAME;
 
@@ -152,7 +155,7 @@ describe('ingestHtmlArtifact', () => {
       expect(Buffer.from(again.bytes)).toEqual(Buffer.from(result.bytes));
     });
 
-    it('loadParse5Runtime loads parse5 8 under the jest server project without ERR_REQUIRE_ESM', () => {
+    it('loadParse5Runtime loads parse5 8 under jest without ERR_REQUIRE_ESM', () => {
       const runtime = loadParse5Runtime();
       expect(typeof runtime.parse).toBe('function');
       expect(typeof runtime.serialize).toBe('function');
@@ -1114,6 +1117,17 @@ describe('ingestHtmlArtifact', () => {
   });
 
   describe('AC-AI-8: resource limits (bytes, DOM, CSS)', () => {
+    // Ingesting a document at the node budget is slow and has no side effects, so the cases that look at the same
+    // document share one result.
+    const overNodeBudgetHtml = skeletonHtml('<p></p>'.repeat(49_995));
+    let atNodeBudget: ArtifactIngestResult;
+    let overNodeBudget: ArtifactIngestResult;
+
+    beforeAll(async () => {
+      atNodeBudget = await ingestHtmlArtifact(skeletonHtml('<p></p>'.repeat(49_994)), authorOptions());
+      overNodeBudget = await ingestHtmlArtifact(overNodeBudgetHtml, authorOptions());
+    });
+
     it('AI-R01: accepts normalized bytes exactly at maxBytes, rejects one byte over', async () => {
       // maxBytes itself has a floor (ARTIFACT_MIN_MAX_BYTES) below which it's
       // a programmer/configuration error, not an author-input rejection —
@@ -1172,10 +1186,12 @@ describe('ingestHtmlArtifact', () => {
       // A single text-node body pads the document to the *exact* byte
       // target (measured inline below) — repeated tags would leave a
       // remainder from floor division and from the fixture's own non-empty
-      // default body, understating the cap by tens of bytes.
+      // default body, understating the cap by tens of bytes. The cap counts
+      // bytes while the parser's cost grows with characters, so 3-byte
+      // characters reach it with a third of the parsing.
       const base = validArtifactHtml({ body: '' });
       const padLength = ARTIFACT_HARD_MAX_BYTES - Buffer.byteLength(base, 'utf8');
-      const html = validArtifactHtml({ body: 'x'.repeat(padLength) });
+      const html = validArtifactHtml({ body: 'あ'.repeat(Math.floor(padLength / 3)) + 'x'.repeat(padLength % 3) });
       expect(Buffer.byteLength(html, 'utf8')).toBe(ARTIFACT_HARD_MAX_BYTES);
 
       const normalizeSpy = jest.spyOn(artifactParserSeam, 'normalizeNewlines');
@@ -1195,22 +1211,17 @@ describe('ingestHtmlArtifact', () => {
     });
 
     it('AI-R02: 49,994 empty <p> (50,000 normalized nodes) is accepted, 49,995 (50,001) is rejected', async () => {
-      const atLimitHtml = skeletonHtml('<p></p>'.repeat(49_994));
-      const atLimit = await ingestHtmlArtifact(atLimitHtml, authorOptions());
-      expectAccepted(atLimit);
-      const parsedAtLimit = parseArtifactDocument(Buffer.from(atLimit.bytes).toString('utf8'), 'normalized');
+      expectAccepted(atNodeBudget);
+      const parsedAtLimit = parseArtifactDocument(Buffer.from(atNodeBudget.bytes).toString('utf8'), 'normalized');
       if (!('document' in parsedAtLimit)) throw new Error('expected a parsed document');
       expect(countTreeBudget(parsedAtLimit.document).nodes).toBe(ARTIFACT_NODE_BUDGET);
 
-      const overHtml = skeletonHtml('<p></p>'.repeat(49_995));
-      const over = await ingestHtmlArtifact(overHtml, authorOptions());
-      expectRejected(over, 'AI-R02', 'DOM_LIMIT_EXCEEDED');
+      expectRejected(overNodeBudget, 'AI-R02', 'DOM_LIMIT_EXCEEDED');
     });
 
     it('AI-R02: a stored round trip at the exact node-budget boundary (50,000 nodes) is accepted', async () => {
-      const first = await ingestHtmlArtifact(skeletonHtml('<p></p>'.repeat(49_994)), authorOptions());
-      expectAccepted(first);
-      const second = await ingestHtmlArtifact(Buffer.from(first.bytes).toString('utf8'), storedOptions());
+      expectAccepted(atNodeBudget);
+      const second = await ingestHtmlArtifact(Buffer.from(atNodeBudget.bytes).toString('utf8'), storedOptions());
       expectAccepted(second);
     });
 
@@ -1406,12 +1417,14 @@ describe('ingestHtmlArtifact', () => {
         // from S2's other checks. Overhead is the 3-byte `/* ` prefix + the
         // 3-byte ` */` suffix.
         const commentOverhead = 6;
-        const atLimit = `/* ${'a'.repeat(ARTIFACT_CSS_MAX_BYTES - commentOverhead)} */`;
+        const padLength = ARTIFACT_CSS_MAX_BYTES - commentOverhead;
+        const padding = 'あ'.repeat(Math.floor(padLength / 3)) + 'a'.repeat(padLength % 3);
+        const atLimit = `/* ${padding} */`;
         expect(Buffer.byteLength(atLimit, 'utf8')).toBe(ARTIFACT_CSS_MAX_BYTES);
         const atLimitResult = await ingestValid({ style: atLimit });
         expectAccepted(atLimitResult);
 
-        const oversized = `/* ${'a'.repeat(ARTIFACT_CSS_MAX_BYTES - commentOverhead + 1)} */`;
+        const oversized = `/* ${padding}a */`;
         expect(Buffer.byteLength(oversized, 'utf8')).toBe(ARTIFACT_CSS_MAX_BYTES + 1);
         parseStylesheetSpy.mockClear();
         const result = await ingestValid({ style: oversized });
@@ -1423,17 +1436,14 @@ describe('ingestHtmlArtifact', () => {
     });
 
     it('normalized-output-only limit overflow is rejected even when the source pass was fine', async () => {
-      const overHtml = skeletonHtml('<p></p>'.repeat(49_995));
-
       // Confirm the SOURCE pass alone (before the 2 digest markers are
       // added) is still within budget — the rejection below is specifically
       // a normalized-pass-only overflow, not a source-pass one.
-      const sourceParsed = parseArtifactDocument(overHtml, 'source');
+      const sourceParsed = parseArtifactDocument(overNodeBudgetHtml, 'source');
       if (!('document' in sourceParsed)) throw new Error('expected the source pass to parse successfully');
       expect(countTreeBudget(sourceParsed.document).nodes).toBeLessThanOrEqual(ARTIFACT_NODE_BUDGET);
 
-      const result = await ingestHtmlArtifact(overHtml, authorOptions());
-      expectRejected(result, 'AI-R02', 'DOM_LIMIT_EXCEEDED');
+      expectRejected(overNodeBudget, 'AI-R02', 'DOM_LIMIT_EXCEEDED');
     });
   });
 
