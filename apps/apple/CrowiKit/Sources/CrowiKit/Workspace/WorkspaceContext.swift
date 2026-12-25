@@ -107,6 +107,8 @@ public struct WorkspaceContext: Sendable {
     public func applyConfidentialStorageProtection(_ confidential: Bool) {
         let directory = WorkspaceModelContainerFactory.storeDirectory(workspaceId: workspace.id, baseDirectory: containerBaseDirectory)
         WorkspaceModelContainerFactory.applyRestStateProtections(directory: directory, confidential: confidential)
+        let drafts = WorkspaceModelContainerFactory.unsentTextDirectory(workspaceId: workspace.id, baseDirectory: containerBaseDirectory)
+        WorkspaceModelContainerFactory.applyRestStateProtections(directory: drafts, confidential: confidential)
     }
 
     /// `feature-ios-phase1-read` — the ONE refreshed `/app/info` cache for

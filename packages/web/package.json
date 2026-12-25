@@ -16,7 +16,8 @@
     "prebuild": "pnpm paraglide:compile",
     "pretype-check": "pnpm paraglide:compile",
     "pretest": "pnpm paraglide:compile",
-    "test": "vitest run"
+    "test": "vitest run",
+    "build:ios-editor": "vite build -c ios-editor/vite.config.ts"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.2",

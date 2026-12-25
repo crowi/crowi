@@ -157,15 +157,17 @@ public final class WorkspaceStore: ObservableObject {
             try? tokenStore.delete(forWorkspace: id)
         }
         indexStore.remove(id: id)
-        // Four explicit teardown steps for this ONE workspace (§3/§7.2/§14):
+        // Explicit teardown steps for this ONE workspace (§3/§7.2/§14):
         // server-side revoke + Keychain purge already happened above
-        // (`SignOutFlow`/the fallback `tokenStore.delete`); the image cache
-        // and the ModelContainer's on-disk store are purged as their own
-        // separate calls here (the latter also removes the former, since
-        // `imagesCacheDirectory` is nested inside it, but both are named
-        // explicitly so sign-out's contract stays legible at the call site).
+        // (`SignOutFlow`/the fallback `tokenStore.delete`); the image cache,
+        // the ModelContainer's on-disk store and the kept unsent texts are
+        // purged as their own separate calls here (deleting the store also
+        // removes the image cache, since `imagesCacheDirectory` is nested
+        // inside it, but each is named explicitly so sign-out's contract
+        // stays legible at the call site).
         WorkspaceModelContainerFactory.deleteImagesCacheDirectory(workspaceId: id, baseDirectory: containerBaseDirectory)
         WorkspaceModelContainerFactory.deleteWorkspaceDirectory(workspaceId: id, baseDirectory: containerBaseDirectory)
+        WorkspaceModelContainerFactory.deleteUnsentTextDirectory(workspaceId: id, baseDirectory: containerBaseDirectory)
 
         workspaces.removeAll { $0.id == id }
         if activeWorkspaceId == id {

@@ -7,6 +7,7 @@ import type { Awareness } from 'y-protocols/awareness';
 import * as Y from 'yjs';
 import { installRemoteAwarenessSanitizer } from './collab-awareness-sanitize';
 import { type CollabInboundGate, installCollabInboundGate, textWithHeld } from './collab-inbound-gate';
+import { type CollabStopReason, stopReasonForCloseCode } from './collab-stop-reason';
 import { resolveWsUrl } from './resolve-ws-url';
 
 /**
@@ -80,12 +81,7 @@ export interface CollabUserField {
   colorLight?: string;
 }
 
-/**
- * Why the server ended this session's editing: `'epoch-changed'` (close 4409 — a rename/trash/restore moved the Page
- * to a new lifecycle epoch), `'revoked'` (close 4403 — read or edit was lost), `'force-reload'` (the server's
- * `crowi:force-reload` message). The session stays readonly until a fresh token rebuilds the provider.
- */
-export type CollabStopReason = 'epoch-changed' | 'revoked' | 'force-reload';
+export type { CollabStopReason };
 
 export interface BeforeDocumentDisposeInfo {
   /** This document saw a local edit (typing, a restore). */
@@ -98,8 +94,6 @@ export interface BeforeDocumentDisposeInfo {
  * the text was not kept, so the teardown of the same document offers it again.
  */
 export type BeforeDocumentDispose = (pageId: string, text: string, reason: CollabStopReason | 'token-swap', info: BeforeDocumentDisposeInfo) => boolean | void;
-
-const STOP_CLOSE_CODES: Readonly<Record<number, CollabStopReason>> = { 4409: 'epoch-changed', 4403: 'revoked' };
 
 interface UseCollabDocumentOptions {
   pageId: string | null | undefined;
@@ -359,7 +353,7 @@ export function useCollabDocument(options: UseCollabDocumentOptions): UseCollabD
         setAuthReadonly(scope !== 'read-write');
       },
       onClose: ({ event }) => {
-        const reason = STOP_CLOSE_CODES[event?.code ?? 0];
+        const reason = stopReasonForCloseCode(event?.code);
         if (reason) stop(reason);
       },
       onStatus: ({ status: wsStatus }) => {

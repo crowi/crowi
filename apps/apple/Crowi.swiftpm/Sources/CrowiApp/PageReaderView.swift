@@ -42,6 +42,9 @@ struct PageReaderView: View {
     let onSelectDestination: (ReadDestination) -> Void
 
     @State private var page: PageLenient?
+    /// The id the server has answered with in this view. A cache-painted id may be stale: its path can since have
+    /// been given to another page.
+    @State private var confirmedPage: (path: String, id: String)?
     @State private var myProfileId: String?
     /// The signed-in user's own avatar and name — the composer's leading
     /// disc. From the SAME `GET /me` the like state already needs, so this
@@ -198,9 +201,15 @@ struct PageReaderView: View {
         }) {
             // The editor runs its OWN fresh detail GET (§8 — never seeded
             // from this view's possibly-cache-painted state).
-            PageEditorView(session: session, pagePath: page?.path ?? path) { latest in
-                apply(latest)
+            #if canImport(UIKit)
+            CollabPageEditorView(session: session, pagePath: page?.path ?? path) { latest in
+                applyFromServer(latest)
             }
+            #else
+            PageEditorView(session: session, pagePath: page?.path ?? path) { latest in
+                applyFromServer(latest)
+            }
+            #endif
         }
         .alert("Not allowed", isPresented: Binding(get: { deniedReason != nil }, set: { if !$0 { deniedReason = nil } })) {
             Button("OK", role: .cancel) {}
@@ -530,6 +539,11 @@ struct PageReaderView: View {
         tableOfContents = RenderedAstTableOfContents.headings(in: newPage.revision?.renderedAst)
     }
 
+    private func applyFromServer(_ newPage: PageLenient) {
+        confirmedPage = (path, newPage.id)
+        apply(newPage)
+    }
+
     private func likedByMe(_ page: PageLenient) -> Bool {
         guard let myProfileId, let liker = page.liker else { return false }
         return liker.contains(myProfileId)
@@ -551,8 +565,14 @@ struct PageReaderView: View {
             apply(cached.asPageLenient)
         }
         do {
-            let response = try await GetPageResponseLenient.fetch(path: path, using: session.apiClient)
-            apply(response.page)
+            // By id once the server has confirmed it: a rename leaves `path` pointing at nothing.
+            let response =
+                if let confirmedPage, confirmedPage.path == path {
+                    try await GetPageResponseLenient.fetch(pageId: confirmedPage.id, using: session.apiClient)
+                } else {
+                    try await GetPageResponseLenient.fetch(path: path, using: session.apiClient)
+                }
+            applyFromServer(response.page)
             isNotGranted = false
             failure = nil
             CachedPage.upsert(from: response.page, in: session.modelContext)
