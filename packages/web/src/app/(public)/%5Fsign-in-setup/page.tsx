@@ -2,22 +2,23 @@
 
 import { m } from '@paraglide/messages.js';
 import { KeySquare, Link2 } from 'lucide-react';
-import { useRouter, useSearchParams } from 'next/navigation';
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { FormErrorList } from '@/components/ui/form-error-list';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { subscribeAuthTokenChange } from '@/lib/auth-token-store';
-import { buildLoginRedirectUrl, postLoginDestination, SIGN_IN_SETUP_PATH, safeContinueUrl, withoutSelfContinue } from '@/lib/login-redirect';
-import { useAuth } from '@/lib/use-auth';
+import { SIGN_IN_SETUP_PATH, safeContinueUrl } from '@/lib/login-redirect';
 import { useAuthProviders, useStartProviderLink } from '@/lib/use-auth-providers';
 import { usePasskeyCapability } from '@/lib/use-passkeys';
+import { useSetupScreenSession } from '@/lib/use-setup-screen-session';
 import { useRefetchOnTokenChange } from '@/lib/use-two-factor';
-import { type PendingLinkCompletion, PendingLinkCompletionContainer } from '../../(auth)/me/linked-accounts-section';
+import { PendingLinkCompletionContainer } from '../../(auth)/me/linked-accounts-section';
 import { PasskeyRegistrationDialog } from '../../(auth)/me/passkey-registration-dialog';
 import { TwoFactorFactorDialog } from '../../(auth)/me/two-factor-factor-dialog';
+import { useCapturedLinkCompletion } from '../../(auth)/me/use-captured-link-completion';
 
 /**
  * Where a password sign-in without an external account or a passkey is sent while only administrators may use a
@@ -34,11 +35,9 @@ export default function SignInSetupPage() {
 }
 
 function SignInSetup() {
-  const router = useRouter();
   const searchParams = useSearchParams();
-  const rawContinue = withoutSelfContinue(searchParams.get('continue'), SIGN_IN_SETUP_PATH);
-  const { user, isAuthenticated, isLoading, isVerificationError, signInSetupRequired, refetch, logout } = useAuth();
-  const loggingOut = useRef(false);
+  const { auth, rawContinue, signedOut, leave, handleLogout } = useSetupScreenSession(SIGN_IN_SETUP_PATH);
+  const { user, isVerificationError, signInSetupRequired, refetch } = auth;
 
   // `/auth/me` may be cached from before this screen: nothing is decided on it until it has been read again.
   const [verified, setVerified] = useState(false);
@@ -52,38 +51,13 @@ function SignInSetup() {
   const [wasAsked, setWasAsked] = useState(false);
   if (signInSetupRequired && !wasAsked) setWasAsked(true);
 
-  const signedOut = !isLoading && !isAuthenticated;
-  useEffect(() => {
-    if (signedOut && !loggingOut.current) router.replace(buildLoginRedirectUrl(rawContinue ?? ''));
-  }, [signedOut, rawContinue, router]);
-
-  const username = user?.username;
-  const leave = useCallback(() => router.replace(postLoginDestination(rawContinue, username)), [router, rawContinue, username]);
   const done = verified && user !== null && !signInSetupRequired;
   // A visitor who never had anything to set up here just goes on.
   useEffect(() => {
     if (done && !wasAsked) leave();
   }, [done, wasAsked, leave]);
 
-  const [pendingLink, setPendingLink] = useState<PendingLinkCompletion | null>(null);
-  const captured = useRef(false);
-  useEffect(() => {
-    if (captured.current) return;
-    const provider = searchParams.get('provider');
-    const code = searchParams.get('link_completion');
-    if (!provider || !code) return;
-    captured.current = true;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- A one-time arrival value, taken off the URL right below.
-    setPendingLink({ provider, code });
-    const url = new URL(window.location.href);
-    url.searchParams.delete('link_completion');
-    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
-  }, [searchParams]);
-
-  const handleLogout = () => {
-    loggingOut.current = true;
-    void logout();
-  };
+  const [pendingLink, setPendingLink] = useCapturedLinkCompletion();
 
   if (signedOut) return null;
 
