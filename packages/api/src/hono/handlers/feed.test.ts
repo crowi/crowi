@@ -220,6 +220,36 @@ describe('Routes /api/feeds (Hono)', () => {
     }
   });
 
+  it('answers the Slack setting of each feed, reading the rows of a listed page at once', async () => {
+    const on = (await create(owner.accessToken, { name: 'on' })).body.feed;
+    const off = (await create(owner.accessToken, { name: 'off' })).body.feed;
+    const none = (await create(owner.accessToken, { name: 'none' })).body.feed;
+    const model = crowi.model('FeedNotification');
+    await model.create({ feed: on.id, enabled: true, channel: { id: 'C0123456', name: 'daily' }, timing: 'weekly', timeOfDay: '18:30' });
+    await model.create({ feed: off.id, enabled: false, channel: { id: 'C0123456', name: 'daily' } });
+    const slack = { channelName: 'daily', timing: 'weekly', timeOfDay: '18:30' };
+    expect(none.slack).toBeNull();
+
+    const find = jest.spyOn(model, 'find');
+    const findOne = jest.spyOn(model, 'findOne');
+    const listed = await api('get', '/feeds', owner.accessToken);
+    expect(find).toHaveBeenCalledTimes(1);
+    expect(findOne).not.toHaveBeenCalled();
+    find.mockRestore();
+    findOne.mockRestore();
+    expect(Object.fromEntries(listed.body.feeds.map((feed: { name: string; slack: unknown }) => [feed.name, feed.slack]))).toEqual({
+      on: slack,
+      off: null,
+      none: null,
+    });
+
+    expect((await api('get', `/feeds/${on.id}`, owner.accessToken)).body.feed.slack).toEqual(slack);
+    const updated = await api('patch', `/feeds/${on.id}`, owner.accessToken).send({ description: 'changed', version: on.version });
+    expect([updated.status, updated.body.feed.slack]).toEqual([200, slack]);
+    const conflicted = await api('patch', `/feeds/${on.id}`, owner.accessToken).send({ description: 'stale', version: on.version });
+    expect([conflicted.status, conflicted.body.error.details.feed.slack]).toEqual([409, slack]);
+  });
+
   it('describes the grammar from constants', async () => {
     const res = await api('get', '/feeds/schema', owner.accessToken);
     expect(res.status).toBe(200);

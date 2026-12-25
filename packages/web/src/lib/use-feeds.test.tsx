@@ -38,6 +38,7 @@ import {
   FeedUnavailableError,
   FeedVersionConflictError,
   feedKeys,
+  toFeedApiError,
   useAdminDeleteFeed,
   useCreateFeed,
   useDeleteFeed,
@@ -466,5 +467,13 @@ describe('the preview count', () => {
 
     expect(result.current.state.items).toHaveLength(2);
     expect(result.current.state.count).toEqual(count);
+  });
+});
+
+describe('toFeedApiError', () => {
+  it('keeps why a digest could not be sent', async () => {
+    const error = await toFeedApiError(errorResponse(502, { reason: 'channel-unavailable', retryable: false }));
+
+    expect(error).toMatchObject({ status: 502, reason: 'channel-unavailable' });
   });
 });

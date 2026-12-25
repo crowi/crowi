@@ -24,6 +24,7 @@ vi.mock('next/link', () => nextLinkMockModule());
 vi.mock('next/navigation', () => nextNavigationMockModule({ push: vi.fn(), replace, searchParamsGet }));
 
 import * as m from '@paraglide/messages.js';
+import { slackSummaryText } from '@/lib/feed-notify';
 import { FeedList, FeedListPage } from './feed-list';
 
 type Summary = ReturnType<typeof makeFeedSummary>;
@@ -174,20 +175,34 @@ describe('FeedList', () => {
     renderList();
     await screen.findByRole('link', { name: 'Mine' });
 
-    expect(menu('Private')).not.toBeInTheDocument();
+    openMenu('Private');
+    expect(itemNames()).toEqual([m['feeds.notify.title']()]);
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
     openMenu('Theirs');
-    expect(itemNames()).toEqual([m['feeds.list.action_admin_delete']()]);
+    expect(itemNames()).toEqual([m['feeds.notify.title'](), m['feeds.list.action_admin_delete']()]);
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
     openMenu('Mine');
-    expect(itemNames()).toEqual([m['feeds.list.action_edit'](), m['feeds.list.action_delete']()]);
+    expect(itemNames()).toEqual([m['feeds.notify.title'](), m['feeds.list.action_edit'](), m['feeds.list.action_delete']()]);
   });
 
-  it('gives a non-administrator no menu on others feeds', async () => {
+  it('gives a non-administrator only the notification settings on others feeds', async () => {
     serve([makeFeedSummary({ name: 'Theirs', visibility: 'workspace', owner: other })]);
     renderList();
     await screen.findByRole('link', { name: 'Theirs' });
 
-    expect(menu('Theirs')).not.toBeInTheDocument();
+    openMenu('Theirs');
+    expect(itemNames()).toEqual([m['feeds.notify.title']()]);
+    expect(screen.getByRole('menuitem', { name: m['feeds.notify.title']() })).toHaveAttribute('href', '/_feeds/feed-1/notify');
+  });
+
+  it('says where each feed is delivered, or that it is not', async () => {
+    const slack = { channelName: 'dev', timing: 'on_update', timeOfDay: '09:00' } as const;
+    serve([makeFeedSummary({ name: 'On', slack }), makeFeedSummary({ id: 'feed-2', name: 'Off', slack: null })]);
+    renderList();
+    await screen.findByRole('link', { name: 'On' });
+
+    expect(row('On')).toHaveTextContent(slackSummaryText(slack));
+    expect(row('Off')).toHaveTextContent(m['feeds.notify.list_none']());
   });
 
   it('opens the delete dialog from the row menu and reloads after deleting', async () => {

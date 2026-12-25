@@ -1,8 +1,8 @@
-import type { AuthDriver, FeedDigestDriver } from '@crowi/plugin-api';
+import type { AuthDriver, FeedChannelDirectory, FeedDigestDriver } from '@crowi/plugin-api';
 
 import { EXTERNAL_KEY_PROVIDER } from 'src/service/page-access/admin-operations';
 
-import { DriverRegistry, makeAuthScope, makeFeedDigestScope } from './registries';
+import { DriverRegistry, makeAuthScope, makeFeedChannelScope, makeFeedDigestScope } from './registries';
 
 const driver: AuthDriver = {
   kind: 'oauth2',
@@ -52,5 +52,16 @@ describe('makeFeedDigestScope', () => {
     makeFeedDigestScope(registry, 'first').register('slack', digestDriver);
     expect(registry.get('slack')).toBe(digestDriver);
     expect(() => makeFeedDigestScope(registry, 'second').register('slack', digestDriver)).toThrow("'first' already did");
+  });
+});
+
+describe('makeFeedChannelScope', () => {
+  const directory: FeedChannelDirectory = { listChannels: async () => ({ ok: true, channels: [], truncated: false }) };
+
+  it('registers by target name and refuses a second directory for it', () => {
+    const registry = new DriverRegistry<FeedChannelDirectory>('feed channel');
+    makeFeedChannelScope(registry, 'first').register('slack', directory);
+    expect(registry.get('slack')).toBe(directory);
+    expect(() => makeFeedChannelScope(registry, 'second').register('slack', directory)).toThrow("'first' already did");
   });
 });

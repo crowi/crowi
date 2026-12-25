@@ -113,6 +113,7 @@ import { federatedAuthRoutes } from './contracts/federated-auth';
 import { federatedRegistrationRoutes } from './contracts/federated-registration';
 import { feedRoutes } from './contracts/feed';
 import { feedNotificationRoutes } from './contracts/feed-notification';
+import { feedSlackRoutes } from './contracts/feed-slack';
 import { installerRoutes } from './contracts/installer';
 import { inviteAcceptRoutes } from './contracts/invite-accept';
 import { mcpConnectionRoutes } from './contracts/mcp-connection';
@@ -1470,7 +1471,8 @@ const feedNotificationContractApp = new OpenAPIHono()
   .openapi(feedNotificationRoutes.updateFeedSlackNotificationRoute, (c) => c.json(stubFeedNotification, 200))
   .openapi(feedNotificationRoutes.updateFeedCrowiNotificationRoute, (c) => c.json({ enabled: false }, 200))
   .openapi(feedNotificationRoutes.testFeedSlackNotificationRoute, (c) => c.json({ ok: true as const }, 200))
-  .openapi(feedNotificationRoutes.resumeFeedSlackNotificationRoute, (c) => c.json(stubFeedNotification, 200));
+  .openapi(feedNotificationRoutes.resumeFeedSlackNotificationRoute, (c) => c.json(stubFeedNotification, 200))
+  .openapi(feedSlackRoutes.getFeedSlackChannelsRoute, (c) => c.json({ available: false, reason: null, channels: [], truncated: false }, 200));
 
 /** `/feeds` and the admin feed deletion, on their own chain (TS2589 mitigation, see the file header). */
 const feedContractApp = new OpenAPIHono()

@@ -6,6 +6,7 @@ import { PageListRowWithCallerAccessSchema } from './page';
 import { SearchPageTypeSchema } from './search';
 import { DeletedUserMarkerSchema } from './user-public';
 import { FEED_READ_LIMITS } from './feed-read-limits';
+import { FeedNotificationTimingSchema } from './feed-notification';
 
 /**
  * RFC-0027 — customized feeds: definition grammar, caps, cursor and request / response shapes.
@@ -314,6 +315,10 @@ export type FeedResponseDefinition = z.infer<typeof FeedResponseDefinitionSchema
 export const FeedDegradedSchema = z.object({ clauses: z.array(z.string()), roleConditionsUnavailable: z.literal(true).optional() });
 export type FeedDegraded = z.infer<typeof FeedDegradedSchema>;
 
+/** The Slack digest of a feed, when it is on. */
+export const FeedSummarySlackSchema = z.object({ channelName: z.string().nullable(), timing: FeedNotificationTimingSchema, timeOfDay: z.string() }).strict();
+export type FeedSummarySlack = z.infer<typeof FeedSummarySlackSchema>;
+
 export const FeedSummarySchema = z.object({
   id: z.string(),
   owner: FeedOwnerSchema,
@@ -322,6 +327,7 @@ export const FeedSummarySchema = z.object({
   visibility: FeedVisibilitySchema,
   createdAt: z.string(),
   updatedAt: z.string(),
+  slack: FeedSummarySlackSchema.nullable().optional(),
 });
 export type FeedSummary = z.infer<typeof FeedSummarySchema>;
 

@@ -140,6 +140,7 @@ const setup = (options: SetupOptions = {}) => {
     claimTestSend: jest.fn(),
     resume: jest.fn(),
     removeByFeed: jest.fn(),
+    findByFeeds: jest.fn(),
   } satisfies Record<keyof FeedNotificationRepository, jest.Mock>;
 
   const claim = (found: Delivery | undefined, leaseOwner: string, at: Date) => {

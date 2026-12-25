@@ -34,6 +34,7 @@ import {
 } from '@crowi/api-contract';
 import type { SearchDriver } from '@crowi/plugin-api';
 import Debug from 'debug';
+import type { FeedNotificationRecord, FeedNotificationRepository } from 'src/repository/feed-notification-repository';
 import type { FeedRecord, FeedRepository, FeedSummaryRecord, FeedUpdateInput } from 'src/repository/feed-repository';
 import type { PageReadRepository, PageReadRow } from 'src/repository/page-read-repository';
 import { type FeedCountResult, FeedPageQueryTimeoutError, type PageListRowSource, type PageRepository } from 'src/repository/page-repository';
@@ -141,6 +142,8 @@ export type FeedServiceDependencies = Readonly<{
   search: Readonly<{ getDriver: () => SearchDriver | null | undefined; resolveViewer: FeedSearchViewerResolver }>;
   /** Called once an update or deletion of a feed has been written. */
   signal: FeedChangeSignal;
+  /** Read for the Slack line of a feed; this service writes none of it. */
+  feedNotifications: Pick<FeedNotificationRepository, 'findByFeed' | 'findByFeeds'>;
 }>;
 export type EvaluateFeedForDeliveryInput = Readonly<{
   feed: FeedRecord;
@@ -318,7 +321,7 @@ const toResponseDefinition = (
   } as FeedResponseDefinition;
 };
 
-const toSummary = (record: FeedSummaryRecord, owner: FeedUserRef): FeedSummary => ({
+const toSummary = (record: FeedSummaryRecord, owner: FeedUserRef, notification: FeedNotificationRecord | null): FeedSummary => ({
   id: record.id,
   owner,
   name: record.name,
@@ -326,6 +329,7 @@ const toSummary = (record: FeedSummaryRecord, owner: FeedUserRef): FeedSummary =
   visibility: record.visibility,
   createdAt: record.createdAt.toISOString(),
   updatedAt: record.updatedAt.toISOString(),
+  slack: notification?.enabled ? { channelName: notification.channel?.name ?? null, timing: notification.timing, timeOfDay: notification.timeOfDay } : null,
 });
 
 /** The excerpts of the rows' revisions by revision id. An excerpt is optional: a slow read drops all of them. */
@@ -370,7 +374,10 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
   };
 
   const toResponse = async (record: FeedRecord, withNotice: boolean, catalog: () => Promise<FeedRoleCatalog>): Promise<FeedResponse> => {
-    const userRef = await userRefs([record.ownerId, ...clausesOf(record.definition).flatMap(({ condition }) => usersOf(condition))]);
+    const [userRef, notification] = await Promise.all([
+      userRefs([record.ownerId, ...clausesOf(record.definition).flatMap(({ condition }) => usersOf(condition))]),
+      deps.feedNotifications.findByFeed(record.id),
+    ]);
     let roleRef = (_id: string): FeedRoleRef => ({ hidden: true });
     let degraded: FeedDegraded | undefined;
     if (hasRoles(record.definition)) {
@@ -385,7 +392,7 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
     }
     return {
       feed: {
-        ...toSummary(record, userRef(record.ownerId)),
+        ...toSummary(record, userRef(record.ownerId), notification),
         version: record.version,
         definition: toResponseDefinition(record.definition, userRef, roleRef),
         ...(degraded ? { degraded } : {}),
@@ -1112,12 +1119,13 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
         limit: query.limit,
         ...(positions.value.cursor ? { position: positions.value.cursor } : {}),
       });
-      const ref = await userRefs(rows.map((row) => row.ownerId));
+      const [ref, notifications] = await Promise.all([userRefs(rows.map((row) => row.ownerId)), deps.feedNotifications.findByFeeds(rows.map((row) => row.id))]);
+      const notificationByFeed = new Map(notifications.map((notification) => [notification.feedId, notification]));
       const last = rows.at(-1);
       return {
         kind: 'ok',
         response: {
-          feeds: rows.map((row) => toSummary(row, ref(row.ownerId))),
+          feeds: rows.map((row) => toSummary(row, ref(row.ownerId), notificationByFeed.get(row.id) ?? null)),
           ...(hasMore && last ? { nextCursor: encodeFeedCursor({ updatedAt: last.updatedAt, id: last.id }) } : {}),
         },
       };

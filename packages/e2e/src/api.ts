@@ -31,7 +31,10 @@ export async function createPageViaApi(context: BrowserContext, input: { path: s
 }
 
 /** Create a feed of the pages under `pathPrefix` as the user backing `context` (`POST /api/feeds`). Returns the feed id. */
-export async function createFeedViaApi(context: BrowserContext, input: { name: string; pathPrefix: string }): Promise<string> {
+export async function createFeedViaApi(
+  context: BrowserContext,
+  input: { name: string; pathPrefix: string; visibility?: 'private' | 'workspace' },
+): Promise<string> {
   const accessToken = await accessTokenFromContext(context);
   const response = await fetch(`${E2E_API_URL}/api/feeds`, {
     method: 'POST',
@@ -41,6 +44,7 @@ export async function createFeedViaApi(context: BrowserContext, input: { name: s
     },
     body: JSON.stringify({
       name: input.name,
+      visibility: input.visibility,
       definition: { schemaVersion: 1, match: [{ field: 'path', op: 'prefix', values: [input.pathPrefix] }], sort: { by: 'updatedAt', dir: 'desc' } },
     }),
   });

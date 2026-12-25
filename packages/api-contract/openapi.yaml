@@ -13147,6 +13147,28 @@ components:
           type: string
         updatedAt:
           type: string
+        slack:
+          type:
+            - object
+            - 'null'
+          properties:
+            channelName:
+              type:
+                - string
+                - 'null'
+            timing:
+              type: string
+              enum:
+                - daily
+                - weekly
+                - on_update
+            timeOfDay:
+              type: string
+          required:
+            - channelName
+            - timing
+            - timeOfDay
+          additionalProperties: false
         version:
           type: integer
           minimum: 0
@@ -13656,6 +13678,28 @@ components:
           type: string
         updatedAt:
           type: string
+        slack:
+          type:
+            - object
+            - 'null'
+          properties:
+            channelName:
+              type:
+                - string
+                - 'null'
+            timing:
+              type: string
+              enum:
+                - daily
+                - weekly
+                - on_update
+            timeOfDay:
+              type: string
+          required:
+            - channelName
+            - timing
+            - timeOfDay
+          additionalProperties: false
       required:
         - id
         - owner
@@ -14617,6 +14661,28 @@ components:
               type: string
             updatedAt:
               type: string
+            slack:
+              type:
+                - object
+                - 'null'
+              properties:
+                channelName:
+                  type:
+                    - string
+                    - 'null'
+                timing:
+                  type: string
+                  enum:
+                    - daily
+                    - weekly
+                    - on_update
+                timeOfDay:
+                  type: string
+              required:
+                - channelName
+                - timing
+                - timeOfDay
+              additionalProperties: false
             version:
               type: integer
               minimum: 0
@@ -15135,6 +15201,28 @@ components:
                 type: string
               updatedAt:
                 type: string
+              slack:
+                type:
+                  - object
+                  - 'null'
+                properties:
+                  channelName:
+                    type:
+                      - string
+                      - 'null'
+                  timing:
+                    type: string
+                    enum:
+                      - daily
+                      - weekly
+                      - on_update
+                  timeOfDay:
+                    type: string
+                required:
+                  - channelName
+                  - timing
+                  - timeOfDay
+                additionalProperties: false
             required:
               - id
               - owner
@@ -100118,6 +100206,28 @@ paths:
                           type: string
                         updatedAt:
                           type: string
+                        slack:
+                          type:
+                            - object
+                            - 'null'
+                          properties:
+                            channelName:
+                              type:
+                                - string
+                                - 'null'
+                            timing:
+                              type: string
+                              enum:
+                                - daily
+                                - weekly
+                                - on_update
+                            timeOfDay:
+                              type: string
+                          required:
+                            - channelName
+                            - timing
+                            - timeOfDay
+                          additionalProperties: false
                       required:
                         - id
                         - owner
@@ -100742,6 +100852,28 @@ paths:
                         type: string
                       updatedAt:
                         type: string
+                      slack:
+                        type:
+                          - object
+                          - 'null'
+                        properties:
+                          channelName:
+                            type:
+                              - string
+                              - 'null'
+                          timing:
+                            type: string
+                            enum:
+                              - daily
+                              - weekly
+                              - on_update
+                          timeOfDay:
+                            type: string
+                        required:
+                          - channelName
+                          - timing
+                          - timeOfDay
+                        additionalProperties: false
                       version:
                         type: integer
                         minimum: 0
@@ -103014,6 +103146,28 @@ paths:
                         type: string
                       updatedAt:
                         type: string
+                      slack:
+                        type:
+                          - object
+                          - 'null'
+                        properties:
+                          channelName:
+                            type:
+                              - string
+                              - 'null'
+                          timing:
+                            type: string
+                            enum:
+                              - daily
+                              - weekly
+                              - on_update
+                          timeOfDay:
+                            type: string
+                        required:
+                          - channelName
+                          - timing
+                          - timeOfDay
+                        additionalProperties: false
                       version:
                         type: integer
                         minimum: 0
@@ -104086,6 +104240,28 @@ paths:
                         type: string
                       updatedAt:
                         type: string
+                      slack:
+                        type:
+                          - object
+                          - 'null'
+                        properties:
+                          channelName:
+                            type:
+                              - string
+                              - 'null'
+                          timing:
+                            type: string
+                            enum:
+                              - daily
+                              - weekly
+                              - on_update
+                          timeOfDay:
+                            type: string
+                        required:
+                          - channelName
+                          - timing
+                          - timeOfDay
+                        additionalProperties: false
                       version:
                         type: integer
                         minimum: 0
@@ -104780,6 +104956,28 @@ paths:
                                 type: string
                               updatedAt:
                                 type: string
+                              slack:
+                                type:
+                                  - object
+                                  - 'null'
+                                properties:
+                                  channelName:
+                                    type:
+                                      - string
+                                      - 'null'
+                                  timing:
+                                    type: string
+                                    enum:
+                                      - daily
+                                      - weekly
+                                      - on_update
+                                  timeOfDay:
+                                    type: string
+                                required:
+                                  - channelName
+                                  - timing
+                                  - timeOfDay
+                                additionalProperties: false
                               version:
                                 type: integer
                                 minimum: 0
@@ -108199,6 +108397,199 @@ paths:
                   - canEdit
                   - slack
                   - crowi
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: Insufficient scope, not the owner or inactive user
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - INSUFFICIENT_SCOPE
+                          message:
+                            type: string
+                          details:
+                            type: object
+                            properties:
+                              requiredScope:
+                                type: string
+                            required:
+                              - requiredScope
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - FORBIDDEN
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - USER_REGISTERED
+                              - USER_SUSPENDED
+                              - USER_INVITED
+                          message:
+                            type: string
+                          redirectTo:
+                            type: string
+                        required:
+                          - code
+                          - message
+                          - redirectTo
+                    required:
+                      - error
+        '404':
+          description: Feed not found
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - NOT_FOUND
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+  /feeds/{id}/notify/slack/channels:
+    get:
+      tags:
+        - feed
+      security:
+        - bearerAuth: []
+      summary: List the Slack public channels the installed app can post to
+      parameters:
+        - schema:
+            type: string
+          required: true
+          name: id
+          in: path
+      responses:
+        '200':
+          description: The channels, or why there is no list (owner only)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  available:
+                    type: boolean
+                  reason:
+                    type:
+                      - string
+                      - 'null'
+                    enum:
+                      - not-configured
+                      - unsupported
+                      - rate-limited
+                      - transient
+                      - rejected
+                      - null
+                  channels:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                        name:
+                          type: string
+                        isMember:
+                          type: boolean
+                      required:
+                        - id
+                        - name
+                        - isMember
+                      additionalProperties: false
+                  truncated:
+                    type: boolean
+                required:
+                  - available
+                  - reason
+                  - channels
+                  - truncated
+                additionalProperties: false
         '401':
           description: Authentication required
           content:

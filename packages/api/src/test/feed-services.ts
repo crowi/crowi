@@ -1,6 +1,7 @@
 import type { SearchDriver } from '@crowi/plugin-api';
 import { createFeedRoleReader } from 'src/adapters/mongoose/feed-role-reader';
 import { createFeedSearchViewer, createPageListAccessAuthorizer, createPageListReadAuthorizer } from 'src/adapters/mongoose/page-list-read-authorizer';
+import { createMongooseFeedNotificationRepository } from 'src/repository/mongoose/feed-notification-repository';
 import { createMongooseFeedRepository } from 'src/repository/mongoose/feed-repository';
 import { createMongooseLikeRepository } from 'src/repository/mongoose/like-repository';
 import { createMongoosePageReadRepository } from 'src/repository/mongoose/page-read-repository';
@@ -35,6 +36,7 @@ export const buildFeedServices = (
     revisions: createMongooseRevisionRepository(crowi.model('Revision'), () => requireRevisionReaderSnapshot(crowi)),
     search: { getDriver, resolveViewer: createFeedSearchViewer() },
     signal: createFeedChangeSignal(crowi),
+    feedNotifications: createMongooseFeedNotificationRepository(crowi.model('FeedNotification')),
   });
 };
 

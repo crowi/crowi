@@ -24,6 +24,7 @@ vi.mock('@/lib/use-feeds', () => ({
   },
 }));
 vi.mock('@/components/feeds/feed-reader', () => ({ FeedReader: ({ id }: { id: string }) => <div>reader {id}</div> }));
+vi.mock('@/components/feeds/feed-notify-settings', () => ({ FeedNotifySettings: ({ id }: { id: string }) => <div>notify {id}</div> }));
 // The list route only has to hand the URL's scope to the list itself.
 vi.mock('@/components/feeds/feed-list', async () => {
   const { useSearchParams } = await import('next/navigation');
@@ -32,6 +33,7 @@ vi.mock('@/components/feeds/feed-list', async () => {
 
 import * as m from '@paraglide/messages.js';
 import EditFeedPage from './[id]/edit/page';
+import FeedNotifyPage from './[id]/notify/page';
 import FeedPage from './[id]/page';
 import NewFeedPage from './new/page';
 import FeedsPage from './page';
@@ -54,6 +56,18 @@ describe('feed routes', () => {
     });
 
     expect(screen.getByText('reader feed-9')).toBeInTheDocument();
+  });
+
+  it('renders the notification settings for the id in the path', async () => {
+    await act(async () => {
+      render(
+        <Suspense fallback={null}>
+          <FeedNotifyPage params={Promise.resolve({ id: 'feed-9' })} />
+        </Suspense>,
+      );
+    });
+
+    expect(screen.getByText('notify feed-9')).toBeInTheDocument();
   });
 
   it('renders the builder for a new feed', () => {

@@ -5,12 +5,15 @@ import { PLUGIN_NAME } from './constants';
  * manifest" flow. We embed the instance's own inbound URL + the wiki
  * host so the operator never hand-types them.
  *
- * Only the fields Slack requires for the Phase 1 unfurl surface are
- * emitted; OAuth scopes are least-privilege (RFC-0013 §6):
+ * Only the fields link unfurling and feed digests need are emitted; OAuth
+ * scopes are least-privilege (RFC-0013 §6):
  *   - `links:read`  — receive `link_shared` events for our domain
  *   - `links:write` — call `chat.unfurl`
- *   - `chat:write`  — required companion of `chat:write`-family calls;
- *                     also forward-compatible with Phase 3 notifications
+ *   - `chat:write`  — post feed digests
+ *   - `channels:read` — list public channels to address a digest to
+ *
+ * `chat:write.public` is left out: a digest reaches a channel only once the
+ * app has been added to it.
  */
 export interface SlackManifest {
   display_information: { name: string; description: string };
@@ -54,11 +57,11 @@ export interface BuildManifestInput {
 const MAX_NAME_LEN = 35;
 const MAX_DESCRIPTION_LEN = 140;
 
-/** The bot events we subscribe to (Phase 1: link unfurling only). */
+/** The bot events we subscribe to (link unfurling only). */
 const SUBSCRIBED_BOT_EVENTS = ['link_shared'];
 
-/** Least-privilege bot scopes for the unfurl surface. */
-const BOT_SCOPES = ['links:read', 'links:write', 'chat:write'];
+/** Least-privilege bot scopes: unfurling, posting digests and listing public channels. */
+const BOT_SCOPES = ['links:read', 'links:write', 'chat:write', 'channels:read'];
 
 /**
  * The path the Events API webhook is mounted at (Phase 0 `registerRoutes`
@@ -91,10 +94,7 @@ export function unfurlDomain(baseUrl: string): string | null {
 export function buildManifest(input: BuildManifestInput): SlackManifest {
   const host = unfurlDomain(input.baseUrl);
   const name = input.wikiName.slice(0, MAX_NAME_LEN);
-  // Describe the integration broadly (not just unfurl) so the manifest
-  // stays accurate as later capabilities — notifications, slash commands —
-  // ship under the same Slack App.
-  const description = `Slack integration for ${name}: wiki page link unfurls, with notifications and slash commands to come.`.slice(0, MAX_DESCRIPTION_LEN);
+  const description = `Slack integration for ${name}: wiki page link unfurls and feed notifications.`.slice(0, MAX_DESCRIPTION_LEN);
   return {
     display_information: {
       name,

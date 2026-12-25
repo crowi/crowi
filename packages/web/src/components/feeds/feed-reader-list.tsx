@@ -2,7 +2,7 @@
 
 import type { Feed, FeedItem, FeedUnreadCountsResponse } from '@crowi/api-contract';
 import * as m from '@paraglide/messages.js';
-import { CheckCheck, ChevronDown, Info, LayoutTemplate, ListFilter, MoreHorizontal, Pencil, RefreshCw, Trash2 } from 'lucide-react';
+import { Bell, CheckCheck, ChevronDown, Info, LayoutTemplate, ListFilter, MoreHorizontal, Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { type ReactNode, type Ref, useState } from 'react';
 import { PageRowsSkeleton } from '@/components/page-list/page-list-shared';
@@ -154,6 +154,12 @@ function FeedActions({
         <DropdownMenuItem className={menuItemClass} onSelect={onOverview}>
           <Info />
           {m['feeds.reader.overview']()}
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild className={menuItemClass}>
+          <Link href={`/_feeds/${feed.id}/notify`}>
+            <Bell />
+            {m['feeds.notify.title']()}
+          </Link>
         </DropdownMenuItem>
         {canEdit && (
           <DropdownMenuItem asChild className={menuItemClass}>

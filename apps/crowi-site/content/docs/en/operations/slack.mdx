@@ -1,13 +1,14 @@
 ---
 title: Slack integration
-description: Unfurl Crowi page links shared in Slack into rich previews
+description: Unfurl Crowi page links shared in Slack, and send feed notifications to Slack
 ---
 
 Enabling `@crowi/plugin-slack` makes Crowi page URLs **unfurl** (render a
 rich preview) when shared in Slack. Pages that every signed-in user can read
 expand into a card with the title, excerpt, breadcrumb, and last-updated time;
-a folder URL with no page every signed-in user can read at that exact path (`/Weall/ideas` or `/Weall/ideas/`) expands into a card with the folder name, breadcrumb, and a count (capped at "More than 10") when pages that every signed-in user can read sit below it, at any depth; any other link gets one identical "No preview available for this link." card. For [Artifact pages](../guide/artifacts), the card uses the page's `<title>` (or the page name when there is none) and shows its `<meta name="description">`, or the start of its visible text when there is none, in place of the excerpt. Unfurling is all the
-Slack integration does today — it does not forward notifications to Slack.
+a folder URL with no page every signed-in user can read at that exact path (`/Weall/ideas` or `/Weall/ideas/`) expands into a card with the folder name, breadcrumb, and a count (capped at "More than 10") when pages that every signed-in user can read sit below it, at any depth; any other link gets one identical "No preview available for this link." card. For [Artifact pages](../guide/artifacts), the card uses the page's `<title>` (or the page name when there is none) and shows its `<meta name="description">`, or the start of its visible text when there is none, in place of the excerpt. It can also send the new
+pages of a saved feed to a Slack channel ([Feed notifications](#feed-notifications)).
+It does not forward page notifications (the ones in the bell) to Slack.
 
 ## How it works
 
@@ -47,7 +48,7 @@ button. The manifest embeds:
 - `event_subscriptions.request_url` = `{CLIENT_URL}/api/plugins/@crowi/plugin-slack/events`
 - subscribed bot events = `link_shared`
 - unfurl domains = this Crowi instance's host
-- OAuth scopes (least-privilege) = `links:read` / `links:write` / `chat:write`
+- OAuth scopes (least-privilege) = `links:read` / `links:write` / `chat:write` / `channels:read`
 
 ### 3. Create your own Slack App
 
@@ -85,6 +86,40 @@ server restart**.
 Share the URL of a page that every signed-in user can read in a Slack channel. If it expands into a card with
 the title, excerpt, breadcrumb, and last-updated time, you're done. Sharing a folder URL with no page readable by everyone at that exact path, but with such pages below it, gives a card with the folder name (`ideas/`), breadcrumb, and "N pages readable by everyone.". The card title links to the URL exactly as posted.
 
+## Feed notifications
+
+The new pages of a saved feed can be sent to a Slack channel, gathered into one message. The settings belong to each feed, and the person who created the feed makes them from "Notifications" on the feed's screen ([Notifications](../guide/notifications)). Administrators have nothing to set per feed.
+
+The scopes involved are `chat:write` for posting and `channels:read` for listing channels.
+
+### Adding the scope to the Slack app and reinstalling
+
+Update a Slack app that was created from a manifest without `channels:read`:
+
+1. In the Slack settings of the admin screen, click **"Generate Slack App manifest"** and copy the JSON.
+2. Open the app in [Your Apps](https://api.slack.com/apps), replace the contents of **"App Manifest"** with the copied JSON, and save.
+3. From **"Install App"**, reinstall the app to the workspace (approving the new permission). If the Bot User OAuth Token changed, enter the new one in the Slack settings of the admin screen.
+
+Until you reinstall, the token already issued keeps its earlier scopes. Link unfurling keeps working; only the channel list is unavailable.
+
+### Destination channels
+
+- The list holds public channels only (archived ones excluded, up to 5,000). **Private channels are not listed, so they cannot be a destination.** When there are too many channels to read them all, the settings screen says that only some are listed. A destination already saved stays, even if it is not in the list.
+- The app cannot post to a channel it has not joined. Add it to the destination channel in Slack (`/invite @app-name` in the channel). The settings screen says so when you choose a channel the app is not in. Sending fails until it is added.
+- Sending to a channel that was made private or archived after it was chosen fails. When a failure that will not go away repeats, the feed's Slack notification is paused and its creator is told in the bell.
+
+### When the list cannot be read
+
+The channel field on the settings screen is disabled (the saved name stays visible) and the screen asks you to have an administrator update the Slack app. Check the app's scopes, the Bot User OAuth Token setting and the API log.
+
+### What is sent, and delegated disclosure
+
+A message carries the feed's name, each page's title and link, who updated it, the start of its text (left out with "Title only"), the number of further pages, and a link to read them all in Crowi. **Everyone in the channel can read it, whatever their access in Crowi.**
+
+- By default only pages that everyone on the wiki can read are sent.
+- When the creator of a feed chooses every page they can read, the titles and opening text of restricted pages reach everyone in the channel under that person's access (delegated disclosure).
+- **A sent message cannot be taken back from Crowi.** It stays in Slack even if the page's permissions change later.
+
 ## Data-leakage guard
 
 A Slack unfurl is visible to everyone in the channel, so visibility
@@ -108,6 +143,8 @@ the reader's own page permissions into account.
 | Slack reports a verification error | Is `request_url` reachable from the internet (dev needs a tunnel)? Is the signing secret entered correctly? |
 | A "No preview available for this link." card appears | Working as intended — no preview could be produced: no page every signed-in user can read exists at that path or below it. Links shaped like a page ID (a single segment of 24 hex digits) are never treated as folders. The same card appears when the folder lookup fails |
 | A folder card appears but the folder listing says it is unavailable | The card only says that pages readable by everyone exist below the folder; a portal that the viewer cannot read makes the listing unavailable |
+| A feed's notification channel cannot be chosen | Does the Slack app have `channels:read` (reinstall as above)? Is the Bot User OAuth Token correct? |
+| A feed notification does not arrive | Has the app been added to the destination channel? Has the channel been made private or archived? See the last failure reason on the settings screen |
 | Config changes don't take effect | `reconfigure` runs on save, so changes are normally live. Re-paste the bot token and save again |
 
 ## Related pages

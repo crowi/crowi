@@ -1429,3 +1429,17 @@ describe('PluginManager.activateAll — registerFeedDigest', () => {
     expect((manager as any).feedDigest.get('slack')).toBe(digestDriver);
   });
 });
+
+describe('PluginManager.activateAll — registerFeedChannelDirectory', () => {
+  it('hands the hook a scope that registers under the target name, and skips plugins without it', async () => {
+    const directory = { listChannels: async () => ({ ok: true as const, channels: [] }) };
+    const manager = new PluginManager(makeFakeCrowi());
+    await activateAll(manager, [
+      stubPlugin({ name: '@crowi/plugin-plain' }),
+      stubPlugin({ name: '@crowi/plugin-channels', registerFeedChannelDirectory: (scope) => scope.register('slack', directory) }),
+    ]);
+    // biome-ignore lint/suspicious/noExplicitAny: test access to private fields
+    expect((manager as any).feedChannel.get('slack')).toBe(directory);
+    expect(manager.getFailedPlugins()).toEqual([]);
+  });
+});

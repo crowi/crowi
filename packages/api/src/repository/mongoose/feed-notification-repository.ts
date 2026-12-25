@@ -47,6 +47,15 @@ export const createMongooseFeedNotificationRepository = (model: FeedNotification
       const row = await model.findOne(feedFilter(feedId)).lean().exec();
       return row ? toRecord(row as unknown as Row) : null;
     },
+    findByFeeds: async (feedIds) => {
+      const ids = feedIds.filter(isValidObjectId).map((id) => new Types.ObjectId(id));
+      if (ids.length === 0) return [];
+      const rows = await model
+        .find({ feed: { $in: ids } })
+        .lean()
+        .exec();
+      return rows.map((row) => toRecord(row as unknown as Row));
+    },
     saveSettings: async ({ feedId, expectedEnabled, set }) => {
       try {
         const row = await model
