@@ -7,6 +7,7 @@ import { PageListEmptyCard, PageRowsCard, PageRowsSkeleton } from '@/components/
 import { ErrorAlert } from '@/components/ui/error-alert';
 import { isRoleConditionsUnavailable, keywordFailureMessage, keywordUnavailableReason } from '@/lib/feed-definition';
 import { type FeedPreviewProps, type FeedPreviewState, FeedRateLimitError, FeedUnavailableError, FeedValidationError } from '@/lib/use-feeds';
+import { cn } from '@/lib/utils';
 import { FeedDegradedNote } from './feed-degraded-note';
 import { FeedLoadMore } from './feed-load-more';
 
@@ -58,9 +59,8 @@ export function FeedPreview({ state, definitionKey, onRequestMore, onRetry }: Fe
       <h2 id="feed-preview-heading" className="text-lg font-semibold">
         {m['feeds.builder.preview_heading']()}
       </h2>
-      <p className="text-xs text-muted-foreground">{m['feeds.builder.preview_never_saves']()}</p>
 
-      <p role="status" aria-live="polite" className="text-sm text-muted-foreground">
+      <p role="status" aria-live="polite" className={cn('text-sm text-muted-foreground', status !== 'error' && 'sr-only')}>
         {statusText(state)}
       </p>
 

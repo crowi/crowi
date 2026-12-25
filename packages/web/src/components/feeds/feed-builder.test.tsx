@@ -235,7 +235,7 @@ describe('FeedBuilder layout', () => {
     ].map((part) => text.indexOf(part));
     expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(order[0]).toBeGreaterThan(-1);
-    expect(screen.getByText(m['feeds.builder.exclude_empty']())).toBeVisible();
+    expect(screen.getByRole('group', { name: m['feeds.builder.exclude_add']() })).toBeVisible();
     expect(document.querySelector('details')).toBeNull();
   });
 

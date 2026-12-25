@@ -565,7 +565,8 @@ function FeedBuilderForm({
               <Label htmlFor={ids.description}>{m['feeds.builder.description']()}</Label>
               <Textarea
                 id={ids.description}
-                className="min-w-0 [overflow-wrap:anywhere]"
+                rows={1}
+                className="min-h-9 min-w-0 [overflow-wrap:anywhere]"
                 placeholder={m['feeds.builder.description_placeholder']()}
                 value={fields.description}
                 onChange={(event) => changeFields({ description: event.target.value })}
@@ -606,19 +607,20 @@ function FeedBuilderForm({
             {locked ? (
               <p className="rounded-md border p-3 text-sm">{m['feeds.builder.locked_definition']()}</p>
             ) : (
-              <>
+              <div className="min-w-0 divide-y rounded-md border *:first:rounded-t-[inherit] *:last:rounded-b-[inherit]">
                 {rows('match')}
                 {addBar('match', m['feeds.builder.add_condition']())}
-              </>
+              </div>
             )}
           </section>
 
           {!locked && (
             <section className="min-w-0 space-y-3">
               <h2 className="text-lg font-semibold">{m['feeds.builder.exclude_heading']()}</h2>
-              {form.exclude.length === 0 && <p className="text-sm text-muted-foreground">{m['feeds.builder.exclude_empty']()}</p>}
-              {rows('exclude')}
-              {addBar('exclude', m['feeds.builder.exclude_add']())}
+              <div className="min-w-0 divide-y rounded-md border *:first:rounded-t-[inherit] *:last:rounded-b-[inherit]">
+                {rows('exclude')}
+                {addBar('exclude', m['feeds.builder.exclude_add']())}
+              </div>
             </section>
           )}
           <div role="status" aria-live="polite" className="sr-only">

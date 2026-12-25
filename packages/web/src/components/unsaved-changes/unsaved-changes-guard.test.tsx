@@ -206,7 +206,7 @@ describe('UnsavedChangesGuard: the three choices', () => {
     const { update } = renderGuard();
     click(link());
     expect(screen.getByRole('alertdialog')).toHaveAccessibleName(m['unsaved.title']());
-    expect(screen.getByRole('alertdialog')).toHaveAccessibleDescription(m['unsaved.description']());
+    expect(screen.getByRole('alertdialog')).not.toHaveAccessibleDescription();
 
     update({ title: 'Own title', description: 'Own description' });
 

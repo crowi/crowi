@@ -2,7 +2,7 @@
 
 import { AutocompleteRequestSchema, FeedPathOpSchema, type FeedSchemaResponse, SearchPageTypeSchema } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
-import { Trash2, X } from 'lucide-react';
+import { Plus, Trash2, X } from 'lucide-react';
 import { type FocusEvent, type ReactNode, type Ref, useEffect, useId, useRef, useState } from 'react';
 import { OptionSelect } from '@/components/page-access/binding-row-parts';
 import { Button } from '@/components/ui/button';
@@ -140,7 +140,7 @@ export function FeedPathValueInput({
 
   return (
     <div
-      className="relative min-w-0"
+      className="relative min-w-0 grow basis-64"
       onFocus={(event) => {
         if (event.target === inputRef.current) setFocused(true);
       }}
@@ -149,7 +149,7 @@ export function FeedPathValueInput({
         if (event.key === 'Escape' && enabled) setPicked(query);
       }}
     >
-      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
+      <div className="flex min-w-0 items-center gap-1">
         <Label htmlFor={id} className="sr-only">
           {m['feeds.builder.path_value']()}
         </Label>
@@ -164,12 +164,10 @@ export function FeedPathValueInput({
           onChange={(event) => onChange(event.target.value)}
           {...aria}
         />
-        {removable ? (
+        {removable && (
           <Button type="button" variant="ghost" size="icon-sm" aria-label={m['feeds.builder.path_remove']()} data-remove-value onClick={onRemove}>
             <X />
           </Button>
-        ) : (
-          <span />
         )}
       </div>
       {enabled && data && (
@@ -214,7 +212,7 @@ function PathFields({ row, limits, aria, onChange }: { row: RowOf<'path'>; limit
   const { listRef, removing } = useFocusAfterRemove();
 
   return (
-    <div ref={listRef} className="min-w-0 space-y-2">
+    <div ref={listRef} className="flex min-w-0 flex-wrap items-center gap-2">
       {row.values.map((value, index) => (
         <FeedPathValueInput
           key={keys[index]}
@@ -241,6 +239,7 @@ function PathFields({ row, limits, aria, onChange }: { row: RowOf<'path'>; limit
           setValues([...row.values, '']);
         }}
       >
+        <Plus aria-hidden />
         {m['feeds.builder.path_add']()}
       </Button>
       <OptionSelect
@@ -250,7 +249,7 @@ function PathFields({ row, limits, aria, onChange }: { row: RowOf<'path'>; limit
         onChange={(op) => onChange({ ...row, op: FeedPathOpSchema.parse(op) })}
         className="w-auto max-w-full"
       />
-      <p className="text-xs text-muted-foreground">{m['feeds.builder.path_help']()}</p>
+      <p className="w-full text-xs text-muted-foreground">{m['feeds.builder.path_help']()}</p>
     </div>
   );
 }
@@ -289,8 +288,8 @@ export function FeedPeopleFields({
   };
 
   return (
-    <div className="min-w-0 space-y-2">
-      <div ref={listRef} className="min-w-0 space-y-2">
+    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+      <div ref={listRef} className="contents">
         <label className="flex items-start gap-2 text-sm">
           <input
             type="checkbox"
@@ -305,7 +304,7 @@ export function FeedPeopleFields({
         {row.users.map((slot, index) => {
           const gone = slot.user !== null && isGoneUser(slot.user);
           return (
-            <div key={slot.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
+            <div key={slot.id} className="flex min-w-0 max-w-full items-start gap-1 *:first:w-56 *:first:min-w-0">
               {gone ? (
                 <div className="min-w-0 space-y-2">
                   <span className="inline-flex rounded-full bg-muted px-2 py-0.5 text-xs font-medium">{m['feeds.builder.deleted_user_chip']()}</span>
@@ -352,12 +351,13 @@ export function FeedPeopleFields({
           disabled={row.users.length >= limits.maxValuesPerCondition}
           onClick={() => setSlots([...row.users, { id: newConditionId(), user: null }])}
         >
+          <Plus aria-hidden />
           {m['feeds.builder.people_add']()}
         </Button>
       </div>
       {children}
       <p className="text-sm">{m['feeds.builder.people_any']()}</p>
-      <p id={viewerHelpId} className="text-xs text-muted-foreground">
+      <p id={viewerHelpId} className="w-full text-xs text-muted-foreground">
         {m['feeds.builder.viewer_help']()}
       </p>
     </div>
@@ -394,7 +394,7 @@ export function FeedRoleFields({
   const chipToFix = invalidRole && disabled ? Math.max(unselectable, 0) : -1;
 
   return (
-    <div ref={listRef} role="group" aria-label={m['feeds.roles.label']()} className="min-w-0 space-y-2">
+    <div ref={listRef} role="group" aria-label={m['feeds.roles.label']()} className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
       {row.roles.length > 0 && (
         <ul className="flex min-w-0 flex-wrap gap-1">
           {row.roles.map((ref, index) => {
@@ -492,6 +492,9 @@ export function FeedTimeFields({
   const containerRef = useRef<HTMLDivElement>(null);
   const switched = useRef(false);
   const period = row.start === 'within';
+  // The end of a period is rarely set, so it is listed only for a condition that has one. Emptying it must not unmount the field being typed in.
+  const [endTouched, setEndTouched] = useState(false);
+  const endShown = endTouched || row.before !== '';
 
   useEffect(() => {
     if (!switched.current) return;
@@ -501,9 +504,20 @@ export function FeedTimeFields({
 
   const switchTo = (start: RowOf<'createdAt' | 'updatedAt'>['start']) => {
     switched.current = true;
+    setEndTouched(false);
     onChange({ ...row, start });
   };
-  const before = <DateTimeField label={m['feeds.builder.time_before']()} iso={row.before} aria={aria} onChange={(before) => onChange({ ...row, before })} />;
+  const before = (
+    <DateTimeField
+      label={m['feeds.builder.time_before']()}
+      iso={row.before}
+      aria={aria}
+      onChange={(before) => {
+        setEndTouched(true);
+        onChange({ ...row, before });
+      }}
+    />
+  );
 
   return (
     <div ref={containerRef} className="min-w-0 space-y-2">
@@ -531,14 +545,14 @@ export function FeedTimeFields({
                 className="w-auto"
               />
             </Sentence>
+            <Button type="button" variant="ghost" size="sm" onClick={() => switchTo(row.after !== '' ? 'after' : 'none')}>
+              {m['feeds.builder.time_datetime_mode']()}
+            </Button>
           </div>
-          <Button type="button" variant="ghost" size="sm" onClick={() => switchTo(row.after !== '' ? 'after' : 'none')}>
-            {m['feeds.builder.time_datetime_mode']()}
-          </Button>
-          {before}
+          {endShown && before}
         </>
       ) : (
-        <>
+        <div className="flex min-w-0 flex-wrap items-end gap-2">
           <DateTimeField
             label={m['feeds.builder.time_start_after']()}
             iso={row.after}
@@ -549,9 +563,9 @@ export function FeedTimeFields({
           <Button type="button" variant="ghost" size="sm" onClick={() => switchTo('within')}>
             {m['feeds.builder.time_period_mode']()}
           </Button>
-        </>
+        </div>
       )}
-      <p className="text-xs text-muted-foreground">{m['feeds.builder.time_help']()}</p>
+      {(!period || endShown) && <p className="text-xs text-muted-foreground">{m['feeds.builder.time_help']()}</p>}
       {row.kind === 'createdAt' && <p className="text-xs text-muted-foreground">{m['feeds.builder.created_help']()}</p>}
     </div>
   );
@@ -702,8 +716,8 @@ function ConditionLine({
       data-condition-row
       data-condition-blocked={blockedDescribedBy ? true : undefined}
       className={cn(
-        'grid min-w-0 grid-cols-[minmax(0,1fr)_2rem] gap-x-3 gap-y-2 rounded-md border p-3 md:grid-cols-[7.5rem_minmax(0,1fr)_2rem]',
-        blockedDescribedBy && 'border-destructive',
+        'grid min-w-0 grid-cols-[minmax(0,1fr)_2rem] gap-x-3 gap-y-2 p-3 md:grid-cols-[7.5rem_minmax(0,1fr)_2rem]',
+        blockedDescribedBy && 'ring-1 ring-destructive ring-inset',
       )}
       onBlur={onBlur}
     >
@@ -713,7 +727,7 @@ function ConditionLine({
           {name}
         </span>
       </div>
-      <div className="col-span-2 row-start-2 min-w-0 space-y-2 md:col-span-1 md:col-start-2 md:row-start-1">{children}</div>
+      <div className="col-span-2 row-start-2 min-w-0 space-y-2 md:col-span-1 md:min-h-9 md:col-start-2 md:row-start-1">{children}</div>
       <RemoveConditionButton name={name} describedBy={blockedDescribedBy} onRemove={onRemove} />
     </div>
   );

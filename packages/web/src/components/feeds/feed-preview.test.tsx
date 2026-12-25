@@ -39,7 +39,6 @@ describe('FeedPreview', () => {
 
     expect(statuses()).toContain(m['feeds.builder.preview_showing']({ count: 10 }));
     expect(screen.getAllByRole('link')).toHaveLength(10);
-    expect(screen.getByText(m['feeds.builder.preview_never_saves']())).toBeInTheDocument();
   });
 
   it('asks for the next page with its cursor', () => {

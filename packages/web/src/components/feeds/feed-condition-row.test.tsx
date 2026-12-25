@@ -281,6 +281,21 @@ describe('FeedConditionRow', () => {
     expect(sentClause()).toEqual({ field: 'createdAt', after: lastChange().after, before: '2026-03-01T00:00:00Z' });
   });
 
+  it('lists the end of a period only for a condition that has one, and keeps it while it is emptied', () => {
+    const { unmount } = renderRow({ id: 'c1', kind: 'updatedAt', start: 'within', within: { n: '7', unit: 'd' }, after: '', before: '' });
+    expect(screen.queryByLabelText(m['feeds.builder.time_before']())).not.toBeInTheDocument();
+    unmount();
+
+    renderRow({ id: 'c1', kind: 'updatedAt', start: 'within', within: { n: '7', unit: 'd' }, after: '', before: '2026-03-01T00:00:00Z' });
+    fireEvent.change(screen.getByLabelText(m['feeds.builder.time_before']()), { target: { value: '' } });
+    expect(lastChange().before).toBe('');
+    expect(screen.getByLabelText(m['feeds.builder.time_before']())).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: m['feeds.builder.time_datetime_mode']() }));
+    fireEvent.click(screen.getByRole('button', { name: m['feeds.builder.time_period_mode']() }));
+    expect(screen.queryByLabelText(m['feeds.builder.time_before']())).not.toBeInTheDocument();
+  });
+
   it.each<[string, FeedFormCondition]>([
     ['an editable row', { id: 'c1', kind: 'depth', min: '1', max: '' }],
     ['a locked row', { id: 'c1', kind: 'locked', raw: {}, reason: 'unknown' }],
@@ -288,7 +303,7 @@ describe('FeedConditionRow', () => {
     renderRow(row, undefined, undefined, 'why');
     const flagged = document.querySelector('[data-condition-blocked]');
 
-    expect(flagged).toHaveClass('border-destructive');
+    expect(flagged).toHaveClass('ring-destructive');
     expect(flagged).toHaveAttribute('aria-describedby', 'why');
     expect(document.querySelector('[data-remove-condition]')).toHaveAttribute('aria-describedby', 'why');
   });

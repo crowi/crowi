@@ -51,7 +51,7 @@ export function FeedAddConditionBar({ ref, label, conditions, present, limitReac
   else if (offered.length === 0) note = m['feeds.builder.add_none']();
 
   return (
-    <div ref={ref} role="group" aria-labelledby={labelId} aria-describedby={describedBy} className="min-w-0 space-y-2">
+    <div ref={ref} role="group" aria-labelledby={labelId} aria-describedby={describedBy} className="min-w-0 space-y-2 bg-muted/40 p-3">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <span id={labelId} className="text-xs text-muted-foreground">
           {label}

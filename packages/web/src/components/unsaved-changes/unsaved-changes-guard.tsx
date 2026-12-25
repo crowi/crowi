@@ -88,7 +88,7 @@ export function UnsavedChangesGuard({ dirty, onSave, isSaving, title, descriptio
       }}
       isSaving={isSaving}
       title={title ?? m['unsaved.title']()}
-      description={description ?? m['unsaved.description']()}
+      description={description ?? null}
       // The dialog has no trigger, so Radix would leave focus nowhere.
       onCloseAutoFocus={(event) => {
         event.preventDefault();
