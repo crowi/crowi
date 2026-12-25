@@ -148,8 +148,6 @@ public struct PageAccessStepUp: Sendable {
 @MainActor
 public final class PageAccessChangeFlow: ObservableObject {
     public enum UnavailableReason: Sendable, Equatable {
-        /// The server does not advertise `page-access:propose`.
-        case serverCannotPropose
         case notManageable
         case loadFailed
     }
@@ -201,7 +199,8 @@ public final class PageAccessChangeFlow: ObservableObject {
 
     public let pageId: String
     private let client: AuthenticatedAPIClient
-    private let capabilities: [String]
+    private let loadCapabilities: @MainActor () async -> [String]?
+    private var capabilities: [String] = []
     private let stepUp: PageAccessStepUp?
     private let makeKey: @Sendable () -> String
     private let sleep: @Sendable (TimeInterval) async -> Void
@@ -211,14 +210,14 @@ public final class PageAccessChangeFlow: ObservableObject {
     public init(
         pageId: String,
         client: AuthenticatedAPIClient,
-        capabilities: [String],
+        capabilities: @escaping @MainActor () async -> [String]?,
         stepUp: PageAccessStepUp? = nil,
         makeKey: @escaping @Sendable () -> String = { UUID().uuidString.replacingOccurrences(of: "-", with: "") },
         sleep: @escaping @Sendable (TimeInterval) async -> Void = { seconds in try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
     ) {
         self.pageId = pageId
         self.client = client
-        self.capabilities = capabilities
+        self.loadCapabilities = capabilities
         self.stepUp = stepUp
         self.makeKey = makeKey
         self.sleep = sleep
@@ -228,10 +227,14 @@ public final class PageAccessChangeFlow: ObservableObject {
     /// otherwise).
     public var canManage: Bool { summary?.allowsManaging ?? false }
 
+    /// Whether the server advertises `page-access:propose`. Without it a
+    /// manager still reads the policy, and changes it on the Web.
+    public var serverTakesProposals: Bool { capabilities.contains(Self.proposeScope) }
+
     /// Whether the draft may be edited: the server can take proposals and the
     /// page may hold a policy of its own (the top page may not).
     public var canEdit: Bool {
-        capabilities.contains(Self.proposeScope) && canManage && summary?.ownPolicyAllowed == true && (policy?.isManager ?? false)
+        serverTakesProposals && canManage && summary?.ownPolicyAllowed == true && (policy?.isManager ?? false)
     }
 
     // MARK: - Reading
@@ -246,16 +249,17 @@ public final class PageAccessChangeFlow: ObservableObject {
                 state = .unavailable(.notManageable)
                 return
             }
-            // A caller who manages the page needs the server to take
-            // proposals; everyone else only reads the policy.
-            if summary.allowsManaging, !capabilities.contains(Self.proposeScope) {
-                state = .unavailable(.serverCannotPropose)
-                return
+            if summary.allowsManaging {
+                guard let capabilities = await loadCapabilities() else {
+                    state = .unavailable(.loadFailed)
+                    return
+                }
+                self.capabilities = capabilities
             }
             let policy = try await PageAccessPolicyLenient.fetch(pageId: pageId, using: client)
             self.policy = policy
             draft = PageAccessDraft(pageId: pageId, policy: policy)
-            guard summary.allowsManaging, policy.isManager else {
+            guard serverTakesProposals, summary.allowsManaging, policy.isManager else {
                 state = .ready
                 return
             }
@@ -519,17 +523,9 @@ public final class PageAccessChangeFlow: ObservableObject {
     }
 
     private static func waitSeconds(until retryAt: String?) -> TimeInterval {
-        guard let retryAt, let date = ISO8601DateFormatter.withFractionalSeconds.date(from: retryAt) ?? ISO8601DateFormatter().date(from: retryAt) else {
+        guard let date = PageRowMetadataLabel.date(fromISO8601: retryAt) else {
             return 2
         }
         return min(max(date.timeIntervalSinceNow, 1), 30)
     }
-}
-
-extension ISO8601DateFormatter {
-    fileprivate static let withFractionalSeconds: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter
-    }()
 }

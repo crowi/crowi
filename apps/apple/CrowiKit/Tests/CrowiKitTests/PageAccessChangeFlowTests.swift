@@ -91,7 +91,7 @@ final class PageAccessChangeFlowTests: XCTestCase {
         return PageAccessChangeFlow(
             pageId: pageId,
             client: client,
-            capabilities: capabilities ?? proposeCaps,
+            capabilities: { [proposeCaps] in capabilities ?? proposeCaps },
             stepUp: stepUp,
             makeKey: { keys.next() },
             sleep: { _ in }
@@ -170,12 +170,26 @@ final class PageAccessChangeFlowTests: XCTestCase {
     }
 
     @MainActor
-    func testServerWithoutProposeCapabilityShowsNoEditor() async {
+    func testServerWithoutProposeCapabilityShowsTheAccessReadOnly() async {
         let recorder = WireRecorder()
         let flow = makeFlow(script: standardScript(), recorder: recorder, capabilities: ["pages"])
         await flow.load()
-        XCTAssertEqual(flow.state, .unavailable(.serverCannotPropose))
+        XCTAssertEqual(flow.state, .ready)
+        XCTAssertTrue(flow.canManage)
+        XCTAssertFalse(flow.serverTakesProposals)
         XCTAssertFalse(flow.canEdit)
+        XCTAssertNotNil(flow.draft, "the manager still sees who has access")
+        await flow.requestPreview()
+        XCTAssertFalse(recorder.requests.contains { $0.path == "/access-change-plans/preview" })
+    }
+
+    @MainActor
+    func testUnknownCapabilitiesAreNotReportedAsAnOldServer() async {
+        let summary = summaryJSON()
+        let client = makeWireRecordedClient(recorder: WireRecorder()) { _ in (200, summary) }
+        let flow = PageAccessChangeFlow(pageId: pageId, client: client, capabilities: { nil })
+        await flow.load()
+        XCTAssertEqual(flow.state, .unavailable(.loadFailed))
     }
 
     @MainActor
@@ -421,7 +435,7 @@ final class PageAccessChangeFlowTests: XCTestCase {
             if path == "/access-change-plans/preview" { return (200, self.previewJSON(digest: "digest-\(counter.bump())")) }
             return counter.createCalls == 0 ? { counter.createCalls += 1; return stale }() : (201, self.planJSON())
         }
-        let flow = PageAccessChangeFlow(pageId: pageId, client: client, capabilities: proposeCaps, makeKey: { keys.next() }, sleep: { _ in })
+        let flow = PageAccessChangeFlow(pageId: pageId, client: client, capabilities: { [proposeCaps] in proposeCaps }, makeKey: { keys.next() }, sleep: { _ in })
         await flow.load()
         await flow.requestPreview()
         await flow.proceed()
@@ -514,7 +528,7 @@ final class PageAccessChangeFlowTests: XCTestCase {
             if path == "/access-change-plans" { return (201, self.planJSON()) }
             return plans.isEmpty ? (404, Data()) : self.nextPlan(counter, plans)
         }
-        let flow = PageAccessChangeFlow(pageId: pageId, client: client, capabilities: proposeCaps, sleep: { _ in })
+        let flow = PageAccessChangeFlow(pageId: pageId, client: client, capabilities: { [proposeCaps] in proposeCaps }, sleep: { _ in })
         await flow.load()
         await flow.requestPreview()
         await flow.proceed()

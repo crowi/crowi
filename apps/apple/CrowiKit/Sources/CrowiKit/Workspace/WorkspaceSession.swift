@@ -104,6 +104,14 @@ public final class WorkspaceSession: ObservableObject {
         await refreshAppInfo { try await appInfoCache.activated() }
     }
 
+    /// The capabilities once they are known: a screen opened before the first
+    /// `/app/info` answer waits for it instead of reading `[]` as "none".
+    /// `nil` when the server has never answered.
+    public func confirmedCapabilities() async -> [String]? {
+        await refreshAppInfo { try await appInfoCache.current() }
+        return await appInfoCache.latest == nil ? nil : capabilities
+    }
+
     /// Call on app foreground (§5.2 — same as activation: always forces a
     /// refresh so a workspace that changed while backgrounded is reflected
     /// within this one refresh, not up to 10 minutes later). Also resumes

@@ -11,6 +11,7 @@ struct PageAccessView: View {
 
     @StateObject private var flow: PageAccessChangeFlow
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @State private var memberQuery = ""
     @State private var members: [MemberLenient] = []
     @State private var showMemberPicker = false
@@ -22,7 +23,7 @@ struct PageAccessView: View {
             wrappedValue: PageAccessChangeFlow(
                 pageId: pageId,
                 client: session.apiClient,
-                capabilities: session.capabilities,
+                capabilities: { await session.confirmedCapabilities() },
                 stepUp: Self.makeStepUp(session: session)
             )
         )
@@ -109,7 +110,6 @@ struct PageAccessView: View {
 
     private func unavailableTitle(_ reason: PageAccessChangeFlow.UnavailableReason) -> LocalizedStringKey {
         switch reason {
-        case .serverCannotPropose: "This server can't change access from the app. Change it on the Web."
         case .notManageable: "This page's access isn't available."
         case .loadFailed: "Couldn't load this page's access."
         }
@@ -155,7 +155,7 @@ struct PageAccessView: View {
     private func noticeText(_ notice: PageAccessChangeFlow.Notice) -> String {
         switch notice {
         case .tryLater(let retryAt):
-            if let retryAt, let date = ISO8601DateFormatter.parse(retryAt) {
+            if let date = PageRowMetadataLabel.date(fromISO8601: retryAt) {
                 return "Try again later (after \(date.formatted(date: .omitted, time: .shortened)))."
             }
             return "Try again later."
@@ -180,7 +180,16 @@ struct PageAccessView: View {
         if let link = draft.linkLevel {
             Section("Link sharing") { LabeledContent("Anyone with the link", value: levelName(link)) }
         }
-        if flow.canManage {
+        if flow.canManage, !flow.serverTakesProposals, flow.summary?.ownPolicyAllowed == true {
+            Section {
+                Text("This server doesn't support changing access from the app yet. Open the page on the Web to change it.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Button("Open in Safari") {
+                    openURL(WorkspaceLinkRouter.browserURL(workspaceOrigin: session.context.workspace.workspaceOrigin.baseURL, pageId: pageId, accessKey: nil))
+                }
+            }
+        } else if flow.canManage {
             Section {
                 Text("This page follows the wiki-wide default, so it can't be changed here.")
                     .font(.footnote)
@@ -331,7 +340,7 @@ struct PageAccessView: View {
             Section("Impact") {
                 if preview.expands {
                     Label("This widens who can see the page.", systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(CrowiTheme.alertWarningForeground)
                 }
                 if let explanation = preview.linkShareExplanation, preview.linkShareChange != "unchanged" {
                     Text(explanation).font(.footnote)
@@ -438,13 +447,5 @@ struct PageAccessView: View {
             discard: { pair in await OAuthSignInFlow.revokeBestEffort(refreshToken: pair.refreshToken, workspaceOrigin: origin) },
             isUserCancellation: { ASWebAuthenticationSessionRunner.isUserCancellation($0) }
         )
-    }
-}
-
-extension ISO8601DateFormatter {
-    fileprivate static func parse(_ string: String) -> Date? {
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return fractional.date(from: string) ?? ISO8601DateFormatter().date(from: string)
     }
 }
