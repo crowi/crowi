@@ -13,7 +13,7 @@ vi.mock('@/lib/connection-context', () => ({ useConnection: () => ({ state: 'con
 vi.mock('@/lib/use-notifications-socket', () => ({ useNotificationsSocket: () => {} }));
 vi.mock('@/components/page-sidebar/page-sidebar', () => ({ PageSidebar: () => <aside data-testid="sidebar" /> }));
 vi.mock('@/components/page-sidebar/sidebar-flyout', () => ({
-  SidebarFlyoutProvider: ({ children }: PropsWithChildren) => children,
+  SidebarFlyoutProvider: ({ enabled, children }: PropsWithChildren<{ enabled: boolean }>) => <div data-drawer={String(enabled)}>{children}</div>,
   SidebarFlyoutTrigger: () => null,
 }));
 vi.mock('@/components/page-view/page-content-boundary', () => ({ PageContentOverlayProvider: ({ children }: PropsWithChildren) => children }));
@@ -48,6 +48,11 @@ describe('AuthLayout sidebar on feed routes', () => {
 
     expect(screen.queryByTestId('sidebar')).not.toBeInTheDocument();
     expect(container.querySelector('.crowi-reading-app-row')?.className).toContain('max-w-none');
+  });
+
+  it('keeps the sidebar drawer on the reading screen, unlike the editor', () => {
+    expect(renderAt('/_feeds/abc').container.querySelector('[data-drawer]')).toHaveAttribute('data-drawer', 'true');
+    expect(renderAt('/_edit/abc').container.querySelector('[data-drawer]')).toHaveAttribute('data-drawer', 'false');
   });
 
   it.each(['/_feeds', '/_feeds/new', '/_feeds/abc/edit'])('keeps them on %s', (pathname) => {

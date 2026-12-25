@@ -10,6 +10,8 @@ import { expect, test } from '../src/fixtures';
 const NARROW_VIEWPORT = { width: 390, height: 844 };
 /** `feeds.reader.list_label` (en/ja). */
 const LIST_LABEL = /^(Page list|記事の一覧)$/;
+/** `sidebar.toggle` (en/ja). */
+const SIDEBAR_TOGGLE = /^(Open sidebar|サイドバーを開く)$/;
 /** `feeds.reader.pane_label` (en/ja). */
 const PANE_LABEL = /^(Page content|本文)$/;
 
@@ -41,6 +43,10 @@ test.describe('feed reading screen (narrow viewport)', () => {
     await expect(page).toHaveURL(new RegExp(`/_feeds/${feedId}$`));
     await expect(row).toBeVisible();
     await expect(pane).toBeHidden();
+
+    // The screen has no left rail, so the header's drawer is its way to the sidebar.
+    await page.getByRole('button', { name: SIDEBAR_TOGGLE }).click();
+    await expect(page.getByRole('dialog').getByRole('link', { name: new RegExp(`E2E reader ${stamp}`) })).toBeVisible();
 
     await author.close();
     await context.close();

@@ -130,7 +130,8 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
   // rail) and `position: fixed` (compact header) stay viewport-relative.
   return (
     <ReadingWidthProvider>
-      <SidebarFlyoutProvider path={sidebarPath} enabled={showSidebar} mainRef={mainRef}>
+      {/* The reading screen has no left rail, but keeps the drawer: below the rail breakpoint it is the header's way to the sidebar. */}
+      <SidebarFlyoutProvider path={sidebarPath} enabled={showSidebar || isFeedReader} mainRef={mainRef}>
         {/* One registry for the whole shell: page bodies register their
             enlarged-content dialogs here, and every application dialog,
             sheet and confirmation closes them on open. */}
