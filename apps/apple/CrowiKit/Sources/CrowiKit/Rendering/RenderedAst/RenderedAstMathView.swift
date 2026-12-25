@@ -89,7 +89,7 @@ struct RenderedAstMathBlockView: View {
                     .padding(10)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
+            .renderedBlockBackground()
             .accessibilityLabel(Text(tex))
         }
     }

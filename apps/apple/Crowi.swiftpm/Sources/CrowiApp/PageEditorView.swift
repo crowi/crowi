@@ -32,7 +32,7 @@ struct PageEditorView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var editSession: PageEditSession?
     @State private var bodyText = ""
-    @State private var isLoading = true
+    @State private var failure: DisplayableFailure?
     @State private var isSaving = false
     @State private var showConflictAlert = false
     @State private var conflictLatest: PageLenient?
@@ -73,10 +73,10 @@ struct PageEditorView: View {
                                 .frame(minHeight: 420)
                         }
                     }
-                } else if isLoading {
-                    ProgressView()
+                } else if let failure {
+                    LoadFailureView(title: "Couldn't open this page for editing.", failure: failure) { await prepare() }
                 } else {
-                    ContentUnavailableView("Couldn't open this page for editing", systemImage: "exclamationmark.triangle")
+                    ProgressView()
                 }
             }
             .navigationTitle(pagePath)
@@ -97,6 +97,7 @@ struct PageEditorView: View {
         }
         .interactiveDismissDisabled(isSaving)
         .task { await prepare() }
+        .retryingFailedLoad(failure != nil) { await prepare() }
         .alert("This page was updated", isPresented: $showConflictAlert) {
             // Discard is the DEFAULT (`.keyboardShortcut(.defaultAction)`
             // marks it as the alert's preferred/bold action) — mirroring the
@@ -140,16 +141,22 @@ struct PageEditorView: View {
     /// `GET` at edit start (a list/cached row's bare-string revision can
     /// never seed a lock — `PageEditSession.init?` enforces it).
     private func prepare() async {
-        isLoading = true
-        defer { isLoading = false }
         do {
             let detail = try await GetPageResponseLenient.fetch(path: pagePath, using: session.apiClient)
-            guard let newSession = PageEditSession(detail: detail, client: session.apiClient) else { return }
+            guard let newSession = PageEditSession(detail: detail, client: session.apiClient) else {
+                guard editSession == nil else { return }
+                failure = DisplayableFailure(message: "The server's response couldn't be read.")
+                return
+            }
+            // A manual and an automatic retry can overlap; the second one
+            // must not replace text already being edited.
+            guard editSession == nil else { return }
+            failure = nil
             editSession = newSession
             bodyText = newSession.seedBody
         } catch {
-            // `editSession` stays nil with `isLoading` settling false — the
-            // body's "couldn't open" state renders off exactly that.
+            guard editSession == nil else { return }
+            failure = DisplayableFailure.loadFailure(error) ?? failure
         }
     }
 

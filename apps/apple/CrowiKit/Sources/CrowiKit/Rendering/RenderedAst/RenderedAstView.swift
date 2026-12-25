@@ -645,7 +645,7 @@ struct RenderedAstCodeBlockView: View {
         }
         .scrollIndicatorsFlash(onAppear: true)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
+        .renderedBlockBackground()
     }
 
     /// Sidecar-missing degrade (renderPending, unknown lang, lang-less

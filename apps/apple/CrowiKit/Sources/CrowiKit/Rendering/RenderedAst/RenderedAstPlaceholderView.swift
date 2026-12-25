@@ -125,7 +125,7 @@ struct RenderedAstPlaceholderView: View {
 
     var body: some View {
         reservedChip
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
+            .renderedBlockBackground()
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
     }

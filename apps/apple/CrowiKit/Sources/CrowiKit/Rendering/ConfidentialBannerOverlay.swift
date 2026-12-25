@@ -43,7 +43,7 @@ struct ConfidentialBannerView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 6)
-        .background(Color.red.opacity(0.85))
+        .background(CrowiTheme.destructive)
         .foregroundStyle(.white)
         .accessibilityElement(children: .combine)
     }

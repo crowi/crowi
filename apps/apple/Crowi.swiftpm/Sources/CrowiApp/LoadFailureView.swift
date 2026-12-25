@@ -6,7 +6,8 @@ import SwiftUI
 struct LoadFailureView: View {
     let title: LocalizedStringKey
     let failure: DisplayableFailure
-    let retry: @MainActor () async -> Void
+    /// `nil` when trying again cannot help.
+    let retry: (@MainActor () async -> Void)?
 
     var body: some View {
         ContentUnavailableView {
@@ -14,8 +15,10 @@ struct LoadFailureView: View {
         } description: {
             FailureText(failure: failure)
         } actions: {
-            Button("Retry") { Task { await retry() } }
-                .buttonStyle(.bordered)
+            if let retry {
+                Button("Retry") { Task { await retry() } }
+                    .buttonStyle(.bordered)
+            }
         }
     }
 }

@@ -63,7 +63,7 @@ public struct CrowiUnreadBadge: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 4)
                 .frame(minWidth: 15, minHeight: 15)
-                .background(Capsule().fill(.red))
+                .background(Capsule().fill(CrowiTheme.destructive))
                 .accessibilityLabel("\(unreadCount) unread notifications")
         }
     }

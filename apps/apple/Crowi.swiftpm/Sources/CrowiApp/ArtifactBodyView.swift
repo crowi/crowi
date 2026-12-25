@@ -36,7 +36,7 @@ struct ArtifactBodyView: View {
     private enum Phase: Equatable {
         case preparing
         case running(URL)
-        case unavailable(title: String, message: String, canRetry: Bool)
+        case unavailable(title: LocalizedStringKey, failure: DisplayableFailure, canRetry: Bool)
     }
 
     private struct MintKey: Equatable {
@@ -94,16 +94,8 @@ struct ArtifactBodyView: View {
                 .frame(maxWidth: .infinity, minHeight: 160)
         case .running(let url):
             running(url)
-        case .unavailable(let title, let message, let canRetry):
-            ContentUnavailableView {
-                Label(title, systemImage: "exclamationmark.triangle")
-            } description: {
-                Text(message)
-            } actions: {
-                if canRetry {
-                    Button("Try Again") { attempt += 1 }
-                }
-            }
+        case .unavailable(let title, let failure, let canRetry):
+            LoadFailureView(title: title, failure: failure, retry: canRetry ? { attempt += 1 } : nil)
         }
     }
 
@@ -113,8 +105,12 @@ struct ArtifactBodyView: View {
             url: url,
             onOpenExternally: open,
             onPageLinkActivated: openPageLink,
-            onLoadFailed: {
-                phase = .unavailable(title: "Couldn't start this page", message: "The page didn't load.", canRetry: true)
+            onLoadFailed: { failure in
+                phase = .unavailable(
+                    title: "Couldn't start this page",
+                    failure: failure,
+                    canRetry: true
+                )
             },
             onContentProcessTerminated: { attempt += 1 }
         )
@@ -152,13 +148,19 @@ struct ArtifactBodyView: View {
             case .deliveryDisabled:
                 phase = .unavailable(
                     title: "This page can't run here",
-                    message: "HTML artifact delivery isn't configured on this server.",
+                    failure: DisplayableFailure(message: "HTML artifact delivery isn't configured on this server."),
                     canRetry: false
                 )
-            case .notAnArtifact, .failed:
+            case .notAnArtifact:
                 phase = .unavailable(
                     title: "Couldn't start this page",
-                    message: "Something went wrong preparing this page to run.",
+                    failure: DisplayableFailure(message: "Something went wrong preparing this page to run.", detail: "not an artifact"),
+                    canRetry: true
+                )
+            case .failed(let status):
+                phase = .unavailable(
+                    title: "Couldn't start this page",
+                    failure: DisplayableFailure(message: "Something went wrong preparing this page to run.", detail: "HTTP \(status)"),
                     canRetry: true
                 )
             }
@@ -169,7 +171,10 @@ struct ArtifactBodyView: View {
             let reason = NetworkFailureMessage.message(for: error) ?? "Something went wrong preparing this page to run."
             phase = .unavailable(
                 title: "Available only while online",
-                message: "\(reason) This page is sandboxed HTML the server delivers, so it can't be shown from the offline copy.",
+                failure: DisplayableFailure(
+                    message: "\(reason) This page is sandboxed HTML the server delivers, so it can't be shown from the offline copy.",
+                    error: error
+                ),
                 canRetry: true
             )
         }
@@ -209,7 +214,7 @@ struct ArtifactWebView: UIViewRepresentable {
     let onPageLinkActivated: (String) -> Void
     /// The delivery route answered with something other than the page — an
     /// expired or reused token reads as a plain-text 404.
-    let onLoadFailed: () -> Void
+    let onLoadFailed: (DisplayableFailure) -> Void
     let onContentProcessTerminated: () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -299,7 +304,7 @@ struct ArtifactWebView: UIViewRepresentable {
             case .cancel:
                 decisionHandler(.cancel)
                 if isMainFrame, !hasCommitted {
-                    parent.onLoadFailed()
+                    parent.onLoadFailed(DisplayableFailure(message: Self.loadFailedMessage, detail: "navigation refused"))
                 }
             case .openExternally(let url):
                 decisionHandler(.cancel)
@@ -317,7 +322,7 @@ struct ArtifactWebView: UIViewRepresentable {
                 !(200..<300).contains(response.statusCode)
             {
                 decisionHandler(.cancel)
-                parent.onLoadFailed()
+                parent.onLoadFailed(DisplayableFailure(message: Self.loadFailedMessage, detail: "HTTP \(response.statusCode)"))
                 return
             }
             decisionHandler(.allow)
@@ -361,8 +366,10 @@ struct ArtifactWebView: UIViewRepresentable {
             let interruptedByPolicy = nsError.domain == "WebKitErrorDomain" && nsError.code == 102
             let cancelled = nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled
             guard !interruptedByPolicy, !cancelled else { return }
-            parent.onLoadFailed()
+            parent.onLoadFailed(DisplayableFailure(message: Self.loadFailedMessage, error: error))
         }
+
+        private static let loadFailedMessage = "The page didn't load."
     }
 }
 
