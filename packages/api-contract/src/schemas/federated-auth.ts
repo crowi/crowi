@@ -75,7 +75,8 @@ export const FederatedHandoffResponseSchema = TokenAuthResponseSchema;
  * a third party's account identifier into a page that has no use for it.
  */
 export const LinkedAuthProviderListResponseSchema = z.object({
-  identities: z.array(z.object({ provider: z.string() })),
+  /** `label` is the provider's button label; omitted when no plugin registers it any more. */
+  identities: z.array(z.object({ provider: z.string(), label: z.string().optional() })),
 });
 
 /**

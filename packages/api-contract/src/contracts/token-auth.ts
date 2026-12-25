@@ -117,7 +117,7 @@ export const tokenRegisterRoute = createRoute({
       content: { 'application/json': { schema: ApiErrorSchema } },
     },
     403: {
-      description: 'Registration is closed by the admin',
+      description: 'Registration is closed by the admin, the address is not allowed, or only external accounts may register (REGISTRATION_EXTERNAL_ONLY)',
       content: { 'application/json': { schema: ApiErrorSchema } },
     },
     409: {

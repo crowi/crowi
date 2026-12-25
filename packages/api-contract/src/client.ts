@@ -673,6 +673,7 @@ const stubSecuritySettings: GetSecuritySettingsResponse = {
   registrationWhiteList: [],
   linkCardEnabled: true,
   htmlSanitizationEnabled: true,
+  registrationMethods: 'all',
 };
 const stubArtifactSettings: GetArtifactSettingsResponse = {
   deliveryMode: 'disabled',
@@ -733,6 +734,7 @@ const appAuthMeUserChain = new OpenAPIHono()
         apiVersion: 'v2',
         capabilities: [],
         canSelfRegister: true,
+        registration: 'open' as const,
         rendererStylesheets: [],
         artifactDelivery: { enabled: false, origin: null },
         authorityMode: 'legacy',
@@ -1015,9 +1017,23 @@ const adminUsersPluginsContractApp = new OpenAPIHono()
   .openapi(adminPluginsRoutes.clearRenderCacheAllRoute, (c) => c.json(stubClearRenderCache, 200))
   .openapi(adminPluginsRoutes.clearRenderCachePluginRoute, (c) => c.json(stubClearRenderCache, 200));
 
-/** `admin.auth-providers` — 5 routes, on their own chain (TS2589 mitigation, see the file header). */
+const stubAuthProvider = {
+  name: '',
+  plugin: '',
+  kind: 'oauth2' as const,
+  buttonLabel: '',
+  configured: true,
+  syncsExternalRoles: false,
+  directory: 'absent' as const,
+  enabled: true,
+  linkedUsers: 0,
+  usersWithoutOtherSignIn: 0,
+};
+
+/** `admin.auth-providers` — 6 routes, on their own chain (TS2589 mitigation, see the file header). */
 const adminAuthProvidersContractApp = new OpenAPIHono()
-  .openapi(adminAuthProvidersRoutes.listAuthProvidersRoute, (c) => c.json({ items: [] }, 200))
+  .openapi(adminAuthProvidersRoutes.listAuthProvidersRoute, (c) => c.json({ items: [], canSendPasswordReset: true }, 200))
+  .openapi(adminAuthProvidersRoutes.updateAuthProviderRoute, (c) => c.json(stubAuthProvider, 200))
   .openapi(adminAuthProvidersRoutes.listExternalRolesRoute, (c) => c.json({ status: 'ok' as const, roles: [] }, 200))
   .openapi(adminAuthProvidersRoutes.createSyncRunRoute, (c) =>
     c.json(
