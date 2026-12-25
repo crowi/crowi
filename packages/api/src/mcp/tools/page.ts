@@ -126,7 +126,7 @@ const RevertToRevisionShape = {
  * / `crowi_update_page` accept. Omitted (not inferred from `body`) means the
  * server default: markdown on create, the page's current kind on update.
  */
-const ARTIFACT_DESCRIPTION_NOTE = `When content_type is 'artifact', supply one self-contained HTML document: ${ARTIFACT_HTML_RULES_NOTE}`;
+const ARTIFACT_DESCRIPTION_NOTE = `When content_type is 'artifact', supply one self-contained HTML document: ${ARTIFACT_HTML_RULES_NOTE} Keep the selected tab or screen in location.hash and restore it on load, so that a reader stays there when the page is updated.`;
 const ContentTypeField = z
   .enum(['markdown', 'artifact'])
   .optional()

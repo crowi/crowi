@@ -54,7 +54,13 @@ function ClearCacheButtonShell({
   const [open, setOpen] = useState(false);
   return (
     <div>
-      <Button variant="outline" size="sm" onClick={() => setOpen(true)} disabled={isPending}>
+      <Button
+        variant="outline"
+        size="sm"
+        className="h-auto min-h-8 max-w-full whitespace-normal sm:whitespace-nowrap"
+        onClick={() => setOpen(true)}
+        disabled={isPending}
+      >
         <Trash2 className="mr-1 h-4 w-4" />
         {triggerLabel}
       </Button>

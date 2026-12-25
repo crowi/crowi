@@ -1,13 +1,17 @@
 import {
+  type AppInfoResponse,
+  ARTIFACT_BLOCKED_MESSAGE_TYPE,
   ARTIFACT_ESCAPE_MESSAGE_TYPE,
   ARTIFACT_HEIGHT_MESSAGE_TYPE,
   ARTIFACT_NAVIGATE_MESSAGE_TYPE,
-  type AppInfoResponse,
+  ARTIFACT_STATE_MESSAGE_TYPE,
+  ARTIFACT_STATE_REQUEST_MESSAGE_TYPE,
+  ARTIFACT_STATE_RESTORE_MESSAGE_TYPE,
   type PageWithRevision,
 } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createElement, StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeAppInfo } from '@/lib/use-app-info.test-helpers';
@@ -49,7 +53,7 @@ vi.mock('@/lib/artifact-navigation', async () => {
 import { resolveArtifactNavigation } from '@/lib/artifact-navigation';
 import { installParentInputClock, resetParentInputClockForTest } from '@/lib/parent-input-clock';
 import { ArtifactUrlUnavailableFailure } from '@/lib/use-artifact-url';
-import { ArtifactView } from './artifact-view';
+import { ARTIFACT_HANDSHAKE_TIMEOUT_MS, ARTIFACT_LOAD_TIMEOUT_MS, ARTIFACT_STATE_TIMEOUT_MS, ARTIFACT_UPDATE_NOTICE_MS, ArtifactView } from './artifact-view';
 import { ReadingWidthProvider, useReadingWidth } from './reading-width-provider';
 
 const ARTIFACT_ORIGIN = 'https://artifacts.example.net';
@@ -183,6 +187,15 @@ async function renderRunningFrame() {
   const artifactFrame = root.appendChild(outerDocument.createElement('iframe'));
   if (!artifactFrame.contentWindow) throw new Error('the nested frame has no window');
   return { frame, artifactWindow: artifactFrame.contentWindow };
+}
+
+/** Stands in for the nested artifact frame `/_artifact-frame` would load, and records what the page posts to it. */
+function artifactIn(frame: HTMLIFrameElement) {
+  const doc = frame.contentDocument as Document;
+  const root = doc.documentElement ?? doc.appendChild(doc.createElement('html'));
+  const inner = (root.querySelector('iframe') ?? root.appendChild(doc.createElement('iframe'))).contentWindow as Window;
+  const posted = vi.spyOn(inner, 'postMessage').mockImplementation(() => {});
+  return { window: inner, posted };
 }
 
 function post(source: Window, data: unknown) {
@@ -322,8 +335,385 @@ describe('ArtifactView', () => {
     expect(document.querySelector('iframe')?.getAttribute('src')).toContain('tok2');
   });
 
+  describe('a new revision of the page replaces the running artifact in place', () => {
+    const url = (rev: string) => `${ARTIFACT_ORIGIN}/api/artifact/p1/${rev}?t=tok-${rev}`;
+    const revision = (id: string, createdAt: string) => {
+      const base = makePage({ lastUpdateUser: { _id: 'u2', name: 'Alice', username: 'alice' } } as Partial<PageWithRevision>);
+      return { ...base, revision: { ...base.revision, _id: id, createdAt } };
+    };
+    const rev1 = () => revision('rev-1', '2026-05-01T00:00:00.000Z');
+    const rev2 = () => revision('rev-2', '2026-05-02T00:00:00.000Z');
+    const rev3 = () => revision('rev-3', '2026-05-03T00:00:00.000Z');
+    const frames = () => Array.from(document.querySelectorAll('iframe'));
+    const currentFrame = () => screen.getByTestId('artifact-running').querySelector('iframe[data-frame="current"]') as HTMLIFrameElement;
+    const incomingFrame = () => screen.getByTestId('artifact-running').querySelector('iframe[data-frame="incoming"]') as HTMLIFrameElement | null;
+    const srcFor = (mintedUrl: string) => `/_artifact-frame?src=${encodeURIComponent(mintedUrl)}`;
+
+    const reply = (source: Window, state: Record<string, unknown>) => post(source, { type: ARTIFACT_STATE_MESSAGE_TYPE, x: 0, y: 0, ...state });
+    const wait = () => act(() => vi.advanceTimersByTimeAsync(ARTIFACT_STATE_TIMEOUT_MS));
+    /** The frame loads and its bridge answers, which is what lets it take over. */
+    const load = async (frame: HTMLIFrameElement) => {
+      const { window: inner } = artifactIn(frame);
+      fireEvent.load(frame);
+      reply(inner, {});
+      await flush();
+    };
+    const elapse = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+    async function renderRevisions(mutateAsync = vi.fn().mockImplementation(async ({ revisionId }) => mintSuccess(url(revisionId)))) {
+      mockAppInfo({ data: ENABLED_APP_INFO });
+      const { reset } = mockMintWithReset(mutateAsync);
+      const view = render(createElement(ArtifactView, { page: rev1() }));
+      await flush();
+      const update = async (page: PageWithRevision) => {
+        view.rerender(createElement(ArtifactView, { page }));
+        await flush();
+      };
+      return { mutateAsync, reset, update };
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      Reflect.deleteProperty(document, 'activeElement');
+    });
+
+    it('stays maximized, keeps the old frame until the new one has loaded, then drops it', async () => {
+      const { update } = await renderRevisions();
+      const old = currentFrame();
+      fireEvent.click(screen.getByRole('button', { name: m['page.artifact.maximize']() }));
+
+      await update(rev2());
+      await wait();
+
+      expect(screen.getByRole('dialog').contains(old)).toBe(true);
+      expect(currentFrame()).toBe(old);
+      const next = incomingFrame() as HTMLIFrameElement;
+      expect(next.getAttribute('src')).toBe(srcFor(url('rev-2')));
+      expect(next.className).toContain('invisible');
+      expect(screen.queryByText(m['page.live_sync_updated_by']({ name: 'Alice' }))).toBeNull();
+
+      await load(next);
+
+      expect(frames()).toEqual([next]);
+      expect(currentFrame()).toBe(next);
+      expect(screen.getByRole('dialog').contains(next)).toBe(true);
+      expect(screen.getByRole('status').textContent).toContain(m['page.live_sync_updated_by']({ name: 'Alice' }));
+    });
+
+    it('lets the notice be dismissed, removes it by itself, and shows none inline or for an older revision', async () => {
+      const { update } = await renderRevisions();
+      const notice = () => screen.queryByText(m['page.live_sync_updated_by']({ name: 'Alice' }));
+      const replace = async (page: PageWithRevision) => {
+        await update(page);
+        await wait();
+        await load(incomingFrame() as HTMLIFrameElement);
+      };
+
+      await replace(rev2());
+      expect(notice()).toBeNull();
+
+      fireEvent.click(screen.getByRole('button', { name: m['page.artifact.maximize']() }));
+      await replace(rev1());
+      expect(notice()).toBeNull();
+
+      await replace(rev2());
+      fireEvent.click(screen.getByRole('button', { name: m['page.live_sync_dismiss']() }));
+      expect(notice()).toBeNull();
+
+      await replace(rev3());
+      expect(notice()).not.toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(ARTIFACT_UPDATE_NOTICE_MS));
+      expect(notice()).toBeNull();
+    });
+
+    it('carries the fragment onto the new URL and restores the scroll before showing the new frame', async () => {
+      const { update } = await renderRevisions();
+      const old = artifactIn(currentFrame());
+
+      await update(rev2());
+      expect(old.posted).toHaveBeenCalledWith({ type: ARTIFACT_STATE_REQUEST_MESSAGE_TYPE }, '*');
+      reply(old.window, { x: 5, y: 640, hash: '#tab-2' });
+      await flush();
+
+      const next = incomingFrame() as HTMLIFrameElement;
+      expect(next.getAttribute('src')).toBe(srcFor(`${url('rev-2')}#tab-2`));
+      const fresh = artifactIn(next);
+      fireEvent.load(next);
+      expect(fresh.posted).toHaveBeenCalledWith({ type: ARTIFACT_STATE_RESTORE_MESSAGE_TYPE, x: 5, y: 640 }, '*');
+      expect(currentFrame()).not.toBe(next);
+      reply(fresh.window, { x: 5, y: 640 });
+      await flush();
+      expect(currentFrame()).toBe(next);
+    });
+
+    it.each([
+      ['a fragment without #', { hash: 'https://evil.example/' }],
+      ['an overlong fragment', { hash: `#${'a'.repeat(3000)}` }],
+      ['a non-finite position', { y: Number.POSITIVE_INFINITY }],
+      ['an unknown field', { src: 'https://evil.example/' }],
+    ])('ignores a state reply with %s', async (_label, state) => {
+      const { update } = await renderRevisions();
+      const old = artifactIn(currentFrame());
+
+      await update(rev2());
+      reply(old.window, state);
+      await wait();
+
+      expect(incomingFrame()?.getAttribute('src')).toBe(srcFor(url('rev-2')));
+    });
+
+    it('lets only the newest of two updates arriving mid-swap win', async () => {
+      const { update } = await renderRevisions();
+      const old = currentFrame();
+
+      await update(rev2());
+      await wait();
+      const second = incomingFrame() as HTMLIFrameElement;
+      await update(rev3());
+      await load(second);
+      expect(currentFrame()).toBe(old);
+
+      const third = incomingFrame() as HTMLIFrameElement;
+      expect(third.getAttribute('src')).toBe(srcFor(url('rev-3')));
+      expect(frames()).toEqual([old, third]);
+      await load(third);
+      expect(frames()).toEqual([third]);
+    });
+
+    it('obeys only the current frame, and applies the height the new one reported before it took over', async () => {
+      const { update } = await renderRevisions();
+      const oldFrame = currentFrame();
+      const old = artifactIn(oldFrame);
+      post(old.window, { type: ARTIFACT_HEIGHT_MESSAGE_TYPE, height: 900 });
+      fireEvent.click(screen.getByRole('button', { name: m['page.artifact.maximize']() }));
+
+      await update(rev2());
+      await wait();
+      const next = incomingFrame() as HTMLIFrameElement;
+      const fresh = artifactIn(next);
+      post(fresh.window, { type: ARTIFACT_HEIGHT_MESSAGE_TYPE, height: 1500 });
+      post(fresh.window, { type: ARTIFACT_ESCAPE_MESSAGE_TYPE });
+      expect(screen.getByRole('dialog')).toBeTruthy();
+
+      await load(next);
+      post(old.window, { type: ARTIFACT_HEIGHT_MESSAGE_TYPE, height: 4000 });
+      post(old.window, { type: ARTIFACT_ESCAPE_MESSAGE_TYPE });
+      expect(screen.getByRole('dialog')).toBeTruthy();
+
+      fireEvent.click(screen.getByRole('button', { name: m['page.artifact.restore']() }));
+      expect(currentFrame().style.height).toBe('1500px');
+    });
+
+    it('says that something was blocked in the content on screen, not in the content it replaced', async () => {
+      const { update } = await renderRevisions();
+      const notice = () => screen.queryByText(m['page.artifact.blocked_notice']());
+      await update(rev2());
+      await wait();
+      const second = incomingFrame() as HTMLIFrameElement;
+      post(artifactIn(second).window, { type: ARTIFACT_BLOCKED_MESSAGE_TYPE });
+      post(artifactIn(second).window, { type: ARTIFACT_HEIGHT_MESSAGE_TYPE, height: 1200 });
+      expect(notice()).toBeNull();
+      await load(second);
+      expect(notice()).not.toBeNull();
+      expect(currentFrame().style.height).toBe('1200px');
+
+      await update(rev3());
+      await wait();
+      await load(incomingFrame() as HTMLIFrameElement);
+      expect(notice()).toBeNull();
+    });
+
+    it('keeps the previous height until the new frame reports one', async () => {
+      const { update } = await renderRevisions();
+      post(artifactIn(currentFrame()).window, { type: ARTIFACT_HEIGHT_MESSAGE_TYPE, height: 900 });
+
+      await update(rev2());
+      await wait();
+      await load(incomingFrame() as HTMLIFrameElement);
+
+      expect(currentFrame().style.height).toBe('900px');
+    });
+
+    it('moves focus to the new frame when the old one had it', async () => {
+      const { update } = await renderRevisions();
+      const old = currentFrame();
+
+      await update(rev2());
+      await wait();
+      const next = incomingFrame() as HTMLIFrameElement;
+      const focus = vi.spyOn(next, 'focus');
+      Object.defineProperty(document, 'activeElement', { get: () => old, configurable: true });
+      await load(next);
+
+      expect(focus).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['answers nothing once loaded, as an error response does', true, ARTIFACT_HANDSHAKE_TIMEOUT_MS],
+      ['never finishes loading', false, ARTIFACT_LOAD_TIMEOUT_MS],
+    ])('keeps the old content when the new frame %s, and retries with a new URL', async (_label, loads, limit) => {
+      const { update, mutateAsync } = await renderRevisions();
+      const old = currentFrame();
+      fireEvent.click(screen.getByRole('button', { name: m['page.artifact.maximize']() }));
+
+      await update(rev2());
+      await wait();
+      const next = incomingFrame() as HTMLIFrameElement;
+      artifactIn(next);
+      if (loads) fireEvent.load(next);
+      // The deadline for a frame that never loads has been running since the frame appeared.
+      await elapse(limit - (loads ? 0 : ARTIFACT_STATE_TIMEOUT_MS) - 1);
+      expect(incomingFrame()).toBe(next);
+      await elapse(1);
+
+      expect(frames()).toEqual([old]);
+      expect(screen.getByRole('dialog').textContent).toContain(m['page.artifact.update_failed']());
+      expect(screen.queryByText(m['page.live_sync_updated_by']({ name: 'Alice' }))).toBeNull();
+
+      fireEvent.click(screen.getByRole('button', { name: m['page.artifact.retry_button']() }));
+      await flush();
+      await wait();
+      await load(incomingFrame() as HTMLIFrameElement);
+
+      expect(mutateAsync).toHaveBeenCalledTimes(3);
+      expect(currentFrame().getAttribute('src')).toBe(srcFor(url('rev-2')));
+      expect(screen.queryByText(m['page.artifact.update_failed']())).toBeNull();
+    });
+
+    it('does not let a frame that was superseded while its answer was due take over', async () => {
+      const { update } = await renderRevisions();
+      const old = currentFrame();
+
+      await update(rev2());
+      await wait();
+      const second = incomingFrame() as HTMLIFrameElement;
+      const { window: inner } = artifactIn(second);
+      fireEvent.load(second);
+      await update(rev3());
+      reply(inner, {});
+      await elapse(ARTIFACT_HANDSHAKE_TIMEOUT_MS);
+
+      expect(currentFrame()).toBe(old);
+      expect(screen.queryByText(m['page.artifact.update_failed']())).toBeNull();
+    });
+
+    it('keeps a notice that holds the focus, also across a further update', async () => {
+      const { update } = await renderRevisions();
+      const replace = async (page: PageWithRevision) => {
+        await update(page);
+        await wait();
+        await load(incomingFrame() as HTMLIFrameElement);
+      };
+      fireEvent.click(screen.getByRole('button', { name: m['page.artifact.maximize']() }));
+      await replace(rev2());
+      act(() => screen.getByRole('button', { name: m['page.live_sync_dismiss']() }).focus());
+
+      await replace(rev3());
+      await elapse(ARTIFACT_UPDATE_NOTICE_MS);
+
+      expect(screen.getByRole('button', { name: m['page.live_sync_dismiss']() })).toBe(document.activeElement);
+    });
+
+    it('moves focus to the new frame when the held-link prompt it clears had it', async () => {
+      installParentInputClock({ trust: () => true });
+      const { update } = await renderRevisions();
+      const old = currentFrame();
+      const { window: inner } = artifactIn(old);
+      Object.defineProperty(navigator, 'userActivation', { value: { isActive: true }, configurable: true });
+      vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+      Object.defineProperty(document, 'activeElement', { get: () => old, configurable: true });
+      window.dispatchEvent(new Event('pointerdown'));
+      post(inner, { type: ARTIFACT_NAVIGATE_MESSAGE_TYPE, href: '/team/guide', disposition: 'same-tab' });
+      Reflect.deleteProperty(document, 'activeElement');
+      act(() => screen.getByRole('button', { name: m['page.artifact.navigate_confirm_open']() }).focus());
+
+      await update(rev2());
+      await wait();
+      await elapse(ARTIFACT_STATE_TIMEOUT_MS);
+      const next = incomingFrame() as HTMLIFrameElement;
+      const focus = vi.spyOn(next, 'focus');
+      await load(next);
+
+      expect(focus).toHaveBeenCalledTimes(1);
+      Reflect.deleteProperty(navigator, 'userActivation');
+      resetParentInputClockForTest();
+      vi.mocked(document.hasFocus).mockRestore();
+    });
+
+    it('keeps the old content when the mint for the update fails, and retries on request', async () => {
+      const mutateAsync = vi
+        .fn()
+        .mockResolvedValueOnce(mintSuccess(url('rev-1')))
+        .mockRejectedValueOnce(new Error('network'))
+        .mockResolvedValueOnce(mintSuccess(url('rev-2')));
+      const { update, reset } = await renderRevisions(mutateAsync);
+      const old = currentFrame();
+      fireEvent.click(screen.getByRole('button', { name: m['page.artifact.maximize']() }));
+      reset.mockClear();
+
+      await update(rev2());
+
+      expect(currentFrame()).toBe(old);
+      expect(screen.getByRole('dialog').textContent).toContain(m['page.artifact.update_failed']());
+      // Once for the revision change, once to drop the failed attempt.
+      expect(reset).toHaveBeenCalledTimes(2);
+
+      fireEvent.click(screen.getByRole('button', { name: m['page.artifact.retry_button']() }));
+      await wait();
+      await load(incomingFrame() as HTMLIFrameElement);
+
+      expect(mutateAsync).toHaveBeenCalledTimes(3);
+      expect(currentFrame().getAttribute('src')).toBe(srcFor(url('rev-2')));
+      expect(screen.queryByText(m['page.artifact.update_failed']())).toBeNull();
+    });
+
+    it('keeps the old content when the update URL has the wrong origin', async () => {
+      const mutateAsync = vi
+        .fn()
+        .mockResolvedValueOnce(mintSuccess(url('rev-1')))
+        .mockResolvedValueOnce(mintSuccess('https://evil.example/a?t=x'));
+      const { update } = await renderRevisions(mutateAsync);
+      const old = currentFrame();
+
+      await update(rev2());
+      await wait();
+
+      expect(frames()).toEqual([old]);
+      expect(screen.getByText(m['page.artifact.update_failed']())).toBeTruthy();
+    });
+
+    it('drops the artifact when the update says delivery is not configured', async () => {
+      const mutateAsync = vi
+        .fn()
+        .mockResolvedValueOnce(mintSuccess(url('rev-1')))
+        .mockRejectedValueOnce(new ArtifactUrlUnavailableFailure('ARTIFACT_DELIVERY_NOT_CONFIGURED', 'fixed message'));
+      const { update } = await renderRevisions(mutateAsync);
+
+      await update(rev2());
+
+      expect(frames()).toHaveLength(0);
+      expect(screen.getByText(m['page.artifact.delivery_unavailable_body']())).toBeTruthy();
+    });
+
+    it('starts over for another page', async () => {
+      const { update } = await renderRevisions();
+      const old = currentFrame();
+      fireEvent.click(screen.getByRole('button', { name: m['page.artifact.maximize']() }));
+
+      await update({ ...rev2(), _id: 'page-2' });
+
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(frames()).toHaveLength(1);
+      expect(currentFrame()).not.toBe(old);
+    });
+  });
+
   describe('AC-SH-6: the displayed revision fences which mint response can apply', () => {
-    it('changing the displayed revision resets to idle, removes the iframe, drops the mint from the MutationCache, and auto-runs the NEW revision', async () => {
+    it('changing the displayed revision drops the previous mint from the MutationCache and mints the NEW revision', async () => {
       mockAppInfo({ data: ENABLED_APP_INFO });
       const { reset } = mockMintWithReset(
         vi
@@ -337,16 +727,11 @@ describe('ArtifactView', () => {
       reset.mockClear(); // discard the mount-time no-op call; isolate the revision-change call
 
       rerender(createElement(ArtifactView, { page: pageWithRevisionId('rev-2') }));
-      expect(document.querySelectorAll('iframe')).toHaveLength(0);
       // The displayed revision changing out from under a running artifact
-      // must drop the MutationCache entry, not just the component's own
-      // `runningUrl` state.
+      // must drop the MutationCache entry too.
       expect(reset).toHaveBeenCalledTimes(1);
 
-      // Revision navigation re-arms auto-run: the new revision mints and
-      // runs on its own, no click required.
-      await flush();
-      expect(document.querySelector('iframe')?.getAttribute('src')).toContain('tok2');
+      await waitFor(() => expect(document.querySelector('iframe[data-frame="incoming"]')?.getAttribute('src')).toContain('tok2'));
     });
 
     it('a mint pending when the revision changes is discarded once it resolves, while the NEW revision auto-mints on its own', async () => {
@@ -730,6 +1115,20 @@ describe('ArtifactView', () => {
   });
 });
 
+/** Waits for the frame of a newer revision to be requested, then loads it so it takes over. */
+async function swapFrames(): Promise<HTMLIFrameElement> {
+  const next = await waitFor(() => {
+    const frame = document.querySelector<HTMLIFrameElement>('iframe[data-frame="incoming"]');
+    if (!frame) throw new Error('no incoming frame yet');
+    return frame;
+  });
+  const { window: inner } = artifactIn(next);
+  fireEvent.load(next);
+  post(inner, { type: ARTIFACT_STATE_MESSAGE_TYPE, x: 0, y: 0 });
+  await waitFor(() => expect(document.querySelectorAll('iframe')).toHaveLength(1));
+  return next;
+}
+
 describe('ArtifactView page links', () => {
   const NAVIGATE = (href: string, disposition: 'same-tab' | 'new-tab' = 'same-tab') => ({ type: ARTIFACT_NAVIGATE_MESSAGE_TYPE, href, disposition });
 
@@ -904,9 +1303,14 @@ describe('ArtifactView page links', () => {
     expect(routerPush).toHaveBeenCalledTimes(2);
   });
 
-  it('refuses a message from the old frame after the Revision changes and a new frame is minted', async () => {
+  it('refuses a message from the old frame once the newer Revision has replaced it', async () => {
     mockAppInfo({ data: ENABLED_APP_INFO });
-    mockMint(vi.fn().mockResolvedValue(mintSuccess(`${ARTIFACT_ORIGIN}/api/artifact/p1/r1?t=tok`)));
+    mockMint(
+      vi
+        .fn()
+        .mockResolvedValueOnce(mintSuccess(`${ARTIFACT_ORIGIN}/api/artifact/p1/r1?t=tok`))
+        .mockResolvedValueOnce(mintSuccess(`${ARTIFACT_ORIGIN}/api/artifact/p1/r2?t=tok2`)),
+    );
     const { rerender } = render(createElement(ArtifactView, { page: makePage() }));
     await flush();
     const oldFrame = document.querySelector('iframe') as HTMLIFrameElement;
@@ -914,11 +1318,9 @@ describe('ArtifactView page links', () => {
     const oldWindow = oldDoc.appendChild(oldDoc.createElement('html')).appendChild(oldDoc.createElement('iframe')).contentWindow as Window;
 
     rerender(createElement(ArtifactView, { page: pageWithRevisionId('rev-2') }));
-    await flush();
-    const newFrame = document.querySelector('iframe') as HTMLIFrameElement;
+    const newFrame = await swapFrames();
     expect(newFrame).not.toBe(oldFrame);
-    const newDoc = newFrame.contentDocument as Document;
-    const newWindow = newDoc.appendChild(newDoc.createElement('html')).appendChild(newDoc.createElement('iframe')).contentWindow as Window;
+    const { window: newWindow } = artifactIn(newFrame);
     setReaderState({ activeElement: newFrame });
 
     post(oldWindow, NAVIGATE('/team/guide'));
@@ -1084,7 +1486,12 @@ describe('ArtifactView page links', () => {
 
     it('drops the held link when the Revision changes and the frame is replaced', async () => {
       mockAppInfo({ data: ENABLED_APP_INFO });
-      mockMint(vi.fn().mockResolvedValue(mintSuccess(`${ARTIFACT_ORIGIN}/api/artifact/p1/r1?t=tok`)));
+      mockMint(
+        vi
+          .fn()
+          .mockResolvedValueOnce(mintSuccess(`${ARTIFACT_ORIGIN}/api/artifact/p1/r1?t=tok`))
+          .mockResolvedValueOnce(mintSuccess(`${ARTIFACT_ORIGIN}/api/artifact/p1/r2?t=tok2`)),
+      );
       const { rerender } = render(createElement(ArtifactView, { page: makePage() }));
       await flush();
       const frame = document.querySelector('iframe') as HTMLIFrameElement;
@@ -1095,8 +1502,7 @@ describe('ArtifactView page links', () => {
       post(artifactWindow, NAVIGATE('/team/guide'));
       expect(chip()).not.toBeNull();
       rerender(createElement(ArtifactView, { page: pageWithRevisionId('rev-2') }));
-      await flush();
-      expect(document.querySelector('iframe')).not.toBe(frame);
+      expect(await swapFrames()).not.toBe(frame);
       expect(chip()).toBeNull();
     });
 

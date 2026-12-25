@@ -332,7 +332,7 @@ export function UsersTable({ users, pager, onPageChange, onAction, currentUserId
     <div className="space-y-4">
       <div className="text-muted-foreground text-sm">{m['admin.users.pager_total']({ total: pager.total })}</div>
 
-      <div className="overflow-x-auto rounded-md border">
+      <div className="relative overflow-x-auto rounded-md border">
         <table className="w-full text-sm">
           <thead className="bg-muted/50">
             <tr className="text-left">
