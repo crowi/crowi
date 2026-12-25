@@ -123,8 +123,33 @@ async function addPasskey(page: Page, name: string, proof: { backupCode?: string
   await expect(passkeyCard(page).getByText(name, { exact: true })).toBeVisible();
 }
 
-async function signInWithPasskey(page: Page, username: string): Promise<void> {
-  await page.getByRole('button', { name: TEXT.signIn }).click();
+/**
+ * The sign-in screen also waits for a passkey behind its email field, and a virtual authenticator with
+ * presence on answers that wait at once. Cases about the button keep presence off until they press it.
+ */
+async function pressSignIn(target: Page | Locator, authenticator: Authenticator): Promise<void> {
+  await authenticator.presence(true);
+  await target.getByRole('button', { name: TEXT.signIn }).click();
+}
+
+async function signOutHoldingPresence(page: Page, authenticator: Authenticator): Promise<void> {
+  await authenticator.presence(false);
+  await signOut(page);
+}
+
+/** Asks the browser directly, with no part of the app in between. */
+const canAnswer = (page: Page, mediation: 'conditional' | 'optional') =>
+  page.evaluate(async (mediation) => {
+    try {
+      const publicKey = { challenge: crypto.getRandomValues(new Uint8Array(32)), rpId: 'localhost' };
+      return (await navigator.credentials.get({ mediation, publicKey, signal: AbortSignal.timeout(5000) })) !== null;
+    } catch {
+      return false;
+    }
+  }, mediation);
+
+async function signInWithPasskey(page: Page, authenticator: Authenticator, username: string): Promise<void> {
+  await pressSignIn(page, authenticator);
   await expect(page).toHaveURL(new RegExp(`/user/${username}$`), { timeout: 30_000 });
 }
 
@@ -133,7 +158,7 @@ test.describe('passkeys', () => {
 
   test('registers, signs in, refuses the same authenticator, renames and removes', async ({ browser, adminPage }) => {
     const { context, page, credentials } = await invitePasskeyUser(browser, adminPage.context(), 'manage');
-    await withVirtualAuthenticator(page);
+    const authenticator = await withVirtualAuthenticator(page);
     await openSecurity(page);
     await addPasskey(page, 'Laptop');
 
@@ -141,8 +166,8 @@ test.describe('passkeys', () => {
     const duplicate = await startAdding(page);
     await expect(duplicate.getByText(TEXT.duplicate)).toBeVisible();
     await duplicate.getByRole('button', { name: TEXT.close }).first().click();
-    await signOut(page);
-    await signInWithPasskey(page, credentials.username);
+    await signOutHoldingPresence(page, authenticator);
+    await signInWithPasskey(page, authenticator, credentials.username);
 
     await openSecurity(page);
     await passkeyCard(page)
@@ -164,16 +189,35 @@ test.describe('passkeys', () => {
     await dialog.getByRole('button', { name: TEXT.close }).first().click();
     await expect(passkeyCard(page).getByText('Desk', { exact: true })).toHaveCount(0);
 
-    await signOut(page);
-    await page.getByRole('button', { name: TEXT.signIn }).click();
+    await signOutHoldingPresence(page, authenticator);
+    await pressSignIn(page, authenticator);
     await expect(page.getByText(TEXT.refused)).toBeVisible();
     await expect(page).toHaveURL(/\/login/);
     await context.close();
   });
 
+  test('signs in from the autofill of the email field', async ({ browser, adminPage }) => {
+    const { context, page, credentials } = await invitePasskeyUser(browser, adminPage.context(), 'autofill');
+    const authenticator = await withVirtualAuthenticator(page);
+    await openSecurity(page);
+    await addPasskey(page, 'Autofill key');
+    await signOutHoldingPresence(page, authenticator);
+    // A page where the app is not waiting already: the browser allows one request at a time.
+    await page.goto('/forgot-password');
+    await authenticator.presence(true);
+    if (!(await canAnswer(page, 'conditional'))) {
+      expect(await canAnswer(page, 'optional')).toBe(true);
+      test.skip(true, 'The virtual authenticator does not answer a conditional request');
+    }
+
+    await page.goto('/login');
+    await expect(page).toHaveURL(new RegExp(`/user/${credentials.username}$`), { timeout: 30_000 });
+    await context.close();
+  });
+
   test('a two-step account adds with a backup code and signs in with the passkey alone', async ({ browser, adminPage }) => {
     const { context, page, credentials } = await invitePasskeyUser(browser, adminPage.context(), 'totp');
-    await withVirtualAuthenticator(page);
+    const authenticator = await withVirtualAuthenticator(page);
     await page.goto('/me?tab=security');
     await page.getByRole('button', { name: TEXT.twoFactorEnable }).click();
     const setup = page.getByRole('dialog');
@@ -188,8 +232,8 @@ test.describe('passkeys', () => {
     await openSecurity(page);
     await addPasskey(page, 'Two-step key', { backupCode });
 
-    await signOut(page);
-    await signInWithPasskey(page, credentials.username);
+    await signOutHoldingPresence(page, authenticator);
+    await signInWithPasskey(page, authenticator, credentials.username);
     await context.close();
   });
 
@@ -223,18 +267,17 @@ test.describe('passkeys', () => {
       });
     const dialog = owner.page.getByRole('dialog').filter({ hasText: TEXT.sessionExpired });
 
-    await expireSession();
     await ownAuthenticator.presence(false);
-    await second.presence(true);
-    await dialog.getByRole('button', { name: TEXT.signIn }).click();
+    await expireSession();
+    await pressSignIn(dialog, second);
     await expect(dialog.getByText(TEXT.otherAccount)).toBeVisible();
 
     await second.presence(false);
-    await ownAuthenticator.presence(true);
-    await dialog.getByRole('button', { name: TEXT.signIn }).click();
+    await pressSignIn(dialog, ownAuthenticator);
     await expect(dialog).toBeHidden();
     await editor.waitForText('typed-before-expiry');
 
+    await ownAuthenticator.presence(false);
     await expireSession();
     const newTab = owner.context.waitForEvent('page');
     await dialog.getByRole('link', { name: TEXT.otherTab }).click();
@@ -249,10 +292,10 @@ test.describe('passkeys', () => {
 
   test('returns from the passkey sign-in to the OAuth consent with the same state and callback', async ({ browser, adminPage }) => {
     const { context, page } = await invitePasskeyUser(browser, adminPage.context(), 'oauth');
-    await withVirtualAuthenticator(page);
+    const authenticator = await withVirtualAuthenticator(page);
     await openSecurity(page);
     await addPasskey(page, 'OAuth key');
-    await signOut(page);
+    await signOutHoldingPresence(page, authenticator);
 
     const callback = 'http://127.0.0.1:51234/callback';
     await page.route(
@@ -270,7 +313,7 @@ test.describe('passkeys', () => {
       })}`,
     );
     await expect(page).toHaveURL(/\/login\?continue=/);
-    await page.getByRole('button', { name: TEXT.signIn }).click();
+    await pressSignIn(page, authenticator);
     await expect(page).toHaveURL(/\/oauth\/authorize\?/, { timeout: 30_000 });
     const arrived = page.waitForURL((url) => url.href.startsWith(callback));
     await page.getByRole('button', { name: /^(Authorize|許可する)$/ }).click();
