@@ -6,12 +6,14 @@ import { CollabForceReloadMessageSchema } from '@crowi/api-contract';
 import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { yCollab } from 'y-codemirror.next';
 import type * as Y from 'yjs';
+import type { CollabInboundGate } from '@/lib/collab-inbound-gate';
 import { userColor } from '@/lib/collab-user-color';
 import { useLinkCardEnabled } from '@/lib/use-app-info';
 import { useAuth } from '@/lib/use-auth';
 import type { BeforeDocumentDispose, CollabAwareness, CollabStopReason, StatelessListener } from '@/lib/use-collab-document';
 import { type CollabStatus, useCollabDocument } from '@/lib/use-collab-document';
 import { useYjsToken } from '@/lib/use-yjs-token';
+import { collabCompositionHold } from './composition-hold';
 import { MarkdownEditor, type MarkdownEditorHandle } from './markdown-editor';
 
 /**
@@ -35,6 +37,7 @@ export interface CollabSession {
   yText: Y.Text | null;
   yUndoManager: Y.UndoManager | null;
   awareness: CollabAwareness | null;
+  inboundGate: CollabInboundGate | null;
   status: CollabStatus;
   /**
    * editor-preview-reliability §2 — `true` once the initial Yjs sync has
@@ -171,6 +174,7 @@ export function useCollabSession(pageId: string | null | undefined, options: Use
     yText,
     yUndoManager,
     awareness,
+    inboundGate,
     status,
     synced,
     hasEverSynced,
@@ -362,6 +366,7 @@ export function useCollabSession(pageId: string | null | undefined, options: Use
     yText,
     yUndoManager,
     awareness,
+    inboundGate,
     status,
     synced,
     hasEverSynced: effectiveHasEverSynced,
@@ -429,7 +434,7 @@ export const CollaborativeMarkdownEditor = forwardRef<MarkdownEditorHandle, Coll
   // its own `useQuery` via the `enabled` flag.
   const ownedSession = useCollabSession(session ? null : pageId);
   const active = session ?? ownedSession;
-  const { yText, yUndoManager, awareness, status, hasEverSynced, readonly, subscribeStateless } = active;
+  const { yText, yUndoManager, awareness, inboundGate, status, hasEverSynced, readonly, subscribeStateless } = active;
 
   // §2 — readiness is the initial-sync gate, not merely `yText != null`.
   // `yText` is non-null the instant the provider is constructed (sync
@@ -458,6 +463,7 @@ export const CollaborativeMarkdownEditor = forwardRef<MarkdownEditorHandle, Coll
     if (!ready || !yText || !awareness || !yUndoManager) return [];
     return [
       yCollab(yText, awareness, { undoManager: yUndoManager }),
+      inboundGate ? collabCompositionHold(inboundGate) : [],
       keymap.of([
         {
           key: 'Mod-z',
@@ -477,7 +483,7 @@ export const CollaborativeMarkdownEditor = forwardRef<MarkdownEditorHandle, Coll
         },
       ]),
     ];
-  }, [ready, yText, awareness, yUndoManager]);
+  }, [ready, yText, awareness, yUndoManager, inboundGate]);
 
   // Mirror Y.Text → caller's `body` string. Throttled to ≤ 7 emits
   // per second (leading-edge fire + trailing-edge guarantee) so the

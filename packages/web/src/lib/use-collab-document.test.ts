@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { renderHook, act } from '@testing-library/react';
+import { renderHook, act, waitFor } from '@testing-library/react';
 import * as Y from 'yjs';
 
 // Fake HocuspocusProvider — captures `onStatus` / `onAuthenticationFailed`
@@ -9,6 +9,7 @@ import * as Y from 'yjs';
 // test bodies can reach them without a TDZ violation.
 const { FakeProvider, providerInstances } = vi.hoisted(() => {
   interface Instance {
+    provider: { received: ReturnType<typeof vi.fn>; onMessage: (event: MessageEvent) => void };
     destroy: ReturnType<typeof vi.fn>;
     disconnect: ReturnType<typeof vi.fn>;
     document: Y.Doc;
@@ -47,6 +48,7 @@ const { FakeProvider, providerInstances } = vi.hoisted(() => {
         off: vi.fn(),
       };
       instances.push({
+        provider: this,
         destroy: this.destroy,
         disconnect: this.disconnect,
         document: this.document,
@@ -55,11 +57,16 @@ const { FakeProvider, providerInstances } = vi.hoisted(() => {
       });
     }
     sendStateless = vi.fn();
+    received = vi.fn();
+    onMessage(event: MessageEvent) {
+      this.received(event);
+    }
   }
   return { FakeProvider, providerInstances: instances };
 });
 vi.mock('@hocuspocus/provider', () => ({
   HocuspocusProvider: FakeProvider,
+  MessageType: { Sync: 0, CLOSE: 7, SyncStatus: 8 },
   WebSocketStatus: {
     Connecting: 'connecting',
     Connected: 'connected',
@@ -355,5 +362,68 @@ describe('useCollabDocument', () => {
       unmount();
       expect(onBeforeDispose).toHaveBeenCalledTimes(1);
     });
+  });
+});
+
+describe('useCollabDocument while an editor composes', () => {
+  const editor = {};
+
+  /** A Hocuspocus frame carrying a Yjs update that inserts `text`: routing key, Sync, update, payload. */
+  function remoteInsert(text: string): MessageEvent {
+    const remote = new Y.Doc();
+    remote.getText('content').insert(0, text);
+    const update = Y.encodeStateAsUpdate(remote);
+    return { data: new Uint8Array([1, 112, 0, 2, update.length, ...update]).buffer } as MessageEvent;
+  }
+
+  function composingWithRemoteTextWaiting() {
+    const onBeforeDispose = vi.fn();
+    const hook = renderHook(({ wsToken }) => useCollabDocument({ pageId: 'page-1', wsToken, onBeforeDispose }), { initialProps: { wsToken: 'token-1' } });
+    const instance = providerInstances[0];
+    instance.document.getText('content').insert(0, 'composed');
+    act(() => {
+      hook.result.current.inboundGate?.hold(editor);
+      instance.provider.onMessage(remoteInsert('remote '));
+    });
+    return { hook, instance, onBeforeDispose };
+  }
+
+  it('keeps holding when the session turns readonly, and applies on the ordinary release', async () => {
+    const { hook, instance } = composingWithRemoteTextWaiting();
+    act(() => instance.config.onAuthenticated?.({ scope: 'readonly' }));
+    expect(hook.result.current.readonly).toBe(true);
+    expect(instance.provider.received).not.toHaveBeenCalled();
+    act(() => hook.result.current.inboundGate?.release(editor, 0));
+    await waitFor(() => expect(instance.provider.received).toHaveBeenCalledTimes(1));
+  });
+
+  it('delivers to a readonly session while nothing is composing', () => {
+    const hook = renderHook(() => useCollabDocument({ pageId: 'page-1', wsToken: 'token-1' }));
+    const instance = providerInstances[0];
+    act(() => instance.config.onAuthenticated?.({ scope: 'readonly' }));
+    act(() => instance.provider.onMessage(remoteInsert('remote ')));
+    expect(hook.result.current.readonly).toBe(true);
+    expect(instance.provider.received).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['a stop', (session: ReturnType<typeof composingWithRemoteTextWaiting>) => session.instance.config.onClose?.({ event: { code: 4409 } })],
+    ['a token swap', (session: ReturnType<typeof composingWithRemoteTextWaiting>) => session.hook.rerender({ wsToken: 'token-2' })],
+  ])('keeps the composed and the held text at %s without writing into the live document', (_name, dispose) => {
+    const session = composingWithRemoteTextWaiting();
+    act(() => void dispose(session));
+    const kept = session.onBeforeDispose.mock.calls[0][1] as string;
+    expect(kept).toContain('composed');
+    expect(kept).toContain('remote ');
+    expect(session.instance.provider.received).not.toHaveBeenCalled();
+  });
+
+  it('delivers nothing after the session is torn down', async () => {
+    const { hook, instance } = composingWithRemoteTextWaiting();
+    // What the editor view does as it is destroyed, just before the session is.
+    hook.result.current.inboundGate?.release(editor, 0);
+    hook.unmount();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(instance.provider.received).not.toHaveBeenCalled();
   });
 });
