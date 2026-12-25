@@ -19,6 +19,7 @@ import { UnsavedChangesGuard } from '@/components/unsaved-changes/unsaved-change
 import { type NamedUsers, useKnownUsers } from '@/components/user-picker';
 import {
   buildCreateFeedPayload,
+  buildOverwriteFeedPayload,
   buildUpdateFeedPayload,
   descriptionOf,
   type FeedFormCondition,
@@ -41,6 +42,7 @@ import {
   toFeedRequestDefinition,
   validateFeedForm,
 } from '@/lib/feed-definition';
+import { decideRemoteFeed } from '@/lib/feed-edit-sync';
 import { notify } from '@/lib/notify';
 import { useAuth } from '@/lib/use-auth';
 import {
@@ -48,6 +50,7 @@ import {
   FeedNotFoundError,
   FeedUnavailableError,
   FeedValidationError,
+  FeedVersionConflictError,
   useCreateFeed,
   useFeedPreview,
   useFeedSchema,
@@ -59,6 +62,7 @@ import { cn } from '@/lib/utils';
 import { FeedAddConditionBar, type FeedAddConditionKind } from './feed-add-condition-bar';
 import { FeedAiHint } from './feed-ai-hint';
 import { FeedConditionRow, type FeedRoleChoices } from './feed-condition-row';
+import { FeedConflictDialog } from './feed-conflict-dialog';
 import { FeedPreview } from './feed-preview';
 
 const PREVIEW_DEBOUNCE_MS = 1200;
@@ -69,7 +73,7 @@ export type FeedBuilderProps = { mode: 'create' } | { mode: 'edit'; feed: Feed }
 type Section = 'match' | 'exclude';
 type Snapshot = Parameters<typeof buildUpdateFeedPayload>[0] & { id: string };
 /** What the form was loaded from, which is what a change is measured against. */
-type Baseline = { snapshot: Snapshot | null; fields: FeedFormFields; form: FeedFormDefinition };
+type Baseline = { snapshot: Snapshot | null; version: number; fields: FeedFormFields; form: FeedFormDefinition };
 type SaveFailure = 'forbidden' | 'unavailable' | 'failed' | 'not_found';
 
 const NO_ERRORS: FeedLocalizedValidation = { formErrors: [], fieldErrors: {}, rowErrors: {} };
@@ -107,7 +111,7 @@ const emptyForm = (): FeedFormDefinition => ({
 });
 
 function baselineOf(feed: Feed | undefined): Baseline {
-  if (!feed) return { snapshot: null, fields: { name: '', description: '', visibility: 'private' }, form: emptyForm() };
+  if (!feed) return { snapshot: null, version: 0, fields: { name: '', description: '', visibility: 'private' }, form: emptyForm() };
   const snapshot: Snapshot = {
     id: feed.id,
     name: feed.name,
@@ -117,6 +121,7 @@ function baselineOf(feed: Feed | undefined): Baseline {
   };
   return {
     snapshot,
+    version: feed.version,
     fields: { name: feed.name, description: feed.description ?? '', visibility: feed.visibility },
     form: toFeedFormDefinition(feed.definition).definition,
   };
@@ -202,9 +207,15 @@ function FeedBuilderForm({
   // A save was asked for while the changed conditions cannot be sent.
   const [blockedSave, setBlockedSave] = useState(false);
   const [focusBlocked, setFocusBlocked] = useState(0);
+  // The feed as it is now, when a save was refused for being made over an older copy.
+  const [conflict, setConflict] = useState<Feed | null>(null);
+  // Counts the copies taken in from elsewhere, each of which is told of once.
+  const [applied, setApplied] = useState(0);
 
   const formRef = useRef<HTMLFormElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
+  const saveRef = useRef<HTMLButtonElement>(null);
+  const focusAfterConflict = useRef<'save' | 'name'>('save');
   const rowRefs = useRef(new Map<string, HTMLElement>());
   const addRefs = useRef<Record<Section, HTMLDivElement | null>>({ match: null, exclude: null });
   const touched = useRef(new Set<string>());
@@ -391,22 +402,28 @@ function FeedBuilderForm({
   const saved = create.isSuccess || update.isSuccess;
   const dirty = !saved && formKey !== baseKey;
 
-  const incoming = useMemo(() => (latest ? baselineOf(latest) : null), [latest]);
-  const incomingDiffers = useMemo(() => incoming !== null && feedFormKey(incoming.fields, incoming.form) !== baseKey, [incoming, baseKey]);
-  const updatedElsewhere = incomingDiffers && !saving && !saved;
+  const remoteDecision = saving || saved ? 'none' : decideRemoteFeed({ remote: latest, baseVersion: base.version, dirty });
 
-  const adopt = (next: Baseline) => {
+  const adopt = (source: Feed) => {
+    const next = baselineOf(source);
     setBase(next);
     setFields(next.fields);
     setForm(next.form);
-    setNamed((current) => ({ ...current, ...namedUsersOf(latest) }));
+    setNamed((current) => ({ ...current, ...namedUsersOf(source) }));
     setErrors(NO_ERRORS);
     clearFeedback();
     setBlockedSave(false);
+    announce(m['feeds.sync.applied']());
+    setApplied((count) => count + 1);
   };
 
   // Adjusted while rendering: with no draft there is nothing to show of the old copy, not even for one frame.
-  if (incoming && updatedElsewhere && !dirty) adopt(incoming);
+  if (latest && remoteDecision === 'apply') adopt(latest);
+
+  // The toast is an effect of its own, since `adopt` also runs while rendering.
+  useEffect(() => {
+    if (applied > 0) notify.info(m['feeds.sync.applied']());
+  }, [applied]);
 
   // What was typed belonged to the copy that has been replaced.
   useEffect(() => {
@@ -414,8 +431,8 @@ function FeedBuilderForm({
   }, [base]);
 
   const loadIncoming = () => {
-    if (!incoming) return;
-    adopt(incoming);
+    if (!latest) return;
+    adopt(latest);
     nameRef.current?.focus();
   };
 
@@ -430,10 +447,14 @@ function FeedBuilderForm({
     else if (error instanceof FeedUnavailableError) {
       setKeywordFailure(keywordFailureMessage(error.keywordUnavailableCode) ?? null);
       setSaveFailure('unavailable');
+    } else if (error instanceof FeedVersionConflictError && error.currentFeed) {
+      focusAfterConflict.current = 'save';
+      setConflict(error.currentFeed);
     } else setSaveFailure('failed');
   };
 
-  const save = () => {
+  /** `overwriteVersion` is set when the reader chose to replace the newer copy with everything the form shows. */
+  const submit = (overwriteVersion?: number) => {
     if (saving || saved) return;
     // Sending the details alone here would drop the changed conditions without a word.
     if (conditionsUnsendable) {
@@ -458,7 +479,23 @@ function FeedBuilderForm({
       onError: onFailure,
     };
     if (!snapshot) create.mutate(buildCreateFeedPayload(form, fields, limits, catalog), options);
-    else if (payload) update.mutate(payload, options);
+    else if (overwriteVersion !== undefined) {
+      update.mutate({ ...buildOverwriteFeedPayload(form, fields, limits, catalog, keywordBlocked), version: overwriteVersion }, options);
+    } else if (payload) update.mutate({ ...payload, version: base.version }, options);
+  };
+  const save = () => submit();
+
+  const overwrite = () => {
+    if (!conflict) return;
+    setConflict(null);
+    submit(conflict.version);
+  };
+
+  const loadConflict = () => {
+    if (!conflict) return;
+    focusAfterConflict.current = 'name';
+    adopt(conflict);
+    setConflict(null);
   };
 
   if (saveFailure === 'not_found') {
@@ -700,7 +737,7 @@ function FeedBuilderForm({
           )}
           <div className="flex flex-wrap items-center justify-end gap-2">
             <div role="status" className="mr-auto">
-              {updatedElsewhere && dirty && (
+              {remoteDecision === 'notice' && (
                 <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 text-sm">
                   <span className="min-w-0">{m['feeds.builder.updated_notice']()}</span>
                   <Button type="button" variant="outline" size="sm" className="h-auto min-h-8 max-w-full whitespace-normal" onClick={loadIncoming}>
@@ -713,13 +750,23 @@ function FeedBuilderForm({
               <Link href={feedHref}>{m['feeds.builder.cancel']()}</Link>
             </Button>
             {/* Not a submit button: Enter in a field would press it and save half-written conditions, for everyone when the feed is shared. */}
-            <Button type="button" onClick={save} disabled={saving || saved || (snapshot !== null && payload === null && !conditionsUnsendable)}>
+            <Button ref={saveRef} type="button" onClick={save} disabled={saving || saved || (snapshot !== null && payload === null && !conditionsUnsendable)}>
               {saving ? m['feeds.builder.saving']() : detailsOnly && !conditionsUnsendable ? m['feeds.builder.save_details']() : m['feeds.builder.save']()}
             </Button>
           </div>
         </div>
       </form>
       <UnsavedChangesGuard dirty={dirty} onSave={save} isSaving={saving} />
+      <FeedConflictDialog
+        open={conflict !== null}
+        onKeepEditing={() => setConflict(null)}
+        onLoad={loadConflict}
+        onOverwrite={overwrite}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          (focusAfterConflict.current === 'name' ? nameRef : saveRef).current?.focus();
+        }}
+      />
     </>
   );
 }

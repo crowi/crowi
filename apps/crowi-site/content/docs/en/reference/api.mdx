@@ -189,6 +189,31 @@ A feed is a saved definition of conditions, evaluated for each reader over the p
 - When polling with `since`, keep the `newestCursor` of the first response and store it once `nextCursor` is absent. A degraded or failed response does not advance it.
 - A `PATCH` without `definition` (name, description, visibility) succeeds even when search cannot be used.
 
+### Updating a feed
+
+A feed returned by `GET /api/feeds/{id}` carries `version`, a number that starts at `0` and goes up by one with every update. Send it back as the optional `version` of `PATCH /api/feeds/{id}` to update only if nobody else has updated the feed since you read it.
+
+- When the version no longer matches, the answer is `409` with `error.code` `FEED_VERSION_CONFLICT`. Nothing is written, and `error.details.feed` is the current feed, including its `version`.
+- Without `version`, the update always applies and overwrites whatever is there. The CLI works this way, and so does the MCP tool `crowi_update_feed` unless you pass `version`.
+- A body with nothing to change answers `200` without checking the version.
+- Changing notification settings does not change `version`.
+
+### The count in a preview
+
+The first page of `POST /api/feeds/preview` (a request without `cursor`) can carry `count: { "value", "capped" }`, the number of pages that match the definition and that you can read. `value` is at most `100`. With `capped: false` it is the exact number. With `capped: true` there are at least `value` matches, and the exact number is not known: show it as "`value` or more". A keyword definition can be `capped: true` with a `value` below `100`, because one request looks through a limited number of matches. When the matches could not be counted, `count` is absent, which does not mean zero. `GET /api/feeds/{id}/items` has no `count`.
+
+### Change signals
+
+When a feed is updated or deleted, the api sends `{ "type": "feed-changed", "feedId": "..." }` over the owner's notifications connection, so that an open editor can read the feed again. Only the owner receives it, and it carries nothing but the id. Delivery is best effort: a signal can be lost or arrive twice. Without `REDIS_URL` no signal is sent, even on a single replica; the web app then catches up when the window regains focus, the network reconnects or the page is reloaded.
+
+### Upgrading feeds
+
+To upgrade to a release with `version`, stop every api process, then start the api and the web app on the same release. There is no data migration. If you run old and new releases side by side:
+
+- an older api refuses a save from the newer web app with `400`, because it does not know `version` (reloading after the upgrade fixes it);
+- an update handled by an older api does not raise `version`, so a later save can overwrite it without a `409`;
+- connections held by an older api do not receive the change signal.
+
 ## MCP tools
 
 The tools a client sees after connecting to `/api/mcp`.

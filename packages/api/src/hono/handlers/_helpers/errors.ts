@@ -1,4 +1,4 @@
-import { type FeedKeywordUnavailableCode, PAGE_OPERATION_REQUIREMENTS, type PageWriteNotGrantedError } from '@crowi/api-contract';
+import { type Feed, type FeedKeywordUnavailableCode, PAGE_OPERATION_REQUIREMENTS, type PageWriteNotGrantedError } from '@crowi/api-contract';
 import type { DirectPageReadOptions } from 'src/models/page';
 
 /**
@@ -27,6 +27,10 @@ export const FEED_NOT_FOUND_BODY = {
 export const FEED_FORBIDDEN_BODY = {
   error: { code: 'FORBIDDEN' as const, message: 'Only the feed owner can modify this feed' as const },
 };
+
+export const feedVersionConflictBody = (feed: Feed) => ({
+  error: { code: 'FEED_VERSION_CONFLICT' as const, message: 'The feed has been updated since it was read', details: { feed } },
+});
 
 export const FEED_NOTIFICATION_UNAVAILABLE_BODY = {
   error: {

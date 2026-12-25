@@ -30,6 +30,8 @@ export const FEED_LIMITS = {
   maxFeedsPerOwner: 50,
   maxLimit: 100,
   maxCursorLength: 128,
+  /** The most pages a preview counts. */
+  maxCount: 100,
 } as const;
 
 export const FEED_DEFAULT_LIMIT = 50;
@@ -324,6 +326,7 @@ export const FeedSummarySchema = z.object({
 export type FeedSummary = z.infer<typeof FeedSummarySchema>;
 
 export const FeedSchema = FeedSummarySchema.extend({
+  version: z.number().int().min(0).describe('Counts the updates of the feed. Send it back on an update to be refused when the feed has changed since.'),
   definition: FeedResponseDefinitionSchema,
   degraded: FeedDegradedSchema.optional(),
 });
@@ -358,6 +361,15 @@ export const UpdateFeedRequestSchema = z
     description: FeedDescriptionSchema.nullable().optional(),
     visibility: FeedVisibilitySchema.optional(),
     definition: FeedDefinitionSchema.optional(),
+    version: z
+      .number()
+      .int()
+      .min(0)
+      .optional()
+      .describe(
+        'The `version` of the feed the caller read. When given, an update of a feed that has another version is refused with 409 and changes nothing. ' +
+          'When omitted, the update applies over whatever is stored.',
+      ),
   })
   .strict();
 export type UpdateFeedRequest = z.infer<typeof UpdateFeedRequestSchema>;
@@ -413,6 +425,34 @@ export const FeedItemsResponseSchema = z.object({
   degraded: FeedDegradedSchema.optional(),
 });
 export type FeedItemsResponse = z.infer<typeof FeedItemsResponseSchema>;
+
+export const FeedPreviewCountSchema = z
+  .object({
+    value: z.number().int().min(0).max(FEED_LIMITS.maxCount),
+    capped: z.boolean().describe('True means at least `value` pages match; the exact number is not known.'),
+  })
+  .strict();
+export type FeedPreviewCount = z.infer<typeof FeedPreviewCountSchema>;
+
+export const FeedPreviewResponseSchema = FeedItemsResponseSchema.extend({
+  count: FeedPreviewCountSchema.optional().describe(
+    'How many pages the definition selects for this reader. Only on a request without `cursor`, and absent when they could not be counted.',
+  ),
+});
+export type FeedPreviewResponse = z.infer<typeof FeedPreviewResponseSchema>;
+
+export const FeedVersionConflictErrorSchema = z
+  .object({
+    error: z
+      .object({
+        code: z.literal('FEED_VERSION_CONFLICT'),
+        message: z.string(),
+        details: z.object({ feed: FeedSchema }).strict(),
+      })
+      .strict(),
+  })
+  .strict();
+export type FeedVersionConflictError = z.infer<typeof FeedVersionConflictErrorSchema>;
 
 export const FeedPreviewRequestSchema = z
   .object({
@@ -536,6 +576,7 @@ export const FeedSchemaResponseSchema = z
       maxFeedsPerOwner: z.number().int(),
       maxLimit: z.number().int(),
       maxCursorLength: z.number().int(),
+      maxCount: z.number().int().describe('The most pages a preview counts.'),
     }),
     withinUnits: z.array(z.enum(['h', 'd', 'w'])),
     visibility: z.object({

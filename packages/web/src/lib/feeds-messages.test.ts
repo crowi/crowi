@@ -72,6 +72,14 @@ describe('feeds.* copy', () => {
     }
   });
 
+  it('has the sentences for a feed changed elsewhere and for the preview count', () => {
+    const keys = ['applied', 'conflict_title', 'conflict_body', 'keep_editing', 'load', 'overwrite'].map((key) => `feeds.sync.${key}`);
+    for (const key of [...keys, 'feeds.builder.preview_more_count', 'feeds.builder.preview_more_count_at_least']) {
+      expect(ja).toHaveProperty([key]);
+      expect(en).toHaveProperty([key]);
+    }
+  });
+
   it('says who sees a shared feed and what each reader gets', () => {
     for (const phrase of ['全員に見えます', '読めるものだけ']) expect(ja['feeds.builder.disclosure']).toContain(phrase);
     for (const phrase of ['visible to everyone', 'only the pages they can read']) expect(en['feeds.builder.disclosure']).toContain(phrase);

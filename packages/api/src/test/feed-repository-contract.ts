@@ -36,10 +36,36 @@ export const describeFeedRepositoryContract = (name: string, harness: FeedReposi
       expect(created.createdAt).toBeInstanceOf(Date);
       expect(await repository.findById(created.id)).toEqual(created);
 
-      expect(await repository.updateByOwner(created.id, other, { name: 'stolen' })).toBeNull();
+      expect(await repository.updateByOwner(created.id, other, { name: 'stolen' })).toEqual({ kind: 'not-found' });
+      expect(await repository.updateByOwner(created.id, other, { name: 'stolen' }, { expectedVersion: 0 })).toEqual({ kind: 'not-found' });
       const updated = await repository.updateByOwner(created.id, owner, { name: 'renamed', description: null });
-      expect(updated).toMatchObject({ name: 'renamed', description: null, definition: DEFINITION });
-      expect(updated?.updatedAt.getTime()).toBeGreaterThanOrEqual(created.updatedAt.getTime());
+      expect(updated).toMatchObject({ kind: 'updated', record: { name: 'renamed', description: null, definition: DEFINITION, version: 1 } });
+      const record = updated.kind === 'updated' ? updated.record : undefined;
+      expect(record?.updatedAt.getTime()).toBeGreaterThanOrEqual(created.updatedAt.getTime());
+    });
+
+    it('raises the version on each update and writes only over the expected one', async () => {
+      const repository = harness.repository();
+      const owner = harness.newUserId();
+      const created = await repository.create(input(owner));
+      expect(created.version).toBe(0);
+
+      const rename = (name: string, expectedVersion?: number) => repository.updateByOwner(created.id, owner, { name }, { expectedVersion });
+      expect(await rename('first', 0)).toMatchObject({ kind: 'updated', record: { name: 'first', version: 1 } });
+      for (const stale of [0, 2]) {
+        expect(await rename('stale', stale)).toMatchObject({ kind: 'conflict', record: { name: 'first', version: 1 } });
+      }
+      expect(await rename('unchecked')).toMatchObject({ kind: 'updated', record: { version: 2 } });
+      expect(await rename('second', 2)).toMatchObject({ kind: 'updated', record: { version: 3 } });
+      expect(await repository.findById(created.id)).toMatchObject({ name: 'second', version: 3 });
+    });
+
+    it('lets only one of two updates from the same version through', async () => {
+      const repository = harness.repository();
+      const owner = harness.newUserId();
+      const created = await repository.create(input(owner));
+      const results = await Promise.all(['a', 'b'].map((name) => repository.updateByOwner(created.id, owner, { name }, { expectedVersion: 0 })));
+      expect(results.map((result) => result.kind).sort()).toEqual(['conflict', 'updated']);
     });
 
     it('deletes by owner, and by id only for a workspace feed', async () => {
@@ -49,11 +75,11 @@ export const describeFeedRepositoryContract = (name: string, harness: FeedReposi
       const shared = await repository.create(input(owner, { visibility: 'workspace' }));
 
       expect(await repository.deleteByOwner(own.id, harness.newUserId())).toBe(false);
-      expect(await repository.deleteWorkspaceById(own.id)).toBe(false);
+      expect(await repository.deleteWorkspaceById(own.id)).toBeNull();
       expect(await repository.deleteByOwner(own.id, owner)).toBe(true);
       expect(await repository.findById(own.id)).toBeNull();
-      expect(await repository.deleteWorkspaceById(shared.id)).toBe(true);
-      expect(await repository.deleteWorkspaceById(shared.id)).toBe(false);
+      expect(await repository.deleteWorkspaceById(shared.id)).toEqual({ ownerId: owner });
+      expect(await repository.deleteWorkspaceById(shared.id)).toBeNull();
     });
 
     it('treats a malformed id as a miss', async () => {
@@ -61,9 +87,9 @@ export const describeFeedRepositoryContract = (name: string, harness: FeedReposi
       const owner = harness.newUserId();
       for (const id of ['', 'nope', '0123', 'g'.repeat(24)]) {
         expect(await repository.findById(id)).toBeNull();
-        expect(await repository.updateByOwner(id, owner, { name: 'x' })).toBeNull();
+        expect(await repository.updateByOwner(id, owner, { name: 'x' })).toEqual({ kind: 'not-found' });
         expect(await repository.deleteByOwner(id, owner)).toBe(false);
-        expect(await repository.deleteWorkspaceById(id)).toBe(false);
+        expect(await repository.deleteWorkspaceById(id)).toBeNull();
       }
     });
 

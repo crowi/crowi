@@ -44,6 +44,18 @@ describe('FeedPreview', () => {
     expect(more()).not.toBeInTheDocument();
   });
 
+  it('tells how many more there are from the count, not from the rows it holds', () => {
+    renderPreview({ items: rows(10), count: { value: 30, capped: false } });
+
+    expect(screen.getByText(m['feeds.builder.preview_more_count']({ count: 26 }))).toBeInTheDocument();
+  });
+
+  it('tells no number when the rows were not counted', () => {
+    renderPreview({ items: rows(10) });
+
+    expect(screen.queryByText(m['feeds.builder.preview_more_count']({ count: 6 }))).not.toBeInTheDocument();
+  });
+
   it('asks for the next page with its cursor', () => {
     renderPreview({ items: rows(1), nextCursor: 'next' });
     fireEvent.click(more() as HTMLElement);

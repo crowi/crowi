@@ -67,6 +67,49 @@ describe('feed page query', () => {
     expect(result.rows.map((row) => row.path)).toEqual([190, 180, 170, 160, 150].map((i) => `${ROOT}/sub/p${i}`));
   });
 
+  it('counts the Pages the items select, exactly up to 100 and capped above', async () => {
+    const repository = createMongoosePageRepository(crowi.model('Page'), crowi);
+    const scope = await scopeOf();
+    const count = (min: number, extra: FeedQueryPlan['exclude'] = []) =>
+      repository.countFeedPages({
+        scope,
+        plan: { match: [{ kind: 'time', field: 'updatedAt', after: new Date(Date.UTC(2026, 2, 1, 0, min)) }], exclude: extra },
+      });
+    expect(await count(101)).toEqual({ kind: 'count', value: 99, capped: false });
+    expect(await count(100)).toEqual({ kind: 'count', value: 100, capped: false });
+    expect(await count(99)).toEqual({ kind: 'count', value: 100, capped: true });
+    // 20 of the 200 Pages are under `/fq/sub`; excluding them leaves the rest.
+    expect(await count(180, anchored.match)).toEqual({ kind: 'count', value: 18, capped: false });
+    expect(await repository.countFeedPages({ scope, plan: anchored })).toEqual({ kind: 'count', value: 20, capped: false });
+  });
+
+  it('counts neither a Page the reader may not read nor one outside the feed lifecycle', async () => {
+    const repository = createMongoosePageRepository(crowi.model('Page'), crowi);
+    const scope = await scopeOf();
+    const base = { grantedUsers: [], creator: user.user._id, lastUpdateUser: user.user._id, redirectTo: null, createdAt: new Date(), updatedAt: new Date() };
+    await collectionOf('pages').insertMany([
+      { ...base, path: '/fq-count/readable', status: 'published', grant: 1 },
+      { ...base, path: '/fq-count/private', status: 'published', grant: 4, creator: new Types.ObjectId() },
+      { ...base, path: '/fq-count/draft', status: 'draft', grant: 1 },
+      { ...base, path: '/fq-count/moved', status: 'published', grant: 1, redirectTo: '/fq-count/readable' },
+    ]);
+    try {
+      const plan: FeedQueryPlan = { match: [{ kind: 'path', values: [{ op: 'prefix', segments: ['fq-count'] }] }], exclude: [] };
+      expect(await repository.countFeedPages({ scope, plan })).toEqual({ kind: 'count', value: 1, capped: false });
+    } finally {
+      await collectionOf('pages').deleteMany({ path: /^\/fq-count\// });
+    }
+  });
+
+  it('answers unknown instead of rejecting when the count fails', async () => {
+    const scope = await scopeOf();
+    for (const error of [Object.assign(new Error('MaxTimeMSExpired'), { code: 50 }), new Error('connection lost')]) {
+      const query = { maxTimeMS: () => query, exec: () => Promise.reject(error) };
+      const pages = { countDocuments: () => query } as unknown as PageModel;
+      expect(await createMongoosePageRepository(pages, crowi).countFeedPages({ scope, plan: emptyPlan })).toEqual({ kind: 'unknown' });
+    }
+  });
+
   it('turns only a MongoDB code 50 failure of the Page find into FeedPageQueryTimeoutError', async () => {
     const scope = await scopeOf();
     const readFailingWith = (error: Error) => {

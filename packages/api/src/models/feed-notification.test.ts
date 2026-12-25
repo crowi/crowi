@@ -26,7 +26,7 @@ describe('FeedNotification', () => {
     expect(await repository().findByFeed(feedId)).toEqual(saved);
     expect(saved).toMatchObject({ enabled: true, channel, timing: 'weekly', timeOfDay: '18:30', timeZone: 'Asia/Tokyo', cursor: null, paused: null });
     expect(Object.keys((await crowi.model('Feed').collection.findOne({ _id: feed._id })) as object).sort()).toEqual(
-      ['__v', '_id', 'createdAt', 'definition', 'description', 'name', 'ownerId', 'updatedAt', 'visibility'].sort(),
+      ['__v', '_id', 'createdAt', 'definition', 'description', 'name', 'ownerId', 'updatedAt', 'version', 'visibility'].sort(),
     );
     await expect(crowi.model('FeedNotification').create({ feed: feed._id })).rejects.toMatchObject({ code: 11000 });
   });

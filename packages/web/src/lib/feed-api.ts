@@ -2,6 +2,7 @@
 
 // What a screen needs to list feeds and report a failed request. The page screen loads this through the
 // sidebar, so it must not import the definition builder or the contract's feed schemas (`use-feeds.ts` does).
+import type { Feed } from '@crowi/api-contract';
 import { useQuery } from '@tanstack/react-query';
 import { apiClient } from './api-client';
 import type { FeedScope } from './feed-definition';
@@ -29,6 +30,7 @@ type FeedApiErrorInit = {
   formErrors?: string[];
   retryAfterSeconds?: number;
   keywordUnavailableCode?: string;
+  currentFeed?: Feed;
 };
 
 /** The message is for logs only; screens choose their own copy by class. */
@@ -55,6 +57,15 @@ export class FeedValidationError extends FeedApiError {}
 export class FeedForbiddenError extends FeedApiError {}
 export class FeedNotFoundError extends FeedApiError {}
 export class FeedRateLimitError extends FeedApiError {}
+/** The feed was saved elsewhere since the copy being saved was read. */
+export class FeedVersionConflictError extends FeedApiError {
+  readonly currentFeed?: Feed;
+
+  constructor(init: FeedApiErrorInit) {
+    super(init);
+    this.currentFeed = init.currentFeed;
+  }
+}
 export class FeedUnavailableError extends FeedApiError {
   /** Whether the API itself gave up on the query, which sending the same one again at once does not help; a proxy's 503 has no code. */
   get fromApi(): boolean {
@@ -69,6 +80,7 @@ const ERROR_CLASSES: Record<number, typeof FeedApiError> = {
   400: FeedValidationError,
   403: FeedForbiddenError,
   404: FeedNotFoundError,
+  409: FeedVersionConflictError,
   429: FeedRateLimitError,
   503: FeedUnavailableError,
 };
@@ -80,7 +92,7 @@ export async function toFeedApiError(response: ErrorResponse): Promise<FeedApiEr
     error?: {
       code?: string;
       keywordUnavailableCode?: string;
-      details?: { fieldErrors?: Record<string, string[]>; formErrors?: string[]; retryAfterSeconds?: number };
+      details?: { fieldErrors?: Record<string, string[]>; formErrors?: string[]; retryAfterSeconds?: number; feed?: Feed };
     };
   } | null;
   const details = body?.error?.details;
@@ -93,6 +105,7 @@ export async function toFeedApiError(response: ErrorResponse): Promise<FeedApiEr
     fieldErrors: details?.fieldErrors,
     formErrors: details?.formErrors,
     retryAfterSeconds: details?.retryAfterSeconds ?? (Number.isFinite(header) && header > 0 ? header : undefined),
+    currentFeed: details?.feed,
   });
 }
 

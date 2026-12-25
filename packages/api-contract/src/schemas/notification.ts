@@ -181,10 +181,9 @@ export const NotificationsTokenPayloadSchema = z.object({
 export type NotificationsTokenPayload = z.infer<typeof NotificationsTokenPayloadSchema>;
 
 /**
- * Server → client message on `/notifications/<userId>`. The only
- * message kind is a `changed` signal — the browser uses it to invalidate
- * its `notificationKeys.all` react-query cache, then re-fetches via the
- * existing REST endpoints. The payload itself carries no notification
+ * The `changed` signal on `/notifications/<userId>` — the browser uses it to
+ * invalidate its `notificationKeys.all` react-query cache, then re-fetches via
+ * the existing REST endpoints. The payload itself carries no notification
  * data, keeping the message size constant regardless of unread count.
  */
 export const NotificationsChangedMessageSchema = z.object({
@@ -192,5 +191,15 @@ export const NotificationsChangedMessageSchema = z.object({
 });
 export type NotificationsChangedMessage = z.infer<typeof NotificationsChangedMessageSchema>;
 
-export const NotificationsServerMessageSchema = NotificationsChangedMessageSchema;
+export const NotificationsFeedChangedMessageSchema = z
+  .object({
+    type: z.literal('feed-changed'),
+    feedId: z.string(),
+  })
+  .strict()
+  .describe('A feed the recipient owns was updated or deleted. It carries the id only; the feed is read again over REST.');
+export type NotificationsFeedChangedMessage = z.infer<typeof NotificationsFeedChangedMessageSchema>;
+
+/** Server → client message on `/notifications/<userId>`. */
+export const NotificationsServerMessageSchema = z.discriminatedUnion('type', [NotificationsChangedMessageSchema, NotificationsFeedChangedMessageSchema]);
 export type NotificationsServerMessage = z.infer<typeof NotificationsServerMessageSchema>;

@@ -621,6 +621,7 @@ export default defineConfig([
       'src/repository/feed-repository',
       'src/repository/page-read-repository',
       'src/repository/user-repository',
+      'src/service/feed-change-signal',
       'src/service/feed-role-reader',
       'src/service/page-caller-access',
       'src/service/page-list-read-scope',

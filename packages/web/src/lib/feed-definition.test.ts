@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import {
   buildCreateFeedPayload,
+  buildOverwriteFeedPayload,
   buildUpdateFeedPayload,
   describeDegradedClauses,
   describeFeedDefinition,
@@ -207,6 +208,26 @@ describe('payloads', () => {
     expect(buildUpdateFeedPayload(initial, formWith([pathRow(['/b'])]), { ...FIELDS, description: 'old' }, limits, catalog)).toEqual({
       definition: expect.objectContaining({ match: [{ field: 'path', op: 'prefix', values: ['/b'] }] }),
     });
+  });
+
+  it('overwrites with everything the form shows, changed or not', () => {
+    const definition = definitionOf([PATH]);
+    const form = toFeedFormDefinition(definition).definition;
+
+    expect(buildOverwriteFeedPayload(form, FIELDS, limits, catalog)).toEqual({
+      name: 'Daily',
+      description: null,
+      visibility: 'private',
+      definition: toFeedRequestDefinition(form, catalog).definition,
+    });
+  });
+
+  it.each([
+    ['a deleted user is named', toFeedFormDefinition(definitionOf([{ field: 'author', users: [DELETED_FEED_USER] }])).definition, false],
+    ['the keyword cannot be evaluated', formOf([{ field: 'text', query: 'release' }]), true],
+    ['the definition is from a newer version', formOf([PATH], { schemaVersion: 2 } as unknown as Partial<FeedResponseDefinition>), false],
+  ])('overwrites only the details while %s', (_label, form, keywordBlocked) => {
+    expect(buildOverwriteFeedPayload(form, FIELDS, limits, catalog, keywordBlocked)).toEqual({ name: 'Daily', description: null, visibility: 'private' });
   });
 
   it('saves only the details while a deleted user blocks the definition, until the user is replaced', () => {

@@ -55,6 +55,7 @@ const setup = ({ pages, read = [], definition = DEFINITION }: { pages: FeedRevis
     definition,
     createdAt: NOW,
     updatedAt: NOW,
+    version: 0,
   };
   const states = new Map(read.map((row) => [row.pageId, row]));
   const reads = {

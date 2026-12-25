@@ -115,6 +115,10 @@ If `REDIS_URL` is set but, at boot, Redis cannot be reached, the subscription fa
 
 To recover, bring Redis back and **restart the api**. After the restart, the background sweep re-delivers the pending notifications as the same operations. If the connection to Redis drops while running, notifications return to ready on their own once the reconnect and resubscription are confirmed.
 
+### Feed change signals
+
+The notifications connection also carries a signal to a feed's owner when the feed is updated or deleted, so an open feed editor reloads it. It travels over the owner's existing notifications channel in Redis. Without `REDIS_URL` the signal is not sent, on one replica or several, and the editor catches up when its window regains focus, the network reconnects or the page is reloaded. The signal is best effort: it can be lost or arrive twice.
+
 ## Upgrade by stopping every replica first
 
 This version changes the collaborative token format and how connections are re-checked. Running old and new versions side by side is not supported. To upgrade:

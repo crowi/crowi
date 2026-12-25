@@ -1,3 +1,4 @@
+import { FEED_LIMITS } from '@crowi/api-contract';
 import { Types } from 'mongoose';
 
 import type Crowi from 'src/crowi';
@@ -197,6 +198,18 @@ export const createMongoosePageRepository = (
         return rethrowFeedQueryError(err);
       }
       return { rows: await toFeedRows(crowi, selection.scope, found.slice(0, limit)), hasMore: found.length > limit };
+    },
+    countFeedPages: async (selection) => {
+      try {
+        const found = await pages
+          .countDocuments(buildFeedPageFilter(selection), { limit: FEED_LIMITS.maxCount + 1 })
+          .maxTimeMS(FEED_QUERY_MAX_TIME_MS)
+          .exec();
+        return { kind: 'count', value: Math.min(found, FEED_LIMITS.maxCount), capped: found > FEED_LIMITS.maxCount };
+      } catch {
+        // A count is only shown, so a failed one is reported as unknown; the error can quote the filter.
+        return { kind: 'unknown' };
+      }
     },
     findFeedPageRevisions: async ({ limit, ...selection }) => {
       const { sort, fetchLimit, maxTimeMS } = buildFeedPageOptions(limit);

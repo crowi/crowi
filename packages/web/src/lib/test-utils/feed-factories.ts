@@ -31,7 +31,7 @@ export function makeFeedSummary(overrides: Partial<FeedSummary> = {}): FeedSumma
 }
 
 export function makeFeed(overrides: Partial<Feed> = {}): Feed {
-  return { ...makeFeedSummary(), definition: makeFeedResponseDefinition(), ...overrides };
+  return { ...makeFeedSummary(), version: 0, definition: makeFeedResponseDefinition(), ...overrides };
 }
 
 /** One page of `GET /feeds/{id}/items` (or the preview). */

@@ -5,6 +5,7 @@ import {
   FeedSchemaResponseSchema,
   FeedServiceUnavailableErrorSchema,
   FeedValidationErrorSchema,
+  FeedVersionConflictErrorSchema,
   InsufficientScopeErrorSchema,
 } from '@crowi/api-contract';
 import { FEED_WORKSPACE_NOTICE } from 'src/service/feed';
@@ -121,6 +122,34 @@ describe('Routes /api/feeds (Hono)', () => {
     expect(await patch({ visibility: 'private' })).toBeUndefined();
   });
 
+  it('refuses an update from an older version with 409 and the current feed, and takes one without a version', async () => {
+    const id = (await create(owner.accessToken)).body.feed.id;
+    const patch = (body: Record<string, unknown>, token = owner.accessToken) => api('patch', `/feeds/${id}`, token).send(body);
+
+    const first = await patch({ name: 'First', version: 0 });
+    expect([first.status, first.body.feed.version]).toEqual([200, 1]);
+
+    const stale = await patch({ name: 'Stale', version: 0 });
+    expect(stale.status).toBe(409);
+    expect(FeedVersionConflictErrorSchema.safeParse(stale.body).success).toBe(true);
+    expect(stale.body.error).toMatchObject({ code: 'FEED_VERSION_CONFLICT', details: { feed: { id, name: 'First', version: 1 } } });
+    expect((await api('get', `/feeds/${id}`, owner.accessToken)).body.feed).toMatchObject({ name: 'First', version: 1 });
+
+    const retried = await patch({ name: 'Second', version: stale.body.error.details.feed.version });
+    expect([retried.status, retried.body.feed.version]).toEqual([200, 2]);
+    const unchecked = await patch({ name: 'Third' });
+    expect([unchecked.status, unchecked.body.feed.version]).toEqual([200, 3]);
+
+    // An empty patch writes nothing, so the version is not looked at.
+    const empty = await patch({ version: 0 });
+    expect([empty.status, empty.body.feed.version]).toEqual([200, 3]);
+    for (const version of [-1, 1.5, '3']) expect((await patch({ name: 'x', version })).status).toBe(400);
+    expect((await patch({ definition: { ...definition, match: [{ field: 'author', users: ['feedRoutesNobody'] }] }, version: 0 })).status).toBe(400);
+    expect((await patch({ name: 'x', version: 0 }, other.accessToken)).status).toBe(404);
+    expect((await patch({ visibility: 'workspace' })).status).toBe(200);
+    expect((await patch({ name: 'x', version: 0 }, other.accessToken)).status).toBe(403);
+  });
+
   it('refuses a non-owner of a workspace feed with 403, and hides it once it is private again', async () => {
     const id = (await create(owner.accessToken, { visibility: 'workspace' })).body.feed.id;
 
@@ -196,6 +225,8 @@ describe('Routes /api/feeds (Hono)', () => {
     expect(res.status).toBe(200);
     expect(FeedSchemaResponseSchema.safeParse(res.body).success).toBe(true);
     expect(res.body.limits).toEqual({ ...FEED_LIMITS });
+    expect(res.body.limits.maxCount).toBe(100);
+    expect(FeedSchemaResponseSchema.shape.limits.shape.maxCount.description).toContain('preview counts');
     expect(res.body.withinUnits).toEqual(['h', 'd', 'w']);
     expect(res.body.roles).toEqual([]);
     expect(res.body.visibility).toEqual({ values: ['private', 'workspace'], default: 'private', disclosure: FEED_WORKSPACE_NOTICE });
