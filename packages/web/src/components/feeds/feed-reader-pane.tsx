@@ -17,7 +17,7 @@ import type { FeedCount } from '@/lib/feed-unread';
 import { displayUserName, resolveDisplayUser } from '@/lib/page-display-user';
 import { pageDisplayName, pagePathToHref, pageTitleContext } from '@/lib/page-path';
 import { SCROLL_TARGETS } from '@/lib/scroll-to-section';
-import { canMarkPageRead, useMarkPageReadOnView } from '@/lib/use-feed-read';
+import { canMarkPageRead, useBodyShown, useMarkPageReadOnView } from '@/lib/use-feed-read';
 import type { usePage } from '@/lib/use-page';
 
 export interface FeedReaderPaneProps {
@@ -80,14 +80,7 @@ function Article({ page, paneRef, updated, onReadResult, onNextUnread, nextRow, 
   const href = pagePathToHref(page.path);
   const user = resolveDisplayUser(page);
   const linkContext = useMemo(() => ({ path: page.path, hasQuery: false }), [page.path]);
-  // Held with the revision it was reported for, so a newer body is not taken as shown before it is.
-  const [reported, setReported] = useState<{ revisionId: string | undefined; status: PageBodyRenderStatus }>();
-  const onRenderStatus = useCallback(
-    (status: PageBodyRenderStatus) =>
-      setReported((previous) => (previous?.revisionId === revisionId && previous?.status === status ? previous : { revisionId, status })),
-    [revisionId],
-  );
-  const shown = isArtifact || (reported?.revisionId === revisionId && (reported?.status === 'rendered' || reported?.status === 'empty'));
+  const { shown, onRenderStatus } = useBodyShown(revisionId, isArtifact);
 
   useMarkPageReadOnView({
     pageId: page._id,

@@ -24,6 +24,9 @@ vi.mock('@/lib/api-client', () => ({
   apiClient: { pages: { 'link-access': { $post: claimLinkAccess }, $get: readPage } },
 }));
 
+const { markLinkShareLanding } = vi.hoisted(() => ({ markLinkShareLanding: vi.fn() }));
+vi.mock('@/lib/link-share-landing', () => ({ markLinkShareLanding }));
+
 import { IdRedirector } from './id-redirector';
 
 const KEY = 'k'.repeat(22);
@@ -166,5 +169,37 @@ describe('IdRedirector — resolves via useClaimPageLinkAccess', () => {
 
     await waitFor(() => expect(screen.getByText(/ページの検索に失敗しました/)).toBeInTheDocument());
     expect(window.location.search).toBe(`?access=${KEY}&tab=1`);
+  });
+
+  it('marks the claimed page as arrived through a share link, before redirecting to it', async () => {
+    claimLinkAccess.mockResolvedValue({ status: 200, json: async () => ({ page: { _id: 'p1', path: '/shared/example', grant: 2 }, granted: true }) });
+
+    renderWithClient('p1');
+
+    await waitFor(() => expect(replace).toHaveBeenCalled());
+    expect(markLinkShareLanding).toHaveBeenCalledWith('p1');
+    expect(markLinkShareLanding.mock.invocationCallOrder[0]).toBeLessThan(replace.mock.invocationCallOrder[0]);
+  });
+
+  it('marks nothing for a portal, which no page view takes the mark from', async () => {
+    claimLinkAccess.mockResolvedValue({ status: 200, json: async () => ({ page: { _id: 'p1', path: '/shared/portal/', grant: 2 }, granted: true }) });
+
+    renderWithClient('p1');
+
+    await waitFor(() => expect(replace).toHaveBeenCalled());
+    expect(markLinkShareLanding).not.toHaveBeenCalled();
+  });
+
+  it('marks nothing without a key, or when the claim is refused', async () => {
+    readPage.mockResolvedValue({ status: 200, json: async () => ({ page: { _id: 'p1', path: '/plain/example', grant: 2 } }) });
+    const plain = renderWithClient('p1', null);
+    await waitFor(() => expect(replace).toHaveBeenCalled());
+    plain.unmount();
+
+    claimLinkAccess.mockResolvedValue({ status: 403, json: async () => ({}) });
+    renderWithClient('p1');
+    await waitFor(() => expect(screen.getByText('このページを閲覧する権限がありません')).toBeInTheDocument());
+
+    expect(markLinkShareLanding).not.toHaveBeenCalled();
   });
 });

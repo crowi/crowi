@@ -4,7 +4,7 @@ import { m } from '@paraglide/messages.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { PropsWithChildren, ReactNode } from 'react';
-import { createElement } from 'react';
+import { createElement, useEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -31,6 +31,8 @@ vi.mock('@/lib/use-page-children', () => ({ usePageChildren }));
 vi.mock('@/lib/use-auth', () => ({ useAuth }));
 vi.mock('@/lib/use-presence', () => ({ usePresence }));
 vi.mock('@/lib/use-seen', () => ({ useMarkSeenOnView }));
+const { useMarkPageReadOnView } = vi.hoisted(() => ({ useMarkPageReadOnView: vi.fn() }));
+vi.mock('@/lib/use-feed-read', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/lib/use-feed-read')>()), useMarkPageReadOnView }));
 vi.mock('@/lib/use-page-mutations', async () => {
   const actual = await vi.importActual<typeof import('@/lib/use-page-mutations')>('@/lib/use-page-mutations');
   return { ...actual, useRevertDeletedPage, useRestorePreview };
@@ -84,7 +86,14 @@ vi.mock('./page-header', () => ({
   },
 }));
 vi.mock('./stale-revision-banner', () => ({ StaleRevisionBanner: () => createElement('div', { 'data-testid': 'stale-revision-banner-stub' }) }));
-vi.mock('./page-content', () => ({ PageContent: () => createElement('div', { 'data-testid': 'page-content-stub' }) }));
+// Reports the body as `bodyStatus` once it is mounted, standing in for the real renderer.
+const { bodyStatus } = vi.hoisted(() => ({ bodyStatus: { current: 'rendered' as 'rendered' | 'empty' | 'failed' | 'missing' } }));
+vi.mock('./page-content', () => ({
+  PageContent: ({ onRenderStatus }: { onRenderStatus?: (status: string) => void }) => {
+    useEffect(() => onRenderStatus?.(bodyStatus.current), [onRenderStatus]);
+    return createElement('div', { 'data-testid': 'page-content-stub' });
+  },
+}));
 vi.mock('./artifact-view', () => ({ ArtifactView: () => createElement('div', { 'data-testid': 'artifact-view-stub' }) }));
 vi.mock('./backlink-list', () => ({ BacklinkList: () => createElement('div', { 'data-testid': 'backlink-list-stub' }) }));
 vi.mock('./attachment-list', () => ({ AttachmentList: () => createElement('div', { 'data-testid': 'attachment-list-stub' }) }));
@@ -188,6 +197,7 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   pageHeaderProps.length = 0;
+  bodyStatus.current = 'rendered';
 });
 
 describe('PageView — a link that arrived percent-encoded twice', () => {
@@ -726,5 +736,57 @@ describe('PageView — visibility chip inputs on the header', () => {
   it('a deleted page header gets no query status', () => {
     renderWith(state(makePage({ path: '/trash/docs/guide/example' }), { isDeleted: true }));
     expect(pageHeaderProps.at(-1)?.pageQueryStatus).toBeUndefined();
+  });
+});
+
+describe('PageView — recording the read', () => {
+  /** What the last render asked to record, or null while it asks for nothing. */
+  const recorded = () => {
+    const options = useMarkPageReadOnView.mock.lastCall?.[0];
+    return options?.enabled ? { pageId: options.pageId, revisionId: options.revisionId } : null;
+  };
+
+  it('records the revision on screen once its body is shown', () => {
+    renderPageView(makePage());
+
+    expect(useMarkPageReadOnView.mock.calls[0][0].enabled).toBe(false);
+    expect(recorded()).toEqual({ pageId: 'page-1', revisionId: 'rev-1' });
+  });
+
+  it('records an empty body, and an artifact as soon as it has a revision', () => {
+    bodyStatus.current = 'empty';
+    renderPageView(makePage());
+    expect(recorded()).toEqual({ pageId: 'page-1', revisionId: 'rev-1' });
+    cleanup();
+
+    const page = makePage();
+    renderPageView(makePage({ revision: { ...page.revision, contentType: 'artifact' } }));
+    expect(recorded()).toEqual({ pageId: 'page-1', revisionId: 'rev-1' });
+  });
+
+  it.each(['failed', 'missing'] as const)('records nothing for a %s body', (status) => {
+    bodyStatus.current = status;
+    renderPageView(makePage());
+
+    expect(recorded()).toBeNull();
+  });
+
+  it.each([PageStatusEnum.DRAFT, PageStatusEnum.WIP, PageStatusEnum.DEPRECATED])('records nothing for a %s page', (status) => {
+    renderPageView(makePage({ status }));
+
+    expect(recorded()).toBeNull();
+  });
+
+  it('records nothing for a past revision, a redirect stub or a trashed page', () => {
+    renderPageView(makePage({ latestRevision: 'rev-2' }));
+    expect(recorded()).toBeNull();
+    cleanup();
+
+    renderPageView(makePage({ redirectTo: '/elsewhere' }));
+    expect(recorded()).toBeNull();
+    cleanup();
+
+    renderPageView(makePage({ status: PageStatusEnum.DELETED }), { isDeleted: true });
+    expect(recorded()).toBeNull();
   });
 });

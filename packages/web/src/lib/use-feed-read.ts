@@ -14,7 +14,8 @@ import {
   type PageWithRevision,
 } from '@crowi/api-contract';
 import { type InfiniteData, type Query, type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { PageBodyRenderStatus } from '@/components/page-view/page-body';
 import { apiClient } from './api-client';
 import { takeLinkShareLanding } from './link-share-landing';
 import { pageKeys } from './page-query-keys';
@@ -118,6 +119,22 @@ export function useMarkPageUnread() {
       invalidateReadState(client, actorId);
     },
   });
+}
+
+/**
+ * Whether the body of `revisionId` is on screen, from what `PageBody` reports through `onRenderStatus`; an artifact has
+ * no report, so having the revision is enough. The report is held with its revision, so a newer body is not taken as
+ * shown before it is.
+ */
+export function useBodyShown(revisionId: string | undefined, isArtifact: boolean) {
+  const [reported, setReported] = useState<{ revisionId: string | undefined; status: PageBodyRenderStatus }>();
+  const onRenderStatus = useCallback(
+    (status: PageBodyRenderStatus) =>
+      setReported((previous) => (previous?.revisionId === revisionId && previous?.status === status ? previous : { revisionId, status })),
+    [revisionId],
+  );
+  const rendered = reported?.revisionId === revisionId && (reported?.status === 'rendered' || reported?.status === 'empty');
+  return { shown: !!revisionId && (isArtifact || rendered), onRenderStatus };
 }
 
 export interface MarkPageReadOnViewOptions {
