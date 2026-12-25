@@ -6,7 +6,7 @@ import type { FeedDeliveryRepository } from 'src/repository/feed-delivery-reposi
 import type { FeedNotificationPrefRepository } from 'src/repository/feed-notification-pref-repository';
 import type { FeedNotificationRecord, FeedNotificationRepository, FeedNotificationSettingsWrite } from 'src/repository/feed-notification-repository';
 import type { FeedRecord, FeedRepository } from 'src/repository/feed-repository';
-import type { FeedValidationDetails } from 'src/service/feed';
+import { canViewFeed, type FeedValidationDetails } from 'src/service/feed';
 import { composeFeedDigest, type FeedDeliveryEvaluator, type FeedDigestContentDependencies, sendDigestWithDeadline } from 'src/service/feed-delivery';
 import { FEED_DELIVERY_MAX_SCAN_ROWS } from 'src/service/feed-delivery-constants';
 import { digestLocaleOf } from 'src/service/feed-delivery-digest';
@@ -97,7 +97,7 @@ export const createFeedNotificationServices = (deps: FeedNotificationDependencie
   const findVisible = async (actorId: string, feedId: string): Promise<FeedRecord | null> => {
     if (!isValidObjectId(feedId)) return null;
     const record = await deps.feeds.findById(feedId);
-    if (record === null || (record.visibility === 'private' && record.ownerId !== actorId)) return null;
+    if (record === null || !canViewFeed(record, actorId)) return null;
     return record;
   };
 

@@ -1,4 +1,4 @@
-import type { Notification } from '@crowi/api-contract';
+import type { FeedNotification, Notification } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { formatDistanceToNow } from './date-utils';
 import { isRedactedNotificationTarget } from './notification-href';
@@ -14,6 +14,7 @@ export const formatRelativeTime = formatDistanceToNow;
  * count) live inside the message strings.
  */
 export function buildNotificationMessage(notification: Notification): string {
+  if (notification.targetModel === 'Feed') return buildFeedMessage(notification);
   const { actionUsers, target, action } = notification;
   const firstUser = actionUsers[0];
   const user = firstUser ? displayUserName(firstUser) : m['notifications.unknown_user']();
@@ -39,6 +40,15 @@ export function buildNotificationMessage(notification: Notification): string {
   return m['notifications.message_one_user']({ user, path, action: actionLabel });
 }
 
+// A feed notification has no actor: it names the feed and, for new pages, how many.
+function buildFeedMessage({ target, action, itemCount, truncated }: FeedNotification): string {
+  if (isRedactedNotificationTarget(target)) return m['notifications.message_feed_redacted']();
+  const name = target.name;
+  if (action === 'FEED_PAUSED') return m['notifications.message_feed_paused']({ name });
+  const count = itemCount ?? 0;
+  return truncated ? m['notifications.message_feed_truncated']({ name, count }) : m['notifications.message_feed']({ name, count });
+}
+
 /**
  * Split a notification message into alternating plain / bold runs. The
  * message templates wrap the page name and the action verb in `**...**`
@@ -53,7 +63,7 @@ export function splitMessageSegments(message: string): Array<{ text: string; bol
     .filter((segment) => segment.text.length > 0);
 }
 
-function resolveActionLabel(action: Notification['action']): string {
+export function resolveActionLabel(action: Notification['action']): string {
   switch (action) {
     case 'COMMENT':
       return m['notifications.action_comment']();
@@ -63,6 +73,10 @@ function resolveActionLabel(action: Notification['action']): string {
       return m['notifications.action_mention']();
     case 'UPDATE':
       return m['notifications.action_update']();
+    case 'FEED':
+      return m['notifications.action_feed']();
+    case 'FEED_PAUSED':
+      return m['notifications.action_feed_paused']();
     default: {
       // Exhaustiveness check — if a new NotificationAction is added to
       // the contract but this switch isn't updated, TS will fail to

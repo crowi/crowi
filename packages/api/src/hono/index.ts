@@ -594,14 +594,23 @@ export const buildHonoApp = (crowi: Crowi) => {
     baseUrl: () => crowi.getBaseUrl(),
   };
   const feedDeliveryRepository = createMongooseFeedDeliveryRepository(crowi.model('FeedDelivery'));
+  const feedNotificationPrefRepository = createMongooseFeedNotificationPrefRepository(crowi.model('FeedNotificationPref'));
   const feedNotificationServices = createFeedNotificationServices({
     ...feedDeliveryShared,
-    prefs: createMongooseFeedNotificationPrefRepository(crowi.model('FeedNotificationPref')),
+    prefs: feedNotificationPrefRepository,
     deliveries: feedDeliveryRepository,
   });
   crowi.feedDeliveryServices = createFeedDeliveryServices({
     ...feedDeliveryShared,
     deliveries: feedDeliveryRepository,
+    prefs: feedNotificationPrefRepository,
+    notifications: {
+      createFeedDigest: async ({ userId, ...input }) => String((await crowi.model('Notification').createFeedDigest({ ...input, user: userId }))._id),
+      removeFeedDigest: ({ id, userId }) => crowi.model('Notification').removeFeedDigest({ id, user: userId }),
+      createFeedPaused: async ({ userId, ...input }) => {
+        await crowi.model('Notification').createFeedPaused({ ...input, user: userId });
+      },
+    },
     now: () => new Date(),
     leaseOwner: randomUUID(),
   });

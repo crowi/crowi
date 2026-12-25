@@ -21,6 +21,8 @@ const STATUS_UNREAD = 'UNREAD';
 const STATUS_UNOPENED = 'UNOPENED';
 const STATUS_OPENED = 'OPENED';
 const STATUSES = [STATUS_UNREAD, STATUS_UNOPENED, STATUS_OPENED];
+/** The Feed fields a feed notification is described and redacted by. */
+const NOTIFICATION_FEED_FIELDS = 'name visibility ownerId';
 /** The User fields `toUserPublic` reads to describe who acted. */
 const NOTIFICATION_ACTOR_FIELDS = 'username name email image introduction createdAt admin status';
 
@@ -33,11 +35,24 @@ export interface NotificationDocument extends Document {
   activities: Types.ObjectId[];
   status: string;
   createdAt: Date;
+  /** Feed digests only: how many new pages, and whether that is only a lower bound. */
+  itemCount: number | null;
+  truncated: boolean | null;
 }
 
 export interface NotificationModel extends Model<NotificationDocument> {
   findLatestNotificationsByUser(user: Types.ObjectId, skip: number, offset: number): Promise<NotificationDocument[]>;
   upsertByActivity(user: Types.ObjectId, activity: ActivityDocument, createdAt?: Date | null): Promise<NotificationDocument | null>;
+  createFeedDigest(input: {
+    user: Types.ObjectId | string;
+    feedId: string;
+    itemCount: number;
+    truncated: boolean;
+    createdAt: Date;
+  }): Promise<NotificationDocument>;
+  createFeedPaused(input: { user: Types.ObjectId | string; feedId: string; createdAt: Date }): Promise<NotificationDocument>;
+  /** Takes back a digest row that turned out to be a duplicate. */
+  removeFeedDigest(input: { id: Types.ObjectId | string; user: Types.ObjectId | string }): Promise<void>;
   removeActivity(activity: any): any;
   removeActivities(target: Types.ObjectId | string, activities: readonly { _id: Types.ObjectId; action: string }[]): Promise<void>;
   removeEmpty(filter: Record<string, unknown>): ReturnType<typeof Model.deleteMany>;
@@ -64,7 +79,8 @@ export default (crowi: Crowi) => {
     targetModel: {
       type: String,
       required: true,
-      enum: ActivityDefine.getSupportTargetModelNames(),
+      // Feed values are added here only, so Activity and Watcher do not accept them.
+      enum: [...ActivityDefine.getSupportTargetModelNames(), 'Feed'],
     },
     target: {
       type: Schema.Types.Mixed,
@@ -74,7 +90,7 @@ export default (crowi: Crowi) => {
     action: {
       type: String,
       required: true,
-      enum: ActivityDefine.getSupportActionNames(),
+      enum: [...ActivityDefine.getSupportActionNames(), 'FEED', 'FEED_PAUSED'],
     },
     activities: [
       {
@@ -93,6 +109,8 @@ export default (crowi: Crowi) => {
       type: Date,
       default: Date.now,
     },
+    itemCount: { type: Number, default: null },
+    truncated: { type: Boolean, default: null },
   });
   notificationSchema.virtual('actionUsers').get(function (this: NotificationDocument) {
     const Activity = crowi.model('Activity');
@@ -117,7 +135,7 @@ export default (crowi: Crowi) => {
       .sort({ createdAt: -1 })
       .skip(offset)
       .limit(limit)
-      .populate({ path: 'target', select: DECISION_PAGE_FIELDS })
+      .populate({ path: 'target', select: `${DECISION_PAGE_FIELDS} ${NOTIFICATION_FEED_FIELDS}` })
       .populate({ path: 'activities', select: 'user', populate: { path: 'user', select: NOTIFICATION_ACTOR_FIELDS } })
       .exec();
   };
@@ -166,6 +184,32 @@ export default (crowi: Crowi) => {
     }
 
     return notification;
+  };
+
+  const createFeedRow = async (row: Record<string, unknown> & { user: Types.ObjectId | string; feedId: string }) => {
+    const { feedId, ...fields } = row;
+    const notification = await Notification.create({
+      ...fields,
+      targetModel: 'Feed',
+      target: new Types.ObjectId(feedId),
+      activities: [],
+      status: STATUS_UNREAD,
+    });
+    notificationEvent.emit('update', notification.user);
+    return notification;
+  };
+
+  notificationSchema.statics.createFeedDigest = function (input) {
+    return createFeedRow({ ...input, action: 'FEED' });
+  };
+
+  notificationSchema.statics.createFeedPaused = function (input) {
+    return createFeedRow({ ...input, action: 'FEED_PAUSED' });
+  };
+
+  notificationSchema.statics.removeFeedDigest = async function ({ id, user }) {
+    await Notification.deleteOne({ _id: id, user });
+    notificationEvent.emit('update', user);
   };
 
   notificationSchema.statics.removeActivity = async function (activity) {

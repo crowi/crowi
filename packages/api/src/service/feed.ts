@@ -2,6 +2,7 @@ import {
   ALL_SCOPES,
   type CreateFeedRequest,
   FEED_LIMITS,
+  FEED_READ_LIMITS,
   type FeedCondition,
   type FeedDefinition,
   FeedDefinitionSchema,
@@ -12,7 +13,6 @@ import {
   type FeedLatestPage,
   type FeedListResponse,
   type FeedPreviewRequest,
-  FEED_READ_LIMITS,
   type FeedReadAllChange,
   type FeedReadAllRequest,
   type FeedReadAllResponse,
@@ -20,11 +20,11 @@ import {
   type FeedReadResponse,
   type FeedReadUndoRequest,
   type FeedReadUndoResponse,
-  type FeedUnreadCountsResponse,
   type FeedResponse,
   type FeedResponseDefinition,
   type FeedRoleRef,
   type FeedSummary,
+  type FeedUnreadCountsResponse,
   type FeedUserRef,
   feedValidationDetails,
   type ListFeedsRequest,
@@ -33,11 +33,9 @@ import {
 } from '@crowi/api-contract';
 import type { SearchDriver } from '@crowi/plugin-api';
 import Debug from 'debug';
-import { z } from 'zod';
-
 import type { FeedRecord, FeedRepository, FeedSummaryRecord, FeedUpdateInput } from 'src/repository/feed-repository';
-import { FeedPageQueryTimeoutError, type PageListRowSource, type PageRepository } from 'src/repository/page-repository';
 import type { PageReadRepository, PageReadRow } from 'src/repository/page-read-repository';
+import { FeedPageQueryTimeoutError, type PageListRowSource, type PageRepository } from 'src/repository/page-repository';
 import { RevisionQueryTimeoutError, type RevisionRepository } from 'src/repository/revision-repository';
 import type { UserProfileRow, UserRepository } from 'src/repository/user-repository';
 import { decodeFeedCursor, encodeFeedCursor, FeedCursorDecodeError, type FeedPosition, positionOfPageRow } from 'src/service/feed-cursor';
@@ -62,6 +60,7 @@ import { isValidObjectId } from 'src/util/object-id';
 import { buildRevisionExcerpt } from 'src/util/page-excerpt';
 import { toPageListRowResponse } from 'src/util/page-list-response';
 import { isDeletedUserStatus } from 'src/util/response-fields';
+import { z } from 'zod';
 
 const debug = Debug('crowi:service:feed');
 
@@ -71,6 +70,10 @@ export const FEED_READ_SCAN_BATCH = 100;
 export const FEED_READ_SCAN_DEADLINE_MS = 3000;
 export const FEED_READ_COUNTS_BUDGET_MS = 3000;
 export const FEED_READ_COUNTS_MAX_FEEDS = FEED_READ_LIMITS.maxCountsFeeds;
+
+/** Who may see a feed: everyone for a workspace feed, only its owner otherwise. */
+export const canViewFeed = (feed: Readonly<{ visibility: string; ownerId: string }>, userId: string): boolean =>
+  feed.visibility === 'workspace' || feed.ownerId === userId;
 
 export type FeedValidationDetails = Readonly<{ fieldErrors: Record<string, string[]>; formErrors: string[] }>;
 export type CreateFeedServiceInput = FeedRoleActor & Readonly<{ request: CreateFeedRequest }>;
@@ -661,7 +664,7 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
   const findVisible = async (actorId: string, feedId: string): Promise<FeedRecord | null> => {
     if (!isValidObjectId(feedId)) return null;
     const record = await deps.feeds.findById(feedId);
-    if (record === null || (record.visibility === 'private' && record.ownerId !== actorId)) return null;
+    if (record === null || !canViewFeed(record, actorId)) return null;
     return record;
   };
 

@@ -19,19 +19,25 @@ export type NotificationStatus = z.infer<typeof NotificationStatusSchema>;
 // MENTION is dispatched by RFC-0002 Phase 8 mention-dispatch listener.
 // UPDATE is fanned out to watchers on a page body revision
 // (feature-page-update-notification).
-export const NotificationActionSchema = z.enum(['COMMENT', 'LIKE', 'MENTION', 'UPDATE']);
+// FEED (new pages of a saved feed) and FEED_PAUSED (its Slack delivery stopped) target a Feed.
+const PageNotificationActionSchema = z.enum(['COMMENT', 'LIKE', 'MENTION', 'UPDATE']);
+const FeedNotificationActionSchema = z.enum(['FEED', 'FEED_PAUSED']);
+export const NotificationActionSchema = z.enum([...PageNotificationActionSchema.options, ...FeedNotificationActionSchema.options]);
 export const NotificationActionEnum = {
   COMMENT: 'COMMENT',
   LIKE: 'LIKE',
   MENTION: 'MENTION',
   UPDATE: 'UPDATE',
+  FEED: 'FEED',
+  FEED_PAUSED: 'FEED_PAUSED',
 } as const;
 export type NotificationAction = z.infer<typeof NotificationActionSchema>;
 
-// Notification target model enum - currently only Page is supported
-export const NotificationTargetModelSchema = z.enum(['Page']);
+// Notification target model enum
+export const NotificationTargetModelSchema = z.enum(['Page', 'Feed']);
 export const NotificationTargetModelEnum = {
   PAGE: 'Page',
+  FEED: 'Feed',
 } as const;
 export type NotificationTargetModel = z.infer<typeof NotificationTargetModelSchema>;
 
@@ -46,18 +52,40 @@ export const PageRefSchema = PageSchema.pick({
 });
 export type PageRef = z.infer<typeof PageRefSchema>;
 
-// Notification schema - matches NotificationDocument shape with target populated
-// to a lightweight PageRef and actionUsers virtual resolved to UserPublicSchema[].
-export const NotificationSchema = z.object({
+// Lightweight Feed reference; both fields are empty when the reader can no longer see the feed.
+export const FeedRefSchema = z.object({ _id: z.string(), name: z.string() }).strict();
+export type FeedRef = z.infer<typeof FeedRefSchema>;
+
+const notificationBase = {
   _id: z.string(),
   user: z.string(),
-  targetModel: NotificationTargetModelSchema,
-  target: PageRefSchema,
-  action: NotificationActionSchema,
   status: NotificationStatusSchema,
   actionUsers: z.array(UserPublicSchema),
   createdAt: z.string(),
+};
+
+// Notification schema - matches NotificationDocument shape with target populated
+// to a lightweight reference and actionUsers virtual resolved to UserPublicSchema[].
+export const PageNotificationSchema = z.object({
+  ...notificationBase,
+  targetModel: z.literal('Page'),
+  target: PageRefSchema,
+  action: PageNotificationActionSchema,
 });
+export type PageNotification = z.infer<typeof PageNotificationSchema>;
+
+export const FeedNotificationSchema = z.object({
+  ...notificationBase,
+  targetModel: z.literal('Feed'),
+  target: FeedRefSchema,
+  action: FeedNotificationActionSchema,
+  // Null for FEED_PAUSED. `truncated` means `itemCount` is a lower bound.
+  itemCount: z.number().int().nullable(),
+  truncated: z.boolean().nullable(),
+});
+export type FeedNotification = z.infer<typeof FeedNotificationSchema>;
+
+export const NotificationSchema = z.discriminatedUnion('targetModel', [PageNotificationSchema, FeedNotificationSchema]);
 export type Notification = z.infer<typeof NotificationSchema>;
 
 // GET /notifications?limit&offset

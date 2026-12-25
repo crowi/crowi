@@ -186843,151 +186843,302 @@
                     "notifications": {
                       "type": "array",
                       "items": {
-                        "type": "object",
-                        "properties": {
-                          "_id": {
-                            "type": "string"
-                          },
-                          "user": {
-                            "type": "string"
-                          },
-                          "targetModel": {
-                            "type": "string",
-                            "enum": [
-                              "Page"
-                            ]
-                          },
-                          "target": {
+                        "oneOf": [
+                          {
                             "type": "object",
                             "properties": {
                               "_id": {
                                 "type": "string"
                               },
-                              "path": {
+                              "user": {
                                 "type": "string"
                               },
                               "status": {
-                                "type": [
-                                  "string",
-                                  "null"
-                                ],
+                                "type": "string",
                                 "enum": [
-                                  "wip",
-                                  "published",
-                                  "deleted",
-                                  "deprecated",
-                                  "draft",
-                                  null
+                                  "UNREAD",
+                                  "UNOPENED",
+                                  "OPENED"
+                                ]
+                              },
+                              "actionUsers": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "_id": {
+                                      "type": "string"
+                                    },
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "username": {
+                                      "type": "string"
+                                    },
+                                    "name": {
+                                      "type": "string"
+                                    },
+                                    "email": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string",
+                                          "format": "email"
+                                        },
+                                        {
+                                          "type": "string",
+                                          "enum": [
+                                            ""
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    "image": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
+                                    "introduction": {
+                                      "type": "string"
+                                    },
+                                    "createdAt": {
+                                      "type": "string"
+                                    },
+                                    "admin": {
+                                      "type": "boolean"
+                                    },
+                                    "status": {
+                                      "type": "integer",
+                                      "enum": [
+                                        1,
+                                        2,
+                                        3,
+                                        4,
+                                        5
+                                      ]
+                                    },
+                                    "deleted": {
+                                      "type": "boolean",
+                                      "enum": [
+                                        true
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "_id",
+                                    "username",
+                                    "name",
+                                    "email",
+                                    "createdAt"
+                                  ]
+                                }
+                              },
+                              "createdAt": {
+                                "type": "string"
+                              },
+                              "targetModel": {
+                                "type": "string",
+                                "enum": [
+                                  "Page"
+                                ]
+                              },
+                              "target": {
+                                "type": "object",
+                                "properties": {
+                                  "_id": {
+                                    "type": "string"
+                                  },
+                                  "path": {
+                                    "type": "string"
+                                  },
+                                  "status": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ],
+                                    "enum": [
+                                      "wip",
+                                      "published",
+                                      "deleted",
+                                      "deprecated",
+                                      "draft",
+                                      null
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "_id",
+                                  "path"
+                                ]
+                              },
+                              "action": {
+                                "type": "string",
+                                "enum": [
+                                  "COMMENT",
+                                  "LIKE",
+                                  "MENTION",
+                                  "UPDATE"
                                 ]
                               }
                             },
                             "required": [
                               "_id",
-                              "path"
+                              "user",
+                              "status",
+                              "actionUsers",
+                              "createdAt",
+                              "targetModel",
+                              "target",
+                              "action"
                             ]
                           },
-                          "action": {
-                            "type": "string",
-                            "enum": [
-                              "COMMENT",
-                              "LIKE",
-                              "MENTION",
-                              "UPDATE"
-                            ]
-                          },
-                          "status": {
-                            "type": "string",
-                            "enum": [
-                              "UNREAD",
-                              "UNOPENED",
-                              "OPENED"
-                            ]
-                          },
-                          "actionUsers": {
-                            "type": "array",
-                            "items": {
-                              "type": "object",
-                              "properties": {
-                                "_id": {
-                                  "type": "string"
-                                },
-                                "id": {
-                                  "type": "string"
-                                },
-                                "username": {
-                                  "type": "string"
-                                },
-                                "name": {
-                                  "type": "string"
-                                },
-                                "email": {
-                                  "anyOf": [
-                                    {
-                                      "type": "string",
-                                      "format": "email"
+                          {
+                            "type": "object",
+                            "properties": {
+                              "_id": {
+                                "type": "string"
+                              },
+                              "user": {
+                                "type": "string"
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "UNREAD",
+                                  "UNOPENED",
+                                  "OPENED"
+                                ]
+                              },
+                              "actionUsers": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "_id": {
+                                      "type": "string"
                                     },
-                                    {
-                                      "type": "string",
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "username": {
+                                      "type": "string"
+                                    },
+                                    "name": {
+                                      "type": "string"
+                                    },
+                                    "email": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string",
+                                          "format": "email"
+                                        },
+                                        {
+                                          "type": "string",
+                                          "enum": [
+                                            ""
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    "image": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
+                                    "introduction": {
+                                      "type": "string"
+                                    },
+                                    "createdAt": {
+                                      "type": "string"
+                                    },
+                                    "admin": {
+                                      "type": "boolean"
+                                    },
+                                    "status": {
+                                      "type": "integer",
                                       "enum": [
-                                        ""
+                                        1,
+                                        2,
+                                        3,
+                                        4,
+                                        5
+                                      ]
+                                    },
+                                    "deleted": {
+                                      "type": "boolean",
+                                      "enum": [
+                                        true
                                       ]
                                     }
-                                  ]
-                                },
-                                "image": {
-                                  "type": [
-                                    "string",
-                                    "null"
-                                  ]
-                                },
-                                "introduction": {
-                                  "type": "string"
-                                },
-                                "createdAt": {
-                                  "type": "string"
-                                },
-                                "admin": {
-                                  "type": "boolean"
-                                },
-                                "status": {
-                                  "type": "integer",
-                                  "enum": [
-                                    1,
-                                    2,
-                                    3,
-                                    4,
-                                    5
-                                  ]
-                                },
-                                "deleted": {
-                                  "type": "boolean",
-                                  "enum": [
-                                    true
+                                  },
+                                  "required": [
+                                    "_id",
+                                    "username",
+                                    "name",
+                                    "email",
+                                    "createdAt"
                                   ]
                                 }
                               },
-                              "required": [
-                                "_id",
-                                "username",
-                                "name",
-                                "email",
-                                "createdAt"
-                              ]
-                            }
-                          },
-                          "createdAt": {
-                            "type": "string"
+                              "createdAt": {
+                                "type": "string"
+                              },
+                              "targetModel": {
+                                "type": "string",
+                                "enum": [
+                                  "Feed"
+                                ]
+                              },
+                              "target": {
+                                "type": "object",
+                                "properties": {
+                                  "_id": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "_id",
+                                  "name"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "action": {
+                                "type": "string",
+                                "enum": [
+                                  "FEED",
+                                  "FEED_PAUSED"
+                                ]
+                              },
+                              "itemCount": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ]
+                              },
+                              "truncated": {
+                                "type": [
+                                  "boolean",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "_id",
+                              "user",
+                              "status",
+                              "actionUsers",
+                              "createdAt",
+                              "targetModel",
+                              "target",
+                              "action",
+                              "itemCount",
+                              "truncated"
+                            ]
                           }
-                        },
-                        "required": [
-                          "_id",
-                          "user",
-                          "targetModel",
-                          "target",
-                          "action",
-                          "status",
-                          "actionUsers",
-                          "createdAt"
                         ]
                       }
                     },
@@ -187468,151 +187619,302 @@
                   "type": "object",
                   "properties": {
                     "notification": {
-                      "type": "object",
-                      "properties": {
-                        "_id": {
-                          "type": "string"
-                        },
-                        "user": {
-                          "type": "string"
-                        },
-                        "targetModel": {
-                          "type": "string",
-                          "enum": [
-                            "Page"
-                          ]
-                        },
-                        "target": {
+                      "oneOf": [
+                        {
                           "type": "object",
                           "properties": {
                             "_id": {
                               "type": "string"
                             },
-                            "path": {
+                            "user": {
                               "type": "string"
                             },
                             "status": {
-                              "type": [
-                                "string",
-                                "null"
-                              ],
+                              "type": "string",
                               "enum": [
-                                "wip",
-                                "published",
-                                "deleted",
-                                "deprecated",
-                                "draft",
-                                null
+                                "UNREAD",
+                                "UNOPENED",
+                                "OPENED"
+                              ]
+                            },
+                            "actionUsers": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "_id": {
+                                    "type": "string"
+                                  },
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "username": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "email": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "format": "email"
+                                      },
+                                      {
+                                        "type": "string",
+                                        "enum": [
+                                          ""
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  "image": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "introduction": {
+                                    "type": "string"
+                                  },
+                                  "createdAt": {
+                                    "type": "string"
+                                  },
+                                  "admin": {
+                                    "type": "boolean"
+                                  },
+                                  "status": {
+                                    "type": "integer",
+                                    "enum": [
+                                      1,
+                                      2,
+                                      3,
+                                      4,
+                                      5
+                                    ]
+                                  },
+                                  "deleted": {
+                                    "type": "boolean",
+                                    "enum": [
+                                      true
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "_id",
+                                  "username",
+                                  "name",
+                                  "email",
+                                  "createdAt"
+                                ]
+                              }
+                            },
+                            "createdAt": {
+                              "type": "string"
+                            },
+                            "targetModel": {
+                              "type": "string",
+                              "enum": [
+                                "Page"
+                              ]
+                            },
+                            "target": {
+                              "type": "object",
+                              "properties": {
+                                "_id": {
+                                  "type": "string"
+                                },
+                                "path": {
+                                  "type": "string"
+                                },
+                                "status": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "enum": [
+                                    "wip",
+                                    "published",
+                                    "deleted",
+                                    "deprecated",
+                                    "draft",
+                                    null
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "_id",
+                                "path"
+                              ]
+                            },
+                            "action": {
+                              "type": "string",
+                              "enum": [
+                                "COMMENT",
+                                "LIKE",
+                                "MENTION",
+                                "UPDATE"
                               ]
                             }
                           },
                           "required": [
                             "_id",
-                            "path"
+                            "user",
+                            "status",
+                            "actionUsers",
+                            "createdAt",
+                            "targetModel",
+                            "target",
+                            "action"
                           ]
                         },
-                        "action": {
-                          "type": "string",
-                          "enum": [
-                            "COMMENT",
-                            "LIKE",
-                            "MENTION",
-                            "UPDATE"
-                          ]
-                        },
-                        "status": {
-                          "type": "string",
-                          "enum": [
-                            "UNREAD",
-                            "UNOPENED",
-                            "OPENED"
-                          ]
-                        },
-                        "actionUsers": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "_id": {
-                                "type": "string"
-                              },
-                              "id": {
-                                "type": "string"
-                              },
-                              "username": {
-                                "type": "string"
-                              },
-                              "name": {
-                                "type": "string"
-                              },
-                              "email": {
-                                "anyOf": [
-                                  {
-                                    "type": "string",
-                                    "format": "email"
+                        {
+                          "type": "object",
+                          "properties": {
+                            "_id": {
+                              "type": "string"
+                            },
+                            "user": {
+                              "type": "string"
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "UNREAD",
+                                "UNOPENED",
+                                "OPENED"
+                              ]
+                            },
+                            "actionUsers": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "_id": {
+                                    "type": "string"
                                   },
-                                  {
-                                    "type": "string",
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "username": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "email": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "format": "email"
+                                      },
+                                      {
+                                        "type": "string",
+                                        "enum": [
+                                          ""
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  "image": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "introduction": {
+                                    "type": "string"
+                                  },
+                                  "createdAt": {
+                                    "type": "string"
+                                  },
+                                  "admin": {
+                                    "type": "boolean"
+                                  },
+                                  "status": {
+                                    "type": "integer",
                                     "enum": [
-                                      ""
+                                      1,
+                                      2,
+                                      3,
+                                      4,
+                                      5
+                                    ]
+                                  },
+                                  "deleted": {
+                                    "type": "boolean",
+                                    "enum": [
+                                      true
                                     ]
                                   }
-                                ]
-                              },
-                              "image": {
-                                "type": [
-                                  "string",
-                                  "null"
-                                ]
-                              },
-                              "introduction": {
-                                "type": "string"
-                              },
-                              "createdAt": {
-                                "type": "string"
-                              },
-                              "admin": {
-                                "type": "boolean"
-                              },
-                              "status": {
-                                "type": "integer",
-                                "enum": [
-                                  1,
-                                  2,
-                                  3,
-                                  4,
-                                  5
-                                ]
-                              },
-                              "deleted": {
-                                "type": "boolean",
-                                "enum": [
-                                  true
+                                },
+                                "required": [
+                                  "_id",
+                                  "username",
+                                  "name",
+                                  "email",
+                                  "createdAt"
                                 ]
                               }
                             },
-                            "required": [
-                              "_id",
-                              "username",
-                              "name",
-                              "email",
-                              "createdAt"
-                            ]
-                          }
-                        },
-                        "createdAt": {
-                          "type": "string"
+                            "createdAt": {
+                              "type": "string"
+                            },
+                            "targetModel": {
+                              "type": "string",
+                              "enum": [
+                                "Feed"
+                              ]
+                            },
+                            "target": {
+                              "type": "object",
+                              "properties": {
+                                "_id": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "_id",
+                                "name"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "action": {
+                              "type": "string",
+                              "enum": [
+                                "FEED",
+                                "FEED_PAUSED"
+                              ]
+                            },
+                            "itemCount": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
+                            },
+                            "truncated": {
+                              "type": [
+                                "boolean",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "_id",
+                            "user",
+                            "status",
+                            "actionUsers",
+                            "createdAt",
+                            "targetModel",
+                            "target",
+                            "action",
+                            "itemCount",
+                            "truncated"
+                          ]
                         }
-                      },
-                      "required": [
-                        "_id",
-                        "user",
-                        "targetModel",
-                        "target",
-                        "action",
-                        "status",
-                        "actionUsers",
-                        "createdAt"
                       ]
                     }
                   },

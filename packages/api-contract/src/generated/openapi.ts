@@ -50015,19 +50015,9 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
-                            notifications: {
+                            notifications: ({
                                 _id: string;
                                 user: string;
-                                /** @enum {string} */
-                                targetModel: "Page";
-                                target: {
-                                    _id: string;
-                                    path: string;
-                                    /** @enum {string|null} */
-                                    status?: "wip" | "published" | "deleted" | "deprecated" | "draft" | null;
-                                };
-                                /** @enum {string} */
-                                action: "COMMENT" | "LIKE" | "MENTION" | "UPDATE";
                                 /** @enum {string} */
                                 status: "UNREAD" | "UNOPENED" | "OPENED";
                                 actionUsers: {
@@ -50046,7 +50036,48 @@ export interface paths {
                                     deleted?: true;
                                 }[];
                                 createdAt: string;
-                            }[];
+                                /** @enum {string} */
+                                targetModel: "Page";
+                                target: {
+                                    _id: string;
+                                    path: string;
+                                    /** @enum {string|null} */
+                                    status?: "wip" | "published" | "deleted" | "deprecated" | "draft" | null;
+                                };
+                                /** @enum {string} */
+                                action: "COMMENT" | "LIKE" | "MENTION" | "UPDATE";
+                            } | {
+                                _id: string;
+                                user: string;
+                                /** @enum {string} */
+                                status: "UNREAD" | "UNOPENED" | "OPENED";
+                                actionUsers: {
+                                    _id: string;
+                                    id?: string;
+                                    username: string;
+                                    name: string;
+                                    email: string | "";
+                                    image?: string | null;
+                                    introduction?: string;
+                                    createdAt: string;
+                                    admin?: boolean;
+                                    /** @enum {integer} */
+                                    status?: 1 | 2 | 3 | 4 | 5;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
+                                }[];
+                                createdAt: string;
+                                /** @enum {string} */
+                                targetModel: "Feed";
+                                target: {
+                                    _id: string;
+                                    name: string;
+                                };
+                                /** @enum {string} */
+                                action: "FEED" | "FEED_PAUSED";
+                                itemCount: number | null;
+                                truncated: boolean | null;
+                            })[];
                             pager: {
                                 prev: number | null;
                                 next: number | null;
@@ -50346,6 +50377,24 @@ export interface paths {
                                 _id: string;
                                 user: string;
                                 /** @enum {string} */
+                                status: "UNREAD" | "UNOPENED" | "OPENED";
+                                actionUsers: {
+                                    _id: string;
+                                    id?: string;
+                                    username: string;
+                                    name: string;
+                                    email: string | "";
+                                    image?: string | null;
+                                    introduction?: string;
+                                    createdAt: string;
+                                    admin?: boolean;
+                                    /** @enum {integer} */
+                                    status?: 1 | 2 | 3 | 4 | 5;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
+                                }[];
+                                createdAt: string;
+                                /** @enum {string} */
                                 targetModel: "Page";
                                 target: {
                                     _id: string;
@@ -50355,6 +50404,9 @@ export interface paths {
                                 };
                                 /** @enum {string} */
                                 action: "COMMENT" | "LIKE" | "MENTION" | "UPDATE";
+                            } | {
+                                _id: string;
+                                user: string;
                                 /** @enum {string} */
                                 status: "UNREAD" | "UNOPENED" | "OPENED";
                                 actionUsers: {
@@ -50373,6 +50425,16 @@ export interface paths {
                                     deleted?: true;
                                 }[];
                                 createdAt: string;
+                                /** @enum {string} */
+                                targetModel: "Feed";
+                                target: {
+                                    _id: string;
+                                    name: string;
+                                };
+                                /** @enum {string} */
+                                action: "FEED" | "FEED_PAUSED";
+                                itemCount: number | null;
+                                truncated: boolean | null;
                             };
                         };
                     };

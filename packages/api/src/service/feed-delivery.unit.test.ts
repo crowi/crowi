@@ -1,6 +1,7 @@
 import type { FeedDigest, FeedDigestDriver, FeedDigestSendResult } from '@crowi/plugin-api';
 
 import type { FeedDeliveryRecord, FeedDeliveryRepository } from 'src/repository/feed-delivery-repository';
+import type { FeedNotificationPrefRecord } from 'src/repository/feed-notification-pref-repository';
 import type { FeedNotificationRecord, FeedNotificationRepository } from 'src/repository/feed-notification-repository';
 import type { FeedRecord } from 'src/repository/feed-repository';
 import type { PageListRowSource } from 'src/repository/page-repository';
@@ -79,7 +80,31 @@ const okEvaluation = (rows: PageListRowSource[], extra: Partial<Extract<FeedDeli
   ...extra,
 });
 
-const setup = (options: { settings?: FeedNotificationRecord; rows?: PageListRowSource[]; ownerStatus?: number; driver?: boolean } = {}) => {
+const prefRow = (userId: string, extra: Partial<FeedNotificationPrefRecord> = {}): FeedNotificationPrefRecord => ({
+  id: `pref-${userId}`,
+  userId,
+  feedId: FEED,
+  enabled: true,
+  enabledAt: new Date('2026-03-01T00:00:00Z'),
+  cursor: null,
+  lastNotifiedAt: null,
+  ...extra,
+});
+
+type Bell = { id: string; userId: string; action: string; itemCount?: number; truncated?: boolean };
+
+type SetupOptions = {
+  settings?: FeedNotificationRecord;
+  rows?: PageListRowSource[];
+  ownerStatus?: number;
+  driver?: boolean;
+  /** Users with the Crowi notification on. */
+  recipients?: readonly string[];
+  inactive?: readonly string[];
+  visibility?: FeedRecord['visibility'];
+};
+
+const setup = (options: SetupOptions = {}) => {
   let now = START;
   let settings = options.settings ?? settingsRow();
   const deliveries: Delivery[] = [];
@@ -129,8 +154,8 @@ const setup = (options: { settings?: FeedNotificationRecord; rows?: PageListRowS
   };
   const deliveryRepository: FeedDeliveryRepository = {
     ensurePending: async ({ feedId, target, slotKey, runAt }) => {
-      const open = deliveries.some((d) => d.feedId === feedId && d.target === target && ['pending', 'claimed'].includes(d.state));
-      if (open || deliveries.some((d) => d.slotKey === slotKey)) return;
+      const same = deliveries.filter((d) => d.feedId === feedId && d.target === target);
+      if (same.some((d) => d.slotKey === slotKey || ['pending', 'claimed'].includes(d.state))) return;
       const base = { id: id(500 + deliveries.length), feedId, target, slotKey, attempts: 0 };
       deliveries.push({ ...base, state: 'pending', runAt, leaseOwner: null, leaseExpiresAt: null, reason: null });
     },
@@ -163,14 +188,55 @@ const setup = (options: { settings?: FeedNotificationRecord; rows?: PageListRowS
     }),
   };
   const evaluate = jest.fn(async (_input: EvaluateFeedForDeliveryInput) => okEvaluation(options.rows ?? [row(2), row(1)]));
-  const feeds = { findById: jest.fn(async (): Promise<FeedRecord | null> => feed) };
+  const feeds = { findById: jest.fn(async (): Promise<FeedRecord | null> => ({ ...feed, visibility: options.visibility ?? feed.visibility })) };
+  const prefs = new Map((options.recipients ?? []).map((userId) => [userId, prefRow(userId)]));
+  const prefRepository = {
+    listEnabledFeedIds: jest.fn(async () => (prefs.size > 0 ? [FEED] : [])),
+    findEnabledByFeed: jest.fn(async () => [...prefs.values()]),
+    advanceCursor: jest.fn(async ({ userId, from, to }) => {
+      const current = prefs.get(userId) as FeedNotificationPrefRecord;
+      if (current.cursor?.id !== from?.id) return false;
+      prefs.set(userId, { ...current, cursor: to });
+      return true;
+    }),
+    markNotified: jest.fn(async () => {}),
+  };
+  const bells: Bell[] = [];
+  let bellCount = 0;
+  const notifications = {
+    createFeedDigest: jest.fn(async ({ userId, itemCount, truncated }) => {
+      const bell = { id: `n${bellCount++}`, userId, action: 'FEED', itemCount, truncated };
+      bells.push(bell);
+      return bell.id;
+    }),
+    removeFeedDigest: jest.fn(async ({ id: bellId }) => {
+      bells.splice(
+        bells.findIndex((bell) => bell.id === bellId),
+        1,
+      );
+    }),
+    createFeedPaused: jest.fn(async ({ userId }) => {
+      bells.push({ id: `n${bellCount++}`, userId, action: 'FEED_PAUSED' });
+    }),
+  };
   const isReadableByEveryone = jest.fn(async () => true);
   const revisions = { findRenderSources: jest.fn(async (_ids: readonly string[]): Promise<readonly RevisionRenderSource[]> => []) };
   const services = createFeedDeliveryServices({
     feeds,
     settings: settingsRepository,
     deliveries: deliveryRepository,
-    users: { findByIds: jest.fn(async () => [{ id: OWNER, username: 'owner', name: 'Owner', status: options.ownerStatus ?? 2 }]) },
+    prefs: prefRepository,
+    notifications,
+    users: {
+      findByIds: jest.fn(async (ids: readonly string[]) =>
+        ids.map((userId) => ({
+          id: userId,
+          username: userId,
+          name: userId,
+          status: userId === OWNER ? (options.ownerStatus ?? 2) : options.inactive?.includes(userId) ? 3 : 2,
+        })),
+      ),
+    },
     revisions,
     readUserLang: async () => 'ja',
     baseUrl: () => 'https://wiki.example.com',
@@ -190,6 +256,10 @@ const setup = (options: { settings?: FeedNotificationRecord; rows?: PageListRowS
     revisions,
     deliveryRepository,
     settingsRepository,
+    prefRepository,
+    prefs,
+    notifications,
+    bells,
     driver,
     settings: () => settings,
     patch,
@@ -455,5 +525,117 @@ describe('the clock', () => {
     await s.tick();
     expect(leases).toEqual(Array(4).fill(FEED_DELIVERY_LEASE_MS));
     expect((s.deliveries[3].leaseExpiresAt as Date).getTime()).toBe(START.getTime() + minutes(3) + FEED_DELIVERY_LEASE_MS);
+  });
+});
+
+describe('notifying the recipients of a feed', () => {
+  const ALICE = id(2);
+  const BOB = id(3);
+  const off = settingsRow({ enabled: false });
+  const crowi = (options: SetupOptions) => setup({ settings: off, visibility: 'workspace', ...options });
+
+  it('makes one row per feed and window and one notification per recipient', async () => {
+    const s = crowi({ recipients: [ALICE, BOB] });
+    await s.tick();
+    await s.tick();
+    expect(s.deliveries).toHaveLength(1);
+    expect(s.deliveries[0]).toMatchObject({ target: 'crowi', slotKey: `crowi:on-update:${START.getTime() / minutes(5)}`, state: 'sent' });
+    expect(s.bells.map((bell) => [bell.userId, bell.itemCount])).toEqual([
+      [ALICE, 2],
+      [BOB, 2],
+    ]);
+    expect(s.prefs.get(ALICE)?.cursor).toEqual({ updatedAt: row(2).updatedAt, id: row(2).id });
+    expect(s.evaluate.mock.calls.map(([input]) => [input.actorId, input.excludeLastUpdateUser])).toEqual([
+      [ALICE, ALICE],
+      [BOB, BOB],
+    ]);
+  });
+
+  it('skips inactive recipients and, for a private feed, everyone but its owner', async () => {
+    const inactive = crowi({ recipients: [ALICE, BOB], inactive: [ALICE] });
+    await inactive.tick();
+    expect(inactive.bells.map((bell) => bell.userId)).toEqual([BOB]);
+
+    const hidden = crowi({ recipients: [OWNER, ALICE], visibility: 'private' });
+    await hidden.tick();
+    expect(hidden.bells.map((bell) => bell.userId)).toEqual([OWNER]);
+    expect(hidden.evaluate).toHaveBeenCalledTimes(1);
+  });
+
+  it('carries on past a recipient whose evaluation fails', async () => {
+    const s = crowi({ recipients: [ALICE, BOB] });
+    s.evaluate.mockRejectedValueOnce(new Error('boom'));
+    await s.tick();
+    expect(s.bells.map((bell) => bell.userId)).toEqual([BOB]);
+    expect(s.deliveries[0]).toMatchObject({ state: 'sent' });
+    expect(s.prefs.get(ALICE)?.cursor).toBeNull();
+  });
+
+  it('says nothing and keeps the cursor when nobody else updated anything', async () => {
+    const s = crowi({ recipients: [ALICE], rows: [] });
+    await s.tick();
+    expect(s.bells).toHaveLength(0);
+    expect(s.prefRepository.advanceCursor).not.toHaveBeenCalled();
+  });
+
+  it('takes its notification back when the cursor had already moved', async () => {
+    const s = crowi({ recipients: [ALICE] });
+    s.prefRepository.advanceCursor.mockResolvedValueOnce(false);
+    await s.tick();
+    expect(s.notifications.removeFeedDigest).toHaveBeenCalledWith({ id: 'n0', userId: ALICE });
+    expect(s.bells).toHaveLength(0);
+  });
+
+  it('keeps a delivered notification when the lease was lost', async () => {
+    const s = crowi({ recipients: [ALICE] });
+    (s.deliveryRepository.markSent as jest.Mock).mockResolvedValueOnce(false);
+    await s.tick();
+    expect(s.bells).toHaveLength(1);
+    expect(s.prefs.get(ALICE)?.cursor).not.toBeNull();
+  });
+
+  it('gives one notification when two runs of the same row deliver at once', async () => {
+    const s = crowi({ recipients: [ALICE] });
+    let second: Promise<unknown> | undefined;
+    s.notifications.createFeedDigest.mockImplementationOnce(async ({ userId }) => {
+      s.advance(FEED_DELIVERY_LEASE_MS + 1);
+      second = s.tick();
+      await second;
+      s.bells.push({ id: 'first', userId, action: 'FEED' });
+      return 'first';
+    });
+    await s.tick();
+    expect(second).toBeDefined();
+    expect(s.bells).toHaveLength(1);
+    expect(s.bells[0].id).not.toBe('first');
+  });
+});
+
+describe('telling the owner that Slack delivery paused', () => {
+  const failThrice = async (s: ReturnType<typeof setup>, result: FeedDigestSendResult) => {
+    s.reply(result);
+    for (let i = 0; i < 5; i++) {
+      await s.tick();
+      s.advance(minutes(61));
+    }
+  };
+
+  it('notifies the owner once per pause, and not for transient failures', async () => {
+    const transient = setup();
+    await failThrice(transient, TRANSIENT);
+    expect(transient.notifications.createFeedPaused).not.toHaveBeenCalled();
+
+    const s = setup();
+    await failThrice(s, PERMANENT);
+    expect(s.notifications.createFeedPaused).toHaveBeenCalledTimes(1);
+    expect(s.notifications.createFeedPaused).toHaveBeenCalledWith(expect.objectContaining({ userId: OWNER, feedId: FEED }));
+  });
+
+  it('keeps the pause when the notification cannot be written', async () => {
+    const s = setup();
+    s.notifications.createFeedPaused.mockRejectedValueOnce(new Error('boom'));
+    await failThrice(s, PERMANENT);
+    expect(s.settings().paused).toMatchObject({ reason: 'failed' });
+    expect(s.deliveries[2]).toMatchObject({ state: 'failed' });
   });
 });

@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { m } from '@paraglide/messages.js';
 import { describe, expect, it } from 'vitest';
-import { makeNotification, REDACTED_NOTIFICATION_TARGET } from '@/lib/test-utils/factories';
-import { buildNotificationMessage } from './notification-format';
+import { makeFeedNotification, makeNotification, REDACTED_NOTIFICATION_TARGET } from '@/lib/test-utils/factories';
+import { buildNotificationMessage, resolveActionLabel } from './notification-format';
 
 describe('buildNotificationMessage', () => {
   it('names the page by its short path segment for an ordinary target', () => {
@@ -30,5 +30,25 @@ describe('buildNotificationMessage — deleted actors', () => {
     const several = buildNotificationMessage(makeNotification({ actionUsers: [gone, { ...gone, _id: 'u-gone-2' }] }));
     expect(several).toContain(m['users.deleted_user']());
     expect(several).toContain('1');
+  });
+});
+
+describe('buildNotificationMessage — feeds', () => {
+  const name = 'Daily reports';
+
+  it('names the feed and the number of new pages, as a lower bound when truncated', () => {
+    expect(buildNotificationMessage(makeFeedNotification())).toBe(m['notifications.message_feed']({ name, count: 3 }));
+    expect(buildNotificationMessage(makeFeedNotification({ itemCount: 50, truncated: true }))).toBe(
+      m['notifications.message_feed_truncated']({ name, count: 50 }),
+    );
+  });
+
+  it('says that delivery paused, and names nothing for a feed the reader cannot see', () => {
+    expect(buildNotificationMessage(makeFeedNotification({ action: 'FEED_PAUSED', itemCount: null, truncated: null }))).toBe(
+      m['notifications.message_feed_paused']({ name }),
+    );
+    expect(buildNotificationMessage(makeFeedNotification({ target: { _id: '', name: '' } }))).toBe(m['notifications.message_feed_redacted']());
+    expect(resolveActionLabel('FEED')).toBe(m['notifications.action_feed']());
+    expect(resolveActionLabel('FEED_PAUSED')).toBe(m['notifications.action_feed_paused']());
   });
 });

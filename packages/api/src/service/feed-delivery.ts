@@ -11,14 +11,16 @@ import Debug from 'debug';
 
 import type { FeedDeliveryReason } from 'src/models/feed-delivery';
 import type { FeedDeliveryRecord, FeedDeliveryRepository } from 'src/repository/feed-delivery-repository';
+import type { FeedNotificationPrefRecord, FeedNotificationPrefRepository } from 'src/repository/feed-notification-pref-repository';
 import type { FeedNotificationRecord, FeedNotificationRepository } from 'src/repository/feed-notification-repository';
 import type { FeedRecord, FeedRepository } from 'src/repository/feed-repository';
 import type { PageListRowSource } from 'src/repository/page-repository';
 import type { RevisionRepository } from 'src/repository/revision-repository';
 import type { UserRepository } from 'src/repository/user-repository';
-import { type FeedServices, readRevisionExcerpts } from 'src/service/feed';
+import { canViewFeed, type FeedServices, readRevisionExcerpts } from 'src/service/feed';
 import type { FeedPosition } from 'src/service/feed-cursor';
 import {
+  CROWI_DELIVERY_TARGET,
   FEED_DELIVERY_BACKOFF_BASE_MS,
   FEED_DELIVERY_BACKOFF_MAX_MS,
   FEED_DELIVERY_DEADLINE_MS,
@@ -31,8 +33,9 @@ import {
   FEED_DELIVERY_RETRY_BACKOFF_MS,
   FEED_DELIVERY_SCAN_LIMIT,
 } from 'src/service/feed-delivery-constants';
-import { buildFeedDigest, digestLocaleOf, type DigestSourceItem } from 'src/service/feed-delivery-digest';
+import { buildFeedDigest, type DigestSourceItem, digestLocaleOf } from 'src/service/feed-delivery-digest';
 import {
+  crowiSlotKeyOf,
   FEED_DELIVERY_UPDATE_WINDOW_MS,
   onUpdateSlotStart,
   scheduleFloorOf,
@@ -58,11 +61,21 @@ export type FeedDigestContentDependencies = Readonly<{
   baseUrl: () => string | null;
 }>;
 
+/** Writes the bell notifications of a feed. */
+export type FeedNotificationWriter = Readonly<{
+  /** Returns the id of the new row. */
+  createFeedDigest: (input: { userId: string; feedId: string; itemCount: number; truncated: boolean; createdAt: Date }) => Promise<string>;
+  removeFeedDigest: (input: { id: string; userId: string }) => Promise<void>;
+  createFeedPaused: (input: { userId: string; feedId: string; createdAt: Date }) => Promise<void>;
+}>;
+
 export type FeedDeliveryDependencies = FeedDigestContentDependencies &
   Readonly<{
     feeds: Pick<FeedRepository, 'findById'>;
     settings: FeedNotificationRepository;
     deliveries: FeedDeliveryRepository;
+    prefs: Pick<FeedNotificationPrefRepository, 'listEnabledFeedIds' | 'findEnabledByFeed' | 'advanceCursor' | 'markNotified'>;
+    notifications: FeedNotificationWriter;
     evaluate: FeedDeliveryEvaluator;
     isReadableByEveryone: (pageId: string) => Promise<boolean>;
     getSlackDriver: () => FeedDigestDriver | null;
@@ -160,9 +173,19 @@ export const createFeedDeliveryServices = (deps: FeedDeliveryDependencies): Feed
     return written;
   };
 
+  /** Best effort: the pause already holds, and the settings screen shows it either way. */
+  const notifyOwnerPaused = async (feedId: string, at: Date): Promise<void> => {
+    try {
+      const feed = await deps.feeds.findById(feedId);
+      if (feed) await deps.notifications.createFeedPaused({ userId: feed.ownerId, feedId, createdAt: at });
+    } catch {
+      debug('pause not notified %s', feedId);
+    }
+  };
+
   const recordFailure = async (feedId: string, code: FeedSlackFailureCode, permanent: boolean): Promise<void> => {
     const at = deps.now();
-    await deps.settings.recordFailure({
+    const { pausedNow } = await deps.settings.recordFailure({
       feedId,
       code,
       at,
@@ -170,6 +193,7 @@ export const createFeedDeliveryServices = (deps: FeedDeliveryDependencies): Feed
       pauseAfter: FEED_DELIVERY_MAX_CONSECUTIVE_FAILURES,
       retryNotBeforeFor: retryNotBeforeFor(at),
     });
+    if (pausedNow) await notifyOwnerPaused(feedId, at);
   };
 
   const failDelivery = async (row: FeedDeliveryRecord, { code, retryable, reason }: FailureInput): Promise<void> => {
@@ -256,11 +280,65 @@ export const createFeedDeliveryServices = (deps: FeedDeliveryDependencies): Feed
     debug('sent %s %s %d', row.feedId, row.slotKey, evaluation.totalItems);
   };
 
+  /** True when this recipient was told about new pages. */
+  const notifyRecipient = async (feed: FeedRecord, pref: FeedNotificationPrefRecord): Promise<boolean> => {
+    const { userId } = pref;
+    const [recipient] = await deps.users.findByIds([userId]);
+    if (recipient?.status !== UserPublicStatus.ACTIVE) return false;
+    if (!canViewFeed(feed, userId)) return false;
+
+    const evaluation = await deps.evaluate({
+      feed,
+      actorId: userId,
+      since: baselineOf(pref.enabledAt, pref.cursor),
+      limit: FEED_DELIVERY_SCAN_LIMIT,
+      maxScanRows: FEED_DELIVERY_MAX_SCAN_ROWS,
+      now: deps.now(),
+      excludeLastUpdateUser: userId,
+    });
+    // The cursor stays, so the next window picks these pages up again.
+    if (evaluation.kind !== 'ok' || evaluation.candidates.length === 0 || !evaluation.newest) return false;
+
+    const createdAt = deps.now();
+    const id = await deps.notifications.createFeedDigest({
+      userId,
+      feedId: feed.id,
+      itemCount: evaluation.totalItems,
+      truncated: evaluation.truncated,
+      createdAt,
+    });
+    // Another run of the same row moved the cursor first: its notification is the one that stays.
+    if (!(await deps.prefs.advanceCursor({ userId, feedId: feed.id, from: pref.cursor, to: evaluation.newest }))) {
+      await deps.notifications.removeFeedDigest({ id, userId });
+      return false;
+    }
+    await deps.prefs.markNotified({ userId, feedId: feed.id, at: createdAt });
+    return true;
+  };
+
+  const deliverCrowi = async (row: FeedDeliveryRecord): Promise<void> => {
+    const feed = await deps.feeds.findById(row.feedId);
+    if (!feed) return void (await skip(row, 'feed-missing'));
+    const prefs = await deps.prefs.findEnabledByFeed(row.feedId);
+    if (prefs.length === 0) return void (await skip(row, 'disabled'));
+    let notified = 0;
+    for (const pref of prefs) {
+      try {
+        if (await notifyRecipient(feed, pref)) notified++;
+      } catch {
+        debug('recipient skipped %s %s', row.feedId, pref.userId);
+      }
+    }
+    // A lost lease changes nothing here: the notifications whose cursor moved are delivered.
+    await deps.deliveries.markSent({ ...claimOf(row), itemCount: notified });
+    debug('sent %s %s %d', row.feedId, row.slotKey, notified);
+  };
+
   const deliver = async (row: FeedDeliveryRecord): Promise<void> => {
     const phase: { reason: FeedDeliveryReason } = { reason: 'evaluation-unavailable' };
     try {
       if (row.target === 'slack') await deliverSlack(row, phase);
-      else await skip(row, 'disabled');
+      else await deliverCrowi(row);
     } catch {
       try {
         await failDelivery(row, { code: 'transient', retryable: true, reason: phase.reason });
@@ -286,10 +364,27 @@ export const createFeedDeliveryServices = (deps: FeedDeliveryDependencies): Feed
     return page.length === FEED_DELIVERY_MAX_FEEDS_PER_TICK ? page[page.length - 1].id : null;
   };
 
+  /** One row per feed and window, whatever the number of recipients. */
+  let lastCrowiBucket: number | null = null;
+  const prepareCrowiRows = async (): Promise<void> => {
+    const now = deps.now();
+    const bucket = Math.floor(now.getTime() / FEED_DELIVERY_UPDATE_WINDOW_MS);
+    if (bucket === lastCrowiBucket) return;
+    for (const feedId of await deps.prefs.listEnabledFeedIds()) {
+      try {
+        await deps.deliveries.ensurePending({ feedId, target: CROWI_DELIVERY_TARGET, slotKey: crowiSlotKeyOf(bucket), runAt: now });
+      } catch {
+        debug('slot not prepared %s', feedId);
+      }
+    }
+    lastCrowiBucket = bucket;
+  };
+
   return {
     tick: async ({ feedScanCursor, isStopping = () => false }) => {
       if (isStopping()) return { feedScanCursor };
       const nextCursor = await prepareSlackRows(feedScanCursor);
+      await prepareCrowiRows();
       for (const row of await deps.deliveries.sweepExhausted({ now: deps.now(), limit: FEED_DELIVERY_MAX_CLAIMS_PER_TICK })) {
         if (row.target === 'slack') await recordFailure(row.feedId, 'attempts-exhausted', false);
       }
