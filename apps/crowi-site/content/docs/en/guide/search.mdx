@@ -75,6 +75,8 @@ Opening a feed in the web app shows its pages in a list next to the page you are
 
 The page is rendered as it is on its own screen. Below it you can like and unlike the page, and the comment count opens the page's comments in a new tab. "Open page" opens the page screen in a new tab.
 
+When you open a page that was updated since you last read it, you see only what changed, laid out like the page itself. A line on the left marks what was added or changed, and a strikethrough marks what was removed. Words added inside a changed block are also underlined (a block that is wholly new has only the line). "Show unchanged part" opens a folded part. Switch to "Full text" to see the current page: changed paragraphs have a line on the left, and only the place of a removed paragraph is shown (some changed paragraphs have no underline). "Next change" (in full text) or `c` moves to the next change. When the changes cannot be shown, you see the full text with a one-line notice.
+
 #### Unread and read
 
 Above the list you switch between "Unread" and "All". A page is unread when it has an update you have not read in its current form, or when you marked it unread. Only updates made after the point 7 days before you first saw a feed list or an unread count are included.
@@ -98,6 +100,7 @@ The keys work while the reading screen has focus. They do nothing in text fields
 | `n` | Open the next unread page |
 | `j` / `k` | Open the next or previous page |
 | `Space` | Scroll the page, then go to the next unread |
+| `c` | On an updated page, go to the next change |
 | `m` | Mark the open page as unread |
 | `v` | Open the open page in a new tab |
 | `Esc` | Close the page |
