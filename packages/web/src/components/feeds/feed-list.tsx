@@ -112,7 +112,7 @@ export function FeedList({ scope, onScopeChange }: FeedListProps) {
       {list.data && (
         <>
           {feeds.length > 0 ? (
-            <Card className="gap-0 divide-y overflow-hidden rounded-[8px] py-0">
+            <Card className="gap-0 divide-y overflow-hidden rounded-[8px] py-0 shadow-none">
               {feeds.map((feed) => (
                 <FeedListItem
                   key={feed.id}

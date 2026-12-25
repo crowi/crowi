@@ -70,11 +70,11 @@ export function FeedListItem({ feed, actor, count, latest, onDelete }: FeedListI
             </span>
           </span>
           {latest !== undefined && (
-            <span id={`${id}latest`} className="block truncate text-muted-foreground text-sm" title={latest?.title}>
+            <span id={`${id}latest`} className="block truncate text-sm leading-normal text-muted-foreground" title={latest?.title}>
               {latestText(latest)}
             </span>
           )}
-          <span id={`${id}meta`} className="mt-1 block text-xs text-muted-foreground [overflow-wrap:anywhere]">
+          <span id={`${id}meta`} className="mt-1 block text-xs leading-normal text-muted-foreground [overflow-wrap:anywhere]">
             {isSelf ? m['feeds.list.created_by_self']() : m['feeds.list.created_by']({ name: displayUserName(feed.owner, feed.owner.username) })}
           </span>
         </span>

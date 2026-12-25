@@ -100,9 +100,9 @@ function FeedSwitcher({ feed, counts, headingRef }: Pick<FeedReaderListProps, 'f
 
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
-      <h2 ref={headingRef} tabIndex={-1} className="mr-auto min-w-0 text-base font-semibold">
+      <h2 ref={headingRef} tabIndex={-1} className="-ml-1.5 mr-auto min-w-0 text-base font-semibold">
         <DropdownMenuTrigger
-          className="-ml-1.5 flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded px-1.5 py-1 hover:bg-muted"
+          className="flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded px-1.5 py-1 hover:bg-muted"
           aria-label={m['feeds.reader.switch_feed']({ name: feed.name })}
           title={feed.name}
         >
@@ -227,11 +227,11 @@ function Row({ item, selected, updated, onOpen }: { item: FeedItem; selected: bo
             {item.contentType === 'artifact' && <LayoutTemplate className="mt-1 size-3.5 shrink-0 text-muted-foreground" data-artifact-icon aria-hidden />}
           </span>
           {context && (
-            <span className="mt-0.5 block truncate text-xs text-muted-foreground" title={context}>
+            <span className="mt-0.5 block truncate text-xs leading-normal text-muted-foreground" title={context}>
               {context}
             </span>
           )}
-          <span className="mt-0.5 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+          <span className="mt-0.5 flex min-w-0 items-center gap-2 text-xs leading-normal text-muted-foreground">
             {user && <span className="min-w-0 truncate">{displayUserName(user, user.username)}</span>}
             <time className="shrink-0 whitespace-nowrap" dateTime={updatedAtOf(item)}>
               {formatDistanceToNow(updatedAtOf(item))}
@@ -242,7 +242,7 @@ function Row({ item, selected, updated, onOpen }: { item: FeedItem; selected: bo
               </span>
             )}
           </span>
-          {item.excerpt && <span className="mt-0.5 block truncate text-xs text-muted-foreground">{item.excerpt}</span>}
+          {item.excerpt && <span className="mt-0.5 block truncate text-xs leading-normal text-muted-foreground">{item.excerpt}</span>}
         </span>
       </button>
     </li>
@@ -273,7 +273,7 @@ export function FeedReaderList(props: FeedReaderListProps) {
           <FeedActions {...props} />
         </div>
         <div className="mt-1.5 flex items-center gap-1">
-          <div role="group" aria-label={m['feeds.reader.filter_label']()} className="inline-flex gap-0.5 rounded-md bg-muted p-[3px] text-sm">
+          <div role="group" aria-label={m['feeds.reader.filter_label']()} className="inline-flex gap-0.5 rounded-md bg-muted p-[3px] text-sm leading-normal">
             <button type="button" className={segmentClass} aria-pressed={filter === 'unread'} onClick={() => props.onFilter('unread')}>
               {m['feeds.reader.filter_unread']()}
               {props.unreadText !== null && ` ${props.unreadText}`}
@@ -328,7 +328,7 @@ export function FeedReaderList(props: FeedReaderListProps) {
 
         {groupItemsByDay(rows).map((group) => (
           <div key={group.key}>
-            <h3 className="sticky top-0 z-[2] bg-background px-4 pt-2.5 pb-[5px] text-xs font-semibold text-muted-foreground">{group.label}</h3>
+            <h3 className="sticky top-0 z-[2] bg-background px-4 pt-2.5 pb-[5px] text-xs leading-normal font-semibold text-muted-foreground">{group.label}</h3>
             <ul>
               {group.items.map((item) => (
                 <Row key={item._id} item={item} selected={item._id === props.openPageId} updated={props.isUpdated(item)} onOpen={props.onOpen} />

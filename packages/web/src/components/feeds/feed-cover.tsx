@@ -54,7 +54,9 @@ export function FeedCover({ feed, clauses, count, countText, noPages, canEdit, c
       </div>
       <div className="mx-auto max-w-[44rem] px-4 py-5 min-[46rem]:px-8 min-[46rem]:py-14">
         <h1 className="text-[26px] leading-[1.35] font-semibold [overflow-wrap:anywhere]">{feed.name}</h1>
-        {feed.description && <p className="mt-1.5 whitespace-pre-line text-muted-foreground [overflow-wrap:anywhere]">{feed.description}</p>}
+        {feed.description && (
+          <p className="mt-1.5 text-sm leading-normal whitespace-pre-line text-muted-foreground [overflow-wrap:anywhere]">{feed.description}</p>
+        )}
         <FeedDefinitionPanel definition={feed.definition} visibility={feed.visibility} />
         <div className="mb-3 empty:mb-0">
           <FeedDegradedNote definition={feed.definition} clauses={clauses} roleConditionsUnavailable={feed.degraded?.roleConditionsUnavailable} />
@@ -70,7 +72,7 @@ export function FeedCover({ feed, clauses, count, countText, noPages, canEdit, c
           )}
           {count && count.count === 0 && count.truncated && <span className="text-sm text-muted-foreground">{countText}</span>}
           {exactZero && noPages === false && (
-            <span className="mr-2 inline-flex items-center gap-1.5 font-semibold text-primary">
+            <span className="mr-2 inline-flex items-center gap-1.5 text-sm font-semibold text-primary">
               <CheckCheck className="size-4" aria-hidden />
               {m['feeds.reader.empty_unread_all_read']()}
             </span>

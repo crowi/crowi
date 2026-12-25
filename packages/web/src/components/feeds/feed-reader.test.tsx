@@ -769,7 +769,7 @@ describe('the open page', () => {
 
     const card = within(pane()).getByRole('button', { name: /2026\/12\/24/ });
     expect(card).toHaveTextContent('/user/sato/memo/');
-    expect(within(pane()).getByText('/docs/guide-1')).toBeInTheDocument();
+    expect(within(pane()).getByText('/docs/')).toBeInTheDocument();
   });
 
   it('reads the body again when the list holds a newer revision or the window regains focus', async () => {

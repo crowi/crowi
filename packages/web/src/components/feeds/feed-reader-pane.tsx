@@ -15,7 +15,7 @@ import { UserAvatar } from '@/components/user-avatar';
 import { formatDistanceToNow } from '@/lib/date-utils';
 import type { FeedCount } from '@/lib/feed-unread';
 import { displayUserName, resolveDisplayUser } from '@/lib/page-display-user';
-import { pageDisplayName, pagePathToHref, pageTitleContext } from '@/lib/page-path';
+import { pageDisplayName, pageDisplayParent, pagePathToHref, pageTitleContext } from '@/lib/page-path';
 import { SCROLL_TARGETS } from '@/lib/scroll-to-section';
 import { canMarkPageRead, useBodyShown, useMarkPageReadOnView } from '@/lib/use-feed-read';
 import type { usePage } from '@/lib/use-page';
@@ -97,7 +97,7 @@ function Article({ page, paneRef, updated, onReadResult, onNextUnread, nextRow, 
       aria-labelledby={headingId}
       className="mx-auto max-w-[54rem] px-5 pt-[18px] pb-7 min-[46rem]:px-[22px] min-[46rem]:pt-7 min-[46rem]:pb-14 min-[64.0625rem]:px-8"
     >
-      <p className="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">{page.path}</p>
+      <p className="font-mono text-xs leading-normal text-muted-foreground [overflow-wrap:anywhere]">{pageDisplayParent(page.path)}</p>
       <h1 id={headingId} className="mt-1 text-[22px] leading-[1.35] font-semibold [overflow-wrap:anywhere] min-[46rem]:text-[26px]">
         {pageDisplayName(page.path)}
       </h1>
@@ -149,7 +149,7 @@ function Article({ page, paneRef, updated, onReadResult, onNextUnread, nextRow, 
         <button
           type="button"
           onClick={onNextUnread}
-          className="mt-6 hidden w-full cursor-pointer items-center gap-3.5 rounded-lg border px-[18px] py-3.5 text-left hover:bg-accent min-[46rem]:flex"
+          className="mt-6 hidden w-full cursor-pointer items-center gap-3.5 rounded-lg border px-[18px] py-3.5 text-left text-sm leading-normal hover:bg-accent min-[46rem]:flex"
         >
           <span className="grid min-w-0 flex-1">
             <span className="text-xs text-muted-foreground">
@@ -166,7 +166,7 @@ function Article({ page, paneRef, updated, onReadResult, onNextUnread, nextRow, 
         </button>
       )}
       {!nextRow && allRead && (
-        <div className="mt-6 flex w-full flex-wrap items-center gap-3.5 rounded-lg border px-[18px] py-3.5 text-primary">
+        <div className="mt-6 flex w-full flex-wrap items-center gap-3.5 rounded-lg border px-[18px] py-3.5 text-sm leading-normal text-primary">
           <CheckCheck className="size-4 shrink-0" aria-hidden />
           <p className="mr-auto font-semibold text-foreground">{m['feeds.reader.empty_unread_all_read']()}</p>
           <Button asChild variant="outline" size="sm" className="text-foreground">

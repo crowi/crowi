@@ -52,7 +52,7 @@ export function LikeButton({ pageId, isLiked, iconOnly = false, count }: LikeBut
       aria-pressed={isLiked}
       title={isError && error instanceof Error ? error.message : undefined}
     >
-      <Icon className={`${iconClass} mr-1`} />
+      <Icon className={count === undefined ? `${iconClass} mr-1` : iconClass} />
       {count ?? label}
     </Button>
   );

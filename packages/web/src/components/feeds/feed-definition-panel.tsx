@@ -113,7 +113,7 @@ export function FeedDefinitionPanel({ definition, visibility }: FeedDefinitionPa
   const view = describeFeedDefinition(definition);
 
   return (
-    <div className="my-[22px] border-y py-2 text-sm">
+    <div className="my-[22px] border-y py-2 text-sm leading-normal">
       {view.lockedDefinition ? (
         <p className="py-[5px]">{m['feeds.view.locked_condition']()}</p>
       ) : (
