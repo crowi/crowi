@@ -12,7 +12,7 @@ import { feedEntryHref } from '@/lib/feed-unread';
 import { useAdminPendingUsersCount } from '@/lib/use-admin-users';
 import { useAuth } from '@/lib/use-auth';
 import { useFeedUnreadCounts } from '@/lib/use-feed-read';
-import { useSidebarFeeds } from '@/lib/use-feeds';
+import { useSidebarFeeds } from '@/lib/feed-api';
 import { useReloadOnCurrentRoute } from '@/lib/use-reload-on-current-route';
 import { cn } from '@/lib/utils';
 

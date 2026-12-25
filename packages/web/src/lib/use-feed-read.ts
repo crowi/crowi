@@ -20,7 +20,7 @@ import { apiClient } from './api-client';
 import { takeLinkShareLanding } from './link-share-landing';
 import { pageKeys } from './page-query-keys';
 import { useAuth } from './use-auth';
-import { toFeedApiError } from './use-feeds';
+import { toFeedApiError } from './feed-api';
 
 export const FEED_READ_ALL_MAX_CALLS = 10;
 

@@ -8,7 +8,7 @@ const { usePathname, useAuth, useSidebarFeeds, useFeedUnreadCounts } = vi.hoiste
   useSidebarFeeds: vi.fn(),
   useFeedUnreadCounts: vi.fn(),
 }));
-vi.mock('@/lib/use-feeds', () => ({ useSidebarFeeds }));
+vi.mock('@/lib/feed-api', () => ({ useSidebarFeeds }));
 vi.mock('@/lib/use-feed-read', () => ({ useFeedUnreadCounts }));
 vi.mock('next/navigation', () => ({ usePathname }));
 vi.mock('next/link', () => nextLinkMockModule());

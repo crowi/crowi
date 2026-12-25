@@ -5,6 +5,7 @@ import { ApiErrorSchema, ServiceUnavailableErrorSchema, ValidationErrorSchema } 
 import { PageListRowWithCallerAccessSchema } from './page';
 import { SearchPageTypeSchema } from './search';
 import { DeletedUserMarkerSchema } from './user-public';
+import { FEED_READ_LIMITS } from './feed-read-limits';
 
 /**
  * RFC-0027 — customized feeds: definition grammar, caps, cursor and request / response shapes.
@@ -361,13 +362,7 @@ export const UpdateFeedRequestSchema = z
   .strict();
 export type UpdateFeedRequest = z.infer<typeof UpdateFeedRequestSchema>;
 
-/** Caps of the read-state routes: how many unread pages a count or "mark all read" handles, and how far it looks. */
-export const FEED_READ_LIMITS = {
-  maxCount: 100,
-  scanLimit: 500,
-  maxPageIdsPerRequest: 100,
-  maxCountsFeeds: 100,
-} as const;
+export { FEED_READ_LIMITS };
 
 const queryLimit = z.coerce.number().int().min(1).max(FEED_LIMITS.maxLimit).default(FEED_DEFAULT_LIMIT);
 
