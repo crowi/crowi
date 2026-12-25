@@ -484,3 +484,69 @@ describe('LoginForm passkey sign-in', () => {
     expect(screen.queryByRole('button', { name: m['passkey.s19']() })).toBeNull();
   });
 });
+
+describe('LoginForm on an external-only wiki', () => {
+  const externalOnly = { data: makeAppInfo({ canSelfRegister: false, registration: 'external-only' }), isLoading: false, isError: false };
+  const google = { data: [{ name: 'google', buttonLabel: 'Google' }] };
+  const emailField = () => screen.queryByLabelText(m['auth.login.email_label']());
+  const toggle = () => screen.queryByRole('button', { name: m['auth.login.password_toggle']() });
+
+  it('folds the password fields below the provider and passkey buttons, and opens them with the focus on the address', () => {
+    mockAppInfo(externalOnly);
+    useAuthProviders.mockReturnValue(google);
+    usable.current = true;
+    render(<LoginForm />);
+
+    expect(emailField()).toBeNull();
+    expect(registerLink()).toHaveAttribute('href', '/register');
+    const names = screen.getAllByRole('button').map((button) => button.textContent);
+    expect(names).toEqual([m['auth.providers.sign_in_with']({ provider: 'Google' }), m['passkey.s19'](), m['auth.login.password_toggle']()]);
+
+    fireEvent.click(toggle()!);
+    expect(emailField()).toHaveFocus();
+    expect(toggle()).toBeNull();
+  });
+
+  it.each([
+    ['there is no usable provider', { data: [] }],
+    ['the provider list could not be read', { data: undefined, isError: true }],
+  ])('shows the password fields when %s, passkeys or not', (_label, providers) => {
+    mockAppInfo(externalOnly);
+    useAuthProviders.mockReturnValue(providers);
+    usable.current = true;
+    render(<LoginForm />);
+
+    expect(emailField()).toBeInTheDocument();
+    expect(toggle()).toBeNull();
+  });
+
+  it('draws nothing to move until the provider list has answered', () => {
+    mockAppInfo(externalOnly);
+    useAuthProviders.mockReturnValue({ data: undefined, isLoading: true });
+    render(<LoginForm />);
+
+    expect(emailField()).toBeNull();
+    expect(toggle()).toBeNull();
+  });
+
+  it.each([
+    ['open', true],
+    ['closed', false],
+  ])('keeps the fields open on an %s wiki', (registration, linked) => {
+    mockAppInfo({ data: makeAppInfo({ registration: registration as 'open' | 'closed' }), isLoading: false, isError: false });
+    useAuthProviders.mockReturnValue(google);
+    render(<LoginForm />);
+
+    expect(emailField()).toBeInTheDocument();
+    expect(registerLink() !== null).toBe(linked);
+  });
+
+  it('names a switched-off provider', () => {
+    searchParams.current = new URLSearchParams('error=provider_disabled');
+    mockAppInfo(externalOnly);
+    useAuthProviders.mockReturnValue(google);
+    render(<LoginForm />);
+
+    expect(screen.getByText(m['auth.login.federated_error.provider_disabled']())).toBeInTheDocument();
+  });
+});

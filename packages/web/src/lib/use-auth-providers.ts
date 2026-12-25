@@ -53,15 +53,21 @@ export function useAuthProviders() {
   });
 }
 
-/** Provider slugs the signed-in user has connected. Slugs only — see the API's response schema. */
+/** A connected provider. `label` is missing once no plugin registers it. */
+export interface LinkedAuthProvider {
+  provider: string;
+  label?: string;
+}
+
+/** The signed-in user's connected providers, switched off ones included. */
 export function useLinkedAuthProviders() {
-  return useQuery<string[]>({
+  return useQuery<LinkedAuthProvider[]>({
     queryKey: authProviderKeys.linked(),
     queryFn: async () => {
       const response = await apiClient.auth.providers.identities.$get();
       if (response.status !== 200) throw new Error(m['me.linked_accounts.load_failed']());
       const body = await response.json();
-      return body.identities.map((identity) => identity.provider);
+      return body.identities;
     },
   });
 }
