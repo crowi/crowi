@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { type ComponentProps, createElement, createRef, type PropsWithChildren } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { changeViewRenderer } from '@/components/editor/change-view-nodes';
 import { PageBody } from './page-body';
 import { PageContent } from './page-content';
 
@@ -130,5 +131,45 @@ describe('PageContent over PageBody', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Copy link to this section' }));
     expect(writeText).toHaveBeenLastCalledWith(`${window.location.origin}${window.location.pathname}#part`);
     expect(container.querySelector('[data-crowi-content-boundary="document"]')).not.toBeNull();
+  });
+
+  const paragraphTree = (value: string) => ({ type: 'root', children: [{ type: 'paragraph', children: [{ type: 'text', value }] }] });
+
+  it('renders a given tree instead of the revision, with the given components and change view', () => {
+    const tree = {
+      type: 'root',
+      children: [
+        { type: 'crowiChangeBlock', kind: 'added', blockIndex: 0, children: paragraphTree('~~kept~~').children },
+        { type: 'paragraph', children: [{ type: 'delete', children: [{ type: 'text', value: 'struck' }] }] },
+      ],
+    };
+    const components = {
+      'crowi-change-block': ({ kind, children }: { kind: string; children: React.ReactNode }) => <aside data-kind={kind}>{children}</aside>,
+    };
+    const { container } = renderBody({ tree, components, changeView: changeViewRenderer });
+    expect(container.querySelector('[data-kind="added"] p')?.textContent).toBe('~~kept~~');
+    expect(container.querySelector('s')?.textContent).toBe('struck');
+    expect(screen.queryByRole('link', { name: 'jump' })).toBeNull();
+  });
+
+  it('shows a given tree for an empty body and reports it as empty', () => {
+    const onRenderStatus = vi.fn();
+    renderBody({ page: makePage({ _id: 'r', body: '' }), tree: paragraphTree('removed text'), onRenderStatus });
+    expect(screen.getByText('removed text')).toBeTruthy();
+    expect(onRenderStatus).toHaveBeenCalledExactlyOnceWith('empty');
+  });
+
+  it.each(['x', ''])('shows nothing and reports failed for a tree that cannot be rendered (body "%s")', (body) => {
+    const onRenderStatus = vi.fn();
+    const { container } = renderBody({ page: makePage({ _id: 'r', body, renderedAst }), tree: cyclic, onRenderStatus });
+    expect(container.innerHTML).toBe('');
+    expect(onRenderStatus).toHaveBeenCalledExactlyOnceWith('failed');
+  });
+
+  it('renders again when only the tree changes', () => {
+    const props = { page, linkContext: { path: page.path, hasQuery: false }, targetHash: '', sanitizationKey: 'k' };
+    const { rerender } = render(<PageBody {...props} tree={paragraphTree('first')} />, { wrapper: withClient });
+    rerender(<PageBody {...props} tree={paragraphTree('second')} />);
+    expect(screen.getByText('second')).toBeTruthy();
   });
 });

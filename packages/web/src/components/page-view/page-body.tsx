@@ -6,6 +6,7 @@ import { m } from '@paraglide/messages.js';
 import { AlertCircle, Check, Copy, Edit2, Link2, RefreshCw, X } from 'lucide-react';
 import Link from 'next/link';
 import { createContext, type RefObject, useContext, useEffect, useMemo, useRef } from 'react';
+import type { ChangeViewRenderer } from '@/components/editor/change-view-nodes';
 import { EMBEDDED_ARTIFACT_PARAGRAPH } from '@/components/editor/embedded-artifact-paragraph';
 import {
   getFigureLayoutClassName,
@@ -48,6 +49,14 @@ export interface PageBodyProps {
   hashScrollContainer?: RefObject<HTMLElement | null>;
   /** Reports how far the body got. */
   onRenderStatus?: (status: PageBodyRenderStatus) => void;
+  /**
+   * The mdast to render instead of the revision's. A tree is shown even when the body is empty, and a tree that cannot
+   * be rendered shows nothing: the caller falls back.
+   */
+  tree?: unknown;
+  /** Components layered over the body's own; keep the map stable, a new one remounts its elements. */
+  components?: Record<string, unknown>;
+  changeView?: ChangeViewRenderer;
 }
 
 // `section` wrap + `<section>` highlight live in render-mdast.ts +
@@ -303,7 +312,7 @@ function ArtifactParagraph({ attachmentId, children, ...props }: ChildrenProps &
   return embedded ?? <Paragraph {...props}>{children}</Paragraph>;
 }
 
-const components = {
+const PAGE_BODY_COMPONENTS = {
   section: TargetedSection,
   h1: makeHeading('h1'),
   h2: makeHeading('h2'),
@@ -683,13 +692,16 @@ export function PageBody({
   sanitizationKey,
   hashScrollContainer,
   onRenderStatus,
+  tree,
+  components,
+  changeView,
 }: PageBodyProps) {
   const body = page.revision?.body || '';
   // RFC-0023 §14 — every `renderedAst` read goes through the defensive
   // `unwrapRenderedAst` normaliser (the web never receives the v1
   // envelope in normal operation; this guards against a future
   // header-emitting mistake / reverse-cache misconfiguration).
-  const renderedAst = unwrapRenderedAst(page.revision?.renderedAst);
+  const renderedAst = tree === undefined ? unwrapRenderedAst(page.revision?.renderedAst) : tree;
   const revisionId = page.revision?._id;
   const renderedAstArtifactKey = page.revision?.renderedAstArtifactKey;
 
@@ -729,10 +741,11 @@ export function PageBody({
       // The library's component map is typed against its bundled
       // hast types; our component prop signatures are React-typed,
       // so we cast at the boundary.
-      components: components as unknown as Parameters<typeof renderMdastToReactResult>[1]['components'],
+      components: { ...PAGE_BODY_COMPONENTS, ...components } as unknown as Parameters<typeof renderMdastToReactResult>[1]['components'],
+      changeView,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [revisionId, renderedAstArtifactKey, sanitization]);
+  }, [revisionId, renderedAstArtifactKey, sanitization, tree, components, changeView]);
 
   // Initial scroll. The browser's native anchor jump fires before
   // React commits, so the heading isn't there yet. Watch the document
@@ -823,14 +836,18 @@ export function PageBody({
     return stop;
   }, [body, targetHash]);
 
-  const status: PageBodyRenderStatus = !body ? 'empty' : renderResult.status === 'ok' ? 'rendered' : renderResult.status;
+  // A given tree can fail on its own, so its failure is reported even for an empty body.
+  const emptyStatus = !body && (tree === undefined || renderResult.status === 'ok');
+  const status: PageBodyRenderStatus = emptyStatus ? 'empty' : renderResult.status === 'ok' ? 'rendered' : renderResult.status;
 
   // `revisionId` is a dependency so a new revision that renders the same way is reported again.
   useEffect(() => {
     onRenderStatus?.(status);
   }, [onRenderStatus, status, revisionId]);
 
-  if (!body) {
+  if (tree !== undefined && renderResult.status !== 'ok') return null;
+
+  if (tree === undefined && !body) {
     return <div className="text-muted-foreground text-center py-8">This page has no content.</div>;
   }
 
