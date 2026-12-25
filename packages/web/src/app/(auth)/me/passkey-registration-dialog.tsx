@@ -15,12 +15,11 @@ import { DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/di
 import { FormErrorList } from '@/components/ui/form-error-list';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { getAccessToken } from '@/lib/auth-token';
-import { readUserId } from '@/lib/editor-reauth-account';
-import { authenticatePasskey, createPasskey, type PasskeyAttempt, type PasskeyFailure, passkeyError } from '@/lib/passkey-browser';
+import { authenticatePasskey, createPasskey, type PasskeyFailure, passkeyError } from '@/lib/passkey-browser';
+import { passkeyKeys } from '@/lib/passkey-keys';
 import { type PasskeyNotice, settingsNotice } from '@/lib/passkey-messages';
 import { type PasskeyAttemptHandle, usePasskeyAttempt } from '@/lib/use-passkey-attempt';
-import { keepSecurityTab, passkeyKeys, usePasskeyActions } from '@/lib/use-passkeys';
+import { keepSecurityTab, usePasskeyActions } from '@/lib/use-passkeys';
 import { useRateLimitHold } from '@/lib/use-rate-limit-hold';
 import { TwoFactorDialogShell } from './two-factor-dialog-shell';
 import { PasswordFactorFields } from './two-factor-factor-dialog';
@@ -105,13 +104,7 @@ export function RegistrationFlow({
     const token = intentRef.current;
     intentRef.current = null;
     if (!token || finishSentRef.current) return;
-    const own: PasskeyAttempt = {
-      signal: new AbortController().signal,
-      isActive: () => readUserId(getAccessToken()) === ownerId,
-      isExpired: () => false,
-      setDeadline: () => {},
-    };
-    await actions.cancel({ intentToken: token }, own);
+    await actions.cancel({ intentToken: token });
   };
 
   const fail = (failure: PasskeyFailure) => {

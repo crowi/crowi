@@ -26,8 +26,8 @@ vi.mock('./api-client', () => ({
 }));
 vi.mock('./auth-token', () => ({ storeTokens: api.storeTokens }));
 
+import { passkeyKeys } from './passkey-keys';
 import { makeApiResponse } from './test-utils/mocks';
-import { passkeyKeys } from './use-passkeys';
 import {
   type TwoFactorError,
   twoFactorKeys,

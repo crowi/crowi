@@ -25,8 +25,6 @@ export interface PasskeyFailure {
   retryAfterSeconds?: number;
 }
 
-export type PasskeyBrowserResult = PasskeyAuthenticationResponse | PasskeyRegistrationResponse;
-
 class PasskeyBrowserError extends Error {
   constructor(readonly failure: PasskeyFailure) {
     super(`passkey ${failure.kind}`);
@@ -101,11 +99,6 @@ export function supportsPasskeys(): boolean {
 }
 
 let promptSequence = 0;
-let cancelCurrent: (() => void) | null = null;
-
-export function cancelPasskeyPrompt(): void {
-  cancelCurrent?.();
-}
 
 /** Why an attempt that may no longer go on was stopped. */
 export const stoppedFailure = (attempt: PasskeyAttempt): PasskeyFailure => ({ kind: attempt.isExpired() ? 'expired' : 'interrupted' });
@@ -118,7 +111,6 @@ async function ceremony<T>(attempt: PasskeyAttempt, start: (library: WebAuthnLib
   const cancel = () => {
     if (promptId === promptSequence) library.WebAuthnAbortService.cancelCeremony();
   };
-  cancelCurrent = cancel;
   attempt.signal.addEventListener('abort', cancel);
   try {
     const response = await start(library);
@@ -128,7 +120,6 @@ async function ceremony<T>(attempt: PasskeyAttempt, start: (library: WebAuthnLib
     throw new PasskeyBrowserError(passkeyError(error, attempt));
   } finally {
     attempt.signal.removeEventListener('abort', cancel);
-    if (cancelCurrent === cancel) cancelCurrent = null;
   }
 }
 

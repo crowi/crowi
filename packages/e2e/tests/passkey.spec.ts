@@ -7,6 +7,7 @@ import { expect, test } from '../src/fixtures';
 import { extractInviteLink, waitForLatestMessageTo } from '../src/mailpit';
 import { EditorPage } from '../src/pages/editor-page';
 import { InviteAcceptPage } from '../src/pages/invite-accept-page';
+import { fulfillJson } from '../src/stub';
 
 /** The wording exists in both languages; the account's saved language picks which is shown. */
 const TEXT = {
@@ -290,17 +291,12 @@ test.describe('passkeys', () => {
       lastUsedAt: i % 2 === 0 ? null : new Date(Date.UTC(2026, 1, i)).toISOString(),
     }));
     await page.route(`${E2E_API_URL}/api/me/passkeys`, (route) =>
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        headers: { 'access-control-allow-origin': E2E_WEB_URL, 'access-control-allow-credentials': 'true' },
-        body: JSON.stringify({
-          capability: { available: true, rpId: 'localhost', origin: E2E_WEB_URL },
-          passkeys: items,
-          hasPassword: true,
-          localSignInAllowed: true,
-          totpEnabled: false,
-        }),
+      fulfillJson(route, {
+        capability: { available: true, rpId: 'localhost', origin: E2E_WEB_URL },
+        passkeys: items,
+        hasPassword: true,
+        localSignInAllowed: true,
+        totpEnabled: false,
       }),
     );
 

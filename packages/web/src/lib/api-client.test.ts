@@ -8,8 +8,7 @@ vi.mock('./runtime-env', () => ({ env: (key: string) => envMock(key) }));
 
 import { apiBaseUrl, apiFetch, apiFetchForPasskeys, apiFetchWithTimeout, apiOrigin, resolveApiUrl } from './api-client';
 import { setEditorOwner } from './editor-reauth-account';
-import { mkAccessToken } from './test-utils/mocks';
-import { mkToken } from './test-utils/passkeys';
+import { mkAccessToken, mkToken } from './test-utils/mocks';
 import { subscribeTokenRefreshed } from './token-refresh-notifier';
 
 describe('api base resolution', () => {

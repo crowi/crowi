@@ -16,14 +16,8 @@ import { getAccessToken, storeTokens } from './auth-token';
 import { readUserId } from './editor-reauth-account';
 import { API_TIMEOUT_MS, TIMEOUT_ABORT_REASON } from './fetch-timeout';
 import { type PasskeyAttempt, type PasskeyFailure, passkeyError, readHttpFailure, supportsPasskeys } from './passkey-browser';
+import { passkeyKeys } from './passkey-keys';
 import { authKeys } from './use-auth';
-
-export const passkeyKeys = {
-  all: ['passkeys'] as const,
-  capability: () => ['passkeys', 'capability'] as const,
-  statuses: () => ['passkeys', 'status'] as const,
-  status: (ownerId: string) => ['passkeys', 'status', ownerId] as const,
-};
 
 /**
  * Whether this wiki, at this address, can use passkeys. A failed read is an
@@ -46,16 +40,17 @@ export function usePasskeyCapability() {
   });
   const capability = query.data ?? null;
   const serverAvailable = capability?.available === true && typeof window !== 'undefined' && capability.origin === window.location.origin;
-  return { capability, isPending: query.isPending, serverAvailable, usable: serverAvailable && supportsPasskeys() };
+  const localSignInDisabled = capability?.available === false && capability.reason === 'LOCAL_SIGN_IN_DISABLED';
+  return { capability, isPending: query.isPending, serverAvailable, localSignInDisabled, usable: serverAvailable && supportsPasskeys() };
 }
 
 /** Only `code`, never a numeric status: the global handler must not read a 503 as a server outage. */
 export type PasskeyQueryError = Error & { code?: string };
 
 export function usePasskeyStatus(ownerId: string) {
-  const { capability, serverAvailable } = usePasskeyCapability();
+  const { serverAvailable, localSignInDisabled } = usePasskeyCapability();
   // A wiki that turned local sign-in off still lists the keys it holds.
-  const readable = serverAvailable || (capability?.available === false && capability.reason === 'LOCAL_SIGN_IN_DISABLED');
+  const readable = serverAvailable || localSignInDisabled;
   return useQuery({
     queryKey: passkeyKeys.status(ownerId),
     enabled: readable,
@@ -167,10 +162,10 @@ export function usePasskeyActions(ownerId: string) {
           }),
         ),
 
-      cancel: (input: { intentToken: string }, attempt: PasskeyAttempt) =>
-        attemptResult<void>(attempt, async () => {
-          const response = await apiClient.me.passkeys.registration.cancel.$post({ json: input }, transport(attempt));
-          if (response.status !== 204) return refused(response, attempt);
+      cancel: (input: { intentToken: string }) =>
+        attemptResult<void>(NEVER_STOPPED, async () => {
+          const response = await apiClient.me.passkeys.registration.cancel.$post({ json: input }, transport(NEVER_STOPPED));
+          if (response.status !== 204) return refused(response, NEVER_STOPPED);
           return { ok: true, data: undefined };
         }),
 

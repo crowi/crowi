@@ -5,7 +5,7 @@ import { getLocale, type Locale, locales, setLocale } from '@paraglide/runtime.j
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from './api-client';
 import { storeTokens } from './auth-token';
-import { passkeyKeys } from './use-passkeys';
+import { passkeyKeys } from './passkey-keys';
 import { twoFactorKeys } from './use-two-factor';
 
 function profileLangToLocale(lang: string | undefined | null): Locale | null {

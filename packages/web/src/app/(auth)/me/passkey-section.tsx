@@ -3,40 +3,23 @@
 import type { PasskeySummary } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
-import { useCallback, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { PASSKEYS_ANCHOR, registerPasskeysHeading } from '@/components/passkey/passkey-review-link';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
-import { getAccessToken } from '@/lib/auth-token';
-import { subscribeAuthTokenChange } from '@/lib/auth-token-store';
-import { readUserId } from '@/lib/editor-reauth-account';
 import { supportsPasskeys } from '@/lib/passkey-browser';
 import { usePasskeyCapability, usePasskeyStatus } from '@/lib/use-passkeys';
+import { useTokenUserId } from '@/lib/use-token-user-id';
 import { PasskeyManageDialog, type PasskeyManagementTarget } from './passkey-manage-dialog';
 import { PasskeyRegistrationDialog } from './passkey-registration-dialog';
 
 const MAX_PASSKEYS = 10;
 
-/** A write from another tab reaches `storage` only; one from this tab reaches the token store only. */
-function subscribeSessionUser(onChange: () => void): () => void {
-  const onStorage = (event: StorageEvent) => {
-    if (event.key === 'accessToken' || event.key === null) onChange();
-  };
-  window.addEventListener('storage', onStorage);
-  const unsubscribe = subscribeAuthTokenChange(onChange);
-  return () => {
-    window.removeEventListener('storage', onStorage);
-    unsubscribe();
-  };
-}
-
-const sessionUser = () => readUserId(getAccessToken());
-
 export function PasskeySection({ ownerId, currentEmail }: { ownerId: string; currentEmail: string }) {
   // Nothing of this account is shown, or offered, once the stored session is someone else's.
-  const userId = useSyncExternalStore(subscribeSessionUser, sessionUser, () => null);
+  const userId = useTokenUserId();
   const headingRef = useRef<HTMLDivElement | null>(null);
   const setHeading = useCallback((element: HTMLDivElement | null) => {
     headingRef.current = element;
@@ -67,7 +50,7 @@ const Notice = ({ children }: { children: React.ReactNode }) => (
 const newestFirst = (a: PasskeySummary, b: PasskeySummary) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || a.id.localeCompare(b.id);
 
 export function PasskeyList({ ownerId, currentEmail, focusHeading }: { ownerId: string; currentEmail: string; focusHeading: () => void }) {
-  const { capability, isPending: capabilityPending, serverAvailable, usable } = usePasskeyCapability();
+  const { capability, isPending: capabilityPending, serverAvailable, localSignInDisabled, usable } = usePasskeyCapability();
   const status = usePasskeyStatus(ownerId);
   const [adding, setAdding] = useState(false);
   const [target, setTarget] = useState<PasskeyManagementTarget | null>(null);
@@ -90,14 +73,14 @@ export function PasskeyList({ ownerId, currentEmail, focusHeading }: { ownerId: 
   let body: React.ReactNode;
   if (capabilityPending) body = loading;
   else if (capability === null) body = <Notice>{m['passkey.s49']()}</Notice>;
-  else if (!serverAvailable && !(capability.available === false && capability.reason === 'LOCAL_SIGN_IN_DISABLED')) {
+  else if (!serverAvailable && !localSignInDisabled) {
     body = <Notice>{m['passkey.s10']()}</Notice>;
   } else if (!status.data) {
     body = status.isError ? <LoadFailed onReload={() => void status.refetch()} /> : loading;
   } else {
     const { passkeys, hasPassword, localSignInAllowed } = status.data;
     const failed = status.isError;
-    const allowed = localSignInAllowed && !(capability.available === false && capability.reason === 'LOCAL_SIGN_IN_DISABLED');
+    const allowed = localSignInAllowed && !localSignInDisabled;
     const full = passkeys.length >= MAX_PASSKEYS;
     const canAdd = !failed && allowed && hasPassword && usable && !full;
 

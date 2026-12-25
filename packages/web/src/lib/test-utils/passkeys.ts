@@ -6,11 +6,7 @@
  */
 
 import { vi } from 'vitest';
-
-export function mkToken(userId: string, type: 'access' | 'refresh' = 'access', iat = 1): string {
-  const b64url = (o: unknown) => btoa(JSON.stringify(o)).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
-  return `${b64url({ alg: 'HS256', typ: 'JWT' })}.${b64url({ userId, type, iat })}.sig`;
-}
+import { mkToken } from './mocks';
 
 export const tokenPair = (userId: string, iat = 2) => ({
   accessToken: mkToken(userId, 'access', iat),

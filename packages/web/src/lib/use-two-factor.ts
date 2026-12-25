@@ -7,8 +7,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiClient } from './api-client';
 import { storeTokens } from './auth-token';
 import { errorMessage } from './error-message';
+import { passkeyKeys } from './passkey-keys';
 import { encodeProviderOrThrow } from './use-auth-providers';
-import { passkeyKeys } from './use-passkeys';
 
 export const twoFactorKeys = {
   all: ['two-factor'] as const,

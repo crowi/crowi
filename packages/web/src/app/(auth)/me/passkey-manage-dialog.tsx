@@ -13,9 +13,10 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { loginWithPassword, type TwoFactorChallenge } from '@/lib/auth-login';
 import type { PasskeyFailure } from '@/lib/passkey-browser';
+import { passkeyKeys } from '@/lib/passkey-keys';
 import { type PasskeyNotice, settingsNotice } from '@/lib/passkey-messages';
 import { usePasskeyAttempt } from '@/lib/use-passkey-attempt';
-import { keepSecurityTab, passkeyKeys, usePasskeyActions } from '@/lib/use-passkeys';
+import { keepSecurityTab, usePasskeyActions } from '@/lib/use-passkeys';
 import { useRateLimitHold } from '@/lib/use-rate-limit-hold';
 import { TwoFactorDialogShell } from './two-factor-dialog-shell';
 

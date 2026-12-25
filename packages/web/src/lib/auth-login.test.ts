@@ -25,7 +25,7 @@ vi.mock('./passkey-browser', async (importActual) => ({
 vi.mock('./auth-token', () => ({ storeTokens }));
 
 import { loginWithPasskey, loginWithPassword, verifyTwoFactor } from './auth-login';
-import { mkToken } from './test-utils/passkeys';
+import { mkToken } from './test-utils/mocks';
 
 const respond = (status: number, body: unknown) => ({ status, json: async () => body });
 const tokens = { accessToken: 'a', refreshToken: 'r', expiresIn: 3600, user: { id: 'user-a', username: 'alice' } };
