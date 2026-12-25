@@ -333,7 +333,7 @@ export const computeRevisionRenderArtifactsAsync = async (
  * a successful retry; the next read repeats this same scan against the
  * still-unmodified stored document.
  */
-async function resolvePendingRenderNodes(
+export async function resolvePendingRenderNodes(
   crowi: Crowi,
   storedAst: unknown,
   actor: RenderActor,

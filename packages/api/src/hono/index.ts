@@ -48,6 +48,7 @@ import { requireRevisionReaderSnapshot } from '../service/page-access/revision-r
 import { createPageCommentsService } from '../service/page-comments-read';
 import { createLikersService, createSeenUsersLister, createSeenUsersService, createWatchStatusService } from '../service/page-relations-read';
 import { createPathListService } from '../service/page-list';
+import { createPageChangeViewService } from '../service/page-change-view';
 import { createPageViewService, type RecordRecentlyViewedPage } from '../service/page-view';
 import { createRevisionDetailService, createRevisionsByIdsService } from '../service/revision-detail';
 import { createRevisionListService } from '../service/revision-list';
@@ -55,7 +56,7 @@ import { createUserPageService } from '../service/user-page';
 import { createUserPageListServices } from '../service/user-page-list';
 import type { ComputeRevisionRenderArtifacts } from '../service/revision-render-artifacts';
 import { createAuthRegistrationTerminal } from '../services/auth-registration';
-import { computeRevisionRenderArtifactsAsync } from '../util/page-response';
+import { computeRevisionRenderArtifactsAsync, resolvePendingRenderNodes } from '../util/page-response';
 import { resolveRedisKeyspaceIfEnabled } from '../util/redis-keyspace';
 import { createHonoApp, createJwtAuth } from './app';
 import { registerAccessTokenRoutes } from './handlers/access-token';
@@ -144,6 +145,7 @@ import { createPageCommentDeleteService, createPageCommentWriteService } from 's
 import { autoWatchPage } from 'src/util/auto-watch';
 import { createPageSeenWriteService } from 'src/service/page-seen-write';
 import { createWatchStatusWriteService } from 'src/service/page-watch-write';
+import { createPageChangeViewAuthorizer } from '../adapters/mongoose/page-change-view-authorizer';
 import { createPageRevisionReadAuthorizer } from '../adapters/mongoose/revision-list-authorizer';
 
 export type { CrowiHonoBindings } from './app';
@@ -419,6 +421,12 @@ export const buildHonoApp = (crowi: Crowi) => {
     listRevisions: createRevisionListService({ authorizer: pageRevisionReadAuthorizer, revisions: revisionRepository }),
     getRevision: createRevisionDetailService({ authorizer: pageRevisionReadAuthorizer, revisions: revisionRepository, computeRenderArtifacts }),
     getRevisionsByIds: createRevisionsByIdsService({ authorizer: pageRevisionReadAuthorizer, revisions: revisionRepository }),
+    getPageChangeView: createPageChangeViewService({
+      authorizer: createPageChangeViewAuthorizer(crowi),
+      revisions: revisionRepository,
+      computeRenderArtifacts,
+      resolvePendingRenderNodes: (storedAst, actor, pageId) => resolvePendingRenderNodes(crowi, storedAst, actor, pageId),
+    }),
   });
   // RFC-0021 Phase 3 — registered between revision and page so it reuses the
   // `/pages/*` auth apply revision installs, and so its `{pageId}/history` path

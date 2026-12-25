@@ -431,6 +431,18 @@ export default defineConfig([
     ['@crowi/api-contract', 'src/service/revision-detail', 'src/repository/revision-repository', 'src/util/rendered-ast-value'],
   ),
   readLayerDependencyGuard(
+    ['src/hono/handlers/page-change-view.ts'],
+    ['debug', './_helpers/errors', 'src/util/object-id'],
+    'The page change view handler',
+    ['@crowi/api-contract', 'src/service/page-change-view'],
+  ),
+  readLayerDependencyGuard(
+    ['src/service/page-change-view.ts'],
+    ['debug', 'src/renderer/version', 'src/service/rendered-ast-diff'],
+    'The page change view service',
+    ['@crowi/api-contract', '@crowi/plugin-api', 'src/repository/revision-repository', 'src/service/revision-render-artifacts'],
+  ),
+  readLayerDependencyGuard(
     ['src/hono/handlers/revision.ts'],
     [
       '@crowi/api-contract',
@@ -438,10 +450,11 @@ export default defineConfig([
       '../middleware/require-scope',
       './revision-list',
       './revision-detail',
+      './page-change-view',
       'src/util/rendered-ast-negotiation',
     ],
     'The revision route registration',
-    ['@hono/zod-openapi', 'src/crowi', '../app', 'src/service/revision-list', 'src/service/revision-detail'],
+    ['@hono/zod-openapi', 'src/crowi', '../app', 'src/service/revision-list', 'src/service/revision-detail', 'src/service/page-change-view'],
     [
       {
         selector: "CallExpression[callee.type='MemberExpression'][callee.property.name='model']",
