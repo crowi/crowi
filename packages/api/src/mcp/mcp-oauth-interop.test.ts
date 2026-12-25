@@ -24,7 +24,7 @@ import { buildMcpBinding, type McpBinding, PROTECTED_RESOURCE_METADATA_PATH } fr
 import request from 'supertest';
 
 const PATH_PREFIX = '/mcp-oauth-interop-test/';
-const BOTH_SCOPES = 'pages:read pages:write';
+const BOTH_SCOPES = 'pages:read pages:write attachments:write';
 const OPEN_POLICY = { enabled: true, allowedHosts: ['claude.ai', 'chatgpt.com'], scopeCap: 'read_write' };
 const DOCUMENTS: Record<string, Record<string, unknown>> = { [claudeAi.client_id]: claudeAi, [chatgpt.client_id]: chatgpt };
 
@@ -329,7 +329,9 @@ describe('MCP OAuth interoperability (end to end)', () => {
     await claudeClient.connect(connection.transport);
 
     expect(connection.transport.protocolVersion).toBe('2025-11-25');
-    expect(await toolNames(claudeClient)).toEqual(expect.arrayContaining(['crowi_get_page', 'crowi_create_page']));
+    expect(await toolNames(claudeClient)).toEqual(
+      expect.arrayContaining(['crowi_get_page', 'crowi_create_page', 'crowi_embed_html', 'crowi_begin_attachment_upload']),
+    );
     expect((await createPage(claudeClient, 'written')).isError).toBeFalsy();
     expect((await findPage('written'))?.creator?.toString()).toBe(user._id.toString());
     const read = await claudeClient.callTool({ name: 'crowi_get_page', arguments: { path: `${PATH_PREFIX}written` } });

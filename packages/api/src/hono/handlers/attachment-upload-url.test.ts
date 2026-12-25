@@ -585,6 +585,13 @@ describe('signed-URL attachment upload (Hono)', () => {
           expect(over.status).toBe(429);
           expect(over.json().error).toBe('rate_limited');
           expect(over.headers['retry-after']).toBeDefined();
+
+          // HTML sent as text counts towards the same limit.
+          const embedded = await request(app)
+            .post(`/api/pages/${page._id}/embedded-artifacts`)
+            .set(authHeaders(limited.accessToken))
+            .send({ title: 'Widget', html: '<p>x</p>' });
+          expect(embedded.status).toBe(429);
         });
         await crowi.model('User').deleteOne({ _id: limited.user._id });
       });

@@ -1,5 +1,5 @@
 /** Validation of a fetched client metadata document (RFC-0022 §5.3). */
-import { EXTERNAL_CLIENT_SCOPES } from '../external-oauth-policy';
+import { EXTERNAL_CLIENT_SCOPES, externalScopesOf } from '../external-oauth-policy';
 import type { CimdClientId } from './client-id';
 
 const MAX_NAME_CODE_POINTS = 128;
@@ -82,8 +82,7 @@ export function validateClientMetadataDocument(target: CimdClientId, document: R
   if (authMethods !== undefined && !isStringArray(authMethods)) return fail('V-6');
   if (authMethod !== 'none' && !authMethods?.includes('none')) return fail('V-6');
   if (scope !== undefined && typeof scope !== 'string') return fail('V-7');
-  const declared = scope === undefined ? null : scope.split(/\s+/);
-  const allowedScopes = EXTERNAL_CLIENT_SCOPES.filter((candidate) => declared === null || declared.includes(candidate));
+  const allowedScopes = scope === undefined ? [...EXTERNAL_CLIENT_SCOPES] : externalScopesOf(scope.split(/\s+/));
   if (allowedScopes.length === 0) return fail('V-7');
 
   return {

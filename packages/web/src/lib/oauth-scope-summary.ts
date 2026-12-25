@@ -21,6 +21,9 @@ export function summarizeOAuthScopes(scopes: readonly string[]): string[] {
   } else if (has('pages:write')) {
     phrases.push(m['admin.ai_integrations.scope_summary_pages_write']());
   }
+  if (has('attachments:write') && !has('write')) {
+    phrases.push(m['admin.ai_integrations.scope_summary_attachments_write']());
+  }
   if (has('page-access:propose') || has('roles:propose')) {
     phrases.push(m['admin.ai_integrations.scope_summary_propose']());
   }

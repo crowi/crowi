@@ -277,9 +277,16 @@ describe('External OAuth clients (/api/oauth)', () => {
     expect((await Refresh().findOne({ tokenHash: Refresh().hashToken(ok.body.refresh_token) }))?.revokedAt ?? null).toBeNull();
   });
 
+  it('a connection approved before files were part of writing keeps its scopes on refresh', async () => {
+    const pair = await connect();
+    await Refresh().updateOne({ tokenHash: Refresh().hashToken(pair.refresh_token) }, { $set: { scopes: ['pages:read', 'pages:write'] } });
+    const refreshed = await token(refreshBody(pair.refresh_token));
+    expect([refreshed.status, refreshed.body.scope]).toEqual([200, 'pages:read pages:write']);
+  });
+
   it('the scope cap narrows external exchange and refresh and never widens', async () => {
     const pair = await connect();
-    expect(pair.scope).toBe('pages:read pages:write');
+    expect(pair.scope).toBe('pages:read pages:write attachments:write');
     const cli = await token(await authorizeCode('crowi-cli', CLI_REDIRECT));
 
     const capped = await authorizeCode();
@@ -356,10 +363,10 @@ describe('External OAuth clients (/api/oauth)', () => {
     const server = async () => (await request(app).get('/.well-known/oauth-authorization-server')).body.scopes_supported;
     const readWrite = {
       metadata: [
-        ['pages:read', 'pages:write'],
-        ['pages:read', 'pages:write'],
+        ['pages:read', 'pages:write', 'attachments:write'],
+        ['pages:read', 'pages:write', 'attachments:write'],
       ],
-      challenge: 'pages:read pages:write',
+      challenge: 'pages:read pages:write attachments:write',
     };
 
     await clearPolicy();

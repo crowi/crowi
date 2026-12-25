@@ -88,7 +88,7 @@ Crowi fetches a client's document directly from port 443 of that host. It does n
 
 On the consent screen the user picks "Read only" or "Read and write" under "Permission to grant". Read and write is preselected. An external connection can only do what the user's own page permissions, the choice made at consent and the administrator's maximum all allow.
 
-The only scopes an external connection can use are reading and writing pages. The tools that add attachments and the tools that propose permission changes are not available; use them with a personal access token. A tool the connection lacks permission for returns an ordinary tool error, with no prompt to grant more on the spot.
+"Read and write" covers reading, creating, changing and deleting pages, and adding files. The tools that propose permission changes are not available; use them with a personal access token. A tool the connection lacks permission for returns an ordinary tool error, with no prompt to grant more on the spot.
 
 Lowering "Maximum access for external connections" to read only has these effects:
 
@@ -148,7 +148,7 @@ If connecting fails, first check that external connections are allowed and check
 
 Tools that run on the user's computer, such as Claude Code and Codex CLI, can connect over OAuth through `crowi-mcp`, a client Crowi provides, independently of this setting. They work even while external connections are off, and need no allowed host. A connection is made each time a user opens the consent screen in the browser and allows it; there is no way to skip consent. The steps are on [Using Crowi from AI tools (MCP)](../guide/mcp#connecting-a-tool-on-your-computer-over-oauth).
 
-- They can only read and write pages, and their tokens only work at the MCP URL. They never get more than a personal access token can already do.
+- They can only read and write pages and add files, and their tokens only work at the MCP URL. They never get more than a personal access token can already do.
 - On a wiki not served over `https`, the tools themselves refuse to connect (except on `localhost`). Users of such a wiki connect with a personal access token.
 - The "Maximum access for external connections" setting reaches these connections through the permission the tools ask for when they connect. On a wiki capped to read only, the tools ask for read only, so connections of local tools can only read too; writing needs a personal access token. Lowering the cap later does not narrow the connections of local tools that already exist.
 - There is no administrator switch that stops them all. To stop one, the user revokes the `MCP client (Claude Code, Codex, etc.)` connection under "Authorized apps" in [Account and security](../guide/account-security). It stops from the next request.
