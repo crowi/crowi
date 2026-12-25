@@ -1,6 +1,12 @@
 'use client';
 
-import type { TwoFactorBackupCodesResponse, TwoFactorFactorRequest, TwoFactorSetupResponse, TwoFactorStatusResponse } from '@crowi/api-contract';
+import type {
+  TwoFactorBackupCodesResponse,
+  TwoFactorDisableRequest,
+  TwoFactorFactorRequest,
+  TwoFactorSetupResponse,
+  TwoFactorStatusResponse,
+} from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -8,12 +14,8 @@ import { apiClient } from './api-client';
 import { storeTokens } from './auth-token';
 import { errorMessage } from './error-message';
 import { passkeyKeys } from './passkey-keys';
+import { twoFactorKeys } from './two-factor-keys';
 import { encodeProviderOrThrow } from './use-auth-providers';
-
-export const twoFactorKeys = {
-  all: ['two-factor'] as const,
-  status: () => [...twoFactorKeys.all, 'status'] as const,
-};
 
 /** A localized `message`, plus the wire `code` when the server answered. */
 export type TwoFactorError = Error & { code?: string };
@@ -25,8 +27,15 @@ async function toError(response: { json: () => Promise<unknown> }): Promise<TwoF
   return error;
 }
 
-export function useTwoFactorStatus() {
+interface TwoFactorStatusOptions {
+  enabled?: boolean;
+  staleTime?: number;
+  refetchOnWindowFocus?: 'always';
+}
+
+export function useTwoFactorStatus(options: TwoFactorStatusOptions = {}) {
   return useQuery({
+    ...options,
     queryKey: twoFactorKeys.status(),
     queryFn: async (): Promise<TwoFactorStatusResponse> => {
       const response = await apiClient.me['two-factor'].$get();
@@ -34,6 +43,35 @@ export function useTwoFactorStatus() {
       return response.json();
     },
   });
+}
+
+/**
+ * The status as read since the caller appeared: what a screen needs before it offers setup, which also depends on the
+ * cookie that reading sends. `ready` stays true through later reads, so what is on screen is not taken away.
+ */
+export function useFreshTwoFactorStatus(options: Pick<TwoFactorStatusOptions, 'enabled' | 'refetchOnWindowFocus'> = {}) {
+  const query = useTwoFactorStatus({ ...options, staleTime: 0 });
+  const { refetch, isFetchedAfterMount, isError, isFetching, data } = query;
+  const active = options.enabled !== false;
+  useEffect(() => {
+    if (active) void refetch();
+  }, [active, refetch]);
+
+  const [ready, setReady] = useState(false);
+  if (!ready && isFetchedAfterMount && !isError && !isFetching && data) setReady(true);
+
+  return { status: data, ready, failed: !ready && isFetchedAfterMount && isError && !isFetching, refetch };
+}
+
+/** Reads again when another tab replaces the access token. */
+export function useRefetchOnTokenChange(refetch: () => unknown) {
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === 'accessToken') void refetch();
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [refetch]);
 }
 
 /**
@@ -151,9 +189,14 @@ export function useAcknowledgeBackupCodes() {
 
 export function useDisableTwoFactor() {
   const invalidate = useInvalidateStatus();
-  return useTwoFactorAction(async (input: TwoFactorFactorRequest, signal) => {
+  return useTwoFactorAction(async (input: TwoFactorDisableRequest, signal) => {
     const response = await apiClient.me['two-factor'].$delete({ json: input }, { init: { signal } });
-    if (response.status !== 200) throw await toError(response);
+    if (response.status !== 200) {
+      const error = await toError(response);
+      // The screen is older than the requirement: read the status again.
+      if (error.code === 'TWO_FACTOR_REQUIRED') invalidate();
+      throw error;
+    }
     return response.json();
   }, invalidate);
 }

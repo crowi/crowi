@@ -3,6 +3,7 @@ import { type Context, Hono } from 'hono';
 import jwt from 'jsonwebtoken';
 import { Types } from 'mongoose';
 import { createJwtAuth, type HonoAuthVariables } from 'src/hono/middleware/auth';
+import { saveTwoFactorRequirement } from 'src/service/two-factor-requirement';
 import { crowi, Fixture } from 'src/test/setup';
 import { createJwtUtil } from './jwt';
 import { resolveSignedTokenSecret } from './signed-token-factory';
@@ -86,6 +87,27 @@ describe('liveness rules per credential kind and refs from each auth context', (
     }
   });
 
+  it('with two-factor required, ends the web refs of accounts that have not set it up, unless the sign-in was exempt', async () => {
+    const User = crowi.model('User');
+    const check = (cred: WsCredentialRef) => checkWsCredential(crowi, userId, cred, 'pages:read');
+    const password: WsCredentialRef = { kind: 'web', authVersion: 0 };
+    const exempt: WsCredentialRef = { kind: 'web', authVersion: 0, secondFactor: true };
+    const pat: WsCredentialRef = { kind: 'pat', tokenId: (await issuePat({ apiCredentialVersion: 1 })).tokenId };
+
+    await saveTwoFactorRequirement(crowi, true);
+    try {
+      expect(await check(password)).toBe('revoked');
+      for (const cred of [exempt, pat]) expect(await check(cred)).toBe('live');
+
+      await User.collection.updateOne({ _id: user._id }, { $set: { 'mfa.totp.enabledAt': new Date() } });
+      expect(await check(password)).toBe('live');
+    } finally {
+      await User.collection.updateOne({ _id: user._id }, { $unset: { mfa: '' } });
+      await saveTwoFactorRequirement(crowi, false);
+    }
+    expect(await check(password)).toBe('live');
+  });
+
   it('a failed read throws instead of answering revoked', async () => {
     const User = crowi.model('User');
     const spy = jest.spyOn(User, 'findOne').mockImplementation(() => {
@@ -105,6 +127,16 @@ describe('liveness rules per credential kind and refs from each auth context', (
     await crowi.model('User').updateOne({ _id: user._id }, { $set: { authVersion: 4 } });
     const session = jwtUtil.generateTokens(await crowi.model('User').findById(user._id)).accessToken;
     expect(await refFor(session)).toEqual({ kind: 'web', authVersion: 4 });
+
+    for (const [amr, secondFactor] of [
+      [['webauthn'], true],
+      [['ext', 'otp'], true],
+      [['pwd', 'otp'], undefined],
+      [['recovery'], undefined],
+    ] as const) {
+      const tokens = jwtUtil.generateTokens(await crowi.model('User').findById(userId), { amr: [...amr], authTime: Math.floor(Date.now() / 1000) });
+      expect(await refFor(tokens.accessToken)).toEqual({ kind: 'web', authVersion: 4, ...(secondFactor ? { secondFactor } : {}) });
+    }
 
     const { token, tokenId } = await issuePat();
     expect(await refFor(token)).toEqual({ kind: 'pat', tokenId });

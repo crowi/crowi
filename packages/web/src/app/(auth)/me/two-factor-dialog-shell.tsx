@@ -16,24 +16,28 @@ export function TwoFactorDialogShell({
   open,
   onOpenChange,
   onRestoreFocus,
+  required,
   children,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** These dialogs have no `DialogTrigger`, so the caller puts focus back itself. */
   onRestoreFocus: () => void;
+  /** No way to close it: what it asks for is not optional. */
+  required?: boolean;
   children: (setLocked: (locked: boolean) => void) => ReactNode;
 }) {
   const [locked, setLocked] = useState(false);
+  const held = locked || required === true;
   const keep = (event: Event) => {
-    if (locked) event.preventDefault();
+    if (held) event.preventDefault();
   };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className="max-h-[90vh] overflow-y-auto"
-        showCloseButton={!locked}
+        showCloseButton={!held}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           onRestoreFocus();

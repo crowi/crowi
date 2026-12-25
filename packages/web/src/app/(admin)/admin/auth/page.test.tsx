@@ -22,6 +22,8 @@ vi.mock('@/lib/use-admin-auth-providers', () => ({
   useSetAuthProviderEnabled: () => ({ mutate: setEnabled, reset: vi.fn(), isPending: false, error: admin.error.current }),
 }));
 vi.mock('@/lib/use-passkeys', () => ({ usePasskeyCapability }));
+// Reads with a query client of its own; its place on the page is what is checked here.
+vi.mock('./two-factor-requirement-card', () => ({ TwoFactorRequirementCard: () => <div data-testid="two-factor-requirement" /> }));
 
 import { m } from '@paraglide/messages.js';
 import AdminAuthPage from './page';
@@ -74,6 +76,16 @@ const methods = () => screen.getAllByRole('listitem').map((item) => item.textCon
 const toggleOf = (name: string) => screen.getByRole('switch', { name: m['admin.auth.provider_switch_label']({ provider: name }) });
 
 describe('AdminAuthPage', () => {
+  it('orders the cards as sign-in methods, registration, then the two-step verification requirement', () => {
+    render(<AdminAuthPage />);
+
+    const methodList = screen.getAllByRole('listitem')[0];
+    const registration = screen.getAllByRole('combobox')[0];
+    const requirement = screen.getByTestId('two-factor-requirement');
+    expect(methodList.compareDocumentPosition(registration)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(registration.compareDocumentPosition(requirement)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
   it('lists the password and every registered provider with a switch, set up or not', () => {
     listing([provider(), provider({ name: 'okta', buttonLabel: 'Okta', configured: false, enabled: false })]);
     render(<AdminAuthPage />);

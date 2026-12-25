@@ -1,3 +1,6 @@
+/** Where a session that still has to set two-step verification up is sent. */
+export const TWO_FACTOR_SETUP_PATH = '/_two-factor-setup';
+
 /**
  * Build a `/login?continue=…` URL that returns the user to their
  * current page after a successful login. Skips the `continue` param

@@ -1,6 +1,7 @@
 'use client';
 
 import { m } from '@paraglide/messages.js';
+import Link from 'next/link';
 import { useEffect, useId, useRef, useState } from 'react';
 import { PasskeySignIn } from '@/components/passkey/passkey-sign-in';
 import { TwoFactorCodeForm } from '@/components/two-factor/two-factor-code-form';
@@ -8,8 +9,11 @@ import { Button } from '@/components/ui/button';
 import { FormErrorList } from '@/components/ui/form-error-list';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { loginWithPassword, type TwoFactorChallenge } from '@/lib/auth-login';
 import { usePasskeyAttempt } from '@/lib/use-passkey-attempt';
+import { usePasskeyCapability, usePasskeyStatus } from '@/lib/use-passkeys';
+import { useFreshTwoFactorStatus, useRefetchOnTokenChange } from '@/lib/use-two-factor';
 
 /** Signing in again, as this account only, without leaving the dialog. */
 export function RecentSignIn({
@@ -30,6 +34,12 @@ export function RecentSignIn({
   const [pending, setPending] = useState(false);
   const [challenge, setChallenge] = useState<TwoFactorChallenge | null>(null);
   const mountedRef = useRef(false);
+  const { status, failed, ready, refetch } = useFreshTwoFactorStatus();
+  const { usable } = usePasskeyCapability();
+  const passkeys = usePasskeyStatus(ownerId);
+
+  // Another tab may have set two-step verification up meanwhile.
+  useRefetchOnTokenChange(refetch);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -57,6 +67,60 @@ export function RecentSignIn({
     else if (result.kind === 'two_factor_required') setChallenge(result);
     else setErrors([result.message]);
   };
+
+  const cancelButton = (
+    <Button type="button" variant="ghost" className="w-full" onClick={onCancel}>
+      {m['passkey.s35.cancel']()}
+    </Button>
+  );
+
+  // Signing in with the password would swap a session that is let through for one that has to set two-step
+  // verification up first, losing whatever is being filled in. So until it is set up, only a passkey will do.
+  const needsSetupFirst = status?.required === true && !status.enabled;
+  const hasUsablePasskey = usable && (passkeys.data?.passkeys.some((passkey) => passkey.usableHere) ?? false);
+
+  if (!ready || (needsSetupFirst && !challenge && passkeys.isLoading)) {
+    return (
+      <div className="space-y-4">
+        {failed ? (
+          <>
+            <FormErrorList errors={[m['me.two_factor.load_failed']()]} />
+            <Button type="button" variant="outline" className="w-full" onClick={() => void refetch()}>
+              {m['common.retry']()}
+            </Button>
+          </>
+        ) : (
+          <LoadingSpinner />
+        )}
+        {cancelButton}
+      </div>
+    );
+  }
+
+  if (needsSetupFirst && !challenge) {
+    return (
+      <div className="space-y-4">
+        {hasUsablePasskey ? (
+          <PasskeySignIn
+            begin={attempts.begin}
+            expectedUserId={ownerId}
+            onAuthenticated={onSignedIn}
+            onAccountMismatch={otherAccount}
+            onSettled={() => setErrors([])}
+          />
+        ) : (
+          <div className="space-y-2 text-sm">
+            <p>{m['errors.two_factor_setup_required']()}</p>
+            <Link href="/me?tab=security" target="_blank" rel="noopener" className="text-primary underline underline-offset-2">
+              {m['me.two_factor.setup_heading']()}
+            </Link>
+          </div>
+        )}
+        <FormErrorList errors={errors} />
+        {cancelButton}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">
@@ -107,9 +171,7 @@ export function RecentSignIn({
           />
         </>
       )}
-      <Button type="button" variant="ghost" className="w-full" onClick={onCancel}>
-        {m['passkey.s35.cancel']()}
-      </Button>
+      {cancelButton}
     </div>
   );
 }

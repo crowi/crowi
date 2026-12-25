@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from './api-client';
 import { storeTokens } from './auth-token';
 import { passkeyKeys } from './passkey-keys';
-import { twoFactorKeys } from './use-two-factor';
+import { twoFactorKeys } from './two-factor-keys';
 
 function profileLangToLocale(lang: string | undefined | null): Locale | null {
   if (!lang) return null;

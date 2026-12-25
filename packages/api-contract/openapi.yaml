@@ -55,6 +55,9 @@ components:
         - TWO_FACTOR_RATE_LIMITED
         - TWO_FACTOR_CONFIRMATION_REQUIRED
         - TWO_FACTOR_COOKIE_BLOCKED
+        - TWO_FACTOR_SETUP_REQUIRED
+        - TWO_FACTOR_REQUIRED
+        - TWO_FACTOR_REQUIREMENT_NOT_MET
         - PASSKEY_DUPLICATE
         - PASSKEY_INTENT_INVALID
         - PASSKEY_INVALID
@@ -892,6 +895,10 @@ components:
           type: boolean
         encryptionAvailable:
           type: boolean
+        required:
+          type: boolean
+        setupRequired:
+          type: boolean
       required:
         - enabled
         - enabledAt
@@ -899,6 +906,8 @@ components:
         - backupCodesConfirmed
         - hasPassword
         - encryptionAvailable
+        - required
+        - setupRequired
     TwoFactorSetupResponse:
       type: object
       properties:
@@ -997,6 +1006,7 @@ components:
                 - TWO_FACTOR_RATE_LIMITED
                 - TWO_FACTOR_CONFIRMATION_REQUIRED
                 - TWO_FACTOR_COOKIE_BLOCKED
+                - TWO_FACTOR_REQUIRED
             message:
               type: string
             details: {}
@@ -19945,6 +19955,7 @@ paths:
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
                           - TWO_FACTOR_COOKIE_BLOCKED
+                          - TWO_FACTOR_REQUIRED
                       message:
                         type: string
                       details: {}
@@ -19979,6 +19990,7 @@ paths:
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
                           - TWO_FACTOR_COOKIE_BLOCKED
+                          - TWO_FACTOR_REQUIRED
                       message:
                         type: string
                       details: {}
@@ -20038,6 +20050,7 @@ paths:
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
                           - TWO_FACTOR_COOKIE_BLOCKED
+                          - TWO_FACTOR_REQUIRED
                       message:
                         type: string
                       details: {}
@@ -23112,6 +23125,10 @@ paths:
                     type: boolean
                   encryptionAvailable:
                     type: boolean
+                  required:
+                    type: boolean
+                  setupRequired:
+                    type: boolean
                 required:
                   - enabled
                   - enabledAt
@@ -23119,6 +23136,8 @@ paths:
                   - backupCodesConfirmed
                   - hasPassword
                   - encryptionAvailable
+                  - required
+                  - setupRequired
         '401':
           description: Authentication required
           content:
@@ -23170,6 +23189,7 @@ paths:
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
                           - TWO_FACTOR_COOKIE_BLOCKED
+                          - TWO_FACTOR_REQUIRED
                       message:
                         type: string
                       details: {}
@@ -23227,6 +23247,8 @@ paths:
                   type: string
                   minLength: 1
                   maxLength: 64
+                replace:
+                  type: boolean
               required:
                 - password
                 - method
@@ -23271,6 +23293,7 @@ paths:
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
                           - TWO_FACTOR_COOKIE_BLOCKED
+                          - TWO_FACTOR_REQUIRED
                       message:
                         type: string
                       details: {}
@@ -23330,6 +23353,7 @@ paths:
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
                           - TWO_FACTOR_COOKIE_BLOCKED
+                          - TWO_FACTOR_REQUIRED
                       message:
                         type: string
                       details: {}
@@ -23364,6 +23388,7 @@ paths:
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
                           - TWO_FACTOR_COOKIE_BLOCKED
+                          - TWO_FACTOR_REQUIRED
                       message:
                         type: string
                       details: {}
@@ -23398,6 +23423,7 @@ paths:
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
                           - TWO_FACTOR_COOKIE_BLOCKED
+                          - TWO_FACTOR_REQUIRED
                       message:
                         type: string
                       details: {}
@@ -23455,6 +23481,7 @@ paths:
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
                           - TWO_FACTOR_COOKIE_BLOCKED
+                          - TWO_FACTOR_REQUIRED
                       message:
                         type: string
                       details: {}
@@ -23529,6 +23556,7 @@ paths:
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
                           - TWO_FACTOR_COOKIE_BLOCKED
+                          - TWO_FACTOR_REQUIRED
                       message:
                         type: string
                       details: {}
@@ -23588,6 +23616,7 @@ paths:
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
                           - TWO_FACTOR_COOKIE_BLOCKED
+                          - TWO_FACTOR_REQUIRED
                       message:
                         type: string
                       details: {}
@@ -23622,6 +23651,7 @@ paths:
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
                           - TWO_FACTOR_COOKIE_BLOCKED
+                          - TWO_FACTOR_REQUIRED
                       message:
                         type: string
                       details: {}
@@ -23679,6 +23709,7 @@ paths:
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
                           - TWO_FACTOR_COOKIE_BLOCKED
+                          - TWO_FACTOR_REQUIRED
                       message:
                         type: string
                       details: {}
@@ -23783,6 +23814,7 @@ paths:
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
                           - TWO_FACTOR_COOKIE_BLOCKED
+                          - TWO_FACTOR_REQUIRED
                       message:
                         type: string
                       details: {}
@@ -23842,6 +23874,7 @@ paths:
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
                           - TWO_FACTOR_COOKIE_BLOCKED
+                          - TWO_FACTOR_REQUIRED
                       message:
                         type: string
                       details: {}
@@ -23876,6 +23909,7 @@ paths:
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
                           - TWO_FACTOR_COOKIE_BLOCKED
+                          - TWO_FACTOR_REQUIRED
                       message:
                         type: string
                       details: {}
@@ -23910,6 +23944,7 @@ paths:
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
                           - TWO_FACTOR_COOKIE_BLOCKED
+                          - TWO_FACTOR_REQUIRED
                       message:
                         type: string
                       details: {}
@@ -23967,6 +24002,7 @@ paths:
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
                           - TWO_FACTOR_COOKIE_BLOCKED
+                          - TWO_FACTOR_REQUIRED
                       message:
                         type: string
                       details: {}
@@ -24032,6 +24068,7 @@ paths:
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
                           - TWO_FACTOR_COOKIE_BLOCKED
+                          - TWO_FACTOR_REQUIRED
                       message:
                         type: string
                       details: {}
@@ -24091,6 +24128,7 @@ paths:
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
                           - TWO_FACTOR_COOKIE_BLOCKED
+                          - TWO_FACTOR_REQUIRED
                       message:
                         type: string
                       details: {}
@@ -24125,6 +24163,7 @@ paths:
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
                           - TWO_FACTOR_COOKIE_BLOCKED
+                          - TWO_FACTOR_REQUIRED
                       message:
                         type: string
                       details: {}
@@ -24263,6 +24302,7 @@ paths:
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
                           - TWO_FACTOR_COOKIE_BLOCKED
+                          - TWO_FACTOR_REQUIRED
                       message:
                         type: string
                       details: {}
@@ -24322,6 +24362,7 @@ paths:
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
                           - TWO_FACTOR_COOKIE_BLOCKED
+                          - TWO_FACTOR_REQUIRED
                       message:
                         type: string
                       details: {}
@@ -24356,6 +24397,7 @@ paths:
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
                           - TWO_FACTOR_COOKIE_BLOCKED
+                          - TWO_FACTOR_REQUIRED
                       message:
                         type: string
                       details: {}
@@ -24390,6 +24432,7 @@ paths:
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
                           - TWO_FACTOR_COOKIE_BLOCKED
+                          - TWO_FACTOR_REQUIRED
                       message:
                         type: string
                       details: {}
@@ -24447,6 +24490,7 @@ paths:
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
                           - TWO_FACTOR_COOKIE_BLOCKED
+                          - TWO_FACTOR_REQUIRED
                       message:
                         type: string
                       details: {}
@@ -110224,6 +110268,297 @@ paths:
           description: >-
             NO_USABLE_PROVIDER (registrationMethods external-only needs a usable
             sign-in provider; nothing was saved)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        $ref: '#/components/schemas/ErrorCode'
+                      message:
+                        type: string
+                      details: {}
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+  /admin/security/two-factor-requirement:
+    get:
+      tags:
+        - admin.security
+      security:
+        - bearerAuth: []
+      summary: Whether two-step verification is required, and what turning it on needs
+      responses:
+        '200':
+          description: The requirement
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  required:
+                    type: boolean
+                  conditions:
+                    type: object
+                    properties:
+                      encryption:
+                        type: boolean
+                      twoFactor:
+                        type: boolean
+                      backupCodes:
+                        type: boolean
+                      recentSignIn:
+                        type: boolean
+                    required:
+                      - encryption
+                      - twoFactor
+                      - backupCodes
+                      - recentSignIn
+                  usersToBeAsked:
+                    type: integer
+                    minimum: 0
+                required:
+                  - required
+                  - conditions
+                  - usersToBeAsked
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: >-
+            Admin permission required, two-factor setup is required, or the
+            request origin was rejected
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        $ref: '#/components/schemas/ErrorCode'
+                      message:
+                        type: string
+                      details: {}
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+    put:
+      tags:
+        - admin.security
+      security:
+        - bearerAuth: []
+      summary: >-
+        Require two-step verification for password sign-ins, or stop requiring
+        it
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                required:
+                  type: boolean
+              required:
+                - required
+      responses:
+        '200':
+          description: The requirement after the change
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  required:
+                    type: boolean
+                  conditions:
+                    type: object
+                    properties:
+                      encryption:
+                        type: boolean
+                      twoFactor:
+                        type: boolean
+                      backupCodes:
+                        type: boolean
+                      recentSignIn:
+                        type: boolean
+                    required:
+                      - encryption
+                      - twoFactor
+                      - backupCodes
+                      - recentSignIn
+                  usersToBeAsked:
+                    type: integer
+                    minimum: 0
+                required:
+                  - required
+                  - conditions
+                  - usersToBeAsked
+        '400':
+          description: Validation failed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - VALIDATION_ERROR
+                      message:
+                        type: string
+                      details:
+                        type: object
+                        properties:
+                          fieldErrors:
+                            type: object
+                            additionalProperties:
+                              type: array
+                              items:
+                                type: string
+                          formErrors:
+                            type: array
+                            items:
+                              type: string
+                        required:
+                          - fieldErrors
+                          - formErrors
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: >-
+            Admin permission required, two-factor setup is required, or the
+            request origin was rejected
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        $ref: '#/components/schemas/ErrorCode'
+                      message:
+                        type: string
+                      details: {}
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '409':
+          description: >-
+            A condition for turning it on is not met, or the sign-in cookie did
+            not come back; nothing was saved
           content:
             application/json:
               schema:

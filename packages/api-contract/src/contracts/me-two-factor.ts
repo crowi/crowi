@@ -12,6 +12,7 @@ import {
   TwoFactorAcknowledgeRequestSchema,
   TwoFactorAcknowledgeResponseSchema,
   TwoFactorBackupCodesResponseSchema,
+  TwoFactorDisableRequestSchema,
   TwoFactorDisableResponseSchema,
   TwoFactorFactorRequestSchema,
   TwoFactorSelfServiceErrorSchema,
@@ -129,7 +130,7 @@ export const disableTwoFactorRoute = createRoute({
   tags: ['me'],
   security: [{ bearerAuth: [] }],
   summary: 'Turn two-factor authentication off',
-  request: { body: { required: true, content: { 'application/json': { schema: TwoFactorFactorRequestSchema } } } },
+  request: { body: { required: true, content: { 'application/json': { schema: TwoFactorDisableRequestSchema } } } },
   responses: {
     200: { description: 'Disabled; sign in again', content: { 'application/json': { schema: TwoFactorDisableResponseSchema } } },
     ...codeCheckingErrors,

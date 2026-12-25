@@ -7,13 +7,15 @@ import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { useAdminSecuritySettings } from '@/lib/use-admin-security';
 import { LoginMethods } from './login-methods';
 import { RegistrationForm } from './registration-form';
+import { TwoFactorRequirementCard } from './two-factor-requirement-card';
 
 /**
  * /admin/auth
  *
- * How people get in: the ways to sign in that are available now, and who may
- * create an account. The registration settings are stored under `security:*`
- * and served by `/admin/security`; only their place in the UI is here.
+ * How people get in: the ways to sign in that are available now, who may
+ * create an account, and whether a password sign-in needs two-step verification.
+ * The registration settings are stored under `security:*` and served by
+ * `/admin/security`; only their place in the UI is here.
  * Authorization (admin only) is already enforced by the surrounding (admin)
  * layout.
  */
@@ -46,6 +48,8 @@ export default function AdminAuthPage() {
           {!isLoading && !error && data && <RegistrationForm settings={data} />}
         </CardContent>
       </Card>
+
+      <TwoFactorRequirementCard />
     </div>
   );
 }

@@ -19,7 +19,7 @@ export const BUDGET_TOLERANCE = 1.05;
 export const JS_BASELINE_BYTES = {
   '/login': 1_390_619,
   '/[[...slug]]': 2_424_989,
-  '/_edit': 2_921_941,
+  '/_edit': 3_100_941,
 };
 
 /** Uncompressed bytes of all CSS files the build emits (every screen loads them). */

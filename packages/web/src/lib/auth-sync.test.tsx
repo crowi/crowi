@@ -317,3 +317,36 @@ describe('AuthSync', () => {
     expect(refetchSpy).toHaveBeenCalledWith({ queryKey: authKeys.me() });
   });
 });
+
+describe('AuthSync: two-step verification setup required', () => {
+  const assign = vi.fn();
+  const original = window.location;
+  const at = (pathname: string, search = '') => {
+    Object.defineProperty(window, 'location', { configurable: true, value: { ...original, pathname, search, assign } });
+  };
+  const announce = () => act(() => void window.dispatchEvent(new CustomEvent('auth:two-factor-setup-required')));
+
+  beforeEach(() => {
+    assign.mockReset();
+    renderSync(makeClient());
+  });
+  afterEach(() => {
+    cleanup();
+    Object.defineProperty(window, 'location', { configurable: true, value: original });
+  });
+
+  it('goes to the setup screen, carrying the current path and query', () => {
+    at('/oauth/device', '?user_code=ABCD');
+    announce();
+    expect(assign).toHaveBeenCalledWith('/_two-factor-setup?continue=%2Foauth%2Fdevice%3Fuser_code%3DABCD');
+  });
+
+  it('stays on the setup screen, and leaves an open editor to its own dialog', () => {
+    at('/_two-factor-setup', '?continue=%2Fpage');
+    announce();
+    at('/_edit');
+    suppressed.value = true;
+    announce();
+    expect(assign).not.toHaveBeenCalled();
+  });
+});
