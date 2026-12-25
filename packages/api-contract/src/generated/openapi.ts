@@ -35681,8 +35681,12 @@ export interface paths {
                                 enabled: boolean;
                                 linkedUsers: number;
                                 usersWithoutOtherSignIn: number;
+                                usersNeedingSetup: number;
                             }[];
                             canSendPasswordReset: boolean;
+                            /** @enum {string} */
+                            passwordSignInScope: "all" | "admins-only";
+                            passkeyAvailable: boolean;
                         };
                     };
                 };
@@ -35799,6 +35803,7 @@ export interface paths {
                             enabled: boolean;
                             linkedUsers: number;
                             usersWithoutOtherSignIn: number;
+                            usersNeedingSetup: number;
                         };
                     };
                 };

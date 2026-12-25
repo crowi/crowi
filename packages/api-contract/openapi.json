@@ -141963,6 +141963,10 @@
                           "usersWithoutOtherSignIn": {
                             "type": "integer",
                             "minimum": 0
+                          },
+                          "usersNeedingSetup": {
+                            "type": "integer",
+                            "minimum": 0
                           }
                         },
                         "required": [
@@ -141975,17 +141979,30 @@
                           "directory",
                           "enabled",
                           "linkedUsers",
-                          "usersWithoutOtherSignIn"
+                          "usersWithoutOtherSignIn",
+                          "usersNeedingSetup"
                         ]
                       }
                     },
                     "canSendPasswordReset": {
                       "type": "boolean"
+                    },
+                    "passwordSignInScope": {
+                      "type": "string",
+                      "enum": [
+                        "all",
+                        "admins-only"
+                      ]
+                    },
+                    "passkeyAvailable": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
                     "items",
-                    "canSendPasswordReset"
+                    "canSendPasswordReset",
+                    "passwordSignInScope",
+                    "passkeyAvailable"
                   ]
                 }
               }
@@ -142196,6 +142213,10 @@
                     "usersWithoutOtherSignIn": {
                       "type": "integer",
                       "minimum": 0
+                    },
+                    "usersNeedingSetup": {
+                      "type": "integer",
+                      "minimum": 0
                     }
                   },
                   "required": [
@@ -142208,7 +142229,8 @@
                     "directory",
                     "enabled",
                     "linkedUsers",
-                    "usersWithoutOtherSignIn"
+                    "usersWithoutOtherSignIn",
+                    "usersNeedingSetup"
                   ]
                 }
               }

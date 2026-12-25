@@ -32,6 +32,7 @@
  */
 
 import type { Types } from 'mongoose';
+import { wouldRemoveLastSignInMethod } from 'src/auth/sign-in-policy';
 import type Crowi from 'src/crowi';
 import type { UserDocument } from 'src/models/user';
 import { syncExternalRoles } from 'src/service/page-access/external-role-sync';
@@ -162,8 +163,15 @@ export async function resolveAuthProviderLinkReplay(
   return { kind: 'not_linked' };
 }
 
-/** Unlink outcome. `password_required`: without a password this account would have no way back in. */
-export type UnlinkFederatedIdentityOutcome = { kind: 'unlinked' } | { kind: 'not_linked' } | { kind: 'password_required' };
+/**
+ * Unlink outcome. `password_required`: without a password this account would have no way back in.
+ * `last_sign_in_method_required`: the password does not count, since only administrators may use one.
+ */
+export type UnlinkFederatedIdentityOutcome =
+  | { kind: 'unlinked' }
+  | { kind: 'not_linked' }
+  | { kind: 'password_required' }
+  | { kind: 'last_sign_in_method_required' };
 
 /**
  * Remove `user`'s identity for `provider` and the journal row it leaves
@@ -261,6 +269,7 @@ export async function unlinkFederatedIdentity(crowi: Crowi, user: UserDocument, 
   if (!userWithSecrets.isPasswordSet()) {
     return { kind: 'password_required' };
   }
+  if (await wouldRemoveLastSignInMethod(crowi, user, { provider })) return { kind: 'last_sign_in_method_required' };
 
   const { removed } = await removeIdentityAndJournal(crowi, user, provider);
   return removed ? { kind: 'unlinked' } : { kind: 'not_linked' };

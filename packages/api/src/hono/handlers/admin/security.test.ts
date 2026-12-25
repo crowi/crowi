@@ -1,5 +1,6 @@
 import { SecuritySettingsSchema, UpdateSecuritySettingsRequestSchema } from '@crowi/api-contract';
 import request from 'supertest';
+import { clearPasswordSignInSettings, setPasswordSignInScope } from 'src/test/password-sign-in';
 import { app, crowi } from 'src/test/setup';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
@@ -697,5 +698,44 @@ describe('Routes /api/admin/security (Hono)', () => {
         .send({ required: true, twoFactorRequired: true, 'security:twoFactorRequired': true });
       expect(await stored()).not.toBe('true');
     });
+  });
+});
+
+describe('PUT /api/admin/security while password sign-in is for administrators only', () => {
+  let adminToken: string;
+  let configSnapshot: ConfigRow[];
+  const put = (body: object) => request(app).put('/api/admin/security').set(authHeaders(adminToken)).send(body);
+
+  beforeAll(async () => {
+    configSnapshot = await snapshotCrowiConfig(crowi);
+    ({ accessToken: adminToken } = await createTestUser({
+      name: 'Security Scope Admin',
+      username: 'securityScopeAdmin',
+      email: 'security-scope@example.com',
+      admin: true,
+    }));
+  });
+
+  beforeEach(async () => {
+    await setPasswordSignInScope('admins-only');
+    await crowi.getConfigService().saveConfig('crowi', { 'security:registrationMethods': 'external-only', 'security:linkCardEnabled': true });
+  });
+
+  afterAll(async () => {
+    await clearPasswordSignInSettings();
+    await restoreCrowiConfig(crowi, configSnapshot);
+  });
+
+  it('keeps registration limited to external accounts and saves no other field of a refused request', async () => {
+    const res = await put({ registrationMethods: 'all', linkCardEnabled: false });
+    expect([res.status, res.body.error.code]).toEqual([409, 'PASSWORD_SIGN_IN_ADMINS_ONLY']);
+    const current = await request(app).get('/api/admin/security').set(authHeaders(adminToken));
+    expect(current.body).toMatchObject({ registrationMethods: 'external-only', linkCardEnabled: true });
+  });
+
+  it('still saves a partial update that does not name the registration methods', async () => {
+    const res = await put({ linkCardEnabled: false });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ registrationMethods: 'external-only', linkCardEnabled: false });
   });
 });

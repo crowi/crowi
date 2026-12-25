@@ -96443,6 +96443,9 @@ paths:
                         usersWithoutOtherSignIn:
                           type: integer
                           minimum: 0
+                        usersNeedingSetup:
+                          type: integer
+                          minimum: 0
                       required:
                         - name
                         - plugin
@@ -96454,11 +96457,21 @@ paths:
                         - enabled
                         - linkedUsers
                         - usersWithoutOtherSignIn
+                        - usersNeedingSetup
                   canSendPasswordReset:
+                    type: boolean
+                  passwordSignInScope:
+                    type: string
+                    enum:
+                      - all
+                      - admins-only
+                  passkeyAvailable:
                     type: boolean
                 required:
                   - items
                   - canSendPasswordReset
+                  - passwordSignInScope
+                  - passkeyAvailable
         '401':
           description: Authentication required
           content:
@@ -96596,6 +96609,9 @@ paths:
                   usersWithoutOtherSignIn:
                     type: integer
                     minimum: 0
+                  usersNeedingSetup:
+                    type: integer
+                    minimum: 0
                 required:
                   - name
                   - plugin
@@ -96607,6 +96623,7 @@ paths:
                   - enabled
                   - linkedUsers
                   - usersWithoutOtherSignIn
+                  - usersNeedingSetup
         '400':
           description: VALIDATION_ERROR
           content:

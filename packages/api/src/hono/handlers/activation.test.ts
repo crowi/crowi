@@ -4,7 +4,9 @@ import type { UserDocument } from 'src/models/user';
 import { creationFor } from 'src/test/page-write-helpers';
 import { app, crowi, Fixture } from 'src/test/setup';
 import { enrollTotpForTest } from 'src/test/mfa-fixtures';
-import { BAD_ORIGINS, ORIGIN, preauthCookie, userRow, withOrigin } from 'src/test/two-factor-http';
+import { PASSKEY_ORIGIN, usePublicWebUrl } from 'src/test/passkey-http';
+import { clearPasswordSignInSettings, linkIdentity, setPasswordSignInScope, useUsableProviders } from 'src/test/password-sign-in';
+import { BAD_ORIGINS, claimsOf, ORIGIN, preauthCookie, userRow, withOrigin } from 'src/test/two-factor-http';
 import { createMailTokenUtil } from 'src/util/mail-token';
 import request from 'supertest';
 
@@ -182,5 +184,56 @@ describe('Routes /api/auth/activate (Hono)', () => {
       expect(res.body.accessToken).toBeUndefined();
       expect(preauthCookie(res).value).toHaveLength(43);
     });
+  });
+});
+
+describe('POST /api/auth/activate while password sign-in is for administrators only', () => {
+  let previousUrls: typeof crowi.federatedAuthPublicUrls;
+  const activate = (token: string) => request(app).post('/api/auth/activate').set(jsonHeaders).send({ token });
+
+  beforeAll(() => {
+    previousUrls = crowi.federatedAuthPublicUrls;
+  });
+
+  beforeEach(async () => {
+    usePublicWebUrl(PASSKEY_ORIGIN);
+    useUsableProviders('zeta');
+    await setPasswordSignInScope('admins-only');
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await clearPasswordSignInSettings();
+  });
+
+  afterAll(() => {
+    crowi.federatedAuthPublicUrls = previousUrls;
+  });
+
+  it('signs an account with no other way in into a setup session', async () => {
+    const { token } = await createUnconfirmedUser('activate-setup@example.com');
+    const res = await activate(token);
+    expect(res.status).toBe(200);
+    expect(res.body.signInSetupRequired).toBe(true);
+    expect(claimsOf(res.body.accessToken)).toMatchObject({ amr: ['activation', 'password_setup'] });
+  });
+
+  it('activates an account with another way in without a session or a second-factor challenge', async () => {
+    const { user, token } = await createUnconfirmedUser('activate-linked@example.com');
+    await linkIdentity(user._id, 'zeta');
+    await enrollTotpForTest(crowi, user._id);
+    const res = await withOrigin(request(app).post('/api/auth/activate')).send({ token });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ user: expect.objectContaining({ email: 'activate-linked@example.com' }), signInMethodRequired: true });
+    expect((await crowi.model('User').findById(user._id))?.status).toBe(crowi.model('User').STATUS_ACTIVE);
+  });
+
+  it('issues a session as before while the scope is all', async () => {
+    await setPasswordSignInScope('all');
+    const { user, token } = await createUnconfirmedUser('activate-open@example.com');
+    await linkIdentity(user._id, 'zeta');
+    const res = await activate(token);
+    expect(res.body.accessToken).toBeTruthy();
+    expect(res.body.signInSetupRequired).toBeUndefined();
   });
 });

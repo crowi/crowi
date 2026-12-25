@@ -74,36 +74,53 @@ export function hasUsableProvider(crowi: Crowi, disabled?: readonly string[]): b
 
 export interface SignInDependency {
   linkedUsers: number;
-  /** No password, and no other usable provider linked: switching this provider off leaves them no way in. */
+  /** Switching this provider off leaves them no way in. */
   usersWithoutOtherSignIn: number;
+  /** Only while password sign-in is for administrators: they have a password, so they can set up another method at their next sign-in. */
+  usersNeedingSetup: number;
 }
 
 /**
- * Per linked provider, how many active users depend on it, from one aggregation for all providers. Passkeys
- * are not counted: only an account with a password may sign in with one.
+ * Per linked provider, how many active users depend on it, from one aggregation for all providers.
+ *
+ * While everyone may use a password, only an account without one and without another usable provider is stranded.
+ * Once only administrators may, a non-administrator with no other usable provider and no passkey is affected too:
+ * they can set up a passkey (`usersNeedingSetup`) where passkeys are available, and are stranded otherwise.
  */
 export async function countSignInDependencies(crowi: Crowi, filter: { userId?: Types.ObjectId | string } = {}): Promise<Map<string, SignInDependency>> {
   const User = crowi.model('User');
+  const adminsOnly = isPasswordSignInAdminOnly(crowi);
+  const capability = resolvePasskeyCapability(crowi);
   const rows = await crowi
     .model('UserIdentity')
-    .aggregate<{ _id: { providers: string[]; hasPassword: boolean }; users: number }>([
+    .aggregate<{ _id: { providers: string[]; hasPassword: boolean; isAdmin: boolean; hasPasskey: boolean }; users: number }>([
       ...(filter.userId ? [{ $match: { userId: new Types.ObjectId(filter.userId) } }] : []),
       { $group: { _id: '$userId', providers: { $addToSet: '$provider' } } },
       { $lookup: { from: User.collection.name, localField: '_id', foreignField: '_id', as: 'user' } },
       { $unwind: '$user' },
       { $match: { 'user.status': User.STATUS_ACTIVE } },
-      { $project: { providers: 1, hasPassword: { $gt: [{ $strLenCP: { $ifNull: ['$user.password', ''] } }, 0] } } },
-      { $group: { _id: { providers: '$providers', hasPassword: '$hasPassword' }, users: { $sum: 1 } } },
+      {
+        $project: {
+          providers: 1,
+          hasPassword: { $gt: [{ $strLenCP: { $ifNull: ['$user.password', ''] } }, 0] },
+          isAdmin: { $eq: ['$user.admin', true] },
+          hasPasskey: capability.available ? { $in: [{ $literal: capability.rpId }, { $ifNull: ['$user.mfa.passkeys.rpId', []] }] } : { $literal: false },
+        },
+      },
+      { $group: { _id: { providers: '$providers', hasPassword: '$hasPassword', isAdmin: '$isAdmin', hasPasskey: '$hasPasskey' }, users: { $sum: 1 } } },
     ]);
 
   const usable = new Set(listUsableProviderNames(crowi));
   const counts = new Map<string, SignInDependency>();
   for (const { _id, users } of rows) {
-    for (const provider of _id.providers) {
-      const count = counts.get(provider) ?? { linkedUsers: 0, usersWithoutOtherSignIn: 0 };
+    const { providers, hasPassword, isAdmin, hasPasskey } = _id;
+    for (const provider of providers) {
+      const count = counts.get(provider) ?? { linkedUsers: 0, usersWithoutOtherSignIn: 0, usersNeedingSetup: 0 };
       count.linkedUsers += users;
-      if (!_id.hasPassword && !_id.providers.some((other) => other !== provider && usable.has(other))) count.usersWithoutOtherSignIn += users;
       counts.set(provider, count);
+      if (providers.some((other) => other !== provider && usable.has(other))) continue;
+      if (!hasPassword) count.usersWithoutOtherSignIn += users;
+      else if (adminsOnly && !isAdmin && !hasPasskey) count[capability.available ? 'usersNeedingSetup' : 'usersWithoutOtherSignIn'] += users;
     }
   }
   return counts;
@@ -167,13 +184,46 @@ export type InteractiveSessionOutcome = { kind: 'tokens'; amr: string[]; signInS
  * after the operation. Administrators and an open scope are answered before anything else is read.
  */
 export async function resolveInteractiveSessionOutcome(crowi: Crowi, user: UserDocument, baseAmr: readonly string[]): Promise<InteractiveSessionOutcome> {
+  const outcome = await resolvePasswordSignIn(crowi, user, baseAmr);
+  return outcome.kind === 'refused' ? { kind: 'no-session' } : outcome;
+}
+
+/** `resolveInteractiveSessionOutcome`, keeping what the account can use instead when it is refused. */
+export async function resolvePasswordSignIn(
+  crowi: Crowi,
+  user: UserDocument,
+  baseAmr: readonly string[],
+): Promise<Extract<InteractiveSessionOutcome, { kind: 'tokens' }> | { kind: 'refused'; methods: UsableSignInMethods }> {
   if (user.admin || !isPasswordSignInAdminOnly(crowi)) return { kind: 'tokens', amr: [...baseAmr] };
-  const { providers, passkey } = await listUsableSignInMethods(crowi, user._id as Types.ObjectId);
-  if (providers.length > 0 || passkey) return { kind: 'no-session' };
+  const methods = await listUsableSignInMethods(crowi, user._id as Types.ObjectId);
+  if (methods.providers.length > 0 || methods.passkey) return { kind: 'refused', methods };
   return { kind: 'tokens', amr: [...new Set([...baseAmr, PASSWORD_SETUP_AMR])], signInSetupRequired: true };
 }
 
+/**
+ * Whether removing this sign-in method would leave a non-administrator, who may not use a password, with none.
+ * Removing a method that cannot be used anyway changes nothing and is never refused.
+ */
+export async function wouldRemoveLastSignInMethod(crowi: Crowi, user: UserDocument, removed: { provider: string } | { passkeyId: string }): Promise<boolean> {
+  if (user.admin || !isPasswordSignInAdminOnly(crowi)) return false;
+  const userId = user._id as Types.ObjectId;
+  if ('provider' in removed) {
+    const { providers, passkey } = await listUsableSignInMethods(crowi, userId);
+    return !passkey && providers.length === 1 && providers[0].name === removed.provider;
+  }
+  const capability = resolvePasskeyCapability(crowi);
+  if (!capability.available) return false;
+  const current = await crowi.model('User').findById(userId).select('+mfa.passkeys').read('primary');
+  const usable = (current?.mfa?.passkeys ?? []).filter((passkey) => passkey.rpId === capability.rpId);
+  if (usable.length !== 1 || usable[0].id !== removed.passkeyId) return false;
+  return (await listUsableSignInMethods(crowi, userId)).providers.length === 0;
+}
+
 export const isSignInMethodSetupAmr = (amr: readonly string[] | undefined): boolean => (amr ?? []).includes(PASSWORD_SETUP_AMR);
+
+/** The flag a token response carries for a session limited to setting up a sign-in method. */
+export const signInSetupFlag = (amr: readonly string[] | undefined): { signInSetupRequired?: true } =>
+  isSignInMethodSetupAmr(amr) ? { signInSetupRequired: true } : {};
 
 /** The only routes a sign-in method setup session may call; `[^/]+` stands for exactly one path segment. */
 const SIGN_IN_SETUP_ROUTES: readonly RegExp[] = [

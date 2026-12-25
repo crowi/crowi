@@ -34,7 +34,7 @@ function isDirectoryConfigured(directory: ExternalMemberDirectory): boolean {
   }
 }
 
-export type RegisteredAuthProvider = Omit<AuthProvider, 'enabled' | 'linkedUsers' | 'usersWithoutOtherSignIn'>;
+export type RegisteredAuthProvider = Omit<AuthProvider, 'enabled' | 'linkedUsers' | 'usersWithoutOtherSignIn' | 'usersNeedingSetup'>;
 
 /** Every registered redirect sign-in provider, in name order. Reaches no external service. */
 export function listFederatedAuthProviders(crowi: Crowi): RegisteredAuthProvider[] {

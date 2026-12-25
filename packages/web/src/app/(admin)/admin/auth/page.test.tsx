@@ -49,6 +49,7 @@ const provider = (overrides: Record<string, unknown> = {}) => ({
   enabled: true,
   linkedUsers: 0,
   usersWithoutOtherSignIn: 0,
+  usersNeedingSetup: 0,
   ...overrides,
 });
 
