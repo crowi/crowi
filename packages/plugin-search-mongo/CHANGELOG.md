@@ -1,5 +1,12 @@
 # @crowi/plugin-search-mongo
 
+## 0.1.1
+
+### Patch Changes
+
+- 5dd2f9c: Read less from MongoDB when saving a page, listing notifications, permanently deleting a page, searching with the MongoDB driver and showing attachment usage. Responses and notifications are unchanged. Two indexes (on `watchers` and `notifications`) are created automatically at startup.
+- @crowi/plugin-api@2.0.3
+
 ## 0.1.0
 
 ### Patch Changes

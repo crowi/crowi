@@ -1,5 +1,25 @@
 # @crowi/api
 
+## 2.0.3
+
+### Patch Changes
+
+- 66aa575: The server no longer depends on `date-fns`, which makes installations smaller.
+- 284b1e7: Inviting many users at once now sends the invitation mails one at a time, so fewer are lost to the mail provider's rate or connection limits, and the log reports how many failed to send.
+- 0304e47: A mail that could not be sent, and a search entry, notification, watch or backlink that failed after a page was saved, now leave a warning in the API log. Before, nothing showed the cause unless `DEBUG` was set. Signing in through an OAuth2 provider gives up on the token request after 10 seconds when the provider does not answer.
+- a990761: Page results over MCP now carry their path and the available ids, content type and access in the text as well as in the structured data. AI clients that pass only the text to the model could not see the `revision_id` of a page they had read, so an update sent without it could silently overwrite an edit someone else had just made.
+- f0645c4: `GET /pages` with both `page_id` and `revision_id` now returns the requested revision instead of silently returning the latest one, so `crowi get <page id> --revision <id>` and the MCP `crowi_get_page` tool show the past version. A `revision_id` that is not a valid id is now answered with 404, by id and by path.
+- 284b1e7: A page list holding exactly one full page of results no longer offers an empty next page, or reports the count as "50 or more" when there are exactly 50.
+- 5dd2f9c: Read less from MongoDB when saving a page, listing notifications, permanently deleting a page, searching with the MongoDB driver and showing attachment usage. Responses and notifications are unchanged. Two indexes (on `watchers` and `notifications`) are created automatically at startup.
+- 284b1e7: While Redis is unreachable, uploads, preview, path completion and the per-page editor cap check respond instead of waiting for Redis to come back; rate limits and the cap are relaxed (or counted per instance) during the outage, as they already were when a Redis command failed.
+- fb01b83: Removed the `UpdatePost` and `Tracking` models left over from Crowi v1, which nothing in Crowi uses. Their data stays in the database. A plugin of your own that lists either of them in `modelAccess` has to drop it, or it is not activated.
+- a316de1: Smaller downloads. `@crowi/api-contract` no longer ships source maps or the unused `.d.mts` declarations (about 25.7 MB to 10.5 MB unpacked), and `@crowi/api` no longer ships test-only files. The api images drop third-party source maps and type declarations, and all images drop the preinstalled pnpm: the full api image is about 170 MB to 135 MB to pull. Running `pnpm` as root inside an image now downloads it on first use.
+- 892cab7: **Check mail after this upgrade.** The SMTP mail sender now verifies the server's certificate. If your SMTP server has a self-signed, expired or mismatched certificate, mail is no longer sent: fix the certificate, pass your CA with `NODE_EXTRA_CA_CERTS`, or turn on the new "Skip certificate verification" setting to send as before. A server on the same machine (`localhost`, `127.0.0.1` or `::1`) is not verified, and `localhost` always connects to `127.0.0.1`. Send a test mail from the admin screen once you have upgraded. A server that does not answer a connection is now given up on after 30 seconds.
+- Updated dependencies [a316de1]
+- Updated dependencies [4d230f5]
+  - @crowi/api-contract@2.0.3
+  - @crowi/plugin-api@2.0.3
+
 ## 2.0.2
 
 ### Patch Changes
