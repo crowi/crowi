@@ -9,6 +9,7 @@ import {
   describeFeedDefinition,
   feedFormKey,
   isUnsendableFeedRow,
+  feedFormHasRoles,
   type FeedFormCondition,
   type FeedFormDefinition,
   fromLocalDateTimeInput,
@@ -543,5 +544,41 @@ describe('isUnsendableFeedRow', () => {
     for (const clause of [PATH, { field: 'author', users: [FEED_OWNER], roles: [DESIGN] }, { ...PATH, extra: true }]) {
       expect(isUnsendableFeedRow(rowOf(clause), catalog, true)).toBe(false);
     }
+  });
+});
+
+describe('feedFormHasRoles', () => {
+  const form = (patch: Partial<FeedFormDefinition>): FeedFormDefinition => ({
+    schemaVersion: 1,
+    sort: { by: 'updatedAt', dir: 'desc' },
+    match: [],
+    exclude: [],
+    lockedDefinition: false,
+    ...patch,
+  });
+  const author = (roles: Extract<FeedFormCondition, { kind: 'author' }>['roles']): FeedFormCondition => ({
+    id: 'a',
+    kind: 'author',
+    users: [],
+    viewer: false,
+    roles,
+  });
+
+  it('counts the roles of author rows, hidden ones included, on both sides', () => {
+    expect(feedFormHasRoles(form({ match: [author([])] }))).toBe(false);
+    expect(feedFormHasRoles(form({ match: [author([{ hidden: true }])] }))).toBe(true);
+    expect(feedFormHasRoles(form({ exclude: [author([{ id: 'r1', name: 'Design' }])] }))).toBe(true);
+  });
+
+  it('counts roles in a condition this screen cannot edit', () => {
+    const locked: FeedFormCondition = { id: 'l', kind: 'locked', raw: { field: 'author', roles: [{ hidden: true }] }, reason: 'unsupported' };
+    expect(feedFormHasRoles(form({ match: [locked] }))).toBe(true);
+    expect(feedFormHasRoles(form({ match: [{ ...locked, raw: { field: 'path', roles: [] } }] }))).toBe(false);
+  });
+
+  it('counts roles in a definition kept as a whole', () => {
+    const rawDefinition = { schemaVersion: 2, exclude: [{ field: 'author', roles: ['x'] }] };
+    expect(feedFormHasRoles(form({ lockedDefinition: true, rawDefinition }))).toBe(true);
+    expect(feedFormHasRoles(form({ lockedDefinition: true, rawDefinition: { match: [{ field: 'path' }] } }))).toBe(false);
   });
 });

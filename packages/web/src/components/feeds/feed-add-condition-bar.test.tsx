@@ -1,5 +1,5 @@
 import { m } from '@paraglide/messages.js';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { makeFeedSchemaResponse } from '@/lib/test-utils/feed-factories';
 import { FeedAddConditionBar, type FeedAddConditionBarProps } from './feed-add-condition-bar';
@@ -30,7 +30,7 @@ describe('FeedAddConditionBar', () => {
   it('leaves out what cannot be evaluated, what is already there and the keyword where it does not belong', () => {
     renderBar({ present: ['path', 'updatedAt'], keyword: undefined });
 
-    expect(labels()).toEqual((['add_author', 'add_last_updater', 'add_depth', 'add_created', 'add_type'] as const).map((key) => m[`feeds.builder.${key}`]()));
+    expect(labels()).toEqual((['add_author', 'add_last_updater', 'add_created', 'add_depth', 'add_type'] as const).map((key) => m[`feeds.builder.${key}`]()));
   });
 
   it('adds the pressed kind', () => {
@@ -60,5 +60,36 @@ describe('FeedAddConditionBar', () => {
 
     expect(button).toBeDisabled();
     expect(button).toHaveAccessibleDescription('no search');
+  });
+
+  const openMenu = () => fireEvent.keyDown(screen.getByRole('button', { name: LABEL }), { key: 'Enter' });
+
+  it('offers the kinds from one button in the menu form, chosen from the keyboard', async () => {
+    renderBar({ variant: 'menu', keyword: undefined, present: ['path'] });
+    expect(labels()).toEqual([LABEL]);
+
+    openMenu();
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(
+      (['add_author', 'add_last_updater', 'add_updated_within', 'add_created', 'add_depth', 'add_updated', 'add_type'] as const).map((key) =>
+        m[`feeds.builder.${key}`](),
+      ),
+    );
+    await act(async () => fireEvent.keyDown(screen.getByRole('menuitem', { name: m['feeds.builder.add_depth']() }), { key: 'Enter' }));
+
+    await waitFor(() => expect(onAdd).toHaveBeenCalledWith('depth'));
+  });
+
+  it.each([
+    ['at the limit', { limitReached: true, maxConditions: 3 }, () => m['feeds.builder.condition_too_many']({ max: 3 })],
+    [
+      'with nothing left',
+      { present: ['path', 'author', 'lastUpdater', 'updatedAt', 'depth', 'createdAt', 'type', 'text'] },
+      () => m['feeds.builder.add_none'](),
+    ],
+  ])('disables the menu button %s and says why', (_label, props, note) => {
+    renderBar({ variant: 'menu', keyword: undefined, ...props });
+
+    expect(screen.getByRole('button', { name: LABEL })).toBeDisabled();
+    expect(screen.getByText(note())).toBeInTheDocument();
   });
 });

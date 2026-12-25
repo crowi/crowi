@@ -60,6 +60,7 @@ describe('feeds.* copy', () => {
       'time_start_none',
       'time_end',
       'remove_condition',
+      'visibility_private_help',
     ];
     for (const key of retired) {
       expect(ja).not.toHaveProperty([`feeds.builder.${key}`]);
@@ -71,14 +72,18 @@ describe('feeds.* copy', () => {
     }
   });
 
-  it('says who sees a shared feed, what each reader gets and what can be inferred', () => {
-    for (const phrase of ['その人が読めるページだけ', 'ロール名はそのロールを選べる人にだけ表示', '全利用者に公開', '推測']) {
-      expect(ja['feeds.builder.disclosure']).toContain(phrase);
-    }
-    for (const phrase of ['only the pages they can read', 'only to readers who can select those roles', 'every active user', 'infer role membership']) {
-      expect(en['feeds.builder.disclosure']).toContain(phrase);
-    }
+  it('says who sees a shared feed and what each reader gets', () => {
+    for (const phrase of ['全員に見えます', '読めるものだけ']) expect(ja['feeds.builder.disclosure']).toContain(phrase);
+    for (const phrase of ['visible to everyone', 'only the pages they can read']) expect(en['feeds.builder.disclosure']).toContain(phrase);
     expect(ja).not.toHaveProperty(['feeds.view.role_degraded']);
+  });
+
+  it('keeps what concerns roles apart: who sees role names and what can be inferred', () => {
+    for (const phrase of ['ロール名はそのロールを選べる人にだけ表示', '推測']) expect(ja['feeds.builder.disclosure_roles']).toContain(phrase);
+    for (const phrase of ['only to readers who can select those roles', 'infer role membership']) {
+      expect(en['feeds.builder.disclosure_roles']).toContain(phrase);
+    }
+    expect(ja['feeds.builder.disclosure']).not.toContain('ロール');
   });
 
   it('shows no API field or operator name', () => {

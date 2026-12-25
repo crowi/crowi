@@ -18,7 +18,7 @@ import { useAuth } from './use-auth';
 
 export const FEED_LIST_PAGE_SIZE = 50;
 export const FEED_VIEW_PAGE_SIZE = 20;
-export const FEED_PREVIEW_PAGE_SIZE = 10;
+export const FEED_PREVIEW_PAGE_SIZE = 4;
 export const FEED_OWN_COUNT_LIMIT = 100;
 
 const FEED_STALE_MS = 30_000;

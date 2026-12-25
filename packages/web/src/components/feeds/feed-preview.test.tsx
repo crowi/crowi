@@ -34,11 +34,14 @@ const statuses = () => screen.getAllByRole('status').map((node) => node.textCont
 afterEach(() => vi.useRealTimers());
 
 describe('FeedPreview', () => {
-  it('shows the rows and how many are shown, never a total', () => {
+  it('shows the first four rows as one line each, and no further page once they are filled', () => {
     renderPreview({ items: rows(10), nextCursor: 'next' });
 
-    expect(statuses()).toContain(m['feeds.builder.preview_showing']({ count: 10 }));
-    expect(screen.getAllByRole('link')).toHaveLength(10);
+    expect(statuses()).toContain(m['feeds.builder.preview_showing']({ count: 4 }));
+    expect(screen.getAllByRole('link')).toHaveLength(4);
+    expect(screen.getByTitle('/docs/1')).toHaveAttribute('href', '/docs/1');
+    expect(screen.queryByTitle('/docs/5')).not.toBeInTheDocument();
+    expect(more()).not.toBeInTheDocument();
   });
 
   it('asks for the next page with its cursor', () => {
@@ -78,7 +81,7 @@ describe('FeedPreview', () => {
     expect(document.querySelector('.animate-pulse')).toBeNull();
     expect(statuses()).toContain(m['feeds.builder.preview_loading']());
     act(() => vi.advanceTimersByTime(1));
-    expect(document.querySelectorAll('[aria-hidden] > .flex.items-center')).toHaveLength(10);
+    expect(document.querySelectorAll('[aria-hidden] > .flex.items-center')).toHaveLength(4);
   });
 
   it('says how long to wait after the preview limit', () => {

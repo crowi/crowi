@@ -226,7 +226,7 @@ describe('useFeedPreview', () => {
     await act(async () => {
       await result.current.request(B);
     });
-    expect(api.preview.mock.calls[0][0]).toEqual({ json: { definition: A, limit: 10 } });
+    expect(api.preview.mock.calls[0][0]).toEqual({ json: { definition: A, limit: 4 } });
     expect(signalOf(0).aborted).toBe(true);
 
     await act(async () => {
@@ -314,7 +314,7 @@ describe('useFeedPreview', () => {
     await act(async () => {
       await result.current.request(A, 'n1');
     });
-    expect(api.preview.mock.calls[1][0]).toEqual({ json: { definition: A, limit: 10, cursor: 'n1' } });
+    expect(api.preview.mock.calls[1][0]).toEqual({ json: { definition: A, limit: 4, cursor: 'n1' } });
     expect(result.current.state.items).toHaveLength(4);
   });
 

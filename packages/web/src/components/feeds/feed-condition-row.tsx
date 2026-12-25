@@ -1,14 +1,16 @@
 'use client';
 
-import { AutocompleteRequestSchema, FeedPathOpSchema, type FeedSchemaResponse, SearchPageTypeSchema } from '@crowi/api-contract';
+import { AutocompleteRequestSchema, FeedPathOpSchema, type FeedSchemaResponse, type SearchPageType, SearchPageTypeSchema } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
-import { Plus, Trash2, X } from 'lucide-react';
-import { type FocusEvent, type ReactNode, type Ref, useEffect, useId, useRef, useState } from 'react';
+import { type LucideIcon, Plus, Trash2, Users, X } from 'lucide-react';
+import { type FocusEvent, type KeyboardEvent, type ReactNode, type Ref, useEffect, useId, useRef, useState } from 'react';
 import { OptionSelect } from '@/components/page-access/binding-row-parts';
 import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { type ResolvedUser, UserPicker } from '@/components/user-picker';
+import { UserAvatar } from '@/components/user-avatar';
+import { type ResolvedUser, UserPicker, userText } from '@/components/user-picker';
 import {
   displayRoleName,
   type FeedFormCondition,
@@ -22,6 +24,7 @@ import {
   toLocalDateTimeInput,
 } from '@/lib/feed-definition';
 import { FIELD_ICONS, FIELD_LABELS, PATH_MODE_LABELS, TYPE_LABELS, UNIT_LABELS } from '@/lib/feed-labels';
+import { displayUserName } from '@/lib/page-display-user';
 import { useDebouncedValue } from '@/lib/use-debounced-value';
 import { usePagePathCandidates } from '@/lib/use-page-path-candidates';
 import { memberDirectorySource, type PickerUser } from '@/lib/user-picker-sources';
@@ -62,6 +65,8 @@ export interface FeedConditionRowProps {
   onLeave?: () => void;
   /** Id of the message saying why this row keeps the conditions from being saved; the row is outlined when given. */
   blockedDescribedBy?: string;
+  /** The row is among the conditions that leave pages out. */
+  excluding?: boolean;
   ref?: Ref<HTMLDivElement>;
 }
 
@@ -95,7 +100,7 @@ function useFocusAfterRemove() {
     const removes = list?.querySelectorAll<HTMLElement>('[data-remove-value]');
     const target =
       removes?.[index - 1] ??
-      list?.querySelector<HTMLElement>('[data-add-value]:not(:disabled), [data-add-role] [role="combobox"]:not(:disabled)') ??
+      list?.querySelector<HTMLElement>('[data-add-value]:not(:disabled)') ??
       removes?.[0] ??
       list?.closest('[data-condition-row]')?.querySelector<HTMLElement>('[data-remove-condition]');
     target?.focus();
@@ -109,16 +114,93 @@ function useFocusAfterRemove() {
   };
 }
 
+/** Focuses the remove button of the last value in a condition. */
+function focusLastRemove(list: HTMLElement | null) {
+  const removes = list?.querySelectorAll<HTMLElement>('[data-remove-value]');
+  removes?.[removes.length - 1]?.focus();
+}
+
+/** The controls of a condition are as tall as the chips and buttons on the same line. */
+const CONTROL = 'h-8 px-2';
+const HINT = 'w-full text-xs leading-normal text-muted-foreground';
+
+/** A chosen value, with the button that takes it out. */
+function Chip({
+  label,
+  icon,
+  invalid,
+  removeLabel,
+  errorFocus,
+  describedBy,
+  onRemove,
+  children,
+}: {
+  label: string;
+  icon?: ReactNode;
+  invalid?: boolean;
+  removeLabel: string;
+  errorFocus?: boolean;
+  describedBy?: string;
+  onRemove: () => void;
+  /** Stands in for the label, for a chip whose text is itself a control. */
+  children?: ReactNode;
+}) {
+  return (
+    <span
+      className={cn(
+        'inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md bg-muted pr-1 pl-2 text-sm leading-tight',
+        invalid && 'ring-1 ring-destructive ring-inset',
+      )}
+    >
+      {icon}
+      {children ?? (
+        <span className="min-w-0 truncate" title={label}>
+          {label}
+        </span>
+      )}
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        className="size-[22px] rounded-md text-muted-foreground"
+        aria-label={removeLabel}
+        data-remove-value
+        {...(errorFocus ? { 'data-error-focus': true, 'aria-describedby': describedBy } : {})}
+        onClick={onRemove}
+      >
+        <X className="size-3.5" aria-hidden />
+      </Button>
+    </span>
+  );
+}
+
+/** The button that adds a value to a condition. */
+function AddValueButton({ label, ...props }: React.ComponentProps<typeof Button> & { label: string }) {
+  return (
+    <Button type="button" variant="ghost" size="sm" className="max-md:h-9" data-add-value {...props}>
+      <Plus aria-hidden />
+      {label}
+    </Button>
+  );
+}
+
 export function FeedPathValueInput({
+  inputKey,
   value,
   onChange,
+  onFocus,
+  onConfirm,
   removable,
   onRemove,
   maxLength,
   aria,
 }: {
+  inputKey: string;
   value: string;
   onChange: (value: string) => void;
+  onFocus: () => void;
+  /** Enter or a picked suggestion: the value is what was meant. */
+  onConfirm: (value: string) => void;
   removable: boolean;
   onRemove: () => void;
   maxLength: number;
@@ -142,11 +224,18 @@ export function FeedPathValueInput({
     <div
       className="relative min-w-0 grow basis-64"
       onFocus={(event) => {
-        if (event.target === inputRef.current) setFocused(true);
+        if (event.target !== inputRef.current) return;
+        setFocused(true);
+        onFocus();
       }}
       onBlur={onBlur}
       onKeyDown={(event) => {
         if (event.key === 'Escape' && enabled) setPicked(query);
+        // The Enter that confirms a conversion is not the one that confirms the path.
+        if (event.key === 'Enter' && event.target === inputRef.current && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+          event.preventDefault();
+          onConfirm(value);
+        }
       }}
     >
       <div className="flex min-w-0 items-center gap-1">
@@ -159,14 +248,22 @@ export function FeedPathValueInput({
           type="text"
           autoComplete="off"
           spellCheck={false}
-          className="min-w-0 [overflow-wrap:anywhere]"
+          className={cn(CONTROL, 'min-w-0 [overflow-wrap:anywhere]')}
+          data-path-input={inputKey}
           value={value}
           onChange={(event) => onChange(event.target.value)}
           {...aria}
         />
         {removable && (
-          <Button type="button" variant="ghost" size="icon-sm" aria-label={m['feeds.builder.path_remove']()} data-remove-value onClick={onRemove}>
-            <X />
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={m['feeds.builder.path_remove']({ path: value.trim() || m['feeds.builder.path_value']() })}
+            data-remove-value
+            onClick={onRemove}
+          >
+            <X aria-hidden />
           </Button>
         )}
       </div>
@@ -192,7 +289,7 @@ export function FeedPathValueInput({
                 onClick={() => {
                   setPicked(suggestion);
                   onChange(suggestion);
-                  inputRef.current?.focus();
+                  onConfirm(suggestion);
                 }}
               >
                 {suggestion}
@@ -208,48 +305,158 @@ export function FeedPathValueInput({
 function PathFields({ row, limits, aria, onChange }: { row: RowOf<'path'>; limits: Limits; aria: ErrorAria; onChange: (row: FeedFormCondition) => void }) {
   // Value rows have no identity of their own, so they are keyed by one that stays with them as siblings are removed.
   const [keys, setKeys] = useState(() => row.values.map(() => newConditionId()));
+  // A filled value shows as a chip, except the one being typed into.
+  const [editing, setEditing] = useState<string | null>(null);
+  const focusInput = useRef<string | null>(null);
+  const focusChip = useRef<string | null>(null);
+  const addRef = useRef<HTMLButtonElement>(null);
+  const pointerDown = useRef(false);
+  const collapseRef = useRef<() => void>(() => {});
   const setValues = (values: string[]) => onChange({ ...row, values });
   const { listRef, removing } = useFocusAfterRemove();
 
+  const isBlank = (value: string) => value.trim() === '';
+  const shownAsInput = (index: number) => isBlank(row.values[index]) || keys[index] === editing;
+  const hasInput = row.values.some((_, index) => shownAsInput(index));
+  const blankAt = row.values.findIndex(isBlank);
+
+  /** Turns the input back into a chip and drops the blank values left beside filled ones. */
+  const collapse = (values: string[] = row.values) => {
+    setEditing(null);
+    const allBlank = values.every(isBlank);
+    const keep = values.map((value, index) => !isBlank(value) || (allBlank && index === 0));
+    if (keep.every(Boolean)) return;
+    setKeys(keys.filter((_, index) => keep[index]));
+    setValues(values.filter((_, index) => keep[index]));
+  };
+
+  useEffect(() => {
+    collapseRef.current = collapse;
+  });
+
+  useEffect(() => {
+    const input = focusInput.current;
+    const chip = focusChip.current;
+    focusInput.current = null;
+    focusChip.current = null;
+    if (input !== null) listRef.current?.querySelector<HTMLInputElement>(`[data-path-input="${input}"]`)?.focus();
+    if (chip !== null) listRef.current?.querySelector<HTMLButtonElement>(`[data-path-chip="${chip}"]`)?.focus();
+  });
+
+  useEffect(() => {
+    const down = () => {
+      pointerDown.current = true;
+    };
+    const up = () => {
+      pointerDown.current = false;
+    };
+    document.addEventListener('mousedown', down, true);
+    document.addEventListener('mouseup', up, true);
+    document.addEventListener('dragend', up, true);
+    return () => {
+      document.removeEventListener('mousedown', down, true);
+      document.removeEventListener('mouseup', up, true);
+      document.removeEventListener('dragend', up, true);
+    };
+  }, []);
+
+  const onBlur = (event: FocusEvent<HTMLDivElement>) => {
+    const container = event.currentTarget;
+    const next = event.relatedTarget;
+    // A select's floating list is still part of the paths.
+    if (next instanceof Element && (container.contains(next) || next.closest('[data-radix-popper-content-wrapper], [role="listbox"]'))) return;
+    // Judged a task later: a focused chip that turns into an input blurs as it leaves, before the input takes over.
+    const finish = () =>
+      setTimeout(() => {
+        if (!container.contains(document.activeElement)) collapseRef.current();
+      }, 0);
+    // Collapsing moves what follows, so while the pointer is pressed it waits for the click to land.
+    if (!pointerDown.current) finish();
+    else document.addEventListener('mouseup', finish, { once: true });
+  };
+
+  const edit = (key: string) => {
+    focusInput.current = key;
+    setEditing(key);
+  };
+
+  const add = () => {
+    if (blankAt >= 0) {
+      listRef.current?.querySelector<HTMLInputElement>(`[data-path-input="${keys[blankAt]}"]`)?.focus();
+      return;
+    }
+    const key = newConditionId();
+    setKeys([...keys, key]);
+    setValues([...row.values, '']);
+    edit(key);
+  };
+
+  const remove = (index: number) => {
+    removing(index);
+    const rest = row.values.filter((_, i) => i !== index);
+    setKeys(rest.length === 0 ? [newConditionId()] : keys.filter((_, i) => i !== index));
+    setValues(rest.length === 0 ? [''] : rest);
+  };
+
+  const confirm = (index: number, value: string) => {
+    const values = row.values.map((v, i) => (i === index ? value : v));
+    if (isBlank(value) && values.every(isBlank)) return;
+    // Moving the focus first keeps it inside the paths, so the blur does not collapse a second time. A full condition
+    // has no add button to take it, so the chip does.
+    if (addRef.current?.disabled) focusChip.current = keys[index];
+    else addRef.current?.focus();
+    collapse(values);
+  };
+
   return (
-    <div ref={listRef} className="flex min-w-0 flex-wrap items-center gap-2">
-      {row.values.map((value, index) => (
-        <FeedPathValueInput
-          key={keys[index]}
-          value={value}
-          maxLength={limits.maxPathValueLength}
-          aria={aria}
-          removable={row.values.length > 1}
-          onChange={(next) => setValues(row.values.map((v, i) => (i === index ? next : v)))}
-          onRemove={() => {
-            removing(index);
-            setKeys(keys.filter((_, i) => i !== index));
-            setValues(row.values.filter((_, i) => i !== index));
-          }}
-        />
-      ))}
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        data-add-value
-        disabled={row.values.length >= limits.maxValuesPerCondition}
-        onClick={() => {
-          setKeys([...keys, newConditionId()]);
-          setValues([...row.values, '']);
-        }}
-      >
-        <Plus aria-hidden />
-        {m['feeds.builder.path_add']()}
-      </Button>
+    <div ref={listRef} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5" onBlur={onBlur}>
+      {row.values.map((value, index) =>
+        shownAsInput(index) ? (
+          <FeedPathValueInput
+            key={keys[index]}
+            inputKey={keys[index]}
+            value={value}
+            maxLength={limits.maxPathValueLength}
+            aria={aria}
+            removable={row.values.length > 1}
+            onFocus={() => setEditing(keys[index])}
+            onChange={(next) => {
+              setEditing(keys[index]);
+              setValues(row.values.map((v, i) => (i === index ? next : v)));
+            }}
+            onConfirm={(next) => confirm(index, next)}
+            onRemove={() => remove(index)}
+          />
+        ) : (
+          <Chip key={keys[index]} label={value} removeLabel={m['feeds.builder.path_remove']({ path: value })} onRemove={() => remove(index)}>
+            <button
+              type="button"
+              className="min-w-0 cursor-pointer truncate rounded-sm text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              title={value}
+              data-path-chip={keys[index]}
+              aria-label={m['feeds.builder.path_edit']({ path: value })}
+              {...(!hasInput && index === 0 && aria['aria-describedby'] ? { 'data-error-focus': true, 'aria-describedby': aria['aria-describedby'] } : {})}
+              onClick={() => edit(keys[index])}
+            >
+              {value}
+            </button>
+          </Chip>
+        ),
+      )}
+      <AddValueButton
+        ref={addRef}
+        label={m['feeds.builder.path_add']()}
+        disabled={blankAt < 0 && row.values.length >= limits.maxValuesPerCondition}
+        onClick={add}
+      />
       <OptionSelect
         label={m['feeds.builder.path_mode']()}
         value={row.op}
         options={FeedPathOpSchema.options.map((op) => ({ value: op, label: PATH_MODE_LABELS[op]() }))}
         onChange={(op) => onChange({ ...row, op: FeedPathOpSchema.parse(op) })}
-        className="w-auto max-w-full"
+        className="w-auto max-w-full data-[size=default]:h-8"
       />
-      <p className="w-full text-xs text-muted-foreground">{m['feeds.builder.path_help']()}</p>
+      <p className={HINT}>{m['feeds.builder.path_help']()}</p>
     </div>
   );
 }
@@ -260,191 +467,217 @@ export function FeedPeopleFields({
   aria,
   resolve,
   remember,
+  roleChoices,
+  invalidRole,
+  excluding,
   onChange,
-  children,
 }: {
-  /** The roles of an author row, which belong to the same sentence as the people. */
-  children?: ReactNode;
   row: RowOf<'author' | 'lastUpdater'>;
   limits: Limits;
   aria: ErrorAria;
   resolve: (id: string) => ResolvedUser;
   remember: (user: PickerUser) => void;
+  roleChoices: FeedRoleChoices;
+  /** The row's error is about its roles, not its people. */
+  invalidRole: boolean;
+  excluding?: boolean;
   onChange: (row: FeedFormCondition) => void;
 }) {
   const viewerHelpId = useId();
+  const panelId = useId();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const addRef = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const closed = useRef(false);
   const { listRef, removing } = useFocusAfterRemove();
-  const taken = new Set(row.users.flatMap((slot) => (slot.user ? [slot.user.id] : [])));
-  const setSlots = (users: FeedFormUserSlot[]) => onChange({ ...row, users });
-  const pick = (slotId: string, user: PickerUser | null) => {
-    if (user) remember(user);
-    setSlots(
-      row.users.map((slot) =>
-        slot.id === slotId
-          ? { ...slot, user: user ? { id: user._id, username: user.username, name: user.name, ...(user.deleted ? { deleted: true as const } : {}) } : null }
-          : slot,
-      ),
-    );
-  };
+  const { catalog, pending, failed, retry } = roleChoices;
 
-  return (
-    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-      <div ref={listRef} className="contents">
-        <label className="flex items-start gap-2 text-sm">
-          <input
-            type="checkbox"
-            className="mt-0.5 size-4 shrink-0"
-            checked={row.viewer}
-            onChange={(event) => onChange({ ...row, viewer: event.target.checked })}
-            {...aria}
-            aria-describedby={[viewerHelpId, aria['aria-describedby']].filter(Boolean).join(' ')}
-          />
-          <span className="min-w-0">{m['feeds.builder.viewer']()}</span>
-        </label>
-        {row.users.map((slot, index) => {
-          const gone = slot.user !== null && isGoneUser(slot.user);
-          return (
-            <div key={slot.id} className="flex min-w-0 max-w-full items-start gap-1 *:first:w-56 *:first:min-w-0">
-              {gone ? (
-                <div className="min-w-0 space-y-2">
-                  <span className="inline-flex rounded-full bg-muted px-2 py-0.5 text-xs font-medium">{m['feeds.builder.deleted_user_chip']()}</span>
-                  <UserPicker
-                    source={memberDirectorySource}
-                    value=""
-                    resolve={resolve}
-                    takenIds={taken}
-                    ariaLabel={m['feeds.builder.people_add']()}
-                    onChange={(user) => user && pick(slot.id, user)}
-                  />
-                </div>
-              ) : (
-                <UserPicker
-                  source={memberDirectorySource}
-                  value={slot.user?.id ?? ''}
-                  resolve={resolve}
-                  takenIds={taken}
-                  ariaLabel={m['feeds.builder.people_add']()}
-                  onChange={(user) => pick(slot.id, user)}
-                />
-              )}
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label={m['feeds.builder.remove_user']()}
-                data-remove-value
-                onClick={() => {
-                  removing(index);
-                  setSlots(row.users.filter((other) => other.id !== slot.id));
-                }}
-              >
-                <X />
-              </Button>
-            </div>
-          );
-        })}
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          data-add-value
-          disabled={row.users.length >= limits.maxValuesPerCondition}
-          onClick={() => setSlots([...row.users, { id: newConditionId(), user: null }])}
-        >
-          <Plus aria-hidden />
-          {m['feeds.builder.people_add']()}
-        </Button>
-      </div>
-      {children}
-      <p className="text-sm">{m['feeds.builder.people_any']()}</p>
-      <p id={viewerHelpId} className="w-full text-xs text-muted-foreground">
-        {m['feeds.builder.viewer_help']()}
-      </p>
-    </div>
-  );
-}
-
-export function FeedRoleFields({
-  row,
-  limits,
-  choices,
-  aria,
-  invalidRole,
-  onChange,
-}: {
-  row: RowOf<'author'>;
-  limits: Limits;
-  choices: FeedRoleChoices;
-  aria: ErrorAria;
-  /** The row's error is about its roles, not its people. */
-  invalidRole: boolean;
-  onChange: (row: FeedFormCondition) => void;
-}) {
-  const { catalog, pending, failed, retry } = choices;
-  const { listRef, removing } = useFocusAfterRemove();
+  const chosen = row.users.filter((slot) => slot.user !== null);
+  const taken = new Set(chosen.flatMap((slot) => (slot.user ? [slot.user.id] : [])));
+  const roles = row.kind === 'author' ? row.roles : [];
+  const selected = new Set(roles.flatMap((ref) => ('id' in ref ? [ref.id] : [])));
   const available = rolesAvailable(catalog);
-  const selected = new Set(row.roles.flatMap((ref) => ('id' in ref ? [ref.id] : [])));
   const options = available
     ? (catalog?.roles ?? []).filter((role) => !selected.has(role.id)).map((role) => ({ value: role.id, label: displayRoleName(role.name) }))
     : [];
-  const full = row.roles.length >= limits.maxValuesPerCondition;
-  const disabled = pending || failed || full || options.length === 0;
-  // A disabled select takes no focus, so a role error then leads to the chip that has to be removed.
-  const unselectable = row.roles.findIndex((ref) => !selectableRole(catalog, ref));
-  const chipToFix = invalidRole && disabled ? Math.max(unselectable, 0) : -1;
+  const peopleFull = chosen.length >= limits.maxValuesPerCondition;
+  const rolesFull = roles.length >= limits.maxValuesPerCondition;
+  const full = peopleFull && (row.kind !== 'author' || rolesFull);
+  const rolesDisabled = pending || failed || rolesFull || options.length === 0;
+  const unselectable = roles.findIndex((ref) => !selectableRole(catalog, ref));
+  const chipToFix = invalidRole && roles.length > 0 ? Math.max(unselectable, 0) : -1;
+  const errorOnAdd = aria['aria-describedby'] !== undefined && chipToFix === -1;
+
+  useEffect(() => {
+    if (!open) {
+      // Adding the last value the condition takes disables the add button, so the chip just added takes the focus.
+      if (closed.current && addRef.current?.disabled) {
+        focusLastRemove(listRef.current);
+      }
+      closed.current = false;
+      return;
+    }
+    (panelRef.current?.querySelector<HTMLElement>('input[role="combobox"]') ?? panelRef.current?.querySelector<HTMLElement>('button:not(:disabled)'))?.focus();
+  }, [open, listRef]);
+
+  const close = () => {
+    addRef.current?.focus();
+    closed.current = true;
+    setOpen(false);
+  };
+  const setSlots = (users: FeedFormUserSlot[]) => onChange({ ...row, users });
+  const pick = (user: PickerUser) => {
+    remember(user);
+    const value = { id: user._id, username: user.username, name: user.name, ...(user.deleted ? { deleted: true as const } : {}) };
+    const empty = row.users.findIndex((slot) => slot.user === null);
+    close();
+    setSlots(empty < 0 ? [...row.users, { id: newConditionId(), user: value }] : row.users.map((slot, i) => (i === empty ? { ...slot, user: value } : slot)));
+  };
+  const onPanelKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    // A list open inside the panel takes the Escape that closes it.
+    if (event.key !== 'Escape' || event.defaultPrevented) return;
+    // The Escape that cancels a conversion is not the one that closes the panel.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    close();
+  };
+
+  // The position of each chip among the remove buttons of this row.
+  const viewerChips = row.viewer ? 1 : 0;
+  const addLabel = row.kind === 'author' ? m['feeds.builder.people_roles_add']() : m['feeds.builder.people_add']();
 
   return (
-    <div ref={listRef} role="group" aria-label={m['feeds.roles.label']()} className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-      {row.roles.length > 0 && (
-        <ul className="flex min-w-0 flex-wrap gap-1">
-          {row.roles.map((ref, index) => {
-            const current = selectableRole(catalog, ref);
-            // Without a list to check against, the name the feed was read with is all there is to show.
-            const stored = catalog === undefined && 'name' in ref ? ref.name : undefined;
-            const name = current?.name ?? stored;
-            const label = name === undefined ? m['feeds.roles.hidden']() : displayRoleName(name);
-            return (
-              <li
-                // A stored condition may repeat a role, so the id alone is not a key.
-                key={`${index}-${'id' in ref ? ref.id : 'hidden'}`}
-                className="inline-flex max-w-full items-center gap-1 rounded-full bg-muted py-0.5 pl-3 text-sm"
-              >
-                <span className="min-w-0 [overflow-wrap:anywhere]">{label}</span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={m['feeds.roles.remove']({ name: label })}
-                  data-remove-value
-                  {...(index === chipToFix ? { 'data-error-focus': true, 'aria-describedby': aria['aria-describedby'] } : {})}
-                  onClick={() => {
-                    removing(index);
-                    onChange({ ...row, roles: row.roles.filter((_, i) => i !== index) });
-                  }}
-                >
-                  <X />
-                </Button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      <div data-add-role>
-        <OptionSelect
-          label={m['feeds.roles.add']()}
-          placeholder={m['feeds.roles.add']()}
-          value=""
-          options={options}
-          disabled={disabled}
-          aria={chipToFix === -1 ? aria : { 'aria-describedby': aria['aria-describedby'] }}
-          onChange={(id) => {
-            const role = catalog?.roles.find((candidate) => candidate.id === id);
-            if (role && !selected.has(id)) onChange({ ...row, roles: [...row.roles, { id: role.id, name: role.name }] });
+    <div ref={listRef} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
+      {row.viewer && (
+        <Chip
+          label={m['feeds.builder.viewer']()}
+          removeLabel={m['feeds.builder.remove_value']({ name: m['feeds.builder.viewer']() })}
+          onRemove={() => {
+            removing(0);
+            onChange({ ...row, viewer: false });
           }}
         />
-      </div>
-      {failed && (
-        <div className="flex flex-wrap items-center gap-2">
+      )}
+      {row.kind === 'author' &&
+        row.roles.map((ref, index) => {
+          const current = selectableRole(catalog, ref);
+          // Without a list to check against, the name the feed was read with is all there is to show.
+          const stored = catalog === undefined && 'name' in ref ? ref.name : undefined;
+          const name = current?.name ?? stored;
+          const label = name === undefined ? m['feeds.roles.hidden']() : displayRoleName(name);
+          return (
+            <Chip
+              // A stored condition may repeat a role, so the id alone is not a key.
+              key={`${index}-${'id' in ref ? ref.id : 'hidden'}`}
+              label={name === undefined ? label : m['feeds.builder.role_chip']({ name: label })}
+              removeLabel={m['feeds.roles.remove']({ name: label })}
+              errorFocus={index === chipToFix}
+              describedBy={aria['aria-describedby']}
+              onRemove={() => {
+                removing(viewerChips + index);
+                onChange({ ...row, roles: row.roles.filter((_, i) => i !== index) });
+              }}
+            />
+          );
+        })}
+      {chosen.map((slot, index) => {
+        if (!slot.user) return null;
+        const gone = isGoneUser(slot.user);
+        const resolved = resolve(slot.user.id);
+        let label = userText(resolved, slot.user.id);
+        if (resolved.state === 'found') label = displayUserName(resolved.user);
+        if (gone) label = m['feeds.builder.deleted_user_chip']();
+        return (
+          <Chip
+            key={slot.id}
+            label={label}
+            invalid={gone}
+            icon={
+              !gone && resolved.state === 'found' ? (
+                <UserAvatar
+                  size="2xs"
+                  user={{ name: resolved.user.name, username: resolved.user.username, image: resolved.user.image ?? null, deleted: resolved.user.deleted }}
+                />
+              ) : undefined
+            }
+            removeLabel={m['feeds.builder.remove_value']({ name: label })}
+            onRemove={() => {
+              removing(viewerChips + roles.length + index);
+              setSlots(row.users.filter((other) => other.id !== slot.id));
+            }}
+          />
+        );
+      })}
+      <AddValueButton
+        ref={addRef}
+        label={addLabel}
+        disabled={full}
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        {...(errorOnAdd ? { 'data-error-focus': true, 'aria-describedby': aria['aria-describedby'] } : {})}
+        onClick={() => setOpen((current) => !current)}
+      />
+      {!excluding && <span className="text-sm">{m['feeds.builder.people_any']()}</span>}
+      {open && !full && (
+        <div
+          ref={panelRef}
+          id={panelId}
+          role="group"
+          aria-label={addLabel}
+          className="flex w-full min-w-0 flex-col items-start gap-2 rounded-md border bg-background p-2"
+          onKeyDown={onPanelKeyDown}
+        >
+          {!row.viewer && (
+            <div className="min-w-0 space-y-1">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                aria-describedby={viewerHelpId}
+                onClick={() => {
+                  close();
+                  onChange({ ...row, viewer: true });
+                }}
+              >
+                {m['feeds.builder.viewer']()}
+              </Button>
+              <p id={viewerHelpId} className="text-xs leading-normal text-muted-foreground">
+                {m['feeds.builder.viewer_help']()}
+              </p>
+            </div>
+          )}
+          {!peopleFull && (
+            <div className="w-full max-w-xs min-w-0">
+              <UserPicker
+                source={memberDirectorySource}
+                value=""
+                resolve={resolve}
+                takenIds={taken}
+                ariaLabel={m['feeds.builder.people_add']()}
+                onChange={(user) => user && pick(user)}
+              />
+            </div>
+          )}
+          {row.kind === 'author' && (
+            <OptionSelect
+              label={m['feeds.roles.add']()}
+              placeholder={m['feeds.roles.add']()}
+              value=""
+              options={options}
+              disabled={rolesDisabled}
+              className="w-full max-w-xs data-[size=default]:h-8"
+              onChange={(id) => {
+                const role = catalog?.roles.find((candidate) => candidate.id === id);
+                if (!role || selected.has(id)) return;
+                close();
+                onChange({ ...row, roles: [...row.roles, { id: role.id, name: role.name }] });
+              }}
+            />
+          )}
+        </div>
+      )}
+      {row.kind === 'author' && failed && (
+        <div className="flex w-full flex-wrap items-center gap-2">
           <p role="status" className="text-sm text-destructive">
             {m['feeds.roles.load_error']()}
           </p>
@@ -453,8 +686,9 @@ export function FeedRoleFields({
           </Button>
         </div>
       )}
-      {!failed && catalog && !available && <p className="text-xs text-muted-foreground">{m['feeds.roles.unavailable']()}</p>}
-      {!failed && available && catalog?.roles.length === 0 && <p className="text-xs text-muted-foreground">{m['feeds.roles.empty']()}</p>}
+      {row.kind === 'author' && !failed && catalog && !available && <p className={HINT}>{m['feeds.roles.unavailable']()}</p>}
+      {row.kind === 'author' && !failed && available && catalog?.roles.length === 0 && <p className={HINT}>{m['feeds.roles.empty']()}</p>}
+      {excluding && row.viewer && <p className={HINT}>{m['feeds.builder.viewer_exclude_help']()}</p>}
     </div>
   );
 }
@@ -468,7 +702,7 @@ function DateTimeField({ label, iso, aria, onChange }: { label: string; iso: str
         id={id}
         type="datetime-local"
         step={1}
-        className="min-w-0"
+        className={cn(CONTROL, 'min-w-0')}
         value={toLocalDateTimeInput(iso)}
         onChange={(event) => onChange(fromLocalDateTimeInput(event.target.value))}
         {...aria}
@@ -532,7 +766,7 @@ export function FeedTimeFields({
                 id={numberId}
                 type="text"
                 inputMode="numeric"
-                className="w-20"
+                className={cn(CONTROL, 'w-16')}
                 value={row.within.n}
                 onChange={(event) => onChange({ ...row, within: { ...row.within, n: event.target.value } })}
                 {...aria}
@@ -542,7 +776,7 @@ export function FeedTimeFields({
                 value={row.within.unit}
                 options={withinUnits.map((unit) => ({ value: unit, label: UNIT_LABELS[unit]() }))}
                 onChange={(unit) => onChange({ ...row, within: { ...row.within, unit: unit as RowOf<'createdAt' | 'updatedAt'>['within']['unit'] } })}
-                className="w-auto"
+                className="w-auto data-[size=default]:h-8"
               />
             </Sentence>
             <Button type="button" variant="ghost" size="sm" onClick={() => switchTo(row.after !== '' ? 'after' : 'none')}>
@@ -579,7 +813,7 @@ export function FeedDepthFields({ row, aria, onChange }: { row: RowOf<'depth'>; 
       <Label htmlFor={id} className="sr-only">
         {label}
       </Label>
-      <Input id={id} type="text" inputMode="numeric" className="w-20" value={value} onChange={(event) => set(event.target.value)} {...aria} />
+      <Input id={id} type="text" inputMode="numeric" className={cn(CONTROL, 'w-16')} value={value} onChange={(event) => set(event.target.value)} {...aria} />
     </>
   );
   return (
@@ -594,21 +828,56 @@ export function FeedDepthFields({ row, aria, onChange }: { row: RowOf<'depth'>; 
 }
 
 export function FeedTypeFields({ row, aria, onChange }: { row: RowOf<'type'>; aria: ErrorAria; onChange: (row: FeedFormCondition) => void }) {
+  const { listRef, removing } = useFocusAfterRemove();
+  const addedLast = useRef<SearchPageType | null>(null);
+  const rest = SearchPageTypeSchema.options.filter((type) => !row.in.includes(type));
+
   return (
-    <div className="flex min-w-0 flex-wrap gap-x-4 gap-y-2">
-      {SearchPageTypeSchema.options.map((type) => (
-        <label key={type} className="flex min-w-0 items-start gap-2 text-sm">
-          <input
-            type="checkbox"
-            className="mt-0.5 size-4 shrink-0"
-            checked={row.in.includes(type)}
-            onChange={(event) => onChange({ ...row, in: event.target.checked ? [...row.in, type] : row.in.filter((t) => t !== type) })}
-            {...aria}
-          />
-          <span className="min-w-0">{TYPE_LABELS[type]()}</span>
-        </label>
+    <div ref={listRef} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
+      {row.in.map((type, index) => (
+        <Chip
+          key={type}
+          label={TYPE_LABELS[type]()}
+          removeLabel={m['feeds.builder.remove_value']({ name: TYPE_LABELS[type]() })}
+          onRemove={() => {
+            removing(index);
+            onChange({ ...row, in: row.in.filter((t) => t !== type) });
+          }}
+        />
       ))}
-      <p className="w-full text-xs text-muted-foreground">{m['feeds.builder.type_help']()}</p>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <AddValueButton
+            label={m['feeds.builder.type_add']()}
+            disabled={rest.length === 0}
+            {...(aria['aria-describedby'] ? { 'data-error-focus': true, 'aria-describedby': aria['aria-describedby'] } : {})}
+          />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="start"
+          onCloseAutoFocus={(event) => {
+            // With every kind chosen the button is disabled, so the chip just added takes the focus.
+            const added = addedLast.current;
+            addedLast.current = null;
+            if (added === null) return;
+            event.preventDefault();
+            focusLastRemove(listRef.current);
+          }}
+        >
+          {rest.map((type) => (
+            <DropdownMenuItem
+              key={type}
+              onSelect={() => {
+                if (rest.length === 1) addedLast.current = type;
+                onChange({ ...row, in: [...row.in, type] });
+              }}
+            >
+              {TYPE_LABELS[type]()}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <p className={HINT}>{m['feeds.builder.type_help']()}</p>
     </div>
   );
 }
@@ -644,7 +913,7 @@ function FeedTextFields({
             id={id}
             type="text"
             autoComplete="off"
-            className="min-w-0 flex-1 basis-48"
+            className={cn(CONTROL, 'min-w-0 flex-1 basis-48')}
             maxLength={limits.maxTextQueryLength}
             disabled={unavailableReason !== undefined}
             value={row.query}
@@ -676,7 +945,7 @@ function RemoveConditionButton({ name, describedBy, onRemove }: { name: string; 
       type="button"
       variant="ghost"
       size="icon-sm"
-      className="col-start-2 row-start-1 md:col-start-3"
+      className="col-start-2 row-start-1 size-8 max-md:size-9 md:col-start-3"
       aria-label={label}
       aria-describedby={describedBy}
       title={label}
@@ -691,6 +960,7 @@ function RemoveConditionButton({ name, describedBy, onRemove }: { name: string; 
 /** One condition as one line: its name, the sentence with its controls, and the button that removes it. */
 function ConditionLine({
   kind,
+  icon,
   blockedDescribedBy,
   onRemove,
   onBlur,
@@ -698,6 +968,8 @@ function ConditionLine({
   ref,
 }: {
   kind: FeedFormCondition['kind'];
+  /** Replaces the icon of the field. */
+  icon?: LucideIcon;
   blockedDescribedBy?: string;
   onRemove: () => void;
   onBlur?: (event: FocusEvent<HTMLDivElement>) => void;
@@ -705,7 +977,7 @@ function ConditionLine({
   ref?: Ref<HTMLDivElement>;
 }) {
   const labelId = useId();
-  const Icon = FIELD_ICONS[kind];
+  const Icon = icon ?? FIELD_ICONS[kind];
   const name = FIELD_LABELS[kind]();
   return (
     <div
@@ -716,18 +988,18 @@ function ConditionLine({
       data-condition-row
       data-condition-blocked={blockedDescribedBy ? true : undefined}
       className={cn(
-        'grid min-w-0 grid-cols-[minmax(0,1fr)_2rem] gap-x-3 gap-y-2 p-3 md:grid-cols-[7.5rem_minmax(0,1fr)_2rem]',
+        'grid min-w-0 grid-cols-[minmax(0,1fr)_2rem] gap-x-2.5 gap-y-2 py-2.5 pr-2 pl-3.5 md:grid-cols-[7.5rem_minmax(0,1fr)_2rem]',
         blockedDescribedBy && 'ring-1 ring-destructive ring-inset',
       )}
       onBlur={onBlur}
     >
-      <div className="col-start-1 row-start-1 flex min-w-0 items-center gap-2 self-start text-sm font-medium md:min-h-9">
+      <div className="col-start-1 row-start-1 flex min-h-8 min-w-0 items-center gap-2 self-start text-sm font-medium">
         <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
         <span id={labelId} className="min-w-0 [overflow-wrap:anywhere]">
           {name}
         </span>
       </div>
-      <div className="col-span-2 row-start-2 min-w-0 space-y-2 md:col-span-1 md:min-h-9 md:col-start-2 md:row-start-1">{children}</div>
+      <div className="col-span-2 row-start-2 min-h-8 min-w-0 space-y-1.5 self-center md:col-span-1 md:col-start-2 md:row-start-1">{children}</div>
       <RemoveConditionButton name={name} describedBy={blockedDescribedBy} onRemove={onRemove} />
     </div>
   );
@@ -762,6 +1034,7 @@ export function FeedConditionRow({
   onRemove,
   onLeave,
   blockedDescribedBy,
+  excluding,
   ref,
 }: FeedConditionRowProps) {
   const errorId = useId();
@@ -773,6 +1046,8 @@ export function FeedConditionRow({
     <ConditionLine
       ref={ref}
       kind={row.kind}
+      // Authors the feed gathers are several; the one it leaves out is drawn as one.
+      icon={row.kind === 'author' && !excluding ? Users : undefined}
       blockedDescribedBy={blockedDescribedBy}
       onRemove={onRemove}
       onBlur={(event) => {
@@ -781,11 +1056,17 @@ export function FeedConditionRow({
     >
       {row.kind === 'path' && <PathFields row={row} limits={limits} aria={aria} onChange={onChange} />}
       {(row.kind === 'author' || row.kind === 'lastUpdater') && (
-        <FeedPeopleFields row={row} limits={limits} aria={invalidRole ? {} : aria} resolve={resolve} remember={remember} onChange={onChange}>
-          {row.kind === 'author' && (
-            <FeedRoleFields row={row} limits={limits} choices={roleChoices} aria={aria} invalidRole={invalidRole} onChange={onChange} />
-          )}
-        </FeedPeopleFields>
+        <FeedPeopleFields
+          row={row}
+          limits={limits}
+          aria={aria}
+          resolve={resolve}
+          remember={remember}
+          roleChoices={roleChoices}
+          invalidRole={invalidRole}
+          excluding={excluding}
+          onChange={onChange}
+        />
       )}
       {(row.kind === 'createdAt' || row.kind === 'updatedAt') && <FeedTimeFields row={row} withinUnits={withinUnits} aria={aria} onChange={onChange} />}
       {row.kind === 'depth' && <FeedDepthFields row={row} aria={aria} onChange={onChange} />}

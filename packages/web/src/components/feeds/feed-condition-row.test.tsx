@@ -28,7 +28,7 @@ function Harness({ initial, error, roleChoices = NO_ROLES, blockedDescribedBy }:
       row={row}
       limits={{ ...FEED_LIMITS }}
       withinUnits={['h', 'd', 'w']}
-      resolve={() => ({ state: 'unknown' })}
+      resolve={resolveAll}
       remember={() => {}}
       roleChoices={roleChoices}
       error={error}
@@ -53,6 +53,14 @@ const removeCondition = (field: 'add_author' | 'conditions') =>
   screen.getByRole('button', { name: m['feeds.builder.remove_condition_named']({ name: m[`feeds.builder.${field}`]() }) });
 const group = (name: string) => screen.getByRole('group', { name });
 const lastChange = () => changes.mock.lastCall?.[0];
+const addPeople = (name: string = m['feeds.builder.people_add']()) => fireEvent.click(screen.getByRole('button', { name }));
+const addAuthors = () => addPeople(m['feeds.builder.people_roles_add']());
+const removeValue = (name: string) => screen.getByRole('button', { name: m['feeds.builder.remove_value']({ name }) });
+const removePath = (path: string) => screen.getByRole('button', { name: m['feeds.builder.path_remove']({ path }) });
+const editPath = (path: string) => screen.queryByRole('button', { name: m['feeds.builder.path_edit']({ path }) });
+const pathInputs = () => screen.queryAllByRole('textbox', { name: m['feeds.builder.path_value']() });
+const person = (id: string, name: string) => ({ id: `slot-${id}`, user: { id, username: name.toLowerCase(), name } });
+const resolveAll = (id: string) => ({ state: 'found' as const, user: { _id: id, username: `user-${id}`, name: `User ${id}` } });
 /** The clause the row would be sent as after its last change. */
 const sentClause = () => {
   const form: FeedFormDefinition = { schemaVersion: 1, sort: { by: 'updatedAt', dir: 'desc' }, match: [lastChange()], exclude: [], lockedDefinition: false };
@@ -112,10 +120,12 @@ describe('FeedConditionRow', () => {
   });
 
   it('asks for suggestions only while the value is short enough for the lookup', async () => {
-    renderRow({ id: 'c1', kind: 'path', op: 'prefix', values: [`/${'a'.repeat(128)}`] });
-    fireEvent.focus(screen.getByRole('textbox'));
+    const long = `/${'a'.repeat(128)}`;
+    renderRow({ id: 'c1', kind: 'path', op: 'prefix', values: [long] });
+    fireEvent.click(editPath(long) as HTMLElement);
     await act(() => new Promise((resolve) => setTimeout(resolve, 500)));
 
+    expect(screen.getByRole('textbox')).toHaveFocus();
     expect(autocomplete).not.toHaveBeenCalled();
   });
 
@@ -123,9 +133,88 @@ describe('FeedConditionRow', () => {
     renderRow({ id: 'c1', kind: 'path', op: 'prefix', values: ['/a'] });
     fireEvent.click(screen.getByRole('button', { name: m['feeds.builder.path_add']() }));
     expect(lastChange().values).toEqual(['/a', '']);
+    expect(pathInputs()).toHaveLength(1);
+    expect(pathInputs()[0]).toHaveFocus();
 
-    fireEvent.click(screen.getAllByRole('button', { name: m['feeds.builder.path_remove']() })[0]);
+    fireEvent.click(removePath('/a'));
     expect(lastChange().values).toEqual(['']);
+  });
+
+  it('names the remove button of a blank path input after the field', () => {
+    renderRow({ id: 'c1', kind: 'path', op: 'prefix', values: ['/a', ' '] });
+
+    expect(removePath(m['feeds.builder.path_value']())).toBeInTheDocument();
+  });
+
+  it('focuses the empty input instead of adding a second one', () => {
+    renderRow({ id: 'c1', kind: 'path', op: 'prefix', values: ['/a', ''] });
+    fireEvent.click(screen.getByRole('button', { name: m['feeds.builder.path_add']() }));
+
+    expect(changes).not.toHaveBeenCalled();
+    expect(pathInputs()[0]).toHaveFocus();
+  });
+
+  it('turns a typed path into a chip on Enter, but not on the Enter that confirms a conversion', () => {
+    renderRow({ id: 'c1', kind: 'path', op: 'prefix', values: [''] });
+    const input = pathInputs()[0];
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: '/日報' } });
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
+    expect(pathInputs()).toHaveLength(1);
+
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(pathInputs()).toHaveLength(0);
+    expect(editPath('/日報')).toHaveTextContent('/日報');
+    expect(screen.getByRole('button', { name: m['feeds.builder.path_add']() })).toHaveFocus();
+  });
+
+  it('turns a picked suggestion into a chip', async () => {
+    renderRow({ id: 'c1', kind: 'path', op: 'prefix', values: [''] });
+    const input = pathInputs()[0];
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: '/proj' } });
+    fireEvent.click(await screen.findByRole('button', { name: '/projects/alpha' }, { timeout: 2000 }));
+
+    expect(lastChange().values).toEqual(['/projects/alpha']);
+    expect(editPath('/projects/alpha')).toBeInTheDocument();
+    expect(pathInputs()).toHaveLength(0);
+  });
+
+  it('makes a chip when the focus leaves the paths, after the click that moved it', async () => {
+    renderRow({ id: 'c1', kind: 'path', op: 'prefix', values: ['', ''] });
+    const input = pathInputs()[0];
+    act(() => input.focus());
+    fireEvent.change(input, { target: { value: '/a' } });
+
+    fireEvent.mouseDown(document.body);
+    act(() => input.blur());
+    expect(pathInputs()).toHaveLength(2);
+    await act(async () => {
+      fireEvent.mouseUp(document.body);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(editPath('/a')).toBeInTheDocument();
+    expect(lastChange().values).toEqual(['/a']);
+  });
+
+  it('opens a chip for editing and shows a long path in full on hover', () => {
+    const long = `/${'deep/'.repeat(40)}page`;
+    renderRow({ id: 'c1', kind: 'path', op: 'prefix', values: [long] });
+    expect(editPath(long)).toHaveAttribute('title', long);
+    expect(editPath(long)).toHaveClass('truncate');
+
+    fireEvent.click(editPath(long) as HTMLElement);
+    expect(pathInputs()[0]).toHaveValue(long);
+    expect(pathInputs()[0]).toHaveFocus();
+  });
+
+  it('leads an unusable path to its chip', () => {
+    renderRow({ id: 'c1', kind: 'path', op: 'prefix', values: ['/a'] }, 'bad path');
+
+    expect(editPath('/a')).toHaveAttribute('data-error-focus');
+    expect(editPath('/a')).toHaveAccessibleDescription('bad path');
   });
 
   it('keeps the suggestions while one is pressed, and closes them on Escape', async () => {
@@ -143,47 +232,92 @@ describe('FeedConditionRow', () => {
 
   it('keeps the focus in the row when a path value is removed', () => {
     renderRow({ id: 'c1', kind: 'path', op: 'prefix', values: ['/a', '/b', '/c'] });
-    const removes = () => screen.queryAllByRole('button', { name: m['feeds.builder.path_remove']() });
 
-    fireEvent.click(removes()[2]);
-    expect(removes()[1]).toHaveFocus();
-    fireEvent.click(removes()[1]);
+    fireEvent.click(removePath('/c'));
+    expect(removePath('/b')).toHaveFocus();
+    fireEvent.click(removePath('/b'));
+    expect(removePath('/a')).toHaveFocus();
+    fireEvent.click(removePath('/a'));
     expect(screen.getByRole('button', { name: m['feeds.builder.path_add']() })).toHaveFocus();
+    expect(pathInputs()).toHaveLength(1);
   });
 
   it('keeps the focus in the row when a person is removed', () => {
-    renderRow({
-      id: 'c1',
-      kind: 'author',
-      users: [
-        { id: 's1', user: null },
-        { id: 's2', user: null },
-      ],
-      viewer: false,
-      roles: [],
-    });
-    const removes = () => screen.queryAllByRole('button', { name: m['feeds.builder.remove_user']() });
+    renderRow({ id: 'c1', kind: 'author', users: [person('u1', 'One'), person('u2', 'Two')], viewer: false, roles: [] });
 
-    fireEvent.click(removes()[1]);
-    expect(removes()[0]).toHaveFocus();
-    fireEvent.click(removes()[0]);
+    fireEvent.click(removeValue('User u2'));
+    expect(removeValue('User u1')).toHaveFocus();
+    fireEvent.click(removeValue('User u1'));
+    expect(screen.getByRole('button', { name: m['feeds.builder.people_roles_add']() })).toHaveFocus();
+  });
+
+  it('chooses the person viewing from the panel, and closes it on the add button', () => {
+    renderRow({ id: 'c1', kind: 'author', users: [{ id: 's1', user: null }], viewer: false, roles: [] });
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: m['feeds.builder.people_add']() })).not.toBeInTheDocument();
+
+    addAuthors();
+    expect(screen.getByRole('combobox', { name: m['feeds.builder.people_add']() })).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: m['feeds.builder.viewer']() }));
+
+    expect(lastChange().viewer).toBe(true);
+    expect(screen.queryByRole('combobox', { name: m['feeds.builder.people_add']() })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: m['feeds.builder.people_roles_add']() })).toHaveFocus();
+    addAuthors();
+    expect(screen.queryByText(m['feeds.builder.viewer_help']())).not.toBeInTheDocument();
+  });
+
+  it('closes the panel on Escape and returns to the add button', () => {
+    renderRow({ id: 'c1', kind: 'lastUpdater', users: [], viewer: false });
+    addPeople();
+    fireEvent.keyDown(screen.getByRole('combobox', { name: m['feeds.builder.people_add']() }), { key: 'Escape' });
+
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: m['feeds.builder.people_add']() })).toHaveFocus();
   });
 
-  it('chooses people or the person viewing', () => {
-    renderRow({ id: 'c1', kind: 'author', users: [{ id: 's1', user: null }], viewer: false, roles: [] });
-    expect(screen.getByRole('combobox', { name: m['feeds.builder.people_add']() })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('checkbox', { name: m['feeds.builder.viewer']() }));
+  it('keeps the panel open on the Escape that cancels a conversion', () => {
+    renderRow({ id: 'c1', kind: 'lastUpdater', users: [], viewer: false });
+    addPeople();
+    const search = screen.getByRole('combobox', { name: m['feeds.builder.people_add']() });
+    fireEvent.keyDown(search, { key: 'Escape', isComposing: true });
+    fireEvent.keyDown(search, { key: 'Escape', keyCode: 229 });
 
-    expect(lastChange().viewer).toBe(true);
+    expect(search).toBeInTheDocument();
+  });
+
+  it('fills the first empty slot with a picked person and sends the same clause as before', async () => {
+    users.mockResolvedValue(makeApiResponse(200, { users: [{ _id: 'u7', username: 'ito', name: 'Ito' }] }));
+    renderRow({ id: 'c1', kind: 'author', users: [{ id: 's1', user: null }], viewer: false, roles: [] });
+    addAuthors();
+    const search = screen.getByRole('combobox', { name: m['feeds.builder.people_add']() });
+    fireEvent.change(search, { target: { value: 'ito' } });
+    fireEvent.click(await screen.findByRole('option', { name: /Ito/ }, { timeout: 2000 }));
+
+    expect(lastChange().users).toEqual([{ id: 's1', user: { id: 'u7', username: 'ito', name: 'Ito' } }]);
+    expect(sentClause()).toEqual({ field: 'author', users: ['ito'] });
+    expect(screen.queryByRole('combobox', { name: m['feeds.builder.people_add']() })).not.toBeInTheDocument();
+  });
+
+  it('disables the add button only once people and roles are both full', () => {
+    const max = FEED_LIMITS.maxValuesPerCondition;
+    const people = Array.from({ length: max }, (_, i) => person(`p${i}`, `P${i}`));
+    const { unmount } = renderRow({ id: 'c1', kind: 'author', users: people, viewer: false, roles: [] });
+    expect(screen.getByRole('button', { name: m['feeds.builder.people_roles_add']() })).toBeEnabled();
+    addAuthors();
+    expect(screen.queryByRole('combobox', { name: m['feeds.builder.people_add']() })).not.toBeInTheDocument();
+    unmount();
+
+    renderRow({ id: 'c1', kind: 'author', users: people, viewer: false, roles: Array.from({ length: max }, (_, i) => ({ id: `r${i}`, name: `R${i}` })) });
+    expect(screen.getByRole('button', { name: m['feeds.builder.people_roles_add']() })).toBeDisabled();
   });
 
   it('marks a deleted person and lets them be removed or replaced', () => {
     renderRow({ id: 'c1', kind: 'lastUpdater', users: [{ id: 's1', user: { id: 'u9', username: '', name: '', deleted: true } }], viewer: false });
 
-    expect(screen.getByText(m['feeds.builder.deleted_user_chip']())).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: m['feeds.builder.people_add']() })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: m['feeds.builder.remove_user']() }));
+    const label = m['feeds.builder.deleted_user_chip']();
+    expect(screen.getByText(label).parentElement).toHaveClass('ring-destructive');
+    fireEvent.click(removeValue(label));
     expect(lastChange().users).toEqual([]);
   });
 
@@ -245,13 +379,13 @@ describe('FeedConditionRow', () => {
     if (tail) expect(precedes(control(), screen.getByText(tail))).toBe(true);
   });
 
-  it.each<[string, FeedFormCondition]>([
-    ['an author', { id: 'c1', kind: 'author', users: [], viewer: true, roles: [] }],
-    ['a last updater', { id: 'c1', kind: 'lastUpdater', users: [], viewer: true }],
-  ])('ends the sentence of %s after the controls that choose people', (_label, initial) => {
+  it.each<[string, FeedFormCondition, () => string]>([
+    ['an author', { id: 'c1', kind: 'author', users: [], viewer: true, roles: [] }, m['feeds.builder.people_roles_add']],
+    ['a last updater', { id: 'c1', kind: 'lastUpdater', users: [], viewer: true }, m['feeds.builder.people_add']],
+  ])('ends the sentence of %s after the controls that choose people', (_label, initial, addLabel) => {
     renderRow(initial);
 
-    expect(precedes(screen.getByRole('button', { name: m['feeds.builder.people_add']() }), screen.getByText(m['feeds.builder.people_any']()))).toBe(true);
+    expect(precedes(screen.getByRole('button', { name: addLabel() }), screen.getByText(m['feeds.builder.people_any']()))).toBe(true);
   });
 
   it('switches between a period and dates without losing either', () => {
@@ -308,15 +442,29 @@ describe('FeedConditionRow', () => {
     expect(document.querySelector('[data-remove-condition]')).toHaveAttribute('aria-describedby', 'why');
   });
 
-  it('takes a depth range and kinds of page', () => {
+  it('takes a depth range and kinds of page', async () => {
     const { unmount } = renderRow({ id: 'c1', kind: 'depth', min: '', max: '' });
     fireEvent.change(screen.getByLabelText(m['feeds.builder.depth_max']()), { target: { value: '3' } });
     expect(lastChange().max).toBe('3');
     unmount();
 
     renderRow({ id: 'c2', kind: 'type', in: [] });
-    fireEvent.click(screen.getByRole('checkbox', { name: m['feeds.builder.type_user']() }));
+    const add = () => screen.getByRole('button', { name: m['feeds.builder.type_add']() });
+    const pick = async (name: string) => {
+      fireEvent.keyDown(add(), { key: 'Enter' });
+      await act(async () => fireEvent.click(screen.getByRole('menuitem', { name })));
+    };
+    await pick(m['feeds.builder.type_user']());
     expect(lastChange().in).toEqual(['user']);
+    await pick(m['feeds.builder.type_public']());
+    await pick(m['feeds.builder.type_portal']());
+    expect(lastChange().in).toEqual(['user', 'public', 'portal']);
+    expect(add()).toBeDisabled();
+    expect(removeValue(m['feeds.builder.type_portal']())).toHaveFocus();
+
+    fireEvent.click(removeValue(m['feeds.builder.type_public']()));
+    expect(lastChange().in).toEqual(['user', 'portal']);
+    expect(removeValue(m['feeds.builder.type_user']())).toHaveFocus();
   });
 
   it('ties the error to the controls', () => {
@@ -350,29 +498,33 @@ describe('FeedConditionRow', () => {
     roles,
   });
   const roleSelect = () => screen.getByRole('combobox', { name: m['feeds.roles.add']() });
+  const openRoles = () => {
+    addAuthors();
+    return roleSelect();
+  };
   const removeRole = (name: string) => screen.getByRole('button', { name: m['feeds.roles.remove']({ name }) });
 
   it('adds roles from the keyboard, never the same one twice', async () => {
     renderRow(authorRow([DESIGN]), undefined, choices());
 
-    fireEvent.keyDown(roleSelect(), { key: 'Enter' });
+    fireEvent.keyDown(openRoles(), { key: 'Enter' });
     expect(screen.queryByRole('option', { name: DESIGN.name })).not.toBeInTheDocument();
     await act(async () => fireEvent.keyDown(screen.getByRole('option', { name: PLATFORM.name }), { key: 'Enter' }));
 
     expect(lastChange().roles).toEqual([DESIGN, PLATFORM]);
-    expect(roleSelect()).toBeDisabled();
+    expect(openRoles()).toBeDisabled();
   });
 
   it('stops at the cap', () => {
     renderRow(authorRow(Array.from({ length: FEED_LIMITS.maxValuesPerCondition }, (_, i) => ({ id: `r${i}`, name: `R${i}` }))), undefined, choices());
 
-    expect(roleSelect()).toBeDisabled();
+    expect(openRoles()).toBeDisabled();
   });
 
   it('shows the latest name, marks what cannot be selected, and lets either be removed', () => {
     renderRow(authorRow([{ id: DESIGN.id, name: 'Old name' }, { hidden: true }]), undefined, choices());
 
-    expect(screen.getByText(DESIGN.name)).toBeInTheDocument();
+    expect(screen.getByText(m['feeds.builder.role_chip']({ name: DESIGN.name }))).toBeInTheDocument();
     expect(screen.queryByText('Old name')).not.toBeInTheDocument();
     fireEvent.click(removeRole(m['feeds.roles.hidden']()));
     expect(lastChange().roles).toEqual([{ id: DESIGN.id, name: 'Old name' }]);
@@ -384,15 +536,15 @@ describe('FeedConditionRow', () => {
     renderRow(authorRow([DESIGN, PLATFORM]), undefined, choices({ pending: true }));
 
     fireEvent.click(removeRole(DESIGN.name));
-    expect(removeRole(PLATFORM.name)).toHaveFocus();
+    expect(screen.getByRole('button', { name: m['feeds.builder.people_roles_add']() })).toHaveFocus();
     fireEvent.click(removeRole(PLATFORM.name));
-    expect(removeCondition('add_author')).toHaveFocus();
+    expect(screen.getByRole('button', { name: m['feeds.builder.people_roles_add']() })).toHaveFocus();
   });
 
   it('shows control characters in a role name as text', () => {
     renderRow(authorRow([DESIGN]), undefined, choices({ catalog: makeRoleSchemaResponse([{ id: DESIGN.id, name: 'a\u009bb' }]) }));
 
-    expect(screen.getByText('a\\u009bb')).toBeInTheDocument();
+    expect(screen.getByText(m['feeds.builder.role_chip']({ name: 'a\\u009bb' }))).toBeInTheDocument();
   });
 
   it.each([
@@ -404,36 +556,57 @@ describe('FeedConditionRow', () => {
     const retry = vi.fn();
     renderRow(authorRow([]), undefined, choices({ ...patch, retry }));
 
-    expect(roleSelect()).toBeDisabled();
     if (note) expect(screen.getByText(note)).toBeInTheDocument();
+    expect(openRoles()).toBeDisabled();
     if ('failed' in patch) {
       fireEvent.click(screen.getByRole('button', { name: m['common.retry']() }));
       expect(retry).toHaveBeenCalled();
     }
   });
 
-  it('ties a role error to the role select instead of the people controls', () => {
-    const error = m['feeds.validation.role_unavailable']();
-    renderRow(authorRow([{ hidden: true }]), error, choices());
-
-    expect(roleSelect()).toHaveAttribute('aria-invalid', 'true');
-    expect(roleSelect()).toHaveAccessibleDescription(error);
-    expect(screen.getByRole('checkbox', { name: m['feeds.builder.viewer']() })).not.toHaveAttribute('aria-invalid');
-  });
-
-  it('leads a role error to the chip to remove while no role can be added', () => {
+  it('leads a role error to the chip to remove instead of the people controls', () => {
     const error = m['feeds.validation.role_unavailable']();
     renderRow(authorRow([DESIGN, { hidden: true }]), error, choices({ pending: true }));
 
-    expect(roleSelect()).not.toHaveAttribute('aria-invalid');
     const remove = removeRole(m['feeds.roles.hidden']());
     expect(remove).toHaveAttribute('data-error-focus');
     expect(remove).toHaveAccessibleDescription(error);
     expect(removeRole(DESIGN.name)).not.toHaveAttribute('data-error-focus');
+    expect(screen.getByRole('button', { name: m['feeds.builder.people_roles_add']() })).not.toHaveAttribute('data-error-focus');
+  });
+
+  it('leads another error of the row to the add button', () => {
+    renderRow(authorRow([]), 'pick someone', choices());
+    const add = screen.getByRole('button', { name: m['feeds.builder.people_roles_add']() });
+
+    expect(add).toHaveAttribute('data-error-focus');
+    expect(add).toHaveAccessibleDescription('pick someone');
+  });
+
+  it('explains the viewer condition under the conditions that leave pages out', () => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <FeedConditionRow
+          row={{ id: 'c1', kind: 'author', users: [], viewer: true, roles: [] }}
+          limits={{ ...FEED_LIMITS }}
+          withinUnits={['d']}
+          resolve={resolveAll}
+          remember={() => {}}
+          roleChoices={NO_ROLES}
+          excluding
+          onRemove={onRemove}
+          onChange={changes}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByText(m['feeds.builder.viewer_exclude_help']())).toBeInTheDocument();
+    expect(screen.queryByText(m['feeds.builder.people_any']())).not.toBeInTheDocument();
   });
 
   it('offers no role on a last-updater condition', () => {
     renderRow({ id: 'c1', kind: 'lastUpdater', users: [], viewer: false }, undefined, choices());
+    addPeople();
 
     expect(screen.queryByRole('combobox', { name: m['feeds.roles.add']() })).not.toBeInTheDocument();
   });
