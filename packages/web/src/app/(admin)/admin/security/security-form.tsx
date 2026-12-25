@@ -8,7 +8,7 @@ import { Switch } from '@/components/ui/switch';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { useUpdateAdminSecuritySettings } from '@/lib/use-admin-security';
 import type { SecuritySettings, UpdateSecuritySettingsRequest } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 interface SecurityFormProps {
   settings: SecuritySettings;

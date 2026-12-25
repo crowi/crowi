@@ -36,7 +36,7 @@ vi.mock('@/lib/api-client', () => ({
   },
 }));
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { levelLabel, principalTypeLabel } from '@/lib/page-access-labels';
 import AdminAccessPage from './page';
 

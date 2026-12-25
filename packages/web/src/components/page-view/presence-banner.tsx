@@ -2,7 +2,7 @@
 
 import { Eye } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
 import { applyVisibility, completeExit, createExitLifecycleState, type ExitLifecycleState } from '@/lib/presence-card-exit';
 import { applyScrollCompensation, computeScrollCompensation, measureSlot, shouldCompensate, type SlotMeasurement } from '@/lib/preserve-scroll-anchor';

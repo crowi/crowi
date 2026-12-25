@@ -2,7 +2,7 @@ import { Suspense } from 'react';
 import { LocaleSwitcher } from '@/components/locale-switcher';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { LoginForm, LoginFormFallback } from './login-form';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { initRequestLocale } from '@/lib/request-locale';
 
 export async function generateMetadata() {

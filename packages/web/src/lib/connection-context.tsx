@@ -1,7 +1,7 @@
 'use client';
 
 import { createContext, useContext, useState, useCallback, useEffect, useRef, type ReactNode } from 'react';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 export type ConnectionState = 'connected' | 'network-error' | 'server-error';
 

@@ -2,7 +2,7 @@ import { Suspense } from 'react';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { CreatingPagesClient } from './creating-pages-client';
 import { initRequestLocale } from '@/lib/request-locale';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 /**
  * RFC-0004 Phase 4 — `Creating pages` management view.

@@ -11,7 +11,7 @@ import { ClearPluginRenderCacheButton } from '@/components/admin/plugin-clear-ca
 import { PluginConfigForm } from '@/components/admin/plugin-config-form';
 import { PluginDepsBanner } from '@/components/admin/plugin-deps-banner';
 import { useAdminPluginConfig, useAdminPluginConfigs, useAdminPlugins } from '@/lib/use-admin-plugins';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 export default function AdminPluginEditPage() {
   return (

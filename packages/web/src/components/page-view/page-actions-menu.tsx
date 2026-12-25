@@ -2,7 +2,7 @@
 
 import type { PageWithRevision } from '@crowi/api-contract';
 import { PageStatusEnum } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { Bell, BellOff, Bookmark, ClipboardCopy, Compass, FileDown, History, Link2, MoreHorizontal, MoveRight, ThumbsUp, Trash2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { PageLevelGatedMenuItem } from '@/components/page-access-gate/page-level-gate';

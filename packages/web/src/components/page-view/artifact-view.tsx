@@ -11,7 +11,7 @@ import {
   ArtifactStateMessageSchema,
   type PageWithRevision,
 } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { Fullscreen, Maximize2, Minimize2, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';

@@ -1,6 +1,6 @@
 'use client';
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { Pager } from '@/components/ui/pager';
 
 interface SearchPagerProps {

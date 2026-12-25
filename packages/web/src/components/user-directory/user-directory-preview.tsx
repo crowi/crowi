@@ -1,6 +1,6 @@
 'use client';
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { ArrowRight, Users } from 'lucide-react';
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';

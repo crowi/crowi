@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import type { Page, PageListRow, PageUser, PageWithRevision, Revision } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { displayUserHref, displayUserName, isDeletedDisplayUser, resolveDisplayUser } from './page-display-user';
 
 const ALICE: PageUser = { _id: 'u-alice', username: 'alice', name: 'Alice', email: 'alice@example.com', createdAt: '2026-01-01T00:00:00.000Z' };

@@ -15,7 +15,7 @@ import {
   useTrashPreview,
 } from '@/lib/use-page-mutations';
 import { pagePathToHref } from '@/lib/page-path';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { canConfirmReview, HierarchyReviewPanel } from './hierarchy-review-panel';
 
 interface DeletePageDialogProps {

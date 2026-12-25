@@ -16,7 +16,7 @@ vi.mock('@/lib/use-admin-artifact', () => ({
   useUpdateAdminArtifactSettings: () => ({ mutateAsync, isPending: isPendingRef.value }),
 }));
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { ArtifactForm } from './artifact-form';
 
 const BASE_SETTINGS: GetArtifactSettingsResponse = {

@@ -1,5 +1,5 @@
 import { PageGrantEnum } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 /** Complete state labels; grant pickers and chips intentionally expose only subsets. */
 export function grantLabel(grant: number | undefined): string | null {

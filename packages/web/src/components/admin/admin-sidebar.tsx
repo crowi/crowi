@@ -30,7 +30,7 @@ import { PendingApprovalBadge } from '@/components/pending-approval-badge';
 import { cn } from '@/lib/utils';
 import { useAdminPlugins } from '@/lib/use-admin-plugins';
 import { useAdminPendingUsersCount } from '@/lib/use-admin-users';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 /**
  * Anything renderable as `<Icon className="h-4 w-4" />`. Wider than

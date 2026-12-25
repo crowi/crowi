@@ -15,7 +15,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { cn } from '@/lib/utils';
 import { useClearRenderCacheAll, useClearRenderCachePlugin } from '@/lib/use-admin-plugins';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 /**
  * Phase 4 destructive-action shell shared by the "Clear all render

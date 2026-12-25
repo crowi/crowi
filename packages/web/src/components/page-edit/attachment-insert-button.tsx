@@ -5,7 +5,7 @@ import { Loader2, Paperclip } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useAddAttachment } from '@/lib/use-attachments';
 import type { Attachment } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 interface AttachmentInsertButtonProps {
   /**

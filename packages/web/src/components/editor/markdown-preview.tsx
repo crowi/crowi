@@ -17,7 +17,7 @@ import { authorFigureClassTokens, classNameTokens, LI_CLASSNAME, mergeListClassN
 import { type RenderMdastResult, renderMdastToReactResult } from './render-mdast';
 import { Button } from '@/components/ui/button';
 import { RendererPresentation, isDiagramPresentationReady, pickRendererPresentationAttrs } from '@/components/page-view/renderer-presentation';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { replaceLinkCardPreviewPlaceholders } from './link-card-preview-placeholder';
 import { PageContentBoundary } from '@/components/page-view/page-content-boundary';
 

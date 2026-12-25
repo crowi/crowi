@@ -1,6 +1,6 @@
 'use client';
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 const DEFAULT_FEEDBACK_MS = 1500;

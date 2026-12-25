@@ -8,6 +8,10 @@
 // the reason instead of passing silently, so a Next upgrade that renames it is
 // noticed here.
 //
+// It also fails when a message only admin screens show reaches the sign-in
+// screen. That happens when per-screen message loading stops working, which the
+// size limits alone would notice late.
+//
 // Each limit is its baseline plus 5%. When a change legitimately moves a size,
 // update the baseline below in the same commit and say why.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -17,13 +21,40 @@ export const BUDGET_TOLERANCE = 1.05;
 
 /** Uncompressed first-load JavaScript bytes per route, measured on a production build. */
 export const JS_BASELINE_BYTES = {
-  '/login': 1_146_504,
-  '/[[...slug]]': 2_150_422,
-  '/_edit': 2_748_430,
+  '/login': 711_680,
+  '/[[...slug]]': 1_765_171,
+  '/_edit': 2_344_858,
 };
 
 /** Uncompressed bytes of all CSS files the build emits (every screen loads them). */
 export const CSS_BASELINE_BYTES = 222_296;
+
+const MESSAGES_DIR = new URL('../messages/', import.meta.url);
+
+/**
+ * Reads a message from the message files, so that rewording one does not blind the check.
+ * @param {string} locale
+ * @param {string} key
+ * @returns {string}
+ */
+function messageText(locale, key) {
+  const text = JSON.parse(readFileSync(new URL(`${locale}.json`, MESSAGES_DIR), 'utf8'))[key];
+  if (typeof text !== 'string') throw new Error(`Message ${key} is missing from ${locale}.json: pick another message for the check.`);
+  return text;
+}
+
+/** One admin-only message per locale. */
+export const adminOnlyMessages = () => [messageText('ja', 'admin.access.add_binding'), messageText('en', 'admin.access.root_heading')];
+
+/** A message the sign-in screen shows. Not finding it means the check reads the wrong files or misses how strings are written. */
+export const signInMessage = () => messageText('ja', 'auth.login.forgot_link');
+
+/** How a bundler may write a string: as is, or with non-ASCII characters escaped. */
+const spellings = (/** @type {string} */ text) => [
+  text,
+  text.replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`),
+  text.replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0').toUpperCase()}`),
+];
 
 const STATS_FILE = 'diagnostics/route-bundle-stats.json';
 
@@ -49,10 +80,16 @@ function cssFileSizes(dir) {
 }
 
 /**
- * @param {{ nextDir: string, jsBaseline?: Record<string, number>, cssBaseline?: number }} options
+ * @param {{ nextDir: string, jsBaseline?: Record<string, number>, cssBaseline?: number, adminOnlyTexts?: string[], signInText?: string }} options
  * @returns {{ ok: boolean, errors: string[], lines: string[] }}
  */
-export function checkBundleBudget({ nextDir, jsBaseline = JS_BASELINE_BYTES, cssBaseline = CSS_BASELINE_BYTES }) {
+export function checkBundleBudget({
+  nextDir,
+  jsBaseline = JS_BASELINE_BYTES,
+  cssBaseline = CSS_BASELINE_BYTES,
+  adminOnlyTexts = adminOnlyMessages(),
+  signInText = signInMessage(),
+}) {
   /** @type {string[]} */
   const errors = [];
   /** @type {string[]} */
@@ -65,6 +102,32 @@ export function checkBundleBudget({ nextDir, jsBaseline = JS_BASELINE_BYTES, css
     const line = `${name}: ${kb(actual)} (baseline ${kb(baseline)}, limit ${kb(limit)}, ${delta >= 0 ? '+' : ''}${kb(delta)})`;
     lines.push(line);
     if (actual > limit) errors.push(`${name} is over budget by ${kb(actual - limit)}: ${line}`);
+  };
+
+  /** @param {any[]} stats */
+  const checkSignInTexts = (stats) => {
+    const chunkPaths = stats.find((item) => item && typeof item === 'object' && item.route === '/login')?.firstLoadChunkPaths;
+    if (!Array.isArray(chunkPaths) || chunkPaths.length === 0) {
+      errors.push(`Route /login in the route stats lists no firstLoadChunkPaths: its messages cannot be checked.`);
+      return;
+    }
+    // Paths are relative to the package and start with the dist directory's name.
+    const files = chunkPaths.map((chunk) => path.join(nextDir, String(chunk).replace(/^.*?(?=static\/)/, '')));
+    const missing = files.find((file) => !existsSync(file));
+    if (missing) {
+      errors.push(`${missing} is listed for /login but does not exist: its messages cannot be checked.`);
+      return;
+    }
+    const code = files.map((file) => readFileSync(file, 'utf8')).join('\n');
+    const contains = (/** @type {string} */ text) => spellings(text).some((spelling) => code.includes(spelling));
+    if (!contains(signInText)) {
+      errors.push(`The chunks listed for /login do not contain its own message "${signInText}": its messages cannot be checked.`);
+    }
+    for (const text of adminOnlyTexts) {
+      if (contains(text)) {
+        errors.push(`The sign-in screen downloads the admin-only message "${text}": messages are no longer loaded per screen.`);
+      }
+    }
   };
 
   const statsPath = path.join(nextDir, STATS_FILE);
@@ -93,6 +156,7 @@ export function checkBundleBudget({ nextDir, jsBaseline = JS_BASELINE_BYTES, css
         }
         compare(`First-load JS of ${route}`, entry.firstLoadUncompressedJsBytes, baseline);
       }
+      checkSignInTexts(stats);
     }
   }
 

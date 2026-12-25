@@ -3,7 +3,7 @@
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { isExplicitPermissionScope } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { ErrorAlert } from '@/components/ui/error-alert';
 import { apiClient } from '@/lib/api-client';
 import { clientDisplayName } from '@/lib/oauth-clients';

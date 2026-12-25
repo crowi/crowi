@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/react';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { MarkdownTableFullscreen } from './markdown-table-fullscreen';
 
 afterEach(() => {

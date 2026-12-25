@@ -1,6 +1,6 @@
 'use client';
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
 import { AlertCircle, Check, Copy, ExternalLink } from 'lucide-react';
 import { Button } from '@/components/ui/button';

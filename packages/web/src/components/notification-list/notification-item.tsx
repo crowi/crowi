@@ -1,7 +1,7 @@
 'use client';
 
 import type { Notification } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { formatRelativeTime, isUnopenedNotification } from '@/lib/notification-format';
 import { cn } from '@/lib/utils';
 import { NotificationAvatar } from './notification-avatar';

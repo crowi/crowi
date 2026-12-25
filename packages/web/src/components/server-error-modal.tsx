@@ -4,7 +4,7 @@ import { AlertTriangle, RefreshCw, Loader2 } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { useConnection } from '@/lib/connection-context';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 export function ServerErrorModal() {
   const { state, error, retryIn, retry, retryCount } = useConnection();

@@ -1,7 +1,7 @@
 'use client';
 
 import type { Role } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronRight, Search, Users, X } from 'lucide-react';
 import { useId, useRef, useState } from 'react';

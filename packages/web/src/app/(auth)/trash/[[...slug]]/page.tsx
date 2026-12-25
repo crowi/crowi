@@ -4,7 +4,7 @@ import { use } from 'react';
 import { PageList } from '@/components/page-list/page-list';
 import { decodeRouteParamSegment } from '@/lib/page-path';
 import { usePageTitle } from '@/lib/use-page-title';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 interface TrashCatchAllPageProps {
   params: Promise<{ slug?: string[] }>;

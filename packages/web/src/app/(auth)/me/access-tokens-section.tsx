@@ -22,7 +22,7 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { isScopeImplied, minimalScopes, uncheckScope } from '@/lib/access-token-scopes';
 import { useAccessTokens, useCreateAccessToken, useDeleteAccessToken } from '@/lib/use-access-tokens';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
 
 /** Expiry presets surfaced in the create dialog (days; `null` = never). */

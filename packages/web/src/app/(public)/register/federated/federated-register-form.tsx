@@ -1,7 +1,7 @@
 'use client';
 
 import { UsernameSchema } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
 import { AtSign, LogIn, Mail, MailCheck, ShieldAlert } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';

@@ -8,7 +8,7 @@ import { clearTokens, getRefreshToken } from './auth-token';
 import { useHasAccessToken } from './auth-token-store';
 import { getConnectionErrorHandlers } from './connection-error-ref';
 import { isServerErrorStatus } from './is-network-error';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 interface User {
   id: string;

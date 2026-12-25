@@ -3,7 +3,7 @@
 import { useMemo } from 'react';
 import type { AdminPager, AdminUserListItem } from '@crowi/api-contract';
 import { UserStatusEnum } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { Link2, Loader2, MoreHorizontal, Send } from 'lucide-react';
 import { UserIdentityCell } from '@/components/admin/user-identity-cell';
 import { BRAND_MARK_BY_PROVIDER } from '@/components/brand-icons';

@@ -1,7 +1,7 @@
 'use client';
 
 import type { ListPagesSort } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { ArrowDownAZ, ArrowUpDown, Clock, FilePlus2 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';

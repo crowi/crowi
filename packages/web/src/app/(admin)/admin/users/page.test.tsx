@@ -29,7 +29,7 @@ vi.mock('@/components/admin/user-action-dialogs', () => ({
   userLabel: () => '',
 }));
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import AdminUsersPage from './page';
 
 afterEach(cleanup);

@@ -10,7 +10,7 @@ import { getFileTypeIcon } from '@/lib/file-type-icon';
 import { displayUserName, isDeletedDisplayUser } from '@/lib/page-display-user';
 import { formatBytes, isImageFormat } from './attachment-list';
 import type { Attachment } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 interface AttachmentDetailModalProps {
   /** The attachment to show. `null` keeps the modal closed. */

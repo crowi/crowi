@@ -1,4 +1,4 @@
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 /** Number of users awaiting approval, at the end of a navigation row. Renders nothing at zero. */
 export function PendingApprovalBadge({ count }: { count: number }) {

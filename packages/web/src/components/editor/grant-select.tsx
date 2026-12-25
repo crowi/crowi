@@ -1,7 +1,7 @@
 'use client';
 
 import { PageGrantEnum } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { Link2, Lock, Users } from 'lucide-react';
 import type { Ref } from 'react';
 import { GrantChip } from '@/components/grant-chip';
