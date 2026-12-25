@@ -17,7 +17,7 @@ export default defineConfig({
     globals: false,
     // Several worktrees run tests on one developer machine at once; CI has its runner to itself.
     ...(process.env.CI ? {} : { maxWorkers: '40%' }),
-    include: ['src/**/*.test.{ts,tsx}'],
+    include: ['src/**/*.test.{ts,tsx}', 'ios-editor/**/*.test.ts'],
     // jest-dom matchers + global cleanup + jsdom matchMedia/navigation stubs.
     setupFiles: ['./vitest.setup.ts'],
     // Deterministic clock-independent assertions: pin to UTC so date / time

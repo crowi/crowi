@@ -17,3 +17,6 @@ xcuserdata/
 *.xcuserstate
 
 .DS_Store
+
+# Built from packages/web/ios-editor (`pnpm --filter @crowi/web build:ios-editor`).
+Crowi.swiftpm/Sources/CrowiApp/Resources/collab-editor.bundle
