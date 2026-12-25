@@ -20,6 +20,8 @@
     "packages/svg-sanitize/src/**/*.test.ts",
     "script:packages/api-contract/package.json#test",
     "packages/web/src/**/*.test.{ts,tsx}",
+    "packages/web/ios-editor/**/*.test.ts",
+    "apps/apple/CrowiKit/Tests/**/*.swift",
     "packages/e2e/tests/**/*.spec.ts*",
     "packages/e2e/tests/**/*.setup.ts*",
     "scripts/*.test.mjs",
