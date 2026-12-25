@@ -1512,6 +1512,8 @@
   "page.action_portalize": "ポータルにする",
   "page.action_rename": "リネーム",
   "page.action_requires_level": "このページの「{level}」権限が必要です",
+  "page.artifact.blocked_notice": "一部の表示がブロックされました",
+  "page.artifact.blocked_notice_detail": "この HTML の一部は、安全のための制限で動いていません。詳しくはブラウザの開発者ツールの Console に出ます。",
   "page.artifact.delivery_unavailable_body": "この server では HTML artifact の配信が設定されていません。ページメニューから HTML をダウンロードできます。",
   "page.artifact.delivery_unavailable_title": "このページはここでは実行できません",
   "page.artifact.embedded_default_title": "埋め込みコンテンツ",

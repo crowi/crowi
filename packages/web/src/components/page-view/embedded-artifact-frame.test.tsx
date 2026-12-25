@@ -1,4 +1,4 @@
-import { ARTIFACT_ESCAPE_MESSAGE_TYPE, ARTIFACT_HEIGHT_MESSAGE_TYPE, ARTIFACT_NAVIGATE_MESSAGE_TYPE } from '@crowi/api-contract';
+import { ARTIFACT_BLOCKED_MESSAGE_TYPE, ARTIFACT_ESCAPE_MESSAGE_TYPE, ARTIFACT_HEIGHT_MESSAGE_TYPE, ARTIFACT_NAVIGATE_MESSAGE_TYPE } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { StrictMode } from 'react';
@@ -257,6 +257,23 @@ describe('EmbeddedArtifactBlock — frame messages', () => {
     fireEvent.click(screen.getAllByRole('button', { name: m['page.artifact.reload']() })[0]);
     await flush();
     expect(screen.queryByTestId('artifact-navigate-confirm')).toBeNull();
+  });
+});
+
+describe('EmbeddedArtifactBlock — blocked content', () => {
+  it('says so on the frame that reported it, until that frame is reloaded', async () => {
+    render(embeds([1, 2]));
+    await scrollTo();
+    const notices = () => screen.queryAllByText(m['page.artifact.blocked_notice']());
+    expect(notices()).toHaveLength(0);
+
+    post(nestedWindow(frames()[1]), { type: ARTIFACT_BLOCKED_MESSAGE_TYPE });
+    expect(notices()).toHaveLength(1);
+    expect(blocks()[1].contains(notices()[0])).toBe(true);
+
+    fireEvent.click(screen.getAllByRole('button', { name: m['page.artifact.reload']() })[1]);
+    await flush();
+    expect(notices()).toHaveLength(0);
   });
 });
 

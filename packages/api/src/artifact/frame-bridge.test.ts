@@ -1,4 +1,5 @@
 import {
+  ARTIFACT_BLOCKED_MESSAGE_TYPE,
   ARTIFACT_ESCAPE_MESSAGE_TYPE,
   ARTIFACT_HEIGHT_MESSAGE_TYPE,
   ARTIFACT_LINK_MAX_LENGTH,
@@ -504,7 +505,15 @@ type EventInit = {
 };
 
 /** Runs the guard against a fake document; `path` is innermost-first, as `composedPath()` returns it. */
-function runGuard({ standalone = false, throwOnPost = false }: { standalone?: boolean; throwOnPost?: boolean } = {}) {
+function runGuard({
+  standalone = false,
+  throwOnPost = false,
+  ReportingObserver,
+}: {
+  standalone?: boolean;
+  throwOnPost?: boolean;
+  ReportingObserver?: unknown;
+} = {}) {
   const listeners: Record<string, { fn: (event: unknown) => void; capture: boolean }[]> = {};
   const messages: { type: string; href: string; disposition: string }[] = [];
   const top = {
@@ -513,7 +522,7 @@ function runGuard({ standalone = false, throwOnPost = false }: { standalone?: bo
       messages.push(message);
     },
   };
-  const window: { parent: unknown } = { parent: { parent: top } };
+  const window: { parent: unknown; ReportingObserver?: unknown } = { parent: { parent: top }, ReportingObserver };
   if (standalone) window.parent = window;
   const document = {
     addEventListener: (type: string, fn: (event: unknown) => void, capture: boolean) => {
@@ -551,11 +560,40 @@ describe('the navigation guard', () => {
 
   it('registers one capture listener each for click, auxclick and contextmenu', () => {
     const { listeners } = runGuard();
-    expect(Object.keys(listeners).sort()).toEqual(['auxclick', 'click', 'contextmenu']);
-    for (const entries of Object.values(listeners)) {
-      expect(entries).toHaveLength(1);
-      expect(entries[0].capture).toBe(true);
+    for (const type of ['auxclick', 'click', 'contextmenu']) {
+      expect(listeners[type]).toHaveLength(1);
+      expect(listeners[type][0].capture).toBe(true);
     }
+  });
+
+  it('tells the page, once, that the policy blocked something, and posts nothing from a standalone document', () => {
+    const guard = runGuard();
+    guard.dispatch('securitypolicyviolation', []);
+    guard.dispatch('securitypolicyviolation', []);
+    expect(guard.messages).toEqual([{ type: ARTIFACT_BLOCKED_MESSAGE_TYPE }]);
+
+    const standalone = runGuard({ standalone: true });
+    standalone.dispatch('securitypolicyviolation', []);
+    expect(standalone.messages).toEqual([]);
+  });
+
+  it('also reports a violation from before it ran, where the browser replays those', () => {
+    let options: unknown;
+    class ReportingObserver {
+      constructor(
+        private readonly callback: () => void,
+        given: unknown,
+      ) {
+        options = given;
+      }
+      observe() {
+        this.callback();
+      }
+    }
+    const guard = runGuard({ ReportingObserver });
+    guard.dispatch('securitypolicyviolation', []);
+    expect(options).toEqual({ types: ['csp-violation'], buffered: true });
+    expect(guard.messages).toEqual([{ type: ARTIFACT_BLOCKED_MESSAGE_TYPE }]);
   });
 
   it('E-7: a trusted primary click on a page link posts the raw href as same-tab and stops the native navigation', () => {

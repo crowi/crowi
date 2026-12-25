@@ -4,7 +4,7 @@
  * The parent side of a running artifact frame, shared by the artifact page and by artifacts embedded in a Markdown
  * body: recognising the frame's messages, sizing it to the reported height, and following its page links.
  */
-import { ARTIFACT_HEIGHT_MESSAGE_TYPE, type ArtifactNavigateMessage, ArtifactNavigateMessageSchema } from '@crowi/api-contract';
+import { ARTIFACT_BLOCKED_MESSAGE_TYPE, ARTIFACT_HEIGHT_MESSAGE_TYPE, type ArtifactNavigateMessage, ArtifactNavigateMessageSchema } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { useRouter } from 'next/navigation';
 import { type Ref, type RefObject, useLayoutEffect, useRef, useState } from 'react';
@@ -36,6 +36,10 @@ export function isFromArtifact(frame: HTMLIFrameElement | null, event: Pick<Mess
   const artifactWindow = frame?.contentWindow?.frames[0];
   if (!artifactWindow) return false;
   return event.source === artifactWindow;
+}
+
+function isBlockedReport(data: unknown): boolean {
+  return typeof data === 'object' && data !== null && (data as { type?: unknown }).type === ARTIFACT_BLOCKED_MESSAGE_TYPE;
 }
 
 function readReportedHeight(data: unknown): number | null {
@@ -88,8 +92,9 @@ function followArtifactLink(target: ArtifactNavigationTarget, disposition: Dispo
  * the artifact (see `isParentInputQuiet`), held until the reader confirms it.
  * Links resolve against `pagePath`, the page showing the frame. A caller that replaces the iframe passes a new
  * `documentKey` with it: a link held for the old document is dropped, the height stays until the new one reports.
- * `incomingRef` names a hidden frame loading behind the one on screen: of what it says, only its height is kept, for
- * when it is the one in `frameRef`.
+ * `blocked` is whether the document's policy refused something it tried to do.
+ * `incomingRef` names a hidden frame loading behind the one on screen: of what it says, only its height and `blocked`
+ * are kept, for when it is the one in `frameRef`.
  */
 export function useArtifactFrameBridge(
   frameRef: RefObject<HTMLIFrameElement | null>,
@@ -100,8 +105,9 @@ export function useArtifactFrameBridge(
   const router = useRouter();
   const [height, setHeight] = useState<number | null>(null);
   const [pending, setPending] = useState<PendingNavigation | null>(null);
-  // The bridge reports a height once, so the hidden frame's is kept until that frame is the one on screen.
-  const incomingHeightRef = useRef<{ source: MessageEventSource | null; height: number } | null>(null);
+  const [blocked, setBlocked] = useState(false);
+  // The artifact reports each once, so the hidden frame's are kept until that frame is the one on screen.
+  const incomingReportRef = useRef<{ source: MessageEventSource | null; height: number | null; blocked: boolean } | null>(null);
 
   // Registered in a layout effect so that, when the page path changes while the
   // frame stays mounted, the old listener is gone and the new one (reading the
@@ -120,11 +126,18 @@ export function useArtifactFrameBridge(
     };
     const onMessage = (event: MessageEvent) => {
       const reported = readReportedHeight(event.data);
+      const reportsBlocked = isBlockedReport(event.data);
       if (isFromArtifact(frameRef.current, event)) {
         if (reported !== null) setHeight(reported);
+        else if (reportsBlocked) setBlocked(true);
         else navigate(event.data);
-      } else if (reported !== null && incomingRef && isFromArtifact(incomingRef.current, event)) {
-        incomingHeightRef.current = { source: event.source, height: reported };
+      } else if ((reported !== null || reportsBlocked) && incomingRef && isFromArtifact(incomingRef.current, event)) {
+        const previous = incomingReportRef.current?.source === event.source ? incomingReportRef.current : null;
+        incomingReportRef.current = {
+          source: event.source,
+          height: reported ?? previous?.height ?? null,
+          blocked: reportsBlocked || previous?.blocked === true,
+        };
       }
     };
     window.addEventListener('message', onMessage);
@@ -136,9 +149,11 @@ export function useArtifactFrameBridge(
   }, [frameRef, incomingRef, pagePath, router, documentKey]);
 
   useLayoutEffect(() => {
-    const reported = incomingHeightRef.current;
-    if (reported && isFromArtifact(frameRef.current, reported)) setHeight(reported.height);
-    incomingHeightRef.current = null;
+    const report = incomingReportRef.current;
+    const current = report && isFromArtifact(frameRef.current, report) ? report : null;
+    if (current && current.height !== null) setHeight(current.height);
+    setBlocked(current?.blocked === true);
+    incomingReportRef.current = null;
   }, [frameRef, documentKey]);
 
   const confirmPending = () => {
@@ -148,7 +163,7 @@ export function useArtifactFrameBridge(
   };
   const dismissPending = () => setPending(null);
 
-  return { height, pending, confirmPending, dismissPending };
+  return { height, blocked, pending, confirmPending, dismissPending };
 }
 
 /** The card asking the reader to confirm a held artifact link. */

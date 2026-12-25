@@ -12,7 +12,7 @@
  */
 import { ARTIFACT_ESCAPE_MESSAGE_TYPE } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
-import { Fullscreen, Maximize2, Minimize2 } from 'lucide-react';
+import { Fullscreen, Maximize2, Minimize2, TriangleAlert } from 'lucide-react';
 import { type ReactNode, type Ref, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArtifactNavigateConfirm, isFromArtifact, type useArtifactFrameBridge } from '@/components/page-view/artifact-frame-bridge';
 import { usePageContentOverlay } from '@/components/page-view/page-content-boundary';
@@ -173,7 +173,13 @@ interface ArtifactFrameShellProps {
 
 export function ArtifactFrameShell({ overlay, bridge, frameRef, title, actions, status, confirmRef, children }: ArtifactFrameShellProps) {
   const { embedded, placeRef, containerRef, toggleRef, maximized, fullscreen, heldHeight, fullscreenAvailable, maximizeAvailable } = overlay;
-  const { pending, confirmPending, dismissPending } = bridge;
+  const { blocked, pending, confirmPending, dismissPending } = bridge;
+  const blockedNotice = blocked && (
+    <div className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground" title={m['page.artifact.blocked_notice_detail']()}>
+      <TriangleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      <span>{m['page.artifact.blocked_notice']()}</span>
+    </div>
+  );
   return (
     <div ref={placeRef} style={heldHeight === null ? undefined : maximized ? { height: heldHeight } : { minHeight: heldHeight }}>
       <div
@@ -206,15 +212,19 @@ export function ArtifactFrameShell({ overlay, bridge, frameRef, title, actions, 
         >
           {maximized ? (
             // Not a heading element: inside a Markdown body it would take the body's heading styles.
-            <div role="heading" aria-level={2} className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
-              {title}
+            <div className="min-w-0 flex-1">
+              <div role="heading" aria-level={2} className="truncate text-sm font-semibold text-foreground">
+                {title}
+              </div>
+              {blockedNotice}
             </div>
+          ) : embedded ? (
+            <ArtifactFrameTitle title={title}>
+              <EmbeddedSandboxNotice />
+              {blockedNotice}
+            </ArtifactFrameTitle>
           ) : (
-            embedded && (
-              <ArtifactFrameTitle title={title}>
-                <EmbeddedSandboxNotice />
-              </ArtifactFrameTitle>
-            )
+            blocked && <div className="min-w-0 flex-1">{blockedNotice}</div>
           )}
           <div className="flex shrink-0 gap-1">
             {actions}

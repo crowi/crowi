@@ -77,6 +77,8 @@ test.describe('embedded artifact', () => {
     await userAPage.goto(`/${pageId}`);
     const embed = userAPage.locator('[data-crowi-content-boundary="document"] [data-testid="embedded-artifact"]');
     const content = embed.frameLocator('iframe').frameLocator('iframe').locator('p');
+    // It starts only near the viewport.
+    await embed.scrollIntoViewIfNeeded();
     await expect(content).toHaveText('hello from the embedded e2e', { timeout: 30_000 });
 
     // A property set from here survives only as long as this document does.
@@ -114,6 +116,7 @@ test.describe('embedded artifact', () => {
 
     await api(context, `/attachments/${attachment.id}`, { method: 'DELETE' });
     await userAPage.reload();
+    await embed.scrollIntoViewIfNeeded();
     await expect(embed.getByText(/この埋め込みは表示できません|This embed can't be displayed/)).toBeVisible();
     await expect(embed.locator('iframe')).toHaveCount(0);
     await expect(embed.getByRole('link', { name: 'chart.html' })).toHaveAttribute('href', `/api/attachments/${attachment.id}`);
