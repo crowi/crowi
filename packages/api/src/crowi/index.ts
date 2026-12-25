@@ -398,6 +398,11 @@ class Crowi {
    * Redis (we never opened it in CLI mode, but a future helper might).
    */
   async teardownForCli() {
+    // Its timer would keep this whole instance alive in a process that goes on, such as a jest worker.
+    if (this.feedDeliveryAttachment) {
+      await this.feedDeliveryAttachment.shutdown();
+      this.feedDeliveryAttachment = null;
+    }
     if (this.redis) {
       try {
         await this.redis.quit();

@@ -1,4 +1,5 @@
 import type { FeedDeliveryServices } from 'src/service/feed-delivery';
+import Crowi from 'src/crowi';
 import { crowi } from 'src/test/setup';
 
 import { attachFeedDelivery } from './attach';
@@ -57,5 +58,19 @@ describe('attachFeedDelivery', () => {
     expect(stopping?.()).toBe(true);
     await attached.tick();
     expect(services.tick).toHaveBeenCalledTimes(1);
+  });
+
+  it('is stopped by the CLI and test teardown before the database connection closes', async () => {
+    const clear = jest.spyOn(global, 'clearInterval');
+    const attached = await attachFeedDelivery(crowi, { services: fake(async () => ({ feedScanCursor: null })) });
+    const shutdown = jest.spyOn(attached, 'shutdown');
+    const disconnect = jest.fn(async () => undefined);
+    const owner = { redis: null, mongoose: { disconnect }, feedDeliveryAttachment: attached };
+    await Crowi.prototype.teardownForCli.call(owner as unknown as Crowi);
+
+    expect(owner.feedDeliveryAttachment).toBeNull();
+    expect(clear).toHaveBeenCalledTimes(1);
+    expect(shutdown.mock.invocationCallOrder[0]).toBeLessThan(disconnect.mock.invocationCallOrder[0]);
+    clear.mockRestore();
   });
 });
