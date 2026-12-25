@@ -67,7 +67,7 @@ export function useLinkedAuthProviders() {
 }
 
 export interface UnlinkAuthProviderError extends Error {
-  /** `PASSWORD_REQUIRED` / `FEDERATED_UNLINK_DISABLED` — the caller decides how to phrase each. */
+  /** `PASSWORD_REQUIRED` — the caller decides how to phrase it. */
   code?: string;
 }
 

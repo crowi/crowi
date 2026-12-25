@@ -1204,16 +1204,6 @@ export const registerFederatedAuthRoutes = (app: CrowiRouteApp, crowi: Crowi, op
             return c.body(null, 204);
           case 'not_linked':
             return c.json({ error: { code: 'NOT_FOUND' as const, message: 'No identity is linked for this provider' } }, 404);
-          case 'password_auth_disabled':
-            return c.json(
-              {
-                error: {
-                  code: 'FEDERATED_UNLINK_DISABLED' as const,
-                  message: 'Password sign-in is disabled on this instance, so provider accounts cannot be disconnected',
-                },
-              },
-              409,
-            );
           case 'password_required':
             return c.json({ error: { code: 'PASSWORD_REQUIRED' as const, message: 'Set a password before disconnecting this provider account' } }, 409);
           default: {

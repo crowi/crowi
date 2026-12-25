@@ -227,8 +227,7 @@ export function LinkedAccountsSection() {
 
   // The server is the authority on whether an unlink is allowed, so a
   // failed one is surfaced verbatim rather than translated per code —
-  // it already carries a specific reason (no password set, password
-  // sign-in disabled instance-wide).
+  // it already carries a specific reason (no password set).
   const unlinkError = unlink.isError ? (unlink.error.message ?? m['me.linked_accounts.unlink_failed']()) : null;
   const startError = startLink.isError && startLink.error?.code !== CONFIRMATION_REQUIRED ? m['me.linked_accounts.link_failed']() : null;
 

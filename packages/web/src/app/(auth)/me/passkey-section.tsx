@@ -50,7 +50,7 @@ const Notice = ({ children }: { children: React.ReactNode }) => (
 const newestFirst = (a: PasskeySummary, b: PasskeySummary) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || a.id.localeCompare(b.id);
 
 export function PasskeyList({ ownerId, currentEmail, focusHeading }: { ownerId: string; currentEmail: string; focusHeading: () => void }) {
-  const { capability, isPending: capabilityPending, serverAvailable, localSignInDisabled, usable } = usePasskeyCapability();
+  const { capability, isPending: capabilityPending, serverAvailable, usable } = usePasskeyCapability();
   const status = usePasskeyStatus(ownerId);
   const [adding, setAdding] = useState(false);
   const [target, setTarget] = useState<PasskeyManagementTarget | null>(null);
@@ -73,20 +73,18 @@ export function PasskeyList({ ownerId, currentEmail, focusHeading }: { ownerId: 
   let body: React.ReactNode;
   if (capabilityPending) body = loading;
   else if (capability === null) body = <Notice>{m['passkey.s49']()}</Notice>;
-  else if (!serverAvailable && !localSignInDisabled) {
+  else if (!serverAvailable) {
     body = <Notice>{m['passkey.s10']()}</Notice>;
   } else if (!status.data) {
     body = status.isError ? <LoadFailed onReload={() => void status.refetch()} /> : loading;
   } else {
-    const { passkeys, hasPassword, localSignInAllowed } = status.data;
+    const { passkeys, hasPassword } = status.data;
     const failed = status.isError;
-    const allowed = localSignInAllowed && !localSignInDisabled;
     const full = passkeys.length >= MAX_PASSKEYS;
-    const canAdd = !failed && allowed && hasPassword && usable && !full;
+    const canAdd = !failed && hasPassword && usable && !full;
 
     let reason: string | null = null;
-    if (!allowed) reason = m['passkey.s11']();
-    else if (!supportsPasskeys()) reason = m['passkey.s09']();
+    if (!supportsPasskeys()) reason = m['passkey.s09']();
     else if (!hasPassword) reason = m['passkey.s08']();
     else if (full) reason = m['passkey.s05']();
 
@@ -113,7 +111,7 @@ export function PasskeyList({ ownerId, currentEmail, focusHeading }: { ownerId: 
               <PasskeyRow
                 key={passkey.id}
                 passkey={passkey}
-                manageable={allowed && serverAvailable}
+                manageable={serverAvailable}
                 disabled={failed}
                 onManage={(kind, opener) => {
                   openerRef.current = opener;

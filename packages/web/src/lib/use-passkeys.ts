@@ -40,20 +40,17 @@ export function usePasskeyCapability() {
   });
   const capability = query.data ?? null;
   const serverAvailable = capability?.available === true && typeof window !== 'undefined' && capability.origin === window.location.origin;
-  const localSignInDisabled = capability?.available === false && capability.reason === 'LOCAL_SIGN_IN_DISABLED';
-  return { capability, isPending: query.isPending, serverAvailable, localSignInDisabled, usable: serverAvailable && supportsPasskeys() };
+  return { capability, isPending: query.isPending, serverAvailable, usable: serverAvailable && supportsPasskeys() };
 }
 
 /** Only `code`, never a numeric status: the global handler must not read a 503 as a server outage. */
 export type PasskeyQueryError = Error & { code?: string };
 
 export function usePasskeyStatus(ownerId: string) {
-  const { serverAvailable, localSignInDisabled } = usePasskeyCapability();
-  // A wiki that turned local sign-in off still lists the keys it holds.
-  const readable = serverAvailable || localSignInDisabled;
+  const { serverAvailable } = usePasskeyCapability();
   return useQuery({
     queryKey: passkeyKeys.status(ownerId),
-    enabled: readable,
+    enabled: serverAvailable,
     retry: false,
     // After an unknown result only the user may ask for the list again.
     refetchOnReconnect: false,

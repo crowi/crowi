@@ -193,17 +193,6 @@ describe('PasskeySection states', () => {
     expect(server.sent('GET', LIST)).toHaveLength(0);
   });
 
-  it('lists but offers nothing where local sign-in is off', async () => {
-    routes[`GET ${CAPABILITY}`] = () => json({ available: false, reason: 'LOCAL_SIGN_IN_DISABLED' });
-    status = { localSignInAllowed: false };
-    await loaded();
-
-    expect(screen.getByText(m['passkey.s11']())).toBeInTheDocument();
-    expect(button(m['passkey.s12']())).toBeDisabled();
-    expect(queryButton(m['passkey.s18.rename_named']({ name: 'Laptop' }))).toBeNull();
-    expect(queryButton(m['passkey.s18.remove_named']({ name: 'Laptop' }))).toBeNull();
-  });
-
   it.each([
     ['the capability answers 503', `GET ${CAPABILITY}`, () => json(errorBody('PASSKEY_UNAVAILABLE'), 503)],
     ['the capability cannot be reached', `GET ${CAPABILITY}`, () => Promise.reject(new TypeError('offline'))],

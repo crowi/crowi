@@ -21,10 +21,6 @@ export interface ConfigDocument extends Document {
   value: string;
 }
 
-export function isRequiredThirdPartyAuth(config: Config): boolean {
-  return !!config.crowi['auth:requireThirdPartyAuth'];
-}
-
 /**
  * RFC-0014 phase 4 — the physical Config key an atomic plugin config group
  * is stored under (`CrowiPlugin.configAtomicGroups`). The `__atomic:`
@@ -43,18 +39,6 @@ export function atomicConfigGroupKey(pluginName: string, groupName: string): str
 export type AtomicConfigGroupValue = Record<string, string>;
 
 const ATOMIC_CONFIG_KEY_RE = /^plugin:(.+):__atomic:([^:]+)$/;
-
-export function isDisabledPasswordAuth(config: Config): boolean {
-  return !!config.crowi['auth:disablePasswordAuth'];
-}
-
-export function googleLoginEnabled(config: Config): boolean {
-  return config.crowi['google:clientId'] && config.crowi['google:clientSecret'];
-}
-
-export function githubLoginEnabled(config: Config): boolean {
-  return config.crowi['github:clientId'] && config.crowi['github:clientSecret'];
-}
 
 export function hasSlackConfig(config: Config): boolean {
   if (!config.notification) {
@@ -116,9 +100,6 @@ export default (crowi: Crowi) => {
       'security:registrationWhiteList': [],
       'security:trustedProxyCidrs': [],
 
-      'auth:requireThirdPartyAuth': false,
-      'auth:disablePasswordAuth': false,
-
       // Storage credentials (incl. AWS) live in the storage plugin's own
       // config namespace (`plugin:@crowi/plugin-aws:*` /
       // `plugin:@crowi/plugin-storage-*:*`), entered via the admin Plugins
@@ -129,12 +110,6 @@ export default (crowi: Crowi) => {
       // SES via @crowi/plugin-aws) live in their plugin's config
       // namespace (`plugin:@crowi/plugin-mail-*:*`).
       'mail:from': '',
-
-      // Google / GitHub social-login credentials are no longer seeded:
-      // third-party sign-in was removed from core in the 2.0.0-alpha line and
-      // will return as an auth provider plugin. The `googleLoginEnabled` /
-      // `githubLoginEnabled` readers below are kept (they now always return
-      // false) because dormant `User` methods still reference them.
 
       // `artifact:policy` is seeded so the row (and therefore its 3 default
       // fields) is present

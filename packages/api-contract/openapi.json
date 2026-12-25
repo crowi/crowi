@@ -1432,8 +1432,7 @@
                 "enum": [
                   "PUBLIC_URL_UNAVAILABLE",
                   "INSECURE_ORIGIN",
-                  "INVALID_RP_ID",
-                  "LOCAL_SIGN_IN_DISABLED"
+                  "INVALID_RP_ID"
                 ]
               }
             },
@@ -1485,8 +1484,7 @@
                     "enum": [
                       "PUBLIC_URL_UNAVAILABLE",
                       "INSECURE_ORIGIN",
-                      "INVALID_RP_ID",
-                      "LOCAL_SIGN_IN_DISABLED"
+                      "INVALID_RP_ID"
                     ]
                   }
                 },
@@ -1537,9 +1535,6 @@
           "hasPassword": {
             "type": "boolean"
           },
-          "localSignInAllowed": {
-            "type": "boolean"
-          },
           "totpEnabled": {
             "type": "boolean"
           }
@@ -1548,7 +1543,6 @@
           "capability",
           "passkeys",
           "hasPassword",
-          "localSignInAllowed",
           "totpEnabled"
         ]
       },
@@ -23852,7 +23846,6 @@
                         "code": {
                           "type": "string",
                           "enum": [
-                            "FEDERATED_UNLINK_DISABLED",
                             "PASSWORD_REQUIRED"
                           ]
                         },
@@ -29749,8 +29742,7 @@
                           "enum": [
                             "PUBLIC_URL_UNAVAILABLE",
                             "INSECURE_ORIGIN",
-                            "INVALID_RP_ID",
-                            "LOCAL_SIGN_IN_DISABLED"
+                            "INVALID_RP_ID"
                           ]
                         }
                       },
@@ -30376,8 +30368,7 @@
                               "enum": [
                                 "PUBLIC_URL_UNAVAILABLE",
                                 "INSECURE_ORIGIN",
-                                "INVALID_RP_ID",
-                                "LOCAL_SIGN_IN_DISABLED"
+                                "INVALID_RP_ID"
                               ]
                             }
                           },
@@ -30428,9 +30419,6 @@
                     "hasPassword": {
                       "type": "boolean"
                     },
-                    "localSignInAllowed": {
-                      "type": "boolean"
-                    },
                     "totpEnabled": {
                       "type": "boolean"
                     }
@@ -30439,7 +30427,6 @@
                     "capability",
                     "passkeys",
                     "hasPassword",
-                    "localSignInAllowed",
                     "totpEnabled"
                   ]
                 }
@@ -140932,360 +140919,6 @@
         }
       }
     },
-    "/admin/auth": {
-      "get": {
-        "tags": [
-          "admin.auth"
-        ],
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "summary": "Get the current auth:* settings",
-        "responses": {
-          "200": {
-            "description": "Current authentication settings",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "requireThirdPartyAuth": {
-                      "type": "boolean"
-                    },
-                    "disablePasswordAuth": {
-                      "type": "boolean"
-                    }
-                  },
-                  "required": [
-                    "requireThirdPartyAuth",
-                    "disablePasswordAuth"
-                  ]
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Authentication required",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string",
-                          "enum": [
-                            "AUTHENTICATION_REQUIRED"
-                          ]
-                        },
-                        "message": {
-                          "type": "string",
-                          "enum": [
-                            "Authentication is required"
-                          ]
-                        },
-                        "redirectTo": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Admin permission required",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string",
-                          "enum": [
-                            "ADMIN_REQUIRED"
-                          ]
-                        },
-                        "message": {
-                          "type": "string",
-                          "enum": [
-                            "Admin permission required"
-                          ]
-                        },
-                        "redirectTo": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ]
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal server error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string",
-                          "enum": [
-                            "INTERNAL_ERROR"
-                          ]
-                        },
-                        "message": {
-                          "type": "string",
-                          "enum": [
-                            "Internal server error"
-                          ]
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ]
-                }
-              }
-            }
-          }
-        }
-      },
-      "put": {
-        "tags": [
-          "admin.auth"
-        ],
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "summary": "Update auth:* settings (requireThirdPartyAuth / disablePasswordAuth)",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "requireThirdPartyAuth": {
-                    "type": "boolean"
-                  },
-                  "disablePasswordAuth": {
-                    "type": "boolean"
-                  }
-                },
-                "required": [
-                  "requireThirdPartyAuth",
-                  "disablePasswordAuth"
-                ]
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Updated settings (re-read from in-memory cache)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "requireThirdPartyAuth": {
-                      "type": "boolean"
-                    },
-                    "disablePasswordAuth": {
-                      "type": "boolean"
-                    }
-                  },
-                  "required": [
-                    "requireThirdPartyAuth",
-                    "disablePasswordAuth"
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Enabling a third-party-dependent setting (requireThirdPartyAuth / disablePasswordAuth) is rejected because third-party sign-in was removed from core",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string",
-                          "enum": [
-                            "THIRD_PARTY_AUTH_UNAVAILABLE"
-                          ]
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ]
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Authentication required",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string",
-                          "enum": [
-                            "AUTHENTICATION_REQUIRED"
-                          ]
-                        },
-                        "message": {
-                          "type": "string",
-                          "enum": [
-                            "Authentication is required"
-                          ]
-                        },
-                        "redirectTo": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Admin permission required",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string",
-                          "enum": [
-                            "ADMIN_REQUIRED"
-                          ]
-                        },
-                        "message": {
-                          "type": "string",
-                          "enum": [
-                            "Admin permission required"
-                          ]
-                        },
-                        "redirectTo": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ]
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal server error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string",
-                          "enum": [
-                            "INTERNAL_ERROR"
-                          ]
-                        },
-                        "message": {
-                          "type": "string",
-                          "enum": [
-                            "Internal server error"
-                          ]
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ]
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/admin/auth/providers": {
       "get": {
         "tags": [
@@ -151492,8 +151125,7 @@
                             "code": {
                               "type": "string",
                               "enum": [
-                                "CANNOT_UNLINK_SELF",
-                                "PASSWORD_AUTH_DISABLED"
+                                "CANNOT_UNLINK_SELF"
                               ]
                             },
                             "message": {

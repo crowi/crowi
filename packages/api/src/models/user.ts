@@ -5,7 +5,6 @@ import Debug from 'debug';
 import type { PaginateModel, PaginateOptions, PaginateResult } from 'mongoose';
 import { Document, model, type PipelineStage, Schema, Types } from 'mongoose';
 import Crowi from 'src/crowi';
-import { githubLoginEnabled, googleLoginEnabled, isDisabledPasswordAuth } from 'src/models/config';
 import { NEXT_API_CREDENTIAL_VERSION } from 'src/service/api-credential-version';
 import { INITIAL_API_CREDENTIAL_VERSION } from 'src/util/jwt';
 import { createLogger } from 'src/util/logger';
@@ -194,9 +193,6 @@ export interface UserDocument extends Document {
   deleteGoogleId(): Promise<UserDocument>;
   updateGitHubId(githubId): Promise<UserDocument>;
   deleteGitHubId(): Promise<UserDocument>;
-  countValidThirdPartyIds(): number;
-  hasValidThirdPartyId(): boolean;
-  canDisconnectThirdPartyId(): boolean;
   activateInvitedUser(username, name, password, callback: (err: Error | null, userData: UserDocument) => void): void;
   removeFromAdmin(callback: (err: Error | null, userData: UserDocument) => void): void;
   makeAdmin(callback: (err: Error | null, userData: UserDocument) => void): void;
@@ -701,23 +697,6 @@ export default (crowi: Crowi) => {
 
   userSchema.methods.deleteGitHubId = function () {
     return this.updateGitHubId(null);
-  };
-
-  userSchema.methods.countValidThirdPartyIds = function () {
-    const config = crowi.getConfig();
-    const googleId = googleLoginEnabled(config) && this.googleId;
-    const githubId = githubLoginEnabled(config) && this.githubId;
-    const validIds = [googleId, githubId].filter(Boolean);
-    return validIds.length;
-  };
-
-  userSchema.methods.hasValidThirdPartyId = function () {
-    return this.countValidThirdPartyIds() > 0;
-  };
-
-  userSchema.methods.canDisconnectThirdPartyId = function () {
-    const config = crowi.getConfig();
-    return !isDisabledPasswordAuth(config) || this.countValidThirdPartyIds() > 1;
   };
 
   userSchema.methods.activateInvitedUser = function (username, name, password, callback) {

@@ -140,15 +140,13 @@ export const CompleteProviderLinkConflictErrorSchema = ApiErrorSchema.extend({
 });
 
 /**
- * Unlink refusals. Both are 409 and neither reveals how many identities
- * remain or who else might own one — the caller learns only what they can
- * act on. `FEDERATED_UNLINK_DISABLED` is fixed instance policy (password
- * auth is off, so unlinking could strand the account); `PASSWORD_REQUIRED`
- * is actionable by the user (set a password first).
+ * Unlink refusal (409). It reveals neither how many identities remain nor who
+ * else might own one. `PASSWORD_REQUIRED` is actionable by the user (set a
+ * password first).
  */
 export const UnlinkAuthProviderErrorSchema = z.object({
   error: z.object({
-    code: z.enum(['FEDERATED_UNLINK_DISABLED', 'PASSWORD_REQUIRED']),
+    code: z.enum(['PASSWORD_REQUIRED']),
     message: z.string(),
   }),
 });

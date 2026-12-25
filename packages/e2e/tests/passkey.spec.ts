@@ -295,7 +295,6 @@ test.describe('passkeys', () => {
         capability: { available: true, rpId: 'localhost', origin: E2E_WEB_URL },
         passkeys: items,
         hasPassword: true,
-        localSignInAllowed: true,
         totpEnabled: false,
       }),
     );

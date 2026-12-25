@@ -2148,7 +2148,6 @@
   "passkey.s08": "Set a password for this wiki before adding a passkey.",
   "passkey.s09": "This browser doesn't support passkeys. You can sign in using your password or another method.",
   "passkey.s10": "Passkeys are unavailable at this wiki's address. Ask your administrator to check the public URL and HTTPS settings.",
-  "passkey.s11": "This wiki doesn't allow password or passkey sign-in. Ask your administrator for help removing registered passkeys.",
   "passkey.s12": "Add a passkey",
   "passkey.s13": "Before adding a passkey, verify yourself with your password (and a verification code if required). You can also use an existing passkey.",
   "passkey.s14.proof": "Verify with an existing passkey",

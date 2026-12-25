@@ -16,7 +16,7 @@ import { createMiddleware } from 'hono/factory';
 import type Crowi from 'src/crowi';
 import { completeInteractiveAuth } from 'src/service/interactive-auth';
 import { isBindingValue } from 'src/service/oauth-authorize-context';
-import { resolvePasskeyCapability, resolvePublicPasskeyCapability } from 'src/service/passkey-capability';
+import { resolvePasskeyCapability } from 'src/service/passkey-capability';
 import { verifyPasskeyAssertion } from 'src/service/passkey-credentials';
 import { PASSKEY_BINDING_COOKIE } from 'src/service/preauth-binding';
 import { consumeAuthenticationChallenge, issueAuthenticationChallenge, PASSKEY_CHALLENGE_TTL_MS, spendPasskeyBudget } from 'src/service/webauthn-challenge';
@@ -49,9 +49,9 @@ export const registerPasskeyAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const Config = crowi.model('Config');
 
   /** The capability, or `null` when passkeys cannot be used here at all. */
-  const usable = async (resolve: typeof resolvePublicPasskeyCapability) => {
+  const usable = async () => {
     try {
-      const capability = resolve(crowi);
+      const capability = resolvePasskeyCapability(crowi);
       return capability.available && (await isAppInstalled(Config)) ? capability : null;
     } catch {
       return null;
@@ -67,7 +67,7 @@ export const registerPasskeyAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   app.use(
     OPTIONS_PATH,
     createMiddleware(async (c, next) => {
-      const capability = await usable(resolvePublicPasskeyCapability);
+      const capability = await usable();
       if (!capability) return c.json(PASSKEY_UNAVAILABLE_BODY, 503);
       if (!originAllowed(c, capability.origin)) return c.json(AUTH_REQUEST_REJECTED_BODY, 403);
       if (!JSON_CONTENT_TYPE.test(c.req.header('content-type') ?? '')) {
@@ -80,8 +80,7 @@ export const registerPasskeyAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   app.use(
     VERIFY_PATH,
     createMiddleware(async (c, next) => {
-      // A disallowed local sign-in is refused by the account check, with the same 401 as any other failure.
-      const capability = await usable(resolvePasskeyCapability);
+      const capability = await usable();
       if (!capability) return c.json(PASSKEY_UNAVAILABLE_BODY, 503);
       if (!originAllowed(c, capability.origin) || !JSON_CONTENT_TYPE.test(c.req.header('content-type') ?? '')) {
         return c.json(PASSKEY_INVALID_BODY, 401);
@@ -117,10 +116,10 @@ export const registerPasskeyAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   };
 
   return app
-    .openapi(passkeyCapabilityRoute, (c) => c.json(resolvePublicPasskeyCapability(crowi), 200))
+    .openapi(passkeyCapabilityRoute, (c) => c.json(resolvePasskeyCapability(crowi), 200))
     .openapi(passkeyOptionsRoute, async (c) => {
       try {
-        const capability = resolvePublicPasskeyCapability(crowi);
+        const capability = resolvePasskeyCapability(crowi);
         if (!capability.available) return c.json(PASSKEY_UNAVAILABLE_BODY, 503);
         const now = new Date();
         const binding = readPreauthBinding(c, 'passkey');

@@ -1819,7 +1819,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "FEDERATED_UNLINK_DISABLED" | "PASSWORD_REQUIRED";
+                                code: "PASSWORD_REQUIRED";
                                 message: string;
                             };
                         };
@@ -4488,7 +4488,7 @@ export interface paths {
                             /** @enum {boolean} */
                             available: false;
                             /** @enum {string} */
-                            reason: "PUBLIC_URL_UNAVAILABLE" | "INSECURE_ORIGIN" | "INVALID_RP_ID" | "LOCAL_SIGN_IN_DISABLED";
+                            reason: "PUBLIC_URL_UNAVAILABLE" | "INSECURE_ORIGIN" | "INVALID_RP_ID";
                         };
                     };
                 };
@@ -4769,7 +4769,7 @@ export interface paths {
                                 /** @enum {boolean} */
                                 available: false;
                                 /** @enum {string} */
-                                reason: "PUBLIC_URL_UNAVAILABLE" | "INSECURE_ORIGIN" | "INVALID_RP_ID" | "LOCAL_SIGN_IN_DISABLED";
+                                reason: "PUBLIC_URL_UNAVAILABLE" | "INSECURE_ORIGIN" | "INVALID_RP_ID";
                             };
                             passkeys: {
                                 id: string;
@@ -4780,7 +4780,6 @@ export interface paths {
                                 lastUsedAt: string | null;
                             }[];
                             hasPassword: boolean;
-                            localSignInAllowed: boolean;
                             totpEnabled: boolean;
                         };
                     };
@@ -35341,190 +35340,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/auth": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get the current auth:* settings */
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Current authentication settings */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            requireThirdPartyAuth: boolean;
-                            disablePasswordAuth: boolean;
-                        };
-                    };
-                };
-                /** @description Authentication required */
-                401: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: {
-                                /** @enum {string} */
-                                code: "AUTHENTICATION_REQUIRED";
-                                /** @enum {string} */
-                                message: "Authentication is required";
-                                redirectTo?: string;
-                            };
-                        };
-                    };
-                };
-                /** @description Admin permission required */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: {
-                                /** @enum {string} */
-                                code: "ADMIN_REQUIRED";
-                                /** @enum {string} */
-                                message: "Admin permission required";
-                                redirectTo?: string;
-                            };
-                        };
-                    };
-                };
-                /** @description Internal server error */
-                500: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: {
-                                /** @enum {string} */
-                                code: "INTERNAL_ERROR";
-                                /** @enum {string} */
-                                message: "Internal server error";
-                            };
-                        };
-                    };
-                };
-            };
-        };
-        /** Update auth:* settings (requireThirdPartyAuth / disablePasswordAuth) */
-        put: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": {
-                        requireThirdPartyAuth: boolean;
-                        disablePasswordAuth: boolean;
-                    };
-                };
-            };
-            responses: {
-                /** @description Updated settings (re-read from in-memory cache) */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            requireThirdPartyAuth: boolean;
-                            disablePasswordAuth: boolean;
-                        };
-                    };
-                };
-                /** @description Enabling a third-party-dependent setting (requireThirdPartyAuth / disablePasswordAuth) is rejected because third-party sign-in was removed from core */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: {
-                                /** @enum {string} */
-                                code: "THIRD_PARTY_AUTH_UNAVAILABLE";
-                                message: string;
-                            };
-                        };
-                    };
-                };
-                /** @description Authentication required */
-                401: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: {
-                                /** @enum {string} */
-                                code: "AUTHENTICATION_REQUIRED";
-                                /** @enum {string} */
-                                message: "Authentication is required";
-                                redirectTo?: string;
-                            };
-                        };
-                    };
-                };
-                /** @description Admin permission required */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: {
-                                /** @enum {string} */
-                                code: "ADMIN_REQUIRED";
-                                /** @enum {string} */
-                                message: "Admin permission required";
-                                redirectTo?: string;
-                            };
-                        };
-                    };
-                };
-                /** @description Internal server error */
-                500: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: {
-                                /** @enum {string} */
-                                code: "INTERNAL_ERROR";
-                                /** @enum {string} */
-                                message: "Internal server error";
-                            };
-                        };
-                    };
-                };
-            };
-        };
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/admin/auth/providers": {
         parameters: {
             query?: never;
@@ -40060,7 +39875,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "CANNOT_UNLINK_SELF" | "PASSWORD_AUTH_DISABLED";
+                                code: "CANNOT_UNLINK_SELF";
                                 message: string;
                             };
                         } | {
@@ -46682,7 +46497,7 @@ export interface components {
             /** @enum {boolean} */
             available: false;
             /** @enum {string} */
-            reason: "PUBLIC_URL_UNAVAILABLE" | "INSECURE_ORIGIN" | "INVALID_RP_ID" | "LOCAL_SIGN_IN_DISABLED";
+            reason: "PUBLIC_URL_UNAVAILABLE" | "INSECURE_ORIGIN" | "INVALID_RP_ID";
         };
         PasskeyStatus: {
             capability: {
@@ -46694,7 +46509,7 @@ export interface components {
                 /** @enum {boolean} */
                 available: false;
                 /** @enum {string} */
-                reason: "PUBLIC_URL_UNAVAILABLE" | "INSECURE_ORIGIN" | "INVALID_RP_ID" | "LOCAL_SIGN_IN_DISABLED";
+                reason: "PUBLIC_URL_UNAVAILABLE" | "INSECURE_ORIGIN" | "INVALID_RP_ID";
             };
             passkeys: {
                 id: string;
@@ -46705,7 +46520,6 @@ export interface components {
                 lastUsedAt: string | null;
             }[];
             hasPassword: boolean;
-            localSignInAllowed: boolean;
             totpEnabled: boolean;
         };
         PasskeySummary: {
