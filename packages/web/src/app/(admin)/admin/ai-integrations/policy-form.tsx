@@ -5,6 +5,7 @@ import { m } from '@paraglide/messages.js';
 import { Check, Plus, Save } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
+import { ConnectedAppIcon } from '@/components/connected-app-icon';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -151,8 +152,9 @@ export function AiIntegrationPolicyForm({ policy }: { policy: AiIntegrationPolic
                   if (!added) addHost(host);
                 }}
               >
-                {added ? <Check aria-hidden /> : <Plus aria-hidden />}
+                <ConnectedAppIcon host={host} />
                 {added ? m['admin.ai_integrations.host_preset_added']({ service }) : m['admin.ai_integrations.host_preset_add']({ service })}
+                {added ? <Check aria-hidden /> : <Plus aria-hidden />}
               </Button>
             );
           })}

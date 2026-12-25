@@ -3,6 +3,7 @@ name: crowi-deps
 description: |
   Crowi の security 依存(GitHub Dependabot alerts)を本質的に対応する skill。
   新しい Dependabot alert が出たら crowi-orchestrate の D 系統が確認を挟まずに起動する。
+  Dependabot の PR (GitHub Actions の更新など) が届いたときも同じで、merge せずに main で同じ更新をして PR を閉じる。
   「最近 dependency 見てないな」というとき単発 (`/crowi-deps`) で手起動してもよい。
   alert 取得 → direct/transitive 分類 → 根本対応(direct は version bump、
   transitive は親 bump、親が上げられないときだけ per-major override、major upgrade
@@ -18,7 +19,7 @@ GitHub Dependabot の open security alert を **根本原因で潰す** skill。
 の D 系統が「新規 advisory の検知 + 報告」だけを担うのに対し、この skill は **実際に
 直す**(version bump / parent bump / override / major 待ちの報告)+ **検証** + **commit** まで。
 
-起動の経路は 2 つ: crowi-orchestrate の D 系統が新しい alert を見つけたときに確認を挟まずに起動する (sotarok の決定)。「最近 dependency 見てないな」というとき user が `/crowi-deps` を打ってもよい。どちらの経路でも、下の「自動で進めず判断を仰ぐもの」に当たる alert だけは直さずに止まる。
+起動の経路は 2 つ: crowi-orchestrate の D 系統が新しい alert か Dependabot の PR を見つけたときに確認を挟まずに起動する (sotarok の決定)。「最近 dependency 見てないな」というとき user が `/crowi-deps` を打ってもよい。どちらの経路でも、下の「自動で進めず判断を仰ぐもの」に当たる alert だけは直さずに止まる。
 
 ## 自動で進めず判断を仰ぐもの
 
@@ -46,6 +47,22 @@ GitHub Dependabot の open security alert を **根本原因で潰す** skill。
   major 待ちで滞留するなら ping。
 - **push はセッションの main の push の扱いに従う**。CLAUDE.md の main-direct の規則どおり、そのセッションで main の push を任されていれば、ゲートを通した commit を `git push origin HEAD:main` で送り、CI を見張る。任されていなければ commit までにして、push の依頼を 1 回だけ書く。
 - **検証して通してから commit**(lint errors=0 / type-check / 影響パッケージの test)。
+
+## Dependabot の PR
+
+Dependabot の PR (GitHub Actions の更新が毎週届く) は **merge しない**。バージョンの指定だけを変える PR なので、入力の名前や前提の変更に追随できず、workflow が壊れることがある。同じ更新を main で行って push し、PR は閉じる (sotarok の決定。1 件ごとに確かめない)。
+
+1. `gh pr list --author app/dependabot --state open` で open の PR をすべて挙げる (前に見送ったものもここで拾う。通知は 1 件につき 1 回だけ)。`gh pr view <n>` と `gh pr diff <n>` で、何をどのバージョンへ上げるかを読む。PR のブランチは checkout しない。
+2. 更新先を上流で確かめる。commit で固定している action は、その SHA が上流のリリースの tag の指す commit と一致することを見る (`gh api repos/<owner>/<repo>/commits/<tag> --jq .sha`)。
+3. 今のバージョンからの差分を読む (`gh api repos/<owner>/<repo>/compare/<old>...<new>` とリリースノート。`behind_by` が 0 でなければ、逆向きの比較も読む)。見るのは、`action.yml` の入力と出力、必要な権限、前提とするツールのバージョン、使っている機能の挙動。workflow のその action の近くに「動かす前に読むもの」がコメントで書いてあれば、それも読む。
+4. main で更新し、必要な追随を同じ commit に入れる (入力の名前、対になる npm パッケージ、固定した SHA を引用しているコメントとテスト)。PR の diff にあるファイルに加えて、同じ action を使う箇所を `git grep -n "uses: <action>"` で探して全部そろえる。
+5. `pnpm test:scripts` と lint を通す。レビューと commit は CLAUDE.md の「main-direct commit strategy」に従う (リリースと Docker の workflow は、出荷物に関わる変更として扱う)。commit message に PR の番号を書く。
+6. push し、CI を見張る。CI で動かない workflow (publish のときだけ通る手順など) を変えたときは、次のリリースまで確かめられないことを報告に書く。
+7. CI が通ったら、入れた commit を書いて PR を閉じる: `gh pr close <n> --comment "Applied on main in <sha>."`。CI が落ちたら PR は開けたまま、main を直すか戻す。Dependabot が先に自分で閉じていれば何もしない。
+
+次に当たるときだけ、更新せずに報告して user の判断を待つ (PR は開けたまま): secret・GitHub App・リポジトリの設定の変更が要る、公開されるもの (版・dist-tag・image の中身・対応する Node) が変わる、上流の tag と SHA が一致しない。major の更新でも、workflow の追随だけで済むなら進める。
+
+npm の PR が届いたときは、PR の diff にある依存・更新先・パッケージをそのまま対象にし (security alert が無い更新もある)、下の手順 2〜5 で直して、上の 6〜7 で閉じる。
 
 ## 手順
 

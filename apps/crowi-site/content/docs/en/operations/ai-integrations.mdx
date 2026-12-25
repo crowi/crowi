@@ -29,17 +29,21 @@ An external client uses, as its `client_id`, the URL of a document describing it
 | ChatGPT | `chatgpt.com` |
 | Claude.ai | `claude.ai` |
 | Muse (Meta) | `muse.ai` |
+| Perplexity | `www.perplexity.ai` |
+| Grok | `grok.com` |
+| Google Antigravity | `antigravity.google` |
 
-Buttons above the field add the hosts of ChatGPT, Claude.ai and Muse. They take effect once you save the changes.
+Buttons above the field add the hosts of the services in the table. They take effect once you save the changes.
 
 A service on an allowed host can connect right away, for administrators and ordinary users alike, without waiting for any other step by an administrator. Users see only Crowi's sign-in and consent screens. Allowing the host is the one and only permission given to an external service.
 
 - The `client_id` of ChatGPT is either a fixed URL (`https://chatgpt.com/oauth/client.json`) or a URL whose path differs per callback. The host is `chatgpt.com` in both forms, so allowing the host is enough for both.
+- A service that is not in the table can be allowed by writing its host, if it supports Client ID Metadata Documents. Only `https` redirect URLs on the same host as the document are used, so an app that returns to the user's own computer (such as VS Code) cannot connect this way.
 - When a service changes its name or redirect URIs, the new values apply from the first connection after Crowi fetches its document again. Crowi caches the document for as long as the service says, and the previous values stay in use until then.
 - To stop a single client, revoke it in the "OAuth clients" list below. To stop a whole service, remove its host from the list.
 
 <Callout type="warn">
-  **Do not allow a host where anyone can publish files.** If a third party can put a file on the same host, they can publish their own document there and pose as a service you allowed. The hosts of ChatGPT, Claude.ai and Muse are not places where a third party can put a file at any URL.
+  **Do not allow a host where anyone can publish files.** If a third party can put a file on the same host, they can publish their own document there and pose as a service you allowed. The hosts in the table above are not places where a third party can put a file at any URL.
 </Callout>
 
 ## The OAuth client list
