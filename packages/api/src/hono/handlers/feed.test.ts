@@ -54,8 +54,12 @@ describe('Routes /api/feeds (Hono)', () => {
         request(app).patch(`/api/feeds/${id}`).send({}),
         request(app).delete(`/api/feeds/${id}`),
         request(app).get(`/api/feeds/${id}/items`),
+        request(app).get('/api/feeds/unread-counts'),
+        request(app).post(`/api/feeds/${id}/read`).send({}),
+        request(app).post(`/api/feeds/${id}/read-all`).send({}),
+        request(app).post(`/api/feeds/${id}/read-all/undo`).send({}),
       ]);
-      expect(responses.map((res) => res.status)).toEqual(Array(8).fill(401));
+      expect(responses.map((res) => res.status)).toEqual(Array(12).fill(401));
     });
 
     it('requires feed scopes, and pages:read as well to evaluate', async () => {

@@ -43,6 +43,9 @@ import { createPageAutocompleteService } from '../service/page-autocomplete';
 import { createPageChildrenService } from '../service/page-children';
 import { createFederatedHandoffStore } from '../service/federated-handoff';
 import { createFeedServices } from '../service/feed';
+import { createPageReadServices } from '../service/page-read';
+import { createMongoosePageReadRepository } from '../repository/mongoose/page-read-repository';
+import { registerPageReadRoutes } from './handlers/page-read';
 import { createMemberListService } from '../service/member-list';
 import { requireRevisionReaderSnapshot } from '../service/page-access/revision-reachability';
 import { createPageCommentsService } from '../service/page-comments-read';
@@ -333,6 +336,7 @@ export const buildHonoApp = (crowi: Crowi) => {
   const watcherRepository = createMongooseWatcherRepository(crowi.model('Watcher'));
   const activityRepository = createMongooseActivityRepository(crowi.model('Activity'));
   const pageRepository = createMongoosePageRepository(crowi.model('Page'), crowi);
+  const pageReadRepository = createMongoosePageReadRepository(crowi.model('PageRead'), crowi.model('PageReadBaseline'));
   const pageListReadAuthorizer = createPageListReadAuthorizer(crowi);
   const commentRepository = createMongooseCommentRepository(crowi.model('Comment'));
   const bookmarkRepository = createMongooseBookmarkRepository(crowi.model('Bookmark'));
@@ -494,8 +498,13 @@ export const buildHonoApp = (crowi: Crowi) => {
     },
     writes,
   );
+  const withPageRead = registerPageReadRoutes(
+    withPage,
+    crowi,
+    createPageReadServices({ authorizer: pageListReadAuthorizer, pages: pageRepository, reads: pageReadRepository }),
+  );
   // A Page's access policy rides on the same `/pages/*` JWT apply.
-  const withPageAccess = registerPageAccessRoutes(withPage, crowi);
+  const withPageAccess = registerPageAccessRoutes(withPageRead, crowi);
   const withBatchMove = registerBatchMoveRoutes(withPageAccess, crowi);
   const withBatchMoveReverse = registerBatchMoveReverseRoute(withBatchMove, crowi);
   const withPagePreview = registerPagePreviewRoutes(withBatchMoveReverse, crowi);
@@ -557,6 +566,7 @@ export const buildHonoApp = (crowi: Crowi) => {
     users: userRepository,
     authorizer: pageListReadAuthorizer,
     access: pageListAccessAuthorizer,
+    reads: pageReadRepository,
     relations: { likes: likeRepository, seen: seenRepository },
     roleReader: createFeedRoleReader(crowi),
     search: { getDriver: () => crowi.getSearcher(), resolveViewer: createFeedSearchViewer() },

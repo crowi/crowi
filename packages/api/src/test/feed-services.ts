@@ -3,6 +3,8 @@ import { createFeedRoleReader } from 'src/adapters/mongoose/feed-role-reader';
 import { createFeedSearchViewer, createPageListAccessAuthorizer, createPageListReadAuthorizer } from 'src/adapters/mongoose/page-list-read-authorizer';
 import { createMongooseFeedRepository } from 'src/repository/mongoose/feed-repository';
 import { createMongooseLikeRepository } from 'src/repository/mongoose/like-repository';
+import { createMongoosePageReadRepository } from 'src/repository/mongoose/page-read-repository';
+import type { PageRepository } from 'src/repository/page-repository';
 import { createMongoosePageRepository } from 'src/repository/mongoose/page-repository';
 import { createMongooseSeenRepository } from 'src/repository/mongoose/seen-repository';
 import { createMongooseUserRepository } from 'src/repository/mongoose/user-repository';
@@ -13,8 +15,11 @@ import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers
 import { crowi } from 'src/test/setup';
 
 /** The feed services as the route registration wires them: `pages` and `access` share one repository instance. */
-export const buildFeedServices = (getDriver: () => SearchDriver | null = () => crowi.getSearcher()) => {
-  const pages = createMongoosePageRepository(crowi.model('Page'), crowi);
+export const buildFeedServices = (
+  getDriver: () => SearchDriver | null = () => crowi.getSearcher(),
+  wrapPages: <P extends PageRepository>(pages: P) => P = (pages) => pages,
+) => {
+  const pages = wrapPages(createMongoosePageRepository(crowi.model('Page'), crowi));
   return createFeedServices({
     feeds: createMongooseFeedRepository(crowi.model('Feed')),
     pages,
@@ -23,6 +28,7 @@ export const buildFeedServices = (getDriver: () => SearchDriver | null = () => c
     access: createPageListAccessAuthorizer(crowi, pages.listStorage),
     relations: { likes: createMongooseLikeRepository(crowi.model('Like')), seen: createMongooseSeenRepository(crowi.model('Seen')) },
     roleReader: createFeedRoleReader(crowi),
+    reads: createMongoosePageReadRepository(crowi.model('PageRead'), crowi.model('PageReadBaseline')),
     search: { getDriver, resolveViewer: createFeedSearchViewer() },
   });
 };

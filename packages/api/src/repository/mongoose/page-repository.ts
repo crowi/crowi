@@ -199,6 +199,38 @@ export const createMongoosePageRepository = (
       }
       return { rows: await toFeedRows(crowi, selection.scope, found.slice(0, limit)), hasMore: found.length > limit };
     },
+    findFeedPageRevisions: async ({ limit, ...selection }) => {
+      const { sort, fetchLimit, maxTimeMS } = buildFeedPageOptions(limit);
+      try {
+        const found = await pages
+          .find(buildFeedPageFilter(selection))
+          .sort(sort)
+          .limit(fetchLimit)
+          .select('_id revision updatedAt')
+          .maxTimeMS(maxTimeMS)
+          .lean<{ _id: Types.ObjectId; revision?: Types.ObjectId | null; updatedAt?: Date | null }[]>()
+          .exec();
+        return {
+          rows: found.slice(0, limit).map((doc) => ({
+            id: toStringId(doc._id),
+            revisionId: doc.revision ? toStringId(doc.revision) : null,
+            updatedAt: doc.updatedAt ?? null,
+          })),
+          hasMore: found.length > limit,
+        };
+      } catch (err) {
+        return rethrowFeedQueryError(err);
+      }
+    },
+    readReadablePageRevisions: async (scope, pageIds) => {
+      if (pageIds.length === 0) return [];
+      const found = await pages
+        .find({ _id: { $in: pageIds.map((id) => new Types.ObjectId(id)) }, $and: [buildPageListReadFilter(scope)] })
+        .select('_id revision')
+        .lean<{ _id: Types.ObjectId; revision?: Types.ObjectId | null }[]>()
+        .exec();
+      return found.map((doc) => ({ pageId: toStringId(doc._id), revisionId: doc.revision ? toStringId(doc.revision) : null }));
+    },
     // Primary-pinned, as the search walk is: a secondary could still be behind the positions the search driver reported.
     findFeedCandidates: async (input) => {
       if (!crowi) throw new Error('findFeedCandidates needs the repository to be built with crowi');

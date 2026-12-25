@@ -1,5 +1,5 @@
 /**
- * RFC-0027 — customized feeds. Eight `/feeds` routes.
+ * RFC-0027 — customized feeds. Twelve `/feeds` routes.
  *
  * The literal paths `/feeds/schema` and `/feeds/preview` come before `/feeds/{id}`. Request validation failures are
  * answered by a hook passed to `app.openapi` at registration; a `hook` in the route config is not read.
@@ -21,9 +21,16 @@ import {
   FeedListResponseSchema,
   FeedPreviewRequestSchema,
   FeedRateLimitedErrorSchema,
+  FeedReadAllRequestSchema,
+  FeedReadAllResponseSchema,
+  FeedReadRequestSchema,
+  FeedReadResponseSchema,
+  FeedReadUndoRequestSchema,
+  FeedReadUndoResponseSchema,
   FeedResponseSchema,
   FeedSchemaResponseSchema,
   FeedServiceUnavailableErrorSchema,
+  FeedUnreadCountsResponseSchema,
   FeedValidationErrorSchema,
   ListFeedsRequestSchema,
   UpdateFeedRequestSchema,
@@ -186,13 +193,84 @@ export const listFeedItemsRoute = createRoute({
   },
 });
 
+export const getFeedUnreadCountsRoute = createRoute({
+  method: 'get',
+  // Literal path: registered before `/feeds/{id}`.
+  path: '/feeds/unread-counts',
+  tags: ['feed'],
+  security: [{ bearerAuth: [] }],
+  summary: 'Unread page counts of the feeds the caller sees',
+  responses: {
+    200: json('Unread counts per feed; each is capped, and `truncated` marks a lower bound or a feed left out', FeedUnreadCountsResponseSchema),
+    401: unauthorized,
+    403: forbidden,
+    500: internal,
+  },
+});
+
+export const markFeedReadRoute = createRoute({
+  method: 'post',
+  path: '/feeds/{id}/read',
+  tags: ['feed'],
+  security: [{ bearerAuth: [] }],
+  summary: 'Mark pages as read',
+  request: { params: FeedIdParamSchema, body: { required: true, content: { 'application/json': { schema: FeedReadRequestSchema } } } },
+  responses: {
+    200: json('One result per requested page, in order; a page the caller cannot read reads like a missing one', FeedReadResponseSchema),
+    400: invalid,
+    401: unauthorized,
+    403: forbidden,
+    404: notFound,
+    500: internal,
+  },
+});
+
+export const markFeedReadAllRoute = createRoute({
+  method: 'post',
+  path: '/feeds/{id}/read-all',
+  tags: ['feed'],
+  security: [{ bearerAuth: [] }],
+  summary: 'Mark the unread pages of a feed as read',
+  request: { params: FeedIdParamSchema, body: { required: false, content: { 'application/json': { schema: FeedReadAllRequestSchema } } } },
+  responses: {
+    200: json('The pages marked, with their earlier state for undo', FeedReadAllResponseSchema),
+    400: definitionInvalid,
+    401: unauthorized,
+    403: forbidden,
+    404: notFound,
+    500: internal,
+    503: unavailable,
+  },
+});
+
+export const undoFeedReadAllRoute = createRoute({
+  method: 'post',
+  path: '/feeds/{id}/read-all/undo',
+  tags: ['feed'],
+  security: [{ bearerAuth: [] }],
+  summary: 'Undo "mark all read"',
+  request: { params: FeedIdParamSchema, body: { required: true, content: { 'application/json': { schema: FeedReadUndoRequestSchema } } } },
+  responses: {
+    200: json("The caller's read state restored", FeedReadUndoResponseSchema),
+    400: invalid,
+    401: unauthorized,
+    403: forbidden,
+    404: notFound,
+    500: internal,
+  },
+});
+
 export const feedRoutes = {
   listFeedsRoute,
   createFeedRoute,
   getFeedSchemaRoute,
   previewFeedRoute,
+  getFeedUnreadCountsRoute,
   getFeedRoute,
   updateFeedRoute,
   deleteFeedRoute,
   listFeedItemsRoute,
+  markFeedReadRoute,
+  markFeedReadAllRoute,
+  undoFeedReadAllRoute,
 };

@@ -2,9 +2,13 @@ import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import * as searchWork from 'src/service/page-search-work';
 import { captureWarnings } from 'src/test/capture-warnings';
+import { createJwtUtil } from 'src/util/jwt';
+import { app, crowi } from 'src/test/setup';
+import { authHeaders, bearerAuthHeaders, createPageViaApi, createTestUser, idempotentAuthHeaders } from 'src/test/test-helpers';
+import request from 'supertest';
 import PageEvent from './page';
 
-const page = { _id: new Types.ObjectId(), path: '/secret-title', revision: { body: 'body' } };
+const page = { _id: new Types.ObjectId(), path: '/secret-title', revision: { _id: new Types.ObjectId(), body: 'body' } };
 const user = { _id: new Types.ObjectId() };
 
 /** Emits a save whose every side effect is `work`, waits for all of them, and returns what was logged. */
@@ -13,7 +17,7 @@ async function saveWith(work: () => Promise<unknown>, sync: () => Promise<unknow
   jest.spyOn(searchWork, 'requestPageSearchSync').mockImplementation(sync as never);
   const running: Promise<unknown>[] = [];
   const crowi = {
-    model: () => ({ createBySavedPage: work, createByPageUpdate: work, findByUserIdAndTargetId: work, create: work }),
+    model: () => ({ createBySavedPage: work, createByPageUpdate: work, findByUserIdAndTargetId: work, create: work, writeState: work }),
     isMongoConnected: () => true,
     getSearcher: () => ({}),
     trackSideEffect: (effect: Promise<unknown>) => running.push(effect),
@@ -32,6 +36,7 @@ describe('what follows a page save', () => {
 
     expect(records.map((record) => record.message).sort()).toEqual([
       'a page could not be indexed for search',
+      'marking the page as read failed after a page was saved',
       'notifying the watchers failed after a page was saved',
       'registering backlinks failed after a page was saved',
       'watching the page failed after a page was saved',
@@ -76,5 +81,62 @@ describe('what follows a page save', () => {
         async () => ({ kind: 'acked' }),
       ),
     ).toEqual([]);
+  });
+});
+
+describe('a save and the author read state', () => {
+  let author: Awaited<ReturnType<typeof createTestUser>>;
+
+  beforeAll(async () => {
+    author = await createTestUser({ name: 'Read Saver', username: 'readSaver', email: 'read-saver@example.com' });
+  });
+
+  const rowOf = async (pageId: string) => {
+    await crowi.drainSideEffects();
+    return crowi.model('PageRead').findOne({ user: author.user._id, page: pageId }).lean();
+  };
+  const currentRevision = async (pageId: string) => String((await crowi.model('Page').findById(pageId).lean())?.revision);
+  const update = async (pageId: string, headers: Record<string, string>, body: string) => {
+    const res = await request(app)
+      .put('/api/pages')
+      .set(headers)
+      .send({ page_id: pageId, body, revision_id: await currentRevision(pageId) });
+    expect(res.status).toBe(200);
+  };
+
+  it('marks the revision a web save wrote, on create and on update', async () => {
+    const { _id } = await createPageViaApi(author.accessToken, '/read-on-save/web', 'one');
+    expect(String((await rowOf(_id))?.lastReadRevisionId)).toBe(await currentRevision(_id));
+
+    await update(_id, authHeaders(author.accessToken), 'two');
+    const row = await rowOf(_id);
+    expect(String(row?.lastReadRevisionId)).toBe(await currentRevision(_id));
+    expect(row?.readAt).toBeInstanceOf(Date);
+    expect(await crowi.model('PageReadBaseline').countDocuments({ user: author.user._id })).toBe(0);
+  });
+
+  it('marks nothing for a save made with an OAuth or a personal access token', async () => {
+    const PersonalAccessToken = crowi.model('PersonalAccessToken');
+    const { token, tokenHash } = PersonalAccessToken.generateToken();
+    await PersonalAccessToken.create({ tokenHash, userId: author.user._id, name: 'read on save', scopes: ['pages:write'] });
+    const oauth = createJwtUtil(crowi).signOauthAccessToken({ user: author.user, scopes: ['pages:write'], clientId: 'crowi-cli' });
+
+    for (const [index, headers] of [bearerAuthHeaders(oauth), bearerAuthHeaders(token)].entries()) {
+      const res = await request(app)
+        .post('/api/pages')
+        .set({ ...idempotentAuthHeaders(''), ...headers })
+        .send({ path: `/read-on-save/token-${index}`, body: 'one' });
+      expect(res.status).toBe(200);
+      const pageId = res.body.page._id as string;
+      await update(pageId, { ...idempotentAuthHeaders(''), ...headers }, 'two');
+      expect(await rowOf(pageId)).toBeNull();
+    }
+    expect(await crowi.model('Page').countDocuments({ path: /^\/read-on-save\/token-/ })).toBe(2);
+  });
+
+  it('marks nothing for a page in the trash', async () => {
+    const pageId = new Types.ObjectId();
+    crowi.event('Page').emit('update', { _id: pageId, status: 'deleted', revision: { _id: new Types.ObjectId() } }, author.user, undefined, true);
+    expect(await rowOf(String(pageId))).toBeNull();
   });
 });

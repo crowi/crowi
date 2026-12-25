@@ -118,6 +118,7 @@ import { oauthRoutes } from './contracts/oauth';
 import { oauthSessionRoutes } from './contracts/oauth-session';
 import { mcpConnectionRoutes } from './contracts/mcp-connection';
 import { batchMoveRoutes, pageRoutes } from './contracts/page';
+import { pageReadRoutes } from './contracts/page-read';
 import { accessChangeApprovalRoutes } from './contracts/access-change-approval';
 import { accessChangePlanRoutes } from './contracts/access-change-plans';
 import { accessChangeRestoreRoutes } from './contracts/access-change-restore';
@@ -1412,7 +1413,16 @@ const feedContractApp = new OpenAPIHono()
   .openapi(feedRoutes.updateFeedRoute, (c) => c.json(stubFeed, 200))
   .openapi(feedRoutes.deleteFeedRoute, (c) => c.json({ ok: true as const }, 200))
   .openapi(feedRoutes.listFeedItemsRoute, (c) => c.json({ items: [] }, 200))
+  .openapi(feedRoutes.getFeedUnreadCountsRoute, (c) => c.json({ counts: [], truncated: false }, 200))
+  .openapi(feedRoutes.markFeedReadRoute, (c) => c.json({ results: [] }, 200))
+  .openapi(feedRoutes.markFeedReadAllRoute, (c) => c.json({ changes: [], count: 0, truncated: false }, 200))
+  .openapi(feedRoutes.undoFeedReadAllRoute, (c) => c.json({ restored: 0 }, 200))
   .openapi(adminFeedRoutes.adminDeleteFeedRoute, (c) => c.json({ ok: true as const }, 200));
+
+/** A reader's read state of one page, on its own chain. */
+const pageReadContractApp = new OpenAPIHono()
+  .openapi(pageReadRoutes.markPageReadRoute, (c) => c.json({ pageId: '', marked: false, revisionId: null, previousRevisionId: null, readAt: null }, 200))
+  .openapi(pageReadRoutes.markPageUnreadRoute, (c) => c.json({ pageId: '', previousRevisionId: null }, 200));
 
 const adminPageDeletionContractApp = new OpenAPIHono()
   .openapi(adminPageDeletionRoutes.listPageDeletionsRoute, (c) => c.json({ records: [] }, 200))
@@ -1567,6 +1577,7 @@ export type AccessChangeRestoreContractApp = typeof accessChangeRestoreContractA
 export type AccessRolesContractApp = typeof accessRolesContractApp;
 export type SelfAccessContractApp = typeof selfAccessContractApp;
 export type FeedContractApp = typeof feedContractApp;
+export type PageReadContractApp = typeof pageReadContractApp;
 export type AdminAuthorizationContractApp = typeof adminAuthorizationContractApp;
 export type OAuthContractApp = typeof oauthContractApp;
 export type TwoFactorContractApp = typeof twoFactorContractApp;
@@ -1622,6 +1633,7 @@ export type CrowiApiClient = ReturnType<typeof hc<AppAuthMeUserChain>> &
   ReturnType<typeof hc<AccessRolesContractApp>> &
   ReturnType<typeof hc<SelfAccessContractApp>> &
   ReturnType<typeof hc<FeedContractApp>> &
+  ReturnType<typeof hc<PageReadContractApp>> &
   ReturnType<typeof hc<AdminAuthorizationContractApp>> &
   ReturnType<typeof hc<OAuthContractApp>> &
   ReturnType<typeof hc<TwoFactorContractApp>> &

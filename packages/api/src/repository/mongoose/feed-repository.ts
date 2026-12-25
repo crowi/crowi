@@ -3,7 +3,7 @@ import { type Document, Types } from 'mongoose';
 import type { FeedDocument, FeedModel } from 'src/models/feed';
 import { isValidObjectId } from 'src/util/object-id';
 
-import type { FeedRecord, FeedRepository, FeedSummaryRecord } from '../feed-repository';
+import type { FeedListReadInput, FeedRecord, FeedRepository, FeedSummaryRecord } from '../feed-repository';
 import { positionBoundFilter } from './position-bound';
 
 type FeedRow = Omit<FeedDocument, keyof Document | 'definition'> & { _id: Types.ObjectId };
@@ -23,6 +23,18 @@ const toRecord = (row: FeedRowWithDefinition): FeedRecord => ({ ...toSummaryReco
 
 const ownedBy = (id: string, ownerId: string) =>
   isValidObjectId(id) && isValidObjectId(ownerId) ? { _id: new Types.ObjectId(id), ownerId: new Types.ObjectId(ownerId) } : null;
+
+/** One more than `limit` is read, to know whether there are more. */
+const visibleFeeds = (feeds: FeedModel, { actorId, scope, position, limit }: FeedListReadInput) => {
+  const mine = { ownerId: new Types.ObjectId(actorId) };
+  const shared = { visibility: 'workspace' };
+  const clauses: Record<string, unknown>[] = [scope === 'mine' ? mine : scope === 'shared' ? shared : { $or: [mine, shared] }];
+  if (position) clauses.push(positionBoundFilter(position, 'older'));
+  return feeds
+    .find({ $and: clauses })
+    .sort({ updatedAt: -1, _id: -1 })
+    .limit(limit + 1);
+};
 
 export const createMongooseFeedRepository = (feeds: FeedModel): FeedRepository => ({
   create: async (input) => {
@@ -49,18 +61,12 @@ export const createMongooseFeedRepository = (feeds: FeedModel): FeedRepository =
     return (await feeds.deleteOne({ _id: new Types.ObjectId(id), visibility: 'workspace' }).exec()).deletedCount > 0;
   },
   countByOwner: async (ownerId) => (isValidObjectId(ownerId) ? feeds.countDocuments({ ownerId: new Types.ObjectId(ownerId) }).exec() : 0),
-  listVisible: async ({ actorId, scope, position, limit }) => {
-    const mine = { ownerId: new Types.ObjectId(actorId) };
-    const shared = { visibility: 'workspace' };
-    const clauses: Record<string, unknown>[] = [scope === 'mine' ? mine : scope === 'shared' ? shared : { $or: [mine, shared] }];
-    if (position) clauses.push(positionBoundFilter(position, 'older'));
-    const rows = await feeds
-      .find({ $and: clauses })
-      .select('-definition')
-      .sort({ updatedAt: -1, _id: -1 })
-      .limit(limit + 1)
-      .lean()
-      .exec();
-    return { rows: rows.slice(0, limit).map((row) => toSummaryRecord(row as unknown as FeedRow)), hasMore: rows.length > limit };
+  listVisible: async (input) => {
+    const rows = await visibleFeeds(feeds, input).select('-definition').lean().exec();
+    return { rows: rows.slice(0, input.limit).map((row) => toSummaryRecord(row as unknown as FeedRow)), hasMore: rows.length > input.limit };
+  },
+  listVisibleWithDefinition: async (input) => {
+    const rows = await visibleFeeds(feeds, input).lean().exec();
+    return { rows: rows.slice(0, input.limit).map((row) => toRecord(row as unknown as FeedRowWithDefinition)), hasMore: rows.length > input.limit };
   },
 });

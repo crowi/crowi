@@ -606,6 +606,7 @@ export default defineConfig([
       'src/service/feed-search',
       'src/service/page-list-read-authorizer',
       'src/service/page-list-relations',
+      'src/service/page-read',
       'src/service/user-profile-status',
       'src/util/object-id',
       'src/util/page-list-response',
@@ -615,6 +616,7 @@ export default defineConfig([
     [
       '@crowi/plugin-api',
       'src/repository/feed-repository',
+      'src/repository/page-read-repository',
       'src/repository/user-repository',
       'src/service/feed-role-reader',
       'src/service/page-caller-access',

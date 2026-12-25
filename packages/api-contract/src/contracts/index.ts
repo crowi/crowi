@@ -27,6 +27,7 @@ export * from './comment';
 export * from './revision';
 export * from './notification';
 export * from './page';
+export * from './page-read';
 export * from './page-access';
 export * from './access-change-plans';
 export * from './access-change-approval';

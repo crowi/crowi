@@ -15,16 +15,20 @@ const shapeOf = (route: { method: string; path: string; security?: unknown; resp
 const bearer = [{ bearerAuth: [] }];
 
 describe('feed route contract', () => {
-  it('lists the eight routes with the literal paths ahead of /feeds/{id}', () => {
+  it('lists the twelve routes with the literal paths ahead of /feeds/{id}', () => {
     assert.deepEqual(Object.keys(feedRoutes), [
       'listFeedsRoute',
       'createFeedRoute',
       'getFeedSchemaRoute',
       'previewFeedRoute',
+      'getFeedUnreadCountsRoute',
       'getFeedRoute',
       'updateFeedRoute',
       'deleteFeedRoute',
       'listFeedItemsRoute',
+      'markFeedReadRoute',
+      'markFeedReadAllRoute',
+      'undoFeedReadAllRoute',
     ]);
     assert.deepEqual(
       Object.values(feedRoutes).map((route) => shapeOf(route)),
@@ -33,10 +37,14 @@ describe('feed route contract', () => {
         { method: 'post', path: '/feeds', security: bearer, statuses: [201, 400, 401, 403, 500, 503] },
         { method: 'get', path: '/feeds/schema', security: bearer, statuses: [200, 401, 403, 500] },
         { method: 'post', path: '/feeds/preview', security: bearer, statuses: [200, 400, 401, 403, 429, 500, 503] },
+        { method: 'get', path: '/feeds/unread-counts', security: bearer, statuses: [200, 401, 403, 500] },
         { method: 'get', path: '/feeds/{id}', security: bearer, statuses: [200, 401, 403, 404, 500] },
         { method: 'patch', path: '/feeds/{id}', security: bearer, statuses: [200, 400, 401, 403, 404, 500, 503] },
         { method: 'delete', path: '/feeds/{id}', security: bearer, statuses: [200, 401, 403, 404, 500] },
         { method: 'get', path: '/feeds/{id}/items', security: bearer, statuses: [200, 400, 401, 403, 404, 500, 503] },
+        { method: 'post', path: '/feeds/{id}/read', security: bearer, statuses: [200, 400, 401, 403, 404, 500] },
+        { method: 'post', path: '/feeds/{id}/read-all', security: bearer, statuses: [200, 400, 401, 403, 404, 500, 503] },
+        { method: 'post', path: '/feeds/{id}/read-all/undo', security: bearer, statuses: [200, 400, 401, 403, 404, 500] },
       ],
     );
     for (const route of Object.values(feedRoutes)) assert.ok(!('hook' in route));

@@ -47,6 +47,7 @@ export * from './schemas/oauth';
 export * from './schemas/oauth-endpoints';
 export * from './schemas/oauth-session';
 export * from './schemas/page';
+export * from './schemas/page-read';
 export * from './schemas/page-access';
 export * from './schemas/page-caller-access';
 export * from './schemas/access-change-plans';

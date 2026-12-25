@@ -391,8 +391,16 @@ const toPlainPageLike = (page: PageDocument | PageLike): PageLike =>
 /** A Page document (or plain row) with its list-row revision, as plain values the list mapper turns into a response. */
 export const toPageListRowSource = (page: PageDocument | PageLike): PageListRowSource => {
   const pageObj = toPlainPageLike(page);
-  const base = toPageBaseSource(pageObj, page as PageLike);
+  const canonicalRevisionId = toRevisionPointer(pageObj.revision);
+  const base = { ...toPageBaseSource(pageObj, page as PageLike), canonicalRevisionId };
   return pageObj.revision && isPopulatedRevisionListRow(pageObj.revision) ? { ...base, revision: toRevisionResponseSource(pageObj.revision) } : base;
+};
+
+/** A `revision` reference as it is stored, whether or not it was populated. */
+const toRevisionPointer = (reference: unknown): string | null => {
+  if (!reference) return null;
+  // A populated Revision may lack `path`, so only `_id` tells it apart from a pointer.
+  return String((reference as { _id?: unknown })._id ?? reference);
 };
 
 const asDateOrNull = (value: unknown): Date | null => (value instanceof Date ? value : null);
