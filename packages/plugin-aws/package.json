@@ -1,6 +1,6 @@
 {
   "name": "@crowi/plugin-aws",
-  "version": "0.1.0",
+  "version": "0.1.1-rc.0",
   "description": "AWS base configuration for Crowi 2.0 — shared region / accessKeyId / secretAccessKey for downstream AWS service plugins (S3, SES, ...).",
   "repository": {
     "type": "git",
