@@ -139,7 +139,7 @@ export default function AdminRolesPage() {
               })}
             </ul>
           )}
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             {after && (
               <Button type="button" variant="outline" size="sm" onClick={() => setAfter(undefined)}>
                 {m['admin.roles.first_page']()}
