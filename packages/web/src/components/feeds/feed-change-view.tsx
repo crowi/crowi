@@ -104,10 +104,13 @@ function ChangeFold({ index }: { index: number }) {
     <button
       type="button"
       onClick={() => expand(String(index))}
-      className="my-[18px] flex w-full cursor-pointer items-center gap-2 py-1.5 text-[13px] text-muted-foreground before:flex-1 before:border-t before:border-dashed before:content-[''] after:flex-1 after:border-t after:border-dashed after:content-[''] hover:text-foreground"
+      className="my-[18px] flex w-full cursor-pointer items-center gap-2 py-1.5 text-[13px] text-muted-foreground hover:text-foreground"
     >
+      {/* Elements, not pseudo-elements: the CSS every screen loads is budgeted, and these classes already exist. */}
+      <span className="flex-1 border-t border-dashed" aria-hidden />
       <UnfoldVertical className="size-3.5 shrink-0" aria-hidden />
       {m['feeds.change.fold.show']()}
+      <span className="flex-1 border-t border-dashed" aria-hidden />
     </button>
   );
 }
