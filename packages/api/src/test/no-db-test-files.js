@@ -5,6 +5,7 @@
  * Paths are relative to `packages/api`.
  */
 const NO_DB_TEST_FILES = [
+  'src/artifact/ingest.test.ts',
   'src/hono/handlers/attachment-save.test.ts',
   'src/hono/handlers/page-hierarchy-responses.test.ts',
   'src/mcp/result.test.ts',
