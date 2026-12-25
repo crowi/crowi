@@ -28,6 +28,7 @@ import { adminAuthProvidersRoutes } from './auth-providers';
 import { adminAuthTestSignInRoutes } from './auth-test-sign-in';
 import { adminMailRoutes } from './mail';
 import { adminPageDeletionRoutes } from './page-deletion';
+import { adminPasswordSignInRoutes } from './password-sign-in';
 import { adminPluginsRoutes } from './plugins';
 import { adminSearchRoutes } from './search';
 import { adminSearchMissRoutes } from './search-misses';
@@ -45,6 +46,7 @@ const allAdminRoutes = [
   ...Object.entries(adminSecurityRoutes),
   ...Object.entries(adminMailRoutes),
   ...Object.entries(adminPageDeletionRoutes),
+  ...Object.entries(adminPasswordSignInRoutes),
   ...Object.entries(adminStorageRoutes),
   ...Object.entries(adminSearchRoutes),
   ...Object.entries(adminSearchMissRoutes),

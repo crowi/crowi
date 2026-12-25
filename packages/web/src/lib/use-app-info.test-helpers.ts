@@ -32,5 +32,6 @@ export const makeAppInfo = (overrides: Partial<AppInfoResponse> = {}): AppInfoRe
   artifactDelivery: { enabled: false, origin: null },
   authorityMode: 'legacy',
   htmlSanitizationEnabled: true,
+  passwordSignIn: 'all',
   ...overrides,
 });

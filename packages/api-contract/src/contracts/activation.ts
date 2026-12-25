@@ -6,10 +6,10 @@
  *
  * Public: the signed activation token is the credential.
  */
-import { createRoute } from '@hono/zod-openapi';
+import { createRoute, z } from '@hono/zod-openapi';
 
 import { ActivateRequestSchema, ActivateValidationResponseSchema } from '../schemas/activation';
-import { TokenAuthResponseSchema } from '../schemas/auth';
+import { SignInMethodRequiredResponseSchema, TokenAuthResponseSchema } from '../schemas/auth';
 import { ApiErrorSchema, InternalServerErrorSchema } from '../schemas/common';
 import { AuthRequestRejectedErrorSchema, TwoFactorChallengeResponseSchema } from '../schemas/two-factor';
 
@@ -49,8 +49,8 @@ export const activateAccountRoute = createRoute({
   },
   responses: {
     200: {
-      description: 'Email confirmed; account activated and signed in',
-      content: { 'application/json': { schema: TokenAuthResponseSchema } },
+      description: 'Email confirmed; account activated and signed in, or (signInMethodRequired) done without a session',
+      content: { 'application/json': { schema: z.union([TokenAuthResponseSchema, SignInMethodRequiredResponseSchema]) } },
     },
     202: {
       description: 'Second factor required; a pending challenge was issued',

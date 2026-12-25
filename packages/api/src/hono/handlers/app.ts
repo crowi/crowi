@@ -10,7 +10,7 @@
 import { API_SURFACE_VERSION, type AppInfoResponse, type Capability, DYNAMIC_CAPABILITIES, getAppInfoRoute, STATIC_CAPABILITIES } from '@crowi/api-contract';
 
 import { resolveArtifactPolicySnapshot } from 'src/artifact/policy';
-import { readRegistrationMethods } from 'src/auth/sign-in-policy';
+import { readPasswordSignInScope, readRegistrationMethods } from 'src/auth/sign-in-policy';
 import type Crowi from 'src/crowi';
 import { readRequestAuthority } from 'src/service/page-authorization-evaluator';
 import { isHtmlSanitizationEnabled, isLinkCardEnabled } from 'src/util/admin-config';
@@ -124,6 +124,7 @@ export const registerAppRoutes = (app: CrowiRouteApp, crowi: Crowi) =>
         artifactDelivery,
         authorityMode: readRequestAuthority(crowi).mode,
         htmlSanitizationEnabled: isHtmlSanitizationEnabled(crowi),
+        passwordSignIn: readPasswordSignInScope(crowi),
       } satisfies AppInfoResponse,
       200,
     );

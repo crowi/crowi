@@ -39,8 +39,13 @@ export function ActivateForm() {
       const res = await apiClient.auth.activate.$post({ json: { token } });
       if (res.status === 200) {
         const body = await res.json();
-        storeTokens(body, body.expiresIn);
-        router.push(defaultLandingPath(body.user.username));
+        // No session is issued to an account that signs in with an external account or a passkey.
+        if (!('accessToken' in body)) {
+          router.push('/login');
+        } else {
+          storeTokens(body, body.expiresIn);
+          router.push(defaultLandingPath(body.user.username));
+        }
       } else if (res.status === 202) {
         const { methods, challengeToken, expiresIn } = await res.json();
         setChallenge({ kind: 'two_factor_required', methods, challengeToken, expiresIn });

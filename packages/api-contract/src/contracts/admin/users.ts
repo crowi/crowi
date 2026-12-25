@@ -50,6 +50,7 @@ import {
 } from '../../schemas/admin/users';
 import {
   AdminRequiredErrorSchema,
+  ApiErrorSchema,
   AuthenticationRequiredErrorSchema,
   ConflictErrorSchema,
   InternalServerErrorSchema,
@@ -224,6 +225,10 @@ export const makeAdminRoute = createRoute({
     404: {
       description: 'User not found',
       content: { 'application/json': { schema: NotFoundErrorSchema } },
+    },
+    409: {
+      description: 'ADMIN_PASSWORD_REQUIRED (password sign-in is for administrators only and the user has no password; nothing was saved)',
+      content: { 'application/json': { schema: ApiErrorSchema } },
     },
     500: {
       description: 'Internal server error',

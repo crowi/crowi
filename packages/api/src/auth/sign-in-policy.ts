@@ -1,17 +1,25 @@
 /**
- * The two administrator settings that limit sign-in and registration (which providers are switched off,
- * and whether only external accounts may register) and every judgement made from them. Nothing else reads
- * these Config keys.
+ * The administrator settings that limit sign-in and registration (which providers are switched off,
+ * whether only external accounts may register, and whether only administrators may sign in with a
+ * password) and every judgement made from them. Nothing else reads these Config keys.
  */
-import type { RegistrationMethods } from '@crowi/api-contract';
+import type { PasswordSignInScope, RegistrationMethods } from '@crowi/api-contract';
 import type { AuthDriver, OAuth2AuthDriver, OidcAuthDriver } from '@crowi/plugin-api';
 import { Types } from 'mongoose';
 
 import type Crowi from 'src/crowi';
+import type { UserDocument } from 'src/models/user';
+import { resolvePasskeyCapability } from 'src/service/passkey-capability';
 import { coerceStringArray, getCrowiConfigNamespace } from 'src/util/admin-config';
 
 export const DISABLED_PROVIDERS_KEY = 'auth:disabledProviders';
 export const REGISTRATION_METHODS_KEY = 'security:registrationMethods';
+export const PASSWORD_SIGN_IN_SCOPE_KEY = 'auth:passwordSignInScope';
+
+/** `amr` marker of a password session that may only set up a sign-in method. */
+export const PASSWORD_SETUP_AMR = 'password_setup';
+
+export type { PasswordSignInScope };
 
 export type FederatedRouteDriver = OAuth2AuthDriver | OidcAuthDriver;
 
@@ -100,3 +108,84 @@ export async function countSignInDependencies(crowi: Crowi, filter: { userId?: T
   }
   return counts;
 }
+
+/**
+ * Only a missing or `null` value means everyone. Anything else that is not one of the two values fails
+ * loudly, so a damaged row can neither lock people out nor silently open password sign-in again.
+ */
+export function readPasswordSignInScope(crowi: Crowi): PasswordSignInScope {
+  if (!crowi.getConfig()) throw new Error(`${PASSWORD_SIGN_IN_SCOPE_KEY} cannot be read: the configuration is not loaded`);
+  const value = getCrowiConfigNamespace(crowi)[PASSWORD_SIGN_IN_SCOPE_KEY];
+  if (value === undefined || value === null) return 'all';
+  if (value === 'all' || value === 'admins-only') return value;
+  throw new Error(`${PASSWORD_SIGN_IN_SCOPE_KEY} holds a value that is neither "all" nor "admins-only"`);
+}
+
+export const isPasswordSignInAdminOnly = (crowi: Crowi): boolean => readPasswordSignInScope(crowi) === 'admins-only';
+
+export type UsableSignInMethods = { providers: { name: string; buttonLabel: string; iconUrl?: string }[]; passkey: boolean };
+
+/** The ways `userId` can sign in other than with a password. */
+export async function listUsableSignInMethods(crowi: Crowi, userId: Types.ObjectId): Promise<UsableSignInMethods> {
+  const usable = listUsableProviderNames(crowi);
+  const linked = usable.length === 0 ? [] : await crowi.model('UserIdentity').find({ userId, provider: { $in: usable } }, { provider: 1 });
+  const providers = linked
+    .map(({ provider }) => provider)
+    .sort((a, b) => a.localeCompare(b))
+    .flatMap((name) => {
+      const driver = getEnabledFederatedDriver(crowi, name);
+      return driver ? [{ name, buttonLabel: driver.buttonLabel, iconUrl: driver.iconUrl }] : [];
+    });
+  const capability = resolvePasskeyCapability(crowi);
+  const passkey = capability.available && (await crowi.model('User').exists({ _id: userId, 'mfa.passkeys.rpId': capability.rpId })) !== null;
+  return { providers, passkey };
+}
+
+/** Active non-administrators with neither a usable external account nor a passkey of the current RP ID. */
+export async function countUsersWithoutSignInMethod(crowi: Crowi): Promise<number> {
+  const User = crowi.model('User');
+  const capability = resolvePasskeyCapability(crowi);
+  const [row] = await User.aggregate<{ users: number }>([
+    { $match: { status: User.STATUS_ACTIVE, admin: { $ne: true }, ...(capability.available ? { 'mfa.passkeys.rpId': { $ne: capability.rpId } } : {}) } },
+    { $lookup: { from: crowi.model('UserIdentity').collection.name, localField: '_id', foreignField: 'userId', as: 'identities' } },
+    { $match: { 'identities.provider': { $nin: listUsableProviderNames(crowi) } } },
+    { $count: 'users' },
+  ]);
+  return row?.users ?? 0;
+}
+
+/** Active administrators without a password hash: they could not sign in with one. */
+export async function countAdminsWithoutPassword(crowi: Crowi): Promise<number> {
+  const User = crowi.model('User');
+  return User.countDocuments({ status: User.STATUS_ACTIVE, admin: true, password: { $in: [null, ''] } }).exec();
+}
+
+export type InteractiveSessionOutcome = { kind: 'tokens'; amr: string[]; signInSetupRequired?: true } | { kind: 'no-session' };
+
+/**
+ * What an operation that would sign `user` in with a password may issue, judged from the user as it is
+ * after the operation. Administrators and an open scope are answered before anything else is read.
+ */
+export async function resolveInteractiveSessionOutcome(crowi: Crowi, user: UserDocument, baseAmr: readonly string[]): Promise<InteractiveSessionOutcome> {
+  if (user.admin || !isPasswordSignInAdminOnly(crowi)) return { kind: 'tokens', amr: [...baseAmr] };
+  const { providers, passkey } = await listUsableSignInMethods(crowi, user._id as Types.ObjectId);
+  if (providers.length > 0 || passkey) return { kind: 'no-session' };
+  return { kind: 'tokens', amr: [...new Set([...baseAmr, PASSWORD_SETUP_AMR])], signInSetupRequired: true };
+}
+
+export const isSignInMethodSetupAmr = (amr: readonly string[] | undefined): boolean => (amr ?? []).includes(PASSWORD_SETUP_AMR);
+
+/** The only routes a sign-in method setup session may call; `[^/]+` stands for exactly one path segment. */
+const SIGN_IN_SETUP_ROUTES: readonly RegExp[] = [
+  /^GET \/auth\/me$/,
+  /^POST \/auth\/logout$/,
+  /^GET \/me$/,
+  /^GET \/me\/passkeys$/,
+  /^POST \/me\/passkeys\/registration\/(start|authorize|finish|cancel)$/,
+  /^GET \/auth\/providers\/identities$/,
+  /^POST \/auth\/providers\/[^/]+\/link-start$/,
+  /^(GET|POST) \/auth\/providers\/[^/]+\/link-completions\/[^/]+$/,
+];
+
+/** Whether such a session may call `method path` (the path without the `/api` prefix). */
+export const isSignInMethodSetupRoute = (method: string, path: string): boolean => SIGN_IN_SETUP_ROUTES.some((route) => route.test(`${method} ${path}`));

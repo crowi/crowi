@@ -1,5 +1,6 @@
 import { z } from '@hono/zod-openapi';
 
+import { PasswordSignInScopeSchema } from './admin/password-sign-in';
 import { CapabilitySchema } from './app-capabilities';
 
 /**
@@ -97,6 +98,8 @@ export const AppInfoResponseSchema = z.object({
    * operator-run cutover, `model` (access policies) after it. The web shows the policy editor only under `model`.
    */
   authorityMode: z.enum(['legacy', 'model']),
+  /** Who may sign in with a password, so the sign-in and re-authentication screens can fold the password field. */
+  passwordSignIn: PasswordSignInScopeSchema,
   htmlSanitizationEnabled: z.boolean(),
 });
 export type AppInfoResponse = z.infer<typeof AppInfoResponseSchema>;

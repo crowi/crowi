@@ -84,7 +84,8 @@ export const updateSecuritySettingsRoute = createRoute({
       content: { 'application/json': { schema: AdminRequiredErrorSchema } },
     },
     409: {
-      description: 'NO_USABLE_PROVIDER (registrationMethods external-only needs a usable sign-in provider; nothing was saved)',
+      description:
+        'NO_USABLE_PROVIDER (registrationMethods external-only needs a usable sign-in provider) or PASSWORD_SIGN_IN_ADMINS_ONLY (registrationMethods must stay external-only while password sign-in is for administrators only); nothing was saved',
       content: { 'application/json': { schema: ApiErrorSchema } },
     },
     500: {

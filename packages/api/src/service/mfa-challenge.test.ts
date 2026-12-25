@@ -70,6 +70,20 @@ describe('service/mfa-challenge', () => {
     expect(c.challenge).toMatchObject({ purpose: 'login', firstFactorAmr: ['pwd'], fenceVersion: 0, stagedPasswordHash: null });
   });
 
+  it('keeps the sign-in method setup marker as a first factor', async () => {
+    const issued = await issueChallenge(crowi, {
+      userId,
+      purpose: 'login',
+      firstFactorAmr: ['pwd', 'password_setup'],
+      fenceVersion: 0,
+      bindingSecret: 'b',
+      now: new Date(),
+    });
+    expect(issued.ok).toBe(true);
+    const stored = await crowi.model('User').findById(userId).select('+mfaChallenges');
+    expect(stored?.mfaChallenges?.at(-1)?.firstFactorAmr).toEqual(['pwd', 'password_setup']);
+  });
+
   it('refuses unknown users, amr values and non-bcrypt staged passwords', async () => {
     const input = { userId, purpose: 'login' as const, firstFactorAmr: ['pwd'], fenceVersion: 0, bindingSecret: 'b', now: new Date() };
     expect(await issueChallenge(crowi, { ...input, userId: new Types.ObjectId() })).toEqual({ ok: false, reason: 'user-not-found' });

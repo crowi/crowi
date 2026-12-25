@@ -75,6 +75,10 @@
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { hc } from 'hono/client';
 import type { z } from 'zod';
+import { accessChangeApprovalRoutes } from './contracts/access-change-approval';
+import { accessChangePlanRoutes } from './contracts/access-change-plans';
+import { accessChangeRestoreRoutes } from './contracts/access-change-restore';
+import { accessRoleRoutes } from './contracts/access-roles';
 import { accessTokenRoutes } from './contracts/access-token';
 import { activationRoutes } from './contracts/activation';
 import { adminAccessRoutes } from './contracts/admin/access';
@@ -85,6 +89,7 @@ import { adminAuthProvidersRoutes } from './contracts/admin/auth-providers';
 import { adminAuthTestSignInRoutes } from './contracts/admin/auth-test-sign-in';
 import { adminMailRoutes } from './contracts/admin/mail';
 import { adminPageDeletionRoutes } from './contracts/admin/page-deletion';
+import { adminPasswordSignInRoutes } from './contracts/admin/password-sign-in';
 import { adminPluginsRoutes } from './contracts/admin/plugins';
 import { adminRolesRoutes } from './contracts/admin/roles';
 import { adminSearchRoutes } from './contracts/admin/search';
@@ -107,35 +112,32 @@ import { federatedAuthRoutes } from './contracts/federated-auth';
 import { federatedRegistrationRoutes } from './contracts/federated-registration';
 import { installerRoutes } from './contracts/installer';
 import { inviteAcceptRoutes } from './contracts/invite-accept';
+import { mcpConnectionRoutes } from './contracts/mcp-connection';
 import { meRoutes } from './contracts/me';
 import { meTwoFactorRoutes } from './contracts/me-two-factor';
-import { passkeyRoutes } from './contracts/passkeys';
 import { notificationRoutes } from './contracts/notification';
 import { oauthRoutes } from './contracts/oauth';
 import { oauthSessionRoutes } from './contracts/oauth-session';
-import { mcpConnectionRoutes } from './contracts/mcp-connection';
 import { batchMoveRoutes, pageRoutes } from './contracts/page';
-import { accessChangeApprovalRoutes } from './contracts/access-change-approval';
-import { accessChangePlanRoutes } from './contracts/access-change-plans';
-import { accessChangeRestoreRoutes } from './contracts/access-change-restore';
-import { accessRoleRoutes } from './contracts/access-roles';
-import { selfAccessRoutes } from './contracts/self-access';
 import { pageAccessRoutes } from './contracts/page-access';
 import { pageCollabRoutes } from './contracts/page-collab';
 import { getPageHistoryRoute } from './contracts/page-history';
 import { pagePreviewRoutes } from './contracts/page-preview';
+import { passkeyRoutes } from './contracts/passkeys';
 import { passwordResetRoutes } from './contracts/password-reset';
 import { presenceRoutes } from './contracts/presence';
 import { revisionRoutes } from './contracts/revision';
 import { searchRoutes } from './contracts/search';
+import { selfAccessRoutes } from './contracts/self-access';
 import { tokenAuthRoutes } from './contracts/token-auth';
 import { twoFactorRoutes } from './contracts/two-factor';
-import { wikiGuidelinesRoutes } from './contracts/wiki-guidelines';
 import { userRoutes } from './contracts/user';
+import { wikiGuidelinesRoutes } from './contracts/wiki-guidelines';
 import type { AccessTokenSchema, CreateAccessTokenResponseSchema, ListAccessTokensResponseSchema } from './schemas/access-token';
 import type { GetAppSettingsResponseSchema, UpdateAppSettingsResponseSchema } from './schemas/admin/app';
 import type { GetArtifactSettingsResponseSchema } from './schemas/admin/artifact';
 import type { GetMailSettingsResponseSchema, SendTestMailResponseSchema, UpdateMailSettingsResponseSchema } from './schemas/admin/mail';
+import type { PasswordSignInStatusResponse } from './schemas/admin/password-sign-in';
 import type {
   ClearRenderCacheResponseSchema,
   ConfigReadinessResponseSchema,
@@ -175,7 +177,6 @@ import type {
 import type { TokenAuthResponseSchema } from './schemas/auth';
 import type { AutocompleteResponseSchema } from './schemas/autocomplete';
 import type { GetBacklinksResponseSchema } from './schemas/backlink';
-import type { WikiGuidelinesResponseSchema } from './schemas/wiki-guidelines';
 import type { BookmarkResponseSchema, GetBookmarkResponseSchema, ListMyBookmarksResponseSchema, RemoveBookmarkResponseSchema } from './schemas/bookmark';
 import type { WsTokenResponseSchema } from './schemas/collab';
 import type { AddCommentResponseSchema, DeleteCommentResponseSchema, ListCommentsResponseSchema } from './schemas/comment';
@@ -183,6 +184,7 @@ import type { CreateDraftResponseSchema, ListDraftsResponseSchema } from './sche
 import type { ProviderListResponseSchema } from './schemas/federated-auth';
 import type { FederatedRegistrationSnapshotSchema } from './schemas/federated-registration';
 import type { CreateAdminResponseSchema, InstallerStatusResponseSchema } from './schemas/installer';
+import type { McpConnectionResponseSchema } from './schemas/mcp-connection';
 import type {
   PasswordUpdateSuccessSchema,
   PictureUploadResponseSchema,
@@ -209,7 +211,6 @@ import type {
   TokenResponseSchema,
 } from './schemas/oauth-endpoints';
 import type { ListOAuthSessionsResponseSchema, OAuthSessionSchema } from './schemas/oauth-session';
-import type { McpConnectionResponseSchema } from './schemas/mcp-connection';
 import type {
   GetPageResponseSchema,
   ListPageChildrenResponseSchema,
@@ -225,6 +226,7 @@ import type { LikersResponseSchema, PresenceTokenResponseSchema } from './schema
 import type { GetRevisionResponseSchema, GetRevisionsResponseSchema, ListRevisionsResponseSchema } from './schemas/revision';
 import type { SearchPagesResponseSchema } from './schemas/search';
 import type { ListUsersResponseSchema, UserBookmarksResponseSchema, UserPageResponseSchema, UserPagesResponseSchema } from './schemas/user';
+import type { WikiGuidelinesResponseSchema } from './schemas/wiki-guidelines';
 
 type AppInfoResponse = z.infer<typeof AppInfoResponseSchema>;
 type InstallerStatusResponse = z.infer<typeof InstallerStatusResponseSchema>;
@@ -748,6 +750,7 @@ const appAuthMeUserChain = new OpenAPIHono()
         artifactDelivery: { enabled: false, origin: null },
         authorityMode: 'legacy',
         htmlSanitizationEnabled: true,
+        passwordSignIn: 'all',
       } satisfies AppInfoResponse,
       200,
     ),
@@ -1030,6 +1033,16 @@ const adminUsersPluginsContractApp = new OpenAPIHono()
   .openapi(adminPluginsRoutes.clearRenderCacheAllRoute, (c) => c.json(stubClearRenderCache, 200))
   .openapi(adminPluginsRoutes.clearRenderCachePluginRoute, (c) => c.json(stubClearRenderCache, 200));
 
+const stubPasswordSignInStatus: PasswordSignInStatusResponse = {
+  scope: 'all',
+  canEnable: false,
+  hasUsableProvider: false,
+  passkeyAvailable: false,
+  usersWithoutSignInMethod: 0,
+  adminsWithoutPassword: 0,
+  canSendPasswordReset: false,
+};
+
 const stubAuthProvider = {
   name: '',
   plugin: '',
@@ -1043,8 +1056,10 @@ const stubAuthProvider = {
   usersWithoutOtherSignIn: 0,
 };
 
-/** `admin.auth-providers` — 6 routes, on their own chain (TS2589 mitigation, see the file header). */
+/** `admin.auth-providers` and `admin.password-sign-in` — 8 routes, on their own chain (TS2589 mitigation, see the file header). */
 const adminAuthProvidersContractApp = new OpenAPIHono()
+  .openapi(adminPasswordSignInRoutes.getPasswordSignInRoute, (c) => c.json(stubPasswordSignInStatus, 200))
+  .openapi(adminPasswordSignInRoutes.updatePasswordSignInRoute, (c) => c.json(stubPasswordSignInStatus, 200))
   .openapi(adminAuthProvidersRoutes.listAuthProvidersRoute, (c) => c.json({ items: [], canSendPasswordReset: true }, 200))
   .openapi(adminAuthProvidersRoutes.updateAuthProviderRoute, (c) => c.json(stubAuthProvider, 200))
   .openapi(adminAuthProvidersRoutes.listExternalRolesRoute, (c) => c.json({ status: 'ok' as const, roles: [] }, 200))

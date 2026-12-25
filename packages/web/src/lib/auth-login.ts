@@ -94,6 +94,7 @@ export async function verifyTwoFactor(input: VerifyTwoFactorInput, expectedUserI
     if (response.status === 200) {
       const body = await response.json();
       if (isOtherAccount(body.user.id, expectedUserId)) return { kind: 'account_mismatch' };
+      if (!('accessToken' in body)) return { kind: 'error', message: m['errors.password_sign_in_not_allowed']() };
       storeTokens(body, body.expiresIn);
       return { kind: 'authenticated', username: body.user.username };
     }
