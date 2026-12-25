@@ -1,5 +1,5 @@
 /** Validation of a fetched client metadata document (RFC-0022 §5.3). */
-import { EXTERNAL_CLIENT_SCOPES } from '../external-oauth-policy';
+import { EXTERNAL_CLIENT_SCOPES, externalScopesOf } from '../external-oauth-policy';
 import type { CimdClientId } from './client-id';
 
 const MAX_NAME_CODE_POINTS = 128;
@@ -68,22 +68,17 @@ export function validateClientMetadataDocument(target: CimdClientId, document: R
 
   if (clientId !== target.clientId) return fail('V-1');
   if (typeof name !== 'string' || !isAcceptableName(name)) return fail('V-2');
-  if (
-    !isStringArray(redirectUris) ||
-    redirectUris.length < 1 ||
-    redirectUris.length > MAX_REDIRECT_URIS ||
-    !redirectUris.every((uri) => isAcceptableRedirectUri(uri, target))
-  ) {
-    return fail('V-3');
-  }
+  if (!isStringArray(redirectUris)) return fail('V-3');
+  // Services list callbacks of their other hosts and of local tools too. A code only ever goes to the document's own host.
+  const usableRedirectUris = [...new Set(redirectUris.filter((uri) => isAcceptableRedirectUri(uri, target)))];
+  if (usableRedirectUris.length < 1 || usableRedirectUris.length > MAX_REDIRECT_URIS) return fail('V-3');
   if (grantTypes !== undefined && !(isStringArray(grantTypes) && grantTypes.includes('authorization_code'))) return fail('V-4');
   if (responseTypes !== undefined && !(isStringArray(responseTypes) && responseTypes.includes('code'))) return fail('V-5');
   if (authMethod !== undefined && typeof authMethod !== 'string') return fail('V-6');
   if (authMethods !== undefined && !isStringArray(authMethods)) return fail('V-6');
   if (authMethod !== 'none' && !authMethods?.includes('none')) return fail('V-6');
   if (scope !== undefined && typeof scope !== 'string') return fail('V-7');
-  const declared = scope === undefined ? null : scope.split(/\s+/);
-  const allowedScopes = EXTERNAL_CLIENT_SCOPES.filter((candidate) => declared === null || declared.includes(candidate));
+  const allowedScopes = scope === undefined ? [...EXTERNAL_CLIENT_SCOPES] : externalScopesOf(scope.split(/\s+/));
   if (allowedScopes.length === 0) return fail('V-7');
 
   return {
@@ -92,7 +87,7 @@ export function validateClientMetadataDocument(target: CimdClientId, document: R
       clientId: target.clientId,
       host: target.host,
       name,
-      redirectUris: [...new Set(redirectUris)],
+      redirectUris: usableRedirectUris,
       grantTypes: grantTypes?.includes('refresh_token') ? ['authorization_code', 'refresh_token'] : ['authorization_code'],
       allowedScopes,
     },

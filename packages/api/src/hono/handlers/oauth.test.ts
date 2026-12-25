@@ -1172,7 +1172,7 @@ describe('Routes /api/oauth (Hono)', () => {
       expect(root.body).toEqual({
         resource: buildMcpResource(crowi),
         authorization_servers: [issuer],
-        scopes_supported: ['pages:read', 'pages:write'],
+        scopes_supported: ['pages:read', 'pages:write', 'attachments:write'],
         bearer_methods_supported: ['header'],
         resource_name: 'Crowi MCP',
       });
@@ -1198,10 +1198,10 @@ describe('Routes /api/oauth (Hono)', () => {
         expect((await request(app).get(SUFFIXED)).status).toBe(404);
         const anonymous = await mcp().send(rpc);
         expect(anonymous.status).toBe(401);
-        expect(anonymous.headers['www-authenticate']).toBe('Bearer scope="pages:read pages:write"');
+        expect(anonymous.headers['www-authenticate']).toBe('Bearer scope="pages:read pages:write attachments:write"');
         const rejected = await mcp().set('Authorization', 'Bearer nope').send(rpc);
         expect(rejected.headers['www-authenticate']).toBe(
-          'Bearer scope="pages:read pages:write", error="invalid_token", error_description="The access token is invalid"',
+          'Bearer scope="pages:read pages:write attachments:write", error="invalid_token", error_description="The access token is invalid"',
         );
         expect((await mcp().set('Authorization', `Bearer ${pat}`).send(rpc)).status).toBe(200);
       } finally {

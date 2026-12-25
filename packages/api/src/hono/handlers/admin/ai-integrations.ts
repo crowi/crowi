@@ -101,7 +101,8 @@ const toClientResponse = (doc: OAuthClientDocument, userNames: UserNames, counts
     displayName: external ? (doc.approvedName ?? null) : doc.name,
     metadataHost: doc.metadataHost ?? null,
     redirectUris: [...(external ? doc.approvedRedirectUris : doc.redirectUris)],
-    allowedScopes: [...doc.allowedScopes],
+    // What the OAuth boundary allows, which for an MCP-only client is not simply the stored list.
+    allowedScopes: [...(toOAuthClientResolution(doc)?.allowedScopes ?? doc.allowedScopes)],
     requestedBy: toNullableUserRef(userNames, doc.requestedBy),
     revokedBy: toNullableUserRef(userNames, doc.revokedBy),
     revokedAt: toIso(doc.revokedAt),

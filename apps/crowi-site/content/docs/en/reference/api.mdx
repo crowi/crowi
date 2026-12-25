@@ -206,6 +206,7 @@ The tools a client sees after connecting to `/api/mcp`.
 | `crowi_apply_access_change_plan` | Request execution of a proposal (does not approve) | Same |
 | `crowi_preview_policy_restore` | Check the undo of a completed page permission change without storing it | `pages:read` and `page-access:propose` |
 | `crowi_propose_policy_restore` | Store a proposal that undoes a completed page permission change (a person approves it on the Web) | `pages:read` and `page-access:propose` |
+| `crowi_embed_html` | Store HTML to embed in a page | `attachments:write` |
 | `crowi_begin_attachment_upload` | Issue a temporary upload URL for an attachment | `attachments:write` |
 
 ### Attachment upload URLs
@@ -214,6 +215,10 @@ The tools a client sees after connecting to `/api/mcp`.
 
 - `POST /api/pages/{pageId}/attachment-uploads` — takes `{ filename, size_bytes, mime_type? }` and returns `{ upload_url, method, headers, expires_at, max_bytes, instructions }`. Needs normal authentication, `attachments:write` and edit permission (`edit`) on the page. Stores nothing.
 - `PUT /api/attachment-uploads/{token}` — this is `upload_url` itself. The body is the file's raw bytes, and `Authorization` is not read (the URL is the credential). `Content-Length` is required and must equal `size_bytes`; `Content-Type` is ignored. On success it returns 201 with `{ attachment, url, markdown }`. The URL expires after 10 minutes and is not single-use. At most 20 requests per user per minute.
+
+### Storing HTML to embed
+
+`crowi_embed_html` uses `POST /api/pages/{pageId}/embedded-artifacts`. It takes `{ title, html }`, validates the HTML, stores it as an attachment and returns 201 with `{ attachment, url, markdown }`. The page body is not changed. Needs normal authentication, `attachments:write` and edit permission (`edit`) on the page. Requests count towards the same limit as the uploads above.
 
 PUT errors (`{ error: { code, message } }`, except 429, which is `{ error: 'rate_limited', message, details }`):
 

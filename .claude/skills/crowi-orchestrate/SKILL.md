@@ -49,6 +49,7 @@ event → 対応(各 lane の実行手順・鉄則は下記の従来定義のま
 | `STALLED: <id> (...)` | E | 報告のみ(割り込まない) |
 | `REVIEW_THRESHOLD: <n> impl commits since <sha>` | C | `/crowi-review <sha>..main` → 完了後 `lastReviewedMainSha` を更新 |
 | `NEW_DEPENDABOT: #<n> <sev> <pkg>` | D | 確認を挟まず `/crowi-deps` を実行する (判断を仰ぐものだけ報告して止まる)。`knownDependabotAlerts` の更新は act 時 |
+| `NEW_DEPENDABOT_PR: #<n> <title>` | D | 確認を挟まず `/crowi-deps` の「Dependabot の PR」の手順を行う (main で同じ更新をして push し、PR は merge せずに閉じる) |
 | `NEW_FLAKY_ISSUE: #<n> <title>` / `UPDATED_FLAKY_ISSUE: #<n> <title>` | F | 報告のみ(fix は manager 判断で `/crowi-fix`)。`knownFlakyTestIssues` の更新は act 時 |
 | `BACKLOG_REVIEW_DUE: daily <date>` / `BACKLOG_REVIEW_DUE: slot-free (<n>/<上限> active)` | H | backlog を見て 1 件ごとに着手・判断を仰ぐ・まだ、を決める (下記 H) |
 | `MAIN_INFRA_CHANGED: <sha> [<areas>] -> <ids>` | G | 列挙された worktree の role に、そのラインの取り込みを頼む(下記 G。dev-2.1 の worktree は `<id>@dev-2.1` と出る) |
@@ -164,6 +165,8 @@ reuse / simplify / efficiency)。手段は **`crowi-review` が既定** (その�
 
 GitHub Dependabot の open security alerts を定期チェックし、**前回の tick 時点から
 新しく出てきた advisory** を見つけ、**ユーザーに確かめずに `/crowi-deps` を実行して直す** (sotarok の決定)。直し方 (direct bump / parent bump / per-major override)・検証・commit は `/crowi-deps` に集約してあり、D は検知と起動だけを持つ。`/crowi-deps` の「自動で進めず判断を仰ぐもの」に当たる alert (major の更新が要る、patched 版が無い、製品のコードの変更が要る、dismiss する、など) は直さずに報告し、user の判断を待つ。
+
+Dependabot が作った open の PR (`gh pr list --author app/dependabot --state open`) も同じ系統で見る。見つけたら、確かめずに `/crowi-deps` の「Dependabot の PR」の手順を行う。
 
 ### 取得
 

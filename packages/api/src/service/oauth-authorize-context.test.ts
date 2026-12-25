@@ -23,6 +23,17 @@ describe('planExternalScopeChoice', () => {
     expect(scopeChoiceOptions(WRITE_ONLY.scopes)).toEqual(['read_write']);
   });
 
+  it('offers adding files together with writing pages, also to a request that names only one of them', () => {
+    const all = [...BOTH, 'attachments:write'];
+    for (const requested of ['pages:read pages:write', 'pages:write', 'pages:read attachments:write', undefined]) {
+      expect([requested, planExternalScopeChoice(requested, all)]).toEqual([requested, { scopes: all, preselect: 'read_write' }]);
+    }
+    expect(planExternalScopeChoice('pages:read', all)).toEqual(READ_ONLY);
+    const context = { scopes: all, scopePreselect: 'read_write' as const };
+    expect(resolveSelectedScopes(context, external, undefined)).toEqual(all);
+    expect(resolveSelectedScopes(context, external, 'pages:read')).toEqual(['pages:read']);
+  });
+
   it('marks the binding cookie Secure in production only', () => {
     expect(authorizeBindingCookieOptions('production').secure).toBe(true);
     expect(authorizeBindingCookieOptions('development').secure).toBe(false);
@@ -32,14 +43,14 @@ describe('planExternalScopeChoice', () => {
     const both = { scopes: BOTH, scopePreselect: 'read' as const };
     expect(resolveSelectedScopes(both, external, undefined)).toEqual(['pages:read']);
     expect(resolveSelectedScopes(both, external, 'pages:read')).toEqual(['pages:read']);
-    expect(resolveSelectedScopes(both, external, ' pages:write  pages:read ')).toEqual(BOTH);
+    expect(resolveSelectedScopes(both, external, ' attachments:write pages:write  pages:read ')).toEqual(BOTH);
     for (const scope of ['pages:write', 'unknown', '  ', 'pages:read admin:read']) {
       expect([scope, resolveSelectedScopes(both, external, scope)]).toEqual([scope, null]);
     }
-    expect(resolveSelectedScopes({ scopes: ['pages:read'], scopePreselect: 'read' }, external, 'pages:read pages:write')).toBeNull();
+    expect(resolveSelectedScopes({ scopes: ['pages:read'], scopePreselect: 'read' }, external, 'pages:read pages:write attachments:write')).toBeNull();
 
     const writeOnly = { scopes: WRITE_ONLY.scopes, scopePreselect: WRITE_ONLY.preselect };
-    expect(resolveSelectedScopes(writeOnly, external, 'pages:read pages:write')).toEqual(['pages:write']);
+    expect(resolveSelectedScopes(writeOnly, external, 'pages:read pages:write attachments:write')).toEqual(['pages:write']);
     expect(resolveSelectedScopes(writeOnly, external, 'pages:read')).toBeNull();
 
     const cli = { scopes: BOTH, scopePreselect: null };

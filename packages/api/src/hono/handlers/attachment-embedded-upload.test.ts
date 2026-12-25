@@ -16,6 +16,12 @@ const PATH_PREFIX = '/hono-attachment-embedded-upload-test/';
 const FRAGMENT = '<button type="button">press</button>';
 const EXTERNAL_SCRIPT = '<script src="https://evil.example/x.js"></script>';
 
+const asBuffer = (res: NodeJS.ReadableStream, done: (err: Error | null, body: Buffer) => void) => {
+  const chunks: Buffer[] = [];
+  res.on('data', (chunk: Buffer) => chunks.push(chunk));
+  res.on('end', () => done(null, Buffer.concat(chunks)));
+};
+
 /** A complete document of exactly `bytes` bytes. */
 const documentOfSize = (bytes: number): string => {
   const head = '<!doctype html><html><head><meta charset="utf-8"></head><body>';
@@ -255,5 +261,66 @@ describe('artifact attachment upload (Hono)', () => {
     }
     expect(await rows(page._id)).toEqual([]);
     await expectNoTmpFiles();
+  });
+
+  describe('POST /pages/:pageId/embedded-artifacts', () => {
+    const embed = (pageId: string, html: string, title = 'Widget', auth = token) =>
+      request(app).post(`/api/pages/${pageId}/embedded-artifacts`).set(bearerAuthHeaders(auth)).send({ title, html });
+
+    it('stores the same bytes as an artifact upload, with the title as the frame title', async () => {
+      const page = await newPage();
+      const res = await embed(page._id, FRAGMENT, 'Sales 2026/12 [draft]');
+      expect(res.status).toBe(201);
+      const { id, originalName } = res.body.attachment;
+      expect(originalName).toBe('Sales 2026-12 [draft].html');
+      expect(res.body.markdown).toBe(`[Sales 2026/12 \\[draft\\]](/api/attachments/${id}#crowi-artifact)`);
+
+      const uploaded = await uploadAttachment(token, page._id, FRAGMENT);
+      const stored = await rows(page._id);
+      const row = stored.find((r) => String(r._id) === id);
+      expect(row?.artifact.ingestedAt).toBeInstanceOf(Date);
+      expect(row?.fileFormat).toBe('text/html');
+      expect(row?.fileSize).toBe(uploaded.body.attachment.fileSize);
+      const bytes = async (attachmentId: string) =>
+        (await request(app).get(`/api/attachments/${attachmentId}/download`).set(bearerAuthHeaders(token)).buffer(true).parse(asBuffer)).body.toString('utf8');
+      expect(await bytes(id)).toContain(FRAGMENT);
+      expect(await bytes(id)).toBe(await bytes(uploaded.body.attachment._id));
+      await expectNoTmpFiles();
+    });
+
+    it('refuses a rule violation and an oversized component, leaving nothing behind', async () => {
+      const page = await newPage();
+      const putSpy = storagePut();
+      for (const html of [EXTERNAL_SCRIPT, documentOfSize(EMBEDDED_ARTIFACT_MAX_BYTES + 1)]) {
+        const res = await embed(page._id, html);
+        expect([res.status, res.body.error.code]).toEqual([422, 'ARTIFACT_WRITE_REJECTED']);
+      }
+      expect((await embed(page._id, FRAGMENT, 'two\nlines')).status).toBe(400);
+      expect(await rows(page._id)).toEqual([]);
+      expect(putSpy).not.toHaveBeenCalled();
+      await expectNoTmpFiles();
+    });
+
+    it('needs edit permission on the page and the attachments:write scope', async () => {
+      const page = await newPage(token, 4);
+      const hidden = await embed(page._id, FRAGMENT, 'Widget', otherToken);
+      expect([hidden.status, hidden.body.error.code]).toEqual([404, 'PAGE_NOT_FOUND']);
+
+      const owner = await crowi.model('User').findOne({ username: 'embedUploadOwner' });
+      const PersonalAccessToken = crowi.model('PersonalAccessToken');
+      const pat = PersonalAccessToken.generateToken();
+      await PersonalAccessToken.create({ tokenHash: pat.tokenHash, userId: owner?._id, name: 'embed-pages-only', scopes: ['pages:write'] });
+      expect((await embed(page._id, FRAGMENT, 'Widget', pat.token)).status).toBe(403);
+      expect(await rows(page._id)).toEqual([]);
+    });
+
+    it('a storage failure is 500 and leaves no tmp file', async () => {
+      const page = await newPage();
+      storagePut().mockRejectedValueOnce(new Error('storage down'));
+      const res = await embed(page._id, FRAGMENT);
+      expect([res.status, res.body.error.code]).toEqual([500, 'UPLOAD_FAILED']);
+      expect(await rows(page._id)).toEqual([]);
+      await expectNoTmpFiles();
+    });
   });
 });

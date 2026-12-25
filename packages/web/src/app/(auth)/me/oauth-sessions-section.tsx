@@ -1,7 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { Globe, Trash2 } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
+import { ConnectedAppIcon } from '@/components/connected-app-icon';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import {
   AlertDialog,
@@ -73,7 +74,7 @@ export function OAuthSessionsSection() {
             <li key={session.id} className="flex items-start justify-between gap-4 p-4">
               <div className="space-y-1 min-w-0">
                 <div className="flex items-center gap-2">
-                  <Globe className="size-4 shrink-0 text-muted-foreground" />
+                  <ConnectedAppIcon clientId={session.clientId} host={session.clientHost} className="size-5" />
                   <span className="font-medium truncate">{session.clientName}</span>
                   {session.external && <span className="shrink-0 rounded border px-1.5 py-0.5 text-xs">{m['me.oauth_sessions.external_badge']()}</span>}
                 </div>

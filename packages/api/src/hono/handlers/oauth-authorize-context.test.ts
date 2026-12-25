@@ -22,7 +22,7 @@ const PAGE_PREFIX = '/oauth-authorize-context-test/';
 const CLI_REDIRECT = 'http://127.0.0.1:51234/callback';
 const CLAUDE = claudeAi.client_id;
 const CLAUDE_REDIRECT = claudeAi.redirect_uris[0];
-const BOTH = ['pages:read', 'pages:write'];
+const BOTH = ['pages:read', 'pages:write', 'attachments:write'];
 const OPEN: ExternalOAuthPolicy = { enabled: true, allowedHosts: ['claude.ai'], scopeCap: 'read_write' };
 const STALE = { error: 'invalid_request', error_description: 'The authorization request is no longer valid' };
 const UNKNOWN = { error: 'invalid_client', error_description: 'Unknown client' };
@@ -150,7 +150,7 @@ describe('OAuth authorization context (/api/oauth/authorize)', () => {
       redirectTarget: 'http://127.0.0.1:51234',
       resource: null,
       account: { name: 'OAuth Context', username: 'oauth-context' },
-      scopes: BOTH,
+      scopes: ['pages:read', 'pages:write'],
       scopeChoice: null,
     });
     const setCookie = ([] as string[]).concat(res.headers['set-cookie'] ?? []).find((header) => header.startsWith(BINDING_COOKIE)) as string;
@@ -278,7 +278,7 @@ describe('OAuth authorization context (/api/oauth/authorize)', () => {
       const res = await approve(retried.handle, retried.cookie, scope);
       expect([scope, res.status, res.body.error]).toEqual([scope, 400, 'invalid_scope']);
     }
-    expect((await approve(retried.handle, retried.cookie, 'pages:read pages:write')).status).toBe(200);
+    expect((await approve(retried.handle, retried.cookie, 'pages:read pages:write attachments:write')).status).toBe(200);
 
     const writeRequest = await open(claudeRequest({ scope: 'pages:write' }));
     expect(writeRequest.res.body.scopes).toEqual(BOTH);
@@ -287,7 +287,7 @@ describe('OAuth authorization context (/api/oauth/authorize)', () => {
     await savePolicy({ scopeCap: 'read' });
     const capped = await open(claudeRequest());
     expect(capped.res.body.scopeChoice).toEqual({ options: ['read'], preselect: 'read' });
-    const widened = await approve(capped.handle, capped.cookie, 'pages:read pages:write');
+    const widened = await approve(capped.handle, capped.cookie, 'pages:read pages:write attachments:write');
     expect([widened.status, widened.body.error]).toEqual([400, 'invalid_scope']);
   });
 
@@ -329,7 +329,7 @@ describe('OAuth authorization context (/api/oauth/authorize)', () => {
     await connectClaude();
     const lowered = await open(claudeRequest());
     await savePolicy({ scopeCap: 'read' });
-    const res = await approve(lowered.handle, lowered.cookie, 'pages:read pages:write');
+    const res = await approve(lowered.handle, lowered.cookie, 'pages:read pages:write attachments:write');
     expect([...((await codeRow(res))?.scopes ?? [])]).toEqual(['pages:read']);
   });
 

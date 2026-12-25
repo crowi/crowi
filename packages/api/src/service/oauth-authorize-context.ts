@@ -15,7 +15,8 @@ export type ScopeChoice = 'read' | 'read_write';
 
 const READ = 'pages:read';
 const WRITE = 'pages:write';
-const CHOICE_SCOPES: Record<ScopeChoice, readonly string[]> = { read: [READ], read_write: [READ, WRITE] };
+const ATTACH = 'attachments:write';
+const CHOICE_SCOPES: Record<ScopeChoice, readonly string[]> = { read: [READ], read_write: [READ, WRITE, ATTACH] };
 
 const splitScopes = (scope: string): string[] => scope.split(/\s+/).filter((s) => s.length > 0);
 const isSameSet = (a: readonly string[], b: readonly string[]): boolean => {
@@ -39,8 +40,8 @@ const choiceGrant = (choice: ScopeChoice, scopes: readonly string[]): string[] =
 export function planExternalScopeChoice(requested: string | undefined, permitted: readonly string[]): { scopes: string[]; preselect: ScopeChoice } | null {
   if (permitted.length === 0) return null;
   const negotiated = negotiateExternalScopes(requested, permitted);
-  // Both choices include reading, so a write-only request must still be able to pick one.
-  const scopes = negotiated.includes(WRITE) ? permitted.filter((s) => s === READ || negotiated.includes(s)) : negotiated;
+  // Writing is one choice that covers reading, changing pages and adding files, whichever of them was asked for.
+  const scopes = negotiated.includes(WRITE) || negotiated.includes(ATTACH) ? [...permitted] : negotiated;
 
   const options = scopeChoiceOptions(scopes);
   if (options.length === 1) return { scopes, preselect: options[0] };

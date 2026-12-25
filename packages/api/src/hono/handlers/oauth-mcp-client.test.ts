@@ -18,7 +18,7 @@ const ISSUER = 'https://wiki.example.com';
 const MCP = `${ISSUER}/api/mcp`;
 const EMAIL = 'oauth-mcp-client@example.com';
 const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
-const BOTH = 'pages:read pages:write';
+const BOTH = 'pages:read pages:write attachments:write';
 const LOCALHOST_REDIRECT = 'http://localhost:51234/callback';
 const LOOPBACK_REDIRECT = 'http://127.0.0.1:61000/callback/3f9c2a';
 const INELIGIBLE = { error: 'invalid_grant', error_description: 'The client is not eligible' };
@@ -106,7 +106,7 @@ describe('crowi-mcp OAuth client', () => {
       expect(res.body).toMatchObject({
         client: { clientId: CROWI_MCP_CLIENT_ID, name: 'MCP client (Claude Code, Codex, etc.)', metadataHost: null, external: false, trusted: false },
         resource: MCP,
-        scopes: ['pages:read', 'pages:write'],
+        scopes: ['pages:read', 'pages:write', 'attachments:write'],
         scopeChoice: { options: ['read', 'read_write'], preselect: 'read_write' },
       });
 
@@ -167,13 +167,13 @@ describe('crowi-mcp OAuth client', () => {
     expect((await connect({}, 'pages:read')).scope).toBe('pages:read');
 
     const { challenge } = pkce();
-    const { res } = await createAuthorizeContext(app, webToken, params(challenge, { scope: 'pages:read attachments:write write' }));
+    const { res } = await createAuthorizeContext(app, webToken, params(challenge, { scope: 'pages:read comments:write write' }));
     expect(res.status).toBe(200);
     expect(res.body.scopes).toEqual(['pages:read']);
     expect(res.body.scopeChoice).toEqual({ options: ['read'], preselect: 'read' });
-    expect((await connect({ scope: 'pages:read attachments:write write' })).scope).toBe('pages:read');
+    expect((await connect({ scope: 'pages:read comments:write write' })).scope).toBe('pages:read');
 
-    const wide = ['pages:read', 'pages:write', 'attachments:write', 'write'];
+    const wide = ['pages:read', 'pages:write', 'attachments:write', 'comments:write', 'write'];
     const storedCode = await authorizeCode();
     await Code().updateOne({ codeHash: Code().hashCode(storedCode.code) }, { $set: { scopes: wide } });
     const exchanged = await token(storedCode);
@@ -211,10 +211,10 @@ describe('crowi-mcp OAuth client', () => {
       );
       await refused();
       const { challenge } = pkce();
-      const { res } = await createAuthorizeContext(app, webToken, params(challenge, { scope: `${BOTH} attachments:write` }));
+      const { res } = await createAuthorizeContext(app, webToken, params(challenge, { scope: `${BOTH} comments:write` }));
       expect(res.status).toBe(200);
       expect(res.body.client.trusted).toBe(false);
-      expect(res.body.scopes).toEqual(['pages:read', 'pages:write']);
+      expect(res.body.scopes).toEqual(['pages:read', 'pages:write', 'attachments:write']);
       expect((await connect({ scope: `${BOTH} comments:write` })).scope).toBe(BOTH);
     } finally {
       await reseed();

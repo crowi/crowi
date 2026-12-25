@@ -26,7 +26,7 @@ A single-replica deployment — including development — satisfies this automat
 
 ### The release that verifies the SMTP server's certificate
 
-Crowi now verifies the certificate of the SMTP server it sends through. **If your server has a self-signed, expired or mismatched certificate, mail stops after the upgrade.** Send a test mail from "Mail" in the admin screen once you have upgraded.
+Crowi now verifies the certificate of the SMTP server it sends through. **If your server has a self-signed, expired or mismatched certificate, mail stops after the upgrade.** A server whose `host` is `localhost`, `127.0.0.1` or `::1` is not verified. Send a test mail from "Mail" in the admin screen once you have upgraded.
 
 When it fails, the API log says `The SMTP server's certificate could not be verified` with the cause. Fix the certificate, or pass your own CA's certificate with `NODE_EXTRA_CA_CERTS`. If you cannot do that right away, turning on "Skip certificate verification" in the SMTP settings sends as before. The risk and the setting are described in [Mail delivery](./mail).
 

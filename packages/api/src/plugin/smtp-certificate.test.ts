@@ -3,12 +3,13 @@
  * sockets: a minimal SMTP server presenting the repository's self-signed
  * certificate, over implicit TLS and over STARTTLS, and one without TLS.
  */
+import dns from 'node:dns';
 import { readFileSync } from 'node:fs';
 import net, { type AddressInfo } from 'node:net';
 import path from 'node:path';
 import tls from 'node:tls';
 import type { MailSender, PluginContext } from '@crowi/plugin-api';
-import plugin from '@crowi/plugin-mail-smtp';
+import plugin, { buildTransport } from '@crowi/plugin-mail-smtp';
 import { makeSharedPluginState } from './state-cell-test-support';
 
 const fixture = (name: string) => readFileSync(path.join(__dirname, '../util/__fixtures__/tls', name));
@@ -85,7 +86,9 @@ function senderFor(config: Record<string, unknown>): MailSender {
 }
 
 const message = { to: ['secret-recipient@example.com'], from: 'wiki@example.com', subject: 'Reset', text: 'secret-reset-link' };
-const connection = (mode: Mode, port: number) => ({ host: '127.0.0.1', port, secure: mode === 'implicit', user: '', password: '' });
+/** The test server under an address that is not one of the names exempt from verification. */
+const REMOTE = '::ffff:127.0.0.1';
+const connection = (mode: Mode, port: number, host = REMOTE) => ({ host, port, secure: mode === 'implicit', user: '', password: '' });
 
 afterEach(async () => {
   sharedPluginState.reset();
@@ -95,6 +98,21 @@ afterEach(async () => {
 });
 
 describe('the SMTP server certificate', () => {
+  // First in the file: nodemailer caches what it resolved, and a cached localhost would hide the question.
+  it('never asks a DNS server where localhost is', async () => {
+    const resolve4 = jest.spyOn(dns.Resolver.prototype, 'resolve4');
+    const resolve6 = jest.spyOn(dns.Resolver.prototype, 'resolve6');
+    try {
+      const server = await smtpServer('starttls');
+      await senderFor(connection('starttls', server.port, 'localhost')).send(message);
+      expect(resolve4).not.toHaveBeenCalled();
+      expect(resolve6).not.toHaveBeenCalled();
+    } finally {
+      resolve4.mockRestore();
+      resolve6.mockRestore();
+    }
+  });
+
   it.each(['implicit', 'starttls'] as const)('refuses a self-signed one by default over %s, before any of the mail is sent', async (mode) => {
     const server = await smtpServer(mode);
     const failure = await senderFor(connection(mode, server.port))
@@ -118,6 +136,24 @@ describe('the SMTP server certificate', () => {
     await plugin.reconfigure?.(contextWith({ ...connection(mode, server.port), allowInvalidCertificate: true }));
     await sender.send(message);
     expect(server.received()).toContain('secret-reset-link');
+  });
+
+  it.each([
+    ['implicit', 'localhost'],
+    ['starttls', 'localhost'],
+    ['starttls', 'LocalHost'],
+    ['starttls', '127.0.0.1'],
+  ] as const)('is not verified on the same machine (%s, %s)', async (mode, host) => {
+    const server = await smtpServer(mode);
+    await senderFor(connection(mode, server.port, host)).send(message);
+    expect(server.received()).toContain('secret-reset-link');
+  });
+
+  it('is not verified on ::1 either', () => {
+    expect(buildTransport({ ...connection('starttls', 25, '::1'), allowInvalidCertificate: false })?.options).toMatchObject({
+      host: '::1',
+      tls: { rejectUnauthorized: false },
+    });
   });
 
   it.each([false, true])('does not matter to a server without TLS (skipped: %s)', async (allowInvalidCertificate) => {

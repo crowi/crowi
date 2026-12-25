@@ -36,7 +36,7 @@ describe('ExternalConsentCard', () => {
       'https://wiki.example.com/api/mcp',
       'Taro (@taro)',
       `許可すると、${NAME} は Crowi の wiki の内容を読んで、claude.ai のサービスへ送ることがあります。`,
-      `読み書きを許可すると、${NAME} はあなたのアカウントで Crowi のページを作成・変更します。`,
+      `読み書きを許可すると、${NAME} はあなたのアカウントで Crowi のページを作成・変更し、ファイルを追加します。`,
       'この接続を自分のアプリから始めたのでなければ、許可しないでください。',
     ]) {
       expect(screen.getByText(text)).toBeInTheDocument();
@@ -45,8 +45,10 @@ describe('ExternalConsentCard', () => {
 
     expect(screen.getByRole('group', { name: '許可する権限' })).toBeInTheDocument();
     expect(radio('読み書き')).toBeChecked();
+    expect(radio('読み書き')).toHaveAccessibleDescription('ページの作成・変更・削除と、ファイルの追加');
+    expect(radio('読むだけ')).toHaveAccessibleDescription('ページの検索と閲覧');
     approve();
-    expect(onApprove).toHaveBeenLastCalledWith('pages:read pages:write');
+    expect(onApprove).toHaveBeenLastCalledWith('pages:read pages:write attachments:write');
 
     fireEvent.click(radio('読むだけ'));
     expect(onApprove).toHaveBeenCalledTimes(1);
@@ -82,7 +84,7 @@ describe('ExternalConsentCard', () => {
 
   it.each([
     ['read', '読むだけ', 'pages:read'],
-    ['read_write', '書き込み (このアプリは読み取りを求めていません)', 'pages:read pages:write'],
+    ['read_write', '書き込み (このアプリは読み取りを求めていません)', 'pages:read pages:write attachments:write'],
   ] as const)('states a single %s permission without radios', (only, label, scope) => {
     const onApprove = vi.fn();
     render(<ExternalConsentCard {...props({ scopeChoice: { options: [only], preselect: only }, onApprove })} />);

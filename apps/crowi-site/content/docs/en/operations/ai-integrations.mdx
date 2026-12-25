@@ -29,17 +29,21 @@ An external client uses, as its `client_id`, the URL of a document describing it
 | ChatGPT | `chatgpt.com` |
 | Claude.ai | `claude.ai` |
 | Muse (Meta) | `muse.ai` |
+| Perplexity | `www.perplexity.ai` |
+| Grok | `grok.com` |
+| Google Antigravity | `antigravity.google` |
 
-Buttons above the field add the hosts of ChatGPT, Claude.ai and Muse. They take effect once you save the changes.
+Buttons above the field add the hosts of the services in the table. They take effect once you save the changes.
 
 A service on an allowed host can connect right away, for administrators and ordinary users alike, without waiting for any other step by an administrator. Users see only Crowi's sign-in and consent screens. Allowing the host is the one and only permission given to an external service.
 
 - The `client_id` of ChatGPT is either a fixed URL (`https://chatgpt.com/oauth/client.json`) or a URL whose path differs per callback. The host is `chatgpt.com` in both forms, so allowing the host is enough for both.
+- A service that is not in the table can be allowed by writing its host, if it supports Client ID Metadata Documents. Only `https` redirect URLs on the same host as the document are used, so an app that returns to the user's own computer (such as VS Code) cannot connect this way.
 - When a service changes its name or redirect URIs, the new values apply from the first connection after Crowi fetches its document again. Crowi caches the document for as long as the service says, and the previous values stay in use until then.
 - To stop a single client, revoke it in the "OAuth clients" list below. To stop a whole service, remove its host from the list.
 
 <Callout type="warn">
-  **Do not allow a host where anyone can publish files.** If a third party can put a file on the same host, they can publish their own document there and pose as a service you allowed. The hosts of ChatGPT, Claude.ai and Muse are not places where a third party can put a file at any URL.
+  **Do not allow a host where anyone can publish files.** If a third party can put a file on the same host, they can publish their own document there and pose as a service you allowed. The hosts in the table above are not places where a third party can put a file at any URL.
 </Callout>
 
 ## The OAuth client list
@@ -88,7 +92,7 @@ Crowi fetches a client's document directly from port 443 of that host. It does n
 
 On the consent screen the user picks "Read only" or "Read and write" under "Permission to grant". Read and write is preselected. An external connection can only do what the user's own page permissions, the choice made at consent and the administrator's maximum all allow.
 
-The only scopes an external connection can use are reading and writing pages. The tools that add attachments and the tools that propose permission changes are not available; use them with a personal access token. A tool the connection lacks permission for returns an ordinary tool error, with no prompt to grant more on the spot.
+"Read and write" covers reading, creating, changing and deleting pages, and adding files. The tools that propose permission changes are not available; use them with a personal access token. A tool the connection lacks permission for returns an ordinary tool error, with no prompt to grant more on the spot.
 
 Lowering "Maximum access for external connections" to read only has these effects:
 
@@ -148,7 +152,7 @@ If connecting fails, first check that external connections are allowed and check
 
 Tools that run on the user's computer, such as Claude Code and Codex CLI, can connect over OAuth through `crowi-mcp`, a client Crowi provides, independently of this setting. They work even while external connections are off, and need no allowed host. A connection is made each time a user opens the consent screen in the browser and allows it; there is no way to skip consent. The steps are on [Using Crowi from AI tools (MCP)](../guide/mcp#connecting-a-tool-on-your-computer-over-oauth).
 
-- They can only read and write pages, and their tokens only work at the MCP URL. They never get more than a personal access token can already do.
+- They can only read and write pages and add files, and their tokens only work at the MCP URL. They never get more than a personal access token can already do.
 - On a wiki not served over `https`, the tools themselves refuse to connect (except on `localhost`). Users of such a wiki connect with a personal access token.
 - The "Maximum access for external connections" setting reaches these connections through the permission the tools ask for when they connect. On a wiki capped to read only, the tools ask for read only, so connections of local tools can only read too; writing needs a personal access token. Lowering the cap later does not narrow the connections of local tools that already exist.
 - There is no administrator switch that stops them all. To stop one, the user revokes the `MCP client (Claude Code, Codex, etc.)` connection under "Authorized apps" in [Account and security](../guide/account-security). It stops from the next request.

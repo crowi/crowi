@@ -34364,6 +34364,212 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/pages/{pageId}/embedded-artifacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add an HTML component to a page from its source text
+         * @description Checks the HTML with the artifact rules and stores it as an attachment of the page. The page body is not changed: write the returned `markdown` into it as its own paragraph to show the component. Requires the `attachments:write` scope.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Page id (24-char hex ObjectId) */
+                    pageId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description The title of the frame shown in the page. */
+                        title: string;
+                        /** @description The HTML itself: a fragment or a complete document. */
+                        html: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Attachment created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            attachment: {
+                                id: string;
+                                originalName: string;
+                                fileFormat: string;
+                                fileSize: number;
+                                url: string;
+                                createdAt: string;
+                            };
+                            url: string;
+                            markdown: string;
+                        };
+                    };
+                };
+                /** @description Invalid page id (`INVALID_PAGE_ID`) or invalid request body (`VALIDATION_ERROR`) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET" | "ARTIFACT_MIME_INVALID";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description The credential lacks the `attachments:write` scope */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Page not found or not granted (`PAGE_NOT_FOUND`) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET" | "ARTIFACT_MIME_INVALID";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description The HTML exceeds the upload size limit (`FILE_TOO_LARGE`) */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET" | "ARTIFACT_MIME_INVALID";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description The artifact upload was refused: ingest rule violation, HTML artifact delivery not configured, or over the artifact size limit */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ARTIFACT_WRITE_REJECTED";
+                                /** @enum {string} */
+                                reason: "BODY_TOO_LARGE" | "DOM_LIMIT_EXCEEDED" | "HTML_PARSE_ERROR" | "DOCTYPE_INVALID" | "DOCUMENT_STRUCTURE_INVALID" | "ELEMENT_FORBIDDEN" | "INLINE_CODE_CONTENT_INVALID" | "ATTRIBUTE_FORBIDDEN" | "META_FORBIDDEN" | "EXTERNAL_REFERENCE" | "FONT_REFERENCE_FORBIDDEN" | "SCRIPT_TYPE_FORBIDDEN" | "MODULE_SPECIFIER_FORBIDDEN" | "CSS_PARSE_ERROR" | "CSS_AT_RULE_FORBIDDEN" | "CSS_FUNCTION_FORBIDDEN" | "CSS_STRING_ARGUMENT_FORBIDDEN" | "URL_FORBIDDEN" | "CSS_VALUE_NODE_LIMIT_EXCEEDED" | "CSS_VALUE_DEPTH_EXCEEDED" | "CSS_SOURCE_TOO_LARGE" | "NORMALIZER_MARKER_INVALID" | "NORMALIZATION_NOT_IDEMPOTENT" | "CONTENT_TYPE_INVALID" | "CONTENT_TYPE_CONFLICT" | "ARTIFACT_DELIVERY_NOT_CONFIGURED";
+                                ruleId: string;
+                                /** @enum {string} */
+                                diagnosticCode?: "PAGE_LINK_QUERY" | "PAGE_LINK_PERCENT_ENCODING" | "PAGE_LINK_RESERVED_ROUTE" | "PAGE_LINK_INVALID" | "PAGE_LINK_CONTEXT_FORBIDDEN" | "RESOURCE_REFERENCE_FORBIDDEN";
+                                message: string;
+                                target?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Per-user rate limit exceeded */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            error: "too_large" | "disallowed_type" | "DISALLOWED_MIME" | "rate_limited" | "no_permission";
+                            message: string;
+                            details?: {
+                                [key: string]: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Storage failure (`UPLOAD_FAILED`) */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET" | "ARTIFACT_MIME_INVALID";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/search": {
         parameters: {
             query?: never;

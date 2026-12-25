@@ -6,6 +6,10 @@
  *                                             one page, filename and size
  *   PUT  /attachment-uploads/:token         — raw file bytes to that URL
  *
+ *   POST /pages/:pageId/embedded-artifacts  — an HTML component as JSON text,
+ *                                             for a client that cannot reach
+ *                                             the upload URL at all
+ *
  * Begin rides on the revision handler's broad `/pages/*` `createJwtAuth`
  * apply (this module registers after it) plus `attachments:write`, and both
  * routes need `edit` on the page.
@@ -21,10 +25,13 @@
  * The token appears in the request path: nothing here may log the path, the
  * token, or the upload URL. Only begin's success response returns the URL.
  */
+import { rm, writeFile } from 'node:fs/promises';
+
 import {
   type AttachmentUploadUrlError,
   type AttachmentUploadUrlErrorCode,
   beginAttachmentUploadRoute,
+  embedHtmlRoute,
   PAGE_OPERATION_REQUIREMENTS,
   putAttachmentUploadRoute,
 } from '@crowi/api-contract';
@@ -32,7 +39,7 @@ import Debug from 'debug';
 import { createMiddleware } from 'hono/factory';
 
 import { embeddedArtifactMaxBytes } from 'src/artifact/constants';
-import { ingestEmbeddedArtifactFile } from 'src/artifact/embedded-ingest';
+import { ingestEmbeddedArtifact, ingestEmbeddedArtifactFile } from 'src/artifact/embedded-ingest';
 import { artifactWriteRejectionBody } from 'src/artifact/write-rejection';
 import type Crowi from 'src/crowi';
 import { ARTIFACT_HTML_RULES_NOTE } from 'src/mcp/tools/artifact-note';
@@ -81,6 +88,25 @@ const SIZE_MISMATCH_BODY = errorBody(
   'SIZE_MISMATCH',
   'The request body length does not match the size_bytes declared for this upload URL. Send the raw file bytes (not multipart or form data).',
 );
+
+/**
+ * What a stored file answers with. The creator is left out: a signed URL is its
+ * own credential and can leak (proxy logs), so nothing about the issuer goes
+ * back to whoever holds it.
+ */
+const storedFileResponse = (created: Parameters<typeof attachmentToResponse>[0], input: { embeddedArtifact: boolean; label?: string }) => {
+  const r = attachmentToResponse(created, false);
+  return {
+    attachment: { id: r._id, originalName: r.originalName, fileFormat: r.fileFormat, fileSize: r.fileSize, url: r.url, createdAt: r.createdAt },
+    url: r.url,
+    markdown: buildAttachmentMarkdown({
+      originalName: input.label ?? r.originalName,
+      url: r.url,
+      fileFormat: r.fileFormat,
+      embeddedArtifact: input.embeddedArtifact,
+    }),
+  };
+};
 
 const fileTooLargeBody = (maxBytes: number) => errorBody('FILE_TOO_LARGE', `File exceeds the ${maxBytes}-byte upload limit`);
 
@@ -179,6 +205,8 @@ export const registerAttachmentUploadUrlRoutes = (app: CrowiRouteApp, crowi: Cro
   });
 
   applyScope(app, beginAttachmentUploadRoute, PAGE_OPERATION_REQUIREMENTS.writeAttachments.scope);
+  applyScope(app, embedHtmlRoute, PAGE_OPERATION_REQUIREMENTS.writeAttachments.scope);
+  app.on(embedHtmlRoute.method, embedHtmlRoute.getRoutingPath(), uploadRateLimit);
   // Installed before `.openapi()` so it runs ahead of the route's param
   // validation and handler (same `method + routingPath` pattern as `applyScope`).
   app.on(putAttachmentUploadRoute.method, putAttachmentUploadRoute.getRoutingPath(), uploadTokenGate, uploadRateLimit);
@@ -350,18 +378,54 @@ export const registerAttachmentUploadUrlRoutes = (app: CrowiRouteApp, crowi: Cro
           return c.json(UPLOAD_FAILED_BODY, 500);
         }
 
-        // The creator is left out on purpose: the URL is the only credential
-        // here, and it can leak (proxy logs), so nothing about the issuer goes
-        // back to whoever holds it.
-        const r = attachmentToResponse(created, false);
-        return c.json(
-          {
-            attachment: { id: r._id, originalName: r.originalName, fileFormat: r.fileFormat, fileSize: r.fileSize, url: r.url, createdAt: r.createdAt },
-            url: r.url,
-            markdown: buildAttachmentMarkdown({ originalName: r.originalName, url: r.url, fileFormat: r.fileFormat, embeddedArtifact: artifactGate !== null }),
-          },
-          201,
-        );
+        return c.json(storedFileResponse(created, { embeddedArtifact: artifactGate !== null }), 201);
+      })
+      // --------------------------------------------------------------
+      // POST /pages/:pageId/embedded-artifacts   (HTML as JSON text)
+      // --------------------------------------------------------------
+      .openapi(embedHtmlRoute, async (c) => {
+        const user = c.get('user');
+        const { pageId } = c.req.valid('param');
+        const { title, html } = c.req.valid('json');
+
+        const grant = await loadAttachableGrantedPage(crowi, Page, pageId, user);
+        if ('error' in grant) {
+          if (grant.error.status === 400) return c.json(INVALID_PAGE_ID_BODY, 400);
+          return c.json(PAGE_NOT_FOUND_BODY, 404);
+        }
+
+        const sizeBytes = Buffer.byteLength(html, 'utf8');
+        if (sizeBytes > uploadMaxBytes) return c.json(fileTooLargeBody(uploadMaxBytes), 413);
+
+        const tmpPath = allocateUploadTmpPath(crowi.tmpDir);
+        try {
+          const gate = resolveEmbeddedArtifactUploadGate(crowi, sizeBytes);
+          if (!gate.ok) return c.json(gate.body, 422);
+          const ingested = await ingestEmbeddedArtifact(html, gate.snapshot);
+          if (!ingested.ok) {
+            debug('embedded html rejected', { reason: ingested.failure.reason, ruleId: ingested.failure.ruleId });
+            return c.json(artifactWriteRejectionBody(ingested.failure), 422);
+          }
+          await writeFile(tmpPath, ingested.bytes);
+          const created = await saveAttachmentFromTmp({
+            crowi,
+            Attachment,
+            fileUploader,
+            page: grant.page,
+            user,
+            tmpPath,
+            mimetype: 'text/html',
+            // A stored name may not contain a path separator; the title keeps it.
+            originalName: `${title.replace(/[/\\]/g, '-')}.html`,
+            size: ingested.bytes.byteLength,
+            embeddedArtifact: true,
+          });
+          return c.json(storedFileResponse(created, { embeddedArtifact: true, label: title }), 201);
+        } catch (err) {
+          await rm(tmpPath, { force: true });
+          debug('embedded html could not be saved', err);
+          return c.json(UPLOAD_FAILED_BODY, 500);
+        }
       })
   );
 };
