@@ -7,13 +7,20 @@ const WRITE_ONLY = { scopes: ['pages:write'], preselect: 'read_write' as const }
 const external = { source: 'cimd' as const };
 const seeded = { source: 'seeded' as const };
 
-const ALL = ['pages:read', 'pages:write', 'feeds:read', 'feeds:write'];
+const ALL = ['pages:read', 'pages:write', 'attachments:write', 'feeds:read', 'feeds:write'];
 const ALL_READ = ['pages:read', 'feeds:read'];
 
 describe('planExternalScopeChoice', () => {
   it('offers both choices with the feed scopes and narrows to what the client holds', () => {
     expect(planExternalScopeChoice(undefined, ALL)).toEqual({ scopes: ALL, preselect: 'read_write' });
-    expect(planExternalScopeChoice('pages:write', ALL)).toEqual({ scopes: ['pages:read', 'pages:write', 'feeds:read'], preselect: 'read_write' });
+    expect(planExternalScopeChoice('pages:write', ALL)).toEqual({
+      scopes: ['pages:read', 'pages:write', 'attachments:write', 'feeds:read'],
+      preselect: 'read_write',
+    });
+    expect(planExternalScopeChoice('attachments:write', ALL)).toEqual({
+      scopes: ['pages:read', 'pages:write', 'attachments:write', 'feeds:read'],
+      preselect: 'read_write',
+    });
     expect(planExternalScopeChoice('feeds:write', ALL)).toEqual({ scopes: ['pages:read', 'feeds:read', 'feeds:write'], preselect: 'read_write' });
     expect(planExternalScopeChoice(ALL_READ.join(' '), ALL)).toEqual({ scopes: ALL_READ, preselect: 'read' });
 
@@ -48,6 +55,17 @@ describe('planExternalScopeChoice', () => {
     expect(scopeChoiceOptions(WRITE_ONLY.scopes)).toEqual(['read_write']);
   });
 
+  it('offers adding files together with writing pages, also to a request that names only one of them', () => {
+    const all = [...BOTH, 'attachments:write'];
+    for (const requested of ['pages:read pages:write', 'pages:write', 'pages:read attachments:write', undefined]) {
+      expect([requested, planExternalScopeChoice(requested, all)]).toEqual([requested, { scopes: all, preselect: 'read_write' }]);
+    }
+    expect(planExternalScopeChoice('pages:read', all)).toEqual(READ_ONLY);
+    const context = { scopes: all, scopePreselect: 'read_write' as const };
+    expect(resolveSelectedScopes(context, external, undefined)).toEqual(all);
+    expect(resolveSelectedScopes(context, external, ALL_READ.join(' '))).toEqual(['pages:read']);
+  });
+
   it('marks the binding cookie Secure in production only', () => {
     expect(authorizeBindingCookieOptions('production').secure).toBe(true);
     expect(authorizeBindingCookieOptions('development').secure).toBe(false);
@@ -57,7 +75,7 @@ describe('planExternalScopeChoice', () => {
     const both = { scopes: BOTH, scopePreselect: 'read' as const };
     expect(resolveSelectedScopes(both, external, undefined)).toEqual(['pages:read']);
     expect(resolveSelectedScopes(both, external, 'feeds:read pages:read')).toEqual(['pages:read']);
-    expect(resolveSelectedScopes(both, external, ' feeds:write pages:write  feeds:read pages:read ')).toEqual(BOTH);
+    expect(resolveSelectedScopes(both, external, ' feeds:write pages:write attachments:write  feeds:read pages:read ')).toEqual(BOTH);
     for (const scope of ['pages:write', 'pages:read', 'pages:read pages:write', 'unknown', '  ', 'pages:read admin:read']) {
       expect([scope, resolveSelectedScopes(both, external, scope)]).toEqual([scope, null]);
     }

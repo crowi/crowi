@@ -13,11 +13,16 @@ const api = vi.hoisted(() => ({
   storeTokens: vi.fn(),
   clearTokens: vi.fn(),
   push: vi.fn(),
+  capability: vi.fn(),
+  passkeys: vi.fn(),
 }));
 
 vi.mock('@/lib/api-client', () => ({
+  apiFetchForPasskeys: () => fetch,
   apiClient: {
+    auth: { passkeys: { capability: { $get: api.capability } } },
     me: {
+      passkeys: { $get: api.passkeys },
       'two-factor': {
         $get: api.status,
         $delete: api.disable,
@@ -31,6 +36,7 @@ vi.mock('@/lib/auth-token', () => ({ storeTokens: api.storeTokens, clearTokens: 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: api.push }) }));
 vi.mock('qrcode.react', () => ({ QRCodeSVG: ({ value }: { value: string }) => <svg data-testid="qr" data-value={value} /> }));
 
+import { registerPasskeysHeading } from '@/components/passkey/passkey-review-link';
 import { makeApiResponse } from '@/lib/test-utils/mocks';
 import { TwoFactorSection } from './two-factor-section';
 
@@ -55,6 +61,7 @@ beforeEach(() => {
   for (const fn of Object.values(api)) fn.mockReset();
   assign.mockReset();
   current = OFF;
+  api.capability.mockResolvedValue(makeApiResponse(200, { available: false, reason: 'INSECURE_ORIGIN' }));
   api.status.mockImplementation(async () => makeApiResponse(200, current));
   api.setup.mockResolvedValue(makeApiResponse(200, { otpauthUri: URI, manualEntrySecret: SECRET, expiresAt: new Date(Date.now() + 600_000).toISOString() }));
   api.confirm.mockImplementation(async () => {
@@ -74,7 +81,7 @@ async function renderSection(status: typeof current = OFF) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <TwoFactorSection />
+      <TwoFactorSection ownerId="u1" />
     </QueryClientProvider>,
   );
   await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
@@ -312,5 +319,53 @@ describe('changing an enabled account', () => {
     fireEvent.click(button(m['me.two_factor.disable']()));
     const inside = screen.getByRole('dialog').querySelectorAll('[class*="animate-"]');
     expect(inside).toHaveLength(0);
+  });
+});
+
+describe('TwoFactorSection and passkeys', () => {
+  const withKeys = (count: number) => {
+    api.capability.mockResolvedValue(makeApiResponse(200, { available: true, rpId: 'localhost', origin: window.location.origin }));
+    api.passkeys.mockResolvedValue(makeApiResponse(200, { passkeys: Array.from({ length: count }, (_, i) => ({ id: `${i}` })) }));
+  };
+
+  it('says registered keys keep working, on the code step and after enabling, with a link to the card', async () => {
+    withKeys(1);
+    const heading = document.createElement('div');
+    heading.tabIndex = -1;
+    document.body.appendChild(heading);
+    registerPasskeysHeading(heading);
+    await renderSection(OFF);
+    await showCodes();
+    fireEvent.click(button(m['me.two_factor.codes_acknowledge']()));
+    await waitFor(() => expect(screen.getByRole('link', { name: m['passkey.s45']() })).toBeInTheDocument());
+    expect(screen.getByText(m['passkey.s44']())).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('link', { name: m['passkey.s45']() }));
+    expect(heading).toHaveFocus();
+    registerPasskeysHeading(null);
+    heading.remove();
+  });
+
+  it('shows the notice on the code step', async () => {
+    withKeys(1);
+    await renderSection(OFF);
+    await waitFor(() => expect(api.passkeys).toHaveBeenCalled());
+    await submitPassword();
+    await screen.findByTestId('qr');
+
+    expect(screen.getByText(m['passkey.s44']())).toBeInTheDocument();
+  });
+
+  it.each([
+    ['there is no key', () => withKeys(0)],
+    ['passkeys cannot be used here', () => {}],
+  ])('says nothing when %s', async (_label, arrange) => {
+    arrange();
+    await renderSection(OFF);
+    await submitPassword();
+    await screen.findByTestId('qr');
+
+    expect(screen.queryByText(m['passkey.s44']())).toBeNull();
+    expect(screen.queryByRole('link', { name: m['passkey.s45']() })).toBeNull();
   });
 });

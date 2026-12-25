@@ -6,6 +6,7 @@ import { getLocale } from '@paraglide/runtime.js';
 import { ChevronDown } from 'lucide-react';
 import { useId, useState } from 'react';
 
+import { ConnectedAppIcon } from '@/components/connected-app-icon';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import {
   AlertDialog,
@@ -163,6 +164,7 @@ function ClientItem({ client }: { client: AiIntegrationClient }) {
     <li>
       <details className="group rounded-md border">
         <summary className="hover:bg-muted/50 focus-visible:ring-ring flex cursor-pointer list-none items-start gap-3 rounded-md p-3 focus-visible:ring-2 focus-visible:outline-none [&::-webkit-details-marker]:hidden">
+          <ConnectedAppIcon clientId={client.clientId} host={external ? client.metadataHost : null} className="mt-0.5 size-5" />
           <div className="min-w-0 flex-1 space-y-1">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <span className="min-w-0 font-semibold wrap-anywhere">{title}</span>

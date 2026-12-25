@@ -91,7 +91,7 @@ How external content and HTML in pages are displayed.
   - Ordinary Web pages (wiki, admin, login, editor) can never be displayed inside an `iframe`, whether the setting is on or off (the response headers refuse it). The only exception is the artifact relay document. A redirect from an external site therefore cannot show the admin UI inside a frame.
   - The change applies **from the next time a page or the edit preview is opened**. Tabs that are already open do not switch by themselves; reload them.
   - With multiple API replicas, stop viewing, keep a single replica for administration and confirm the save and GET, stop that replica too, restart all replicas so they re-read the setting, then resume viewing. Skipping this leaves a period in which replicas display differently.
-- **Trusted proxy CIDRs (trustedProxyCidrs)**: The addresses of the reverse proxies in front of the API, one IP address or CIDR per line. Empty by default, in which case `X-Forwarded-For` is not read and there is no per-IP limit. When set, the client address is the first hop in `X-Forwarded-For`, read from the right, that is not in the list, and two-step verification attempts (`POST /auth/two-factor/verify`) are limited to 20 per 5 minutes for each address.
+- **Trusted proxy CIDRs (trustedProxyCidrs)**: The addresses of the reverse proxies in front of the API, one IP address or CIDR per line. Empty by default, in which case `X-Forwarded-For` is not read and there is no per-IP limit. When set, the client address is the first hop in `X-Forwarded-For`, read from the right, that is not in the list, and two-step verification attempts (`POST /auth/two-factor/verify`) are limited to 20 per 5 minutes for each address. Passkey sign-in gets a per-address limit as well.
 
 > **Note**: If you need a site-wide Basic-auth gate, configure it at the
 > **reverse proxy** in front of Crowi (e.g. nginx), not in Crowi itself.
@@ -144,7 +144,8 @@ propagation alone.
 
 How people sign in, and who can create an account.
 
-- **Login methods**: The methods the login screen offers now. Email and password is always available. An external account such as Google joins this list and the login screen once its client ID and secret are saved in the plugin settings (`/admin/plugins`). See [Signing in with an external account](./federated-auth) for the setup and the environment variables it needs.
+- **Login methods**: The ways to sign in to this wiki: a row for email and password, a "Passkey" row when the wiki can use passkeys, and a row for each external account. Every external account whose plugin is installed is listed, each with an on/off switch. Only the ones that are set up and switched on appear on the login screen (a row that is not set up says so and links to the plugin settings). The client ID and secret are saved in the plugin settings (`/admin/plugins`). See [Signing in with an external account](./federated-auth) for the setup, the environment variables it needs and what switching off does.
+- **Ways to register**: "Email and password, or an external account" (the default) or "External accounts only". With external accounts only, the registration page shows just the external account buttons and the login screen folds the password fields. Accepting an invitation, signing in for existing users and creating the first administrator are unchanged. It cannot be chosen while no external account is usable.
 - **Registration mode (registrationMode)**: Controls how new users register.
   - `Open` — anyone can register; usable right after email confirmation.
   - `Restricted` — anyone can apply, but an **administrator must approve** the
@@ -162,6 +163,8 @@ How people sign in, and who can create an account.
   - `admin@example.com` — that exact full address only
   - `@example.com` — any local-part at that domain
   - `example.com` — that domain or any subdomain of it
+
+With external accounts only, the `Restricted` mode still waits for approval and the `Closed` mode still refuses registration through an external account. In the `Open` mode with an empty whitelist, anyone with an external account can register.
 
 The registration mode and the whitelist apply both to sign-up with an email address and password and to a first sign-in with an external account. The confirmation email is sent only for the former.
 
@@ -205,10 +208,11 @@ Inviting, resetting a password and resending an invite need [mail to be configur
 | Edit profile | Change a user's display name and email address |
 | Admin permission | Grant or revoke admin permission |
 | Status change | Activate (ACTIVE) or suspend (SUSPENDED) a user |
-| Reset password | Mail an **active** user a password-reset link (valid for 1 hour, single use). Their current password stops working as soon as it is sent. Neither a password nor the link is shown to the administrator. Suspended, pending and invited users cannot be sent one, and neither can you yourself (change your own password in your personal settings). It is also refused while `CLIENT_URL` is not set on the server |
+| Reset password | Mail an **active** user a password-reset link (valid for 1 hour, single use). Their current password stops working and **every passkey is removed** as soon as it is sent. Neither a password nor the link is shown to the administrator. Suspended, pending and invited users cannot be sent one, and neither can you yourself (change your own password in your personal settings). It is also refused while `CLIENT_URL` is not set on the server |
+| Remove two-step verification | Removes the authenticator app, backup codes and every passkey of someone who, for example, lost both their phone and their backup codes. Each row of the user list shows whether two-step verification is on, whether the backup codes were saved and how many passkeys there are. Before you run it, confirm by phone or in person that the request comes from the account's owner, and write a reason (it is kept in the security record; do not put secrets in it). If you have not signed in within the last 5 minutes, you sign in again inside the dialog. **Removed**: the authenticator app, backup codes and passkeys. They are signed out on every device, their personal access tokens and authorized apps stop working, and password reset links already sent stop working. **Kept**: the password, the account status, admin permission and linked external accounts. They are notified by email (if it cannot be sent, the screen says so; let them know another way). You cannot use it on your own account |
 | Resend invite | Resend the invitation email to an **INVITED** user (a fresh invite token is issued) |
 | Delete | Physically remove an **INVITED** user (users who have ever activated cannot be deleted) |
-| View / unlink a federated identity | A row shows that provider's brand mark when the account is linked to an external provider, and the row menu can unlink it. If the target is an active user with no password, unlinking also mails them a password-reset link and signs them out (the unlink is refused unless both mail and `CLIENT_URL` are configured). Otherwise refused are **unlinking your own identity** and **an instance with password sign-in disabled** |
+| View / unlink a federated identity | A row shows that provider's brand mark when the account is linked to an external provider, and the row menu can unlink it. If the target is an active user with no password, unlinking also mails them a password-reset link and signs them out (the unlink is refused unless both mail and `CLIENT_URL` are configured). Otherwise only **unlinking your own identity** is refused |
 
 ### How suspended and deleted users appear
 
@@ -240,9 +244,9 @@ are hidden).
 
 Clicking "Resend invite" issues a new invite token and resends the invitation email. The invite token is valid for **7 days**. There is no need to explicitly invalidate the old token — the status check on acceptance prevents a double acceptance. A send failure surfaces an inline error.
 
-> **Note**: An admin-initiated password reset **signs that account out of every existing login session and disables its current password** at the moment the link is sent, so when you suspect an account has been taken over the reset is itself what evicts the intruder. The user gets back in by setting a new password from the link in the mail. The reset also kills password-reset links already mailed to the user, and an email-address change they requested but have not confirmed yet (they can request it again after signing in). If the mail cannot be sent, reset again, or have the user use "Forgot your password?" on the sign-in screen. **Personal access tokens and OAuth-connected apps are revoked when the user uses the link to set the new password**. If you need them cut off before that, set the account's status to **SUSPENDED**: a suspended user's requests are refused whatever credential they present.
+> **Note**: An admin-initiated password reset **signs that account out of every existing login session and disables its current password** at the moment the link is sent, so when you suspect an account has been taken over the reset is itself what evicts the intruder. The user gets back in by setting a new password from the link in the mail. The reset also kills password-reset links already mailed to the user, and an email-address change they requested but have not confirmed yet (they can request it again after signing in). Two-factor authentication and backup codes stay as they are. If the mail cannot be sent, the password and passkeys are already disabled: fix the mail setup and reset again, or have the user use "Forgot your password?" on the sign-in screen. **Personal access tokens and OAuth-connected apps are revoked when the user uses the link to set the new password**. If you need them cut off before that, set the account's status to **SUSPENDED**: a suspended user's requests are refused whatever credential they present.
 
-Changing a user's email address from the admin panel signs that user out of every browser session and invalidates the password-reset links already sent. Personal access tokens and OAuth-connected apps (such as the CLI and the mobile app) keep working; to cut them off, set the account's status to **SUSPENDED**.
+Changing a user's email address from the admin panel signs that user out of every browser session and invalidates the password-reset links already sent. Personal access tokens, OAuth-connected apps (such as the CLI and the mobile app) and registered passkeys keep working, so whoever holds one of the passkeys can sign in again. To cut all of them off, set the account's status to **SUSPENDED**; to remove only the passkeys, reset the password.
 
 Password resets, external-account unlinks and email-address changes are recorded in the change history on the admin "Access" screen, with the administrator who did it, the target and the time. Cancelling a pending page creation is recorded in the same list.
 
@@ -476,7 +480,7 @@ Grant changes and draft publishes do not move a path, so they are never part of 
 
 ## Recovering an account locked out of two-factor authentication (mfa disable)
 
-A user who has lost both the authenticator device and the backup codes cannot sign in. `crowi-admin mfa disable` removes two-factor authentication from that one account. It is also the way back after `CROWI_ENCRYPTION_KEY` was lost or changed, when authenticator codes no longer verify.
+A user who has lost both the authenticator device and the backup codes cannot sign in. Use **Remove two-step verification** in the row menu under [Users](#users) in the admin panel first. The command is for when the only administrator is locked out, or the admin panel cannot be reached. `crowi-admin mfa disable` removes two-factor authentication, backup codes and every passkey from that one account, including an account that only has passkeys (one with neither is left unchanged). The password and linked external accounts stay. It is also the way back after `CROWI_ENCRYPTION_KEY` was lost or changed, when authenticator codes no longer verify.
 
 ```bash
 crowi-admin mfa disable --user alice@example.com --reason "lost phone, identity checked by phone"
@@ -520,10 +524,11 @@ On `mfa disable failed.`, run the same command again.
 
 ### What happens afterwards
 
-- The account's web sessions, personal access tokens and OAuth tokens are rejected immediately. Open realtime connections (the editor, presence, notifications) close within 15 seconds.
+- The account's web sessions, personal access tokens, OAuth tokens and pending password recoveries are rejected immediately. Open realtime connections (the editor, presence, notifications) close within 15 seconds.
 - Password reset links already sent to the account stop working too. If the user needs to reset their password, request a new link after running the command.
 - The user signs in with their password as before, without a second factor, and can set up two-factor authentication again from `/me`.
 - Linked external accounts (Google and so on) stay and can still sign in. The command names the ones that remain (`linkedProviders` with `--json`; `null` if they could not be read). Unlink any the owner does not recognize from the row menu under [Users](#users).
+- When passkeys were removed, the command prints their number and tries to notify the owner by mail (`passkey notice: sent` or `unavailable`). The reset succeeds either way, also when mail or the encryption key is not working.
 - A `two_factor.admin_reset` security event is recorded with your reason. The command prints `audit: recorded` or `audit: not recorded`; the removal stands either way.
 
 ### No downtime needed
@@ -533,3 +538,17 @@ Run it while the api is up. Redis is not used, and no Crowi administrator accoun
 ### If it stops partway
 
 The removal is a single update of the user. If the process dies before it, nothing has changed. If it dies after it, the removal is in effect but the security event may be missing. Running the command again then reports that two-factor authentication is not enabled, changes nothing and records no event.
+
+## Going back to a version without passkeys (mfa purge-passkeys)
+
+An older build does not know about passkeys: resetting a password there does **not** revoke them, and they would come back after upgrading again. Remove them all before you start an older version.
+
+1. Tell users that every passkey will be removed, and make sure they can still sign in: a password, two-factor codes or backup codes, mail for a password reset, or an external sign-in.
+2. Stop **every** api replica.
+3. With the **new** version's CLI, run `crowi-admin mfa purge-passkeys --yes` (add `--json` for one line of JSON).
+4. Check that the exit code is `0` and that both `remainingPasskeys` and `remainingChallenges` are `0`.
+5. Start the older version.
+
+The command removes the keys of every account, whatever its status or address, and the pending passkey challenges, and ends the web sessions of the accounts that had keys. Passwords, two-factor settings, backup codes and linked external accounts stay. Everyone has to register again after you upgrade.
+
+Exit code `1` means it did not finish (including an interruption): run it again, or stay on a version that knows passkeys. Exit code `2` means an invalid option. Do not start an older version before the purge completes. Run it again after restoring a backup or importing a database that may hold keys.

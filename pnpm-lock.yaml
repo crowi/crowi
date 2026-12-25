@@ -723,6 +723,9 @@ importers:
       mongodb:
         specifier: ^7.10.0
         version: 7.10.0(@aws-sdk/credential-providers@3.826.0)
+      otplib:
+        specifier: 13.6.0
+        version: 13.6.0
       tsx:
         specifier: ^4.19.2
         version: 4.22.3
@@ -1426,6 +1429,9 @@ importers:
       '@lezer/highlight':
         specifier: ^1.2.3
         version: 1.2.3
+      '@simplewebauthn/browser':
+        specifier: 14.2.0
+        version: 14.2.0
       '@tanstack/react-query':
         specifier: ^5.64.2
         version: 5.90.17(react@19.2.3)
@@ -5141,6 +5147,9 @@ packages:
 
   '@shikijs/vscode-textmate@10.0.2':
     resolution: {integrity: sha512-83yeghZ2xxin3Nj8z1NMd/NCuca+gsYXswywDy5bHvwlWL8tpTQmzGeUuHd9FC3E/SBEMvzJRwWEOz5gGes9Qg==}
+
+  '@simplewebauthn/browser@14.2.0':
+    resolution: {integrity: sha512-NQlI3PqGBCJ6HN/VdEltGWr4fqPawbDftgULgMJKd9H84rcJ/I7u11zXjCz7hBHf3/RlhOhXIeuPJo7jbJhu7w==}
 
   '@simplewebauthn/server@14.2.1':
     resolution: {integrity: sha512-SXV9oOVsVoS22waxI5QvOVjUSZ+n7BTIbbMkl2MoAJ2D+EoCLaTUOVm454wVScLDmu//H3SpNfvDWrwZfsM2eA==}
@@ -14346,6 +14355,8 @@ snapshots:
       '@types/hast': 3.0.4
 
   '@shikijs/vscode-textmate@10.0.2': {}
+
+  '@simplewebauthn/browser@14.2.0': {}
 
   '@simplewebauthn/server@14.2.1':
     dependencies:

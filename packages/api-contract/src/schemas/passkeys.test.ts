@@ -25,7 +25,7 @@ const assertion = () => ({
 
 describe('passkey schemas', () => {
   it('names every unavailable reason and nothing else', () => {
-    for (const reason of ['PUBLIC_URL_UNAVAILABLE', 'INSECURE_ORIGIN', 'INVALID_RP_ID', 'LOCAL_SIGN_IN_DISABLED']) {
+    for (const reason of ['PUBLIC_URL_UNAVAILABLE', 'INSECURE_ORIGIN', 'INVALID_RP_ID']) {
       assert.equal(ok(PasskeyCapabilitySchema, { available: false, reason }), true);
     }
     assert.equal(ok(PasskeyCapabilitySchema, { available: true, rpId: 'wiki.example.com', origin: 'https://wiki.example.com' }), true);

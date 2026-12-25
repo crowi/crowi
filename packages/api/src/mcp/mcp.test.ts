@@ -7,7 +7,7 @@
  * — see `mcp/auth.ts`), per-tool scope enforcement, and
  * in-process dispatch are all exercised end-to-end. Covers:
  *
- *   (a) `tools/list` returns all 47 tools.
+ *   (a) `tools/list` returns all 48 tools.
  *   (b) `crowi_get_page` returns a real page's body.
  *   (c) a read-only (`pages:read`) PAT calling a write tool gets the
  *       dispatched route's 403 INSUFFICIENT_SCOPE mapped to `isError`.
@@ -21,12 +21,12 @@
  *       `User.findById` throw surfaces as 500, not a masked 401.
  */
 
-import { createHash } from 'node:crypto';
 import { Types } from 'mongoose';
 import type { UserDocument } from 'src/models/user';
 import { SEARCH_RECORDING_ENABLED_KEY } from 'src/service/search-miss-recording';
 import { VALID_ARTIFACT_HTML, validArtifactHtml } from 'src/test/artifact-fixtures';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
+import { enableArtifactDelivery } from 'src/test/embedded-artifact-helpers';
 import { creationFor } from 'src/test/page-write-helpers';
 import { enrollTotpForTest } from 'src/test/mfa-fixtures';
 import { app, crowi, Fixture } from 'src/test/setup';
@@ -202,7 +202,7 @@ describe('MCP server (/api/mcp)', () => {
     expect(res.status).toBe(401);
   });
 
-  it('lists all 47 tools via tools/list', async () => {
+  it('lists all 48 tools via tools/list', async () => {
     const res = await callMcp(fullPatToken, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
     expect(res.status).toBe(200);
     const rpc = parseRpc(res);
@@ -217,6 +217,7 @@ describe('MCP server (/api/mcp)', () => {
         'crowi_begin_attachment_upload',
         'crowi_create_page',
         'crowi_delete_page',
+        'crowi_embed_html',
         'crowi_get_backlinks',
         'crowi_get_page',
         'crowi_get_page_history',
@@ -259,7 +260,7 @@ describe('MCP server (/api/mcp)', () => {
         'crowi_read_feed',
       ].sort(),
     );
-    expect(names).toHaveLength(47);
+    expect(names).toHaveLength(48);
   });
 
   describe('crowi_begin_attachment_upload', () => {
@@ -294,14 +295,14 @@ describe('MCP server (/api/mcp)', () => {
       expect([...(tool?.inputSchema.required ?? [])].sort()).toEqual(['filename', 'page_id', 'size_bytes']);
 
       const instructions = buildServerInstructions({ guidelines: null, canUploadFiles: true });
-      expect(instructions).toContain('crowi_begin_attachment_upload');
-      expect(instructions).toContain('`artifact: true`');
-      expect(instructions).toContain('its own paragraph');
+      for (const phrase of ['crowi_embed_html', 'crowi_begin_attachment_upload', '`artifact: true`', 'its own paragraph']) {
+        expect(instructions).toContain(phrase);
+      }
 
-      // The artifact page note shares those rules and must read exactly as it did before they were shared.
+      // The artifact page tools give the same rules, including what a browser drops without an error.
       const update = tools.find((t) => t.name === 'crowi_update_page')?.description ?? '';
-      const note = update.slice(update.indexOf("When content_type is 'artifact'"));
-      expect(createHash('sha256').update(note).digest('hex')).toBe('21e1f69180fc80a4f7fbcd975d11af63527cd95dd29dcee317e1d5d60aa3da62');
+      expect(update).toContain(ARTIFACT_HTML_RULES_NOTE);
+      expect(ARTIFACT_HTML_RULES_NOTE).toContain('the browser ignores it');
     });
 
     it('dispatches to the begin route and returns the upload URL as structuredContent', async () => {
@@ -323,19 +324,56 @@ describe('MCP server (/api/mcp)', () => {
       expect(result.content[0].text).not.toContain('photo.png');
     });
 
-    it('maps a PAT without attachments:write to an isError result (403 INSUFFICIENT_SCOPE)', async () => {
-      const pagesOnly = await patToken(user, ['pages:write']);
-      const res = await callMcp(pagesOnly, {
+    it('is listed, like crowi_embed_html, only to a credential that may add files', async () => {
+      const fileTools = async (token: string) => {
+        const res = await callMcp(token, { jsonrpc: '2.0', id: 3, method: 'tools/list' });
+        const tools = (parseRpc(res).result?.tools ?? []) as Array<{ name: string }>;
+        expect(tools.length).toBeGreaterThan(0);
+        return tools.map((t) => t.name).filter((name) => ['crowi_embed_html', 'crowi_begin_attachment_upload'].includes(name));
+      };
+      const lister = await createTestUser({ name: 'MCP Lister', username: 'mcpLister', email: 'mcp-lister@example.com' });
+      expect(await fileTools(await patToken(lister, ['pages:read', 'pages:write']))).toEqual([]);
+      expect(await fileTools(await patToken(lister, ['pages:read', 'attachments:write']))).toHaveLength(2);
+    });
+  });
+
+  describe('crowi_embed_html', () => {
+    let configSnapshot: ConfigRow[];
+    let embedToken: string;
+    beforeAll(async () => {
+      configSnapshot = await snapshotCrowiConfig(crowi);
+      // Its own user: the endpoint's rate limit counts calls per user.
+      const embedder = await createTestUser({ name: 'MCP Embedder', username: 'mcpEmbedder', email: 'mcp-embedder@example.com' });
+      embedToken = await patToken(embedder, ['pages:read', 'attachments:write']);
+    });
+    afterAll(() => restoreCrowiConfig(crowi, configSnapshot));
+
+    // Per test: jest restores the delivery spy between tests.
+    beforeEach(() => enableArtifactDelivery());
+
+    const embed = async (html: string) => {
+      const res = await callMcp(embedToken, {
         jsonrpc: '2.0',
-        id: 3,
+        id: 4,
         method: 'tools/call',
-        params: { name: 'crowi_begin_attachment_upload', arguments: { page_id: pageId, filename: 'photo.png', size_bytes: 1234 } },
+        params: { name: 'crowi_embed_html', arguments: { page_id: pageId, title: 'Sales chart', html } },
       });
-      expect(res.status).toBe(200);
-      const result = parseRpc(res).result as { isError?: boolean; content: Array<{ text: string }>; structuredContent?: { status?: number } };
+      return parseRpc(res).result as { isError?: boolean; content: Array<{ text: string }>; structuredContent?: Record<string, unknown> };
+    };
+
+    it('stores HTML sent in the call and returns the line for the page body', async () => {
+      const result = await embed('<p>chart</p>');
+      expect(result.isError).toBeFalsy();
+      const { attachment_id: id, markdown } = result.structuredContent ?? {};
+      expect(markdown).toBe(`[Sales chart](/api/attachments/${id}#crowi-artifact)`);
+      expect(result.content[0].text).toContain(String(markdown));
+      expect(result.content[0].text).toContain('crowi_update_page');
+    });
+
+    it('tells the AI which rule refused the HTML', async () => {
+      const result = await embed('<script src="https://evil.example/x.js"></script>');
       expect(result.isError).toBe(true);
-      expect(result.structuredContent?.status).toBe(403);
-      expect(result.content[0].text).toContain('INSUFFICIENT_SCOPE');
+      expect(JSON.stringify(result)).toMatch(/AI-R\d+/);
     });
   });
 
@@ -641,9 +679,11 @@ describe('MCP server (/api/mcp)', () => {
       const withFiles = await initialize(await patToken(guidelinesUser, ['pages:read', 'pages:write', 'attachments:write']));
       expect(withFiles).toContain('crowi_begin_attachment_upload');
 
-      // What an OAuth connection can hold at most.
+      // An OAuth connection approved before files were part of writing.
       const withoutFiles = await initialize(await patToken(guidelinesUser, ['pages:read', 'pages:write']));
       expect(withoutFiles).not.toContain('crowi_begin_attachment_upload');
+      expect(withoutFiles).not.toContain('crowi_embed_html');
+      expect(withoutFiles).toContain('connect again and allow');
       expect(withoutFiles).toContain('personal access token');
       expect(withoutFiles).toContain("`content_type: 'artifact'`");
     });
@@ -1299,7 +1339,7 @@ describe('MCP server (/api/mcp)', () => {
         expect(revertDescription).toContain(step);
       }
       expect(revertDescription).not.toMatch(/retry the (same )?revert/i);
-      expect(tools).toHaveLength(47);
+      expect(tools).toHaveLength(48);
       // Negative checks alone would pass on an emptied-out description too —
       // assert the replacement text actually mentions the discriminator.
       expect(byName('crowi_get_page')).not.toMatch(/^Read a wiki page \(markdown body/);

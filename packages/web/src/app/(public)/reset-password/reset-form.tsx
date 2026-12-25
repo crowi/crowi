@@ -89,6 +89,7 @@ export function ResetPasswordForm() {
           <CardTitle className="text-xl text-center">{m['auth.reset.heading']()}</CardTitle>
         </CardHeader>
         <CardContent>
+          <p className="text-muted-foreground mb-4 text-xs">{m['passkey.s40']()}</p>
           <TwoFactorCodeForm
             challengeToken={challenge.challengeToken}
             methods={challenge.methods}
@@ -151,6 +152,7 @@ export function ResetPasswordForm() {
               />
             </div>
           </div>
+          <p className="text-muted-foreground text-xs">{m['passkey.s40']()}</p>
           <Button type="submit" className="w-full" size="lg" disabled={isSubmitting}>
             {isSubmitting ? m['auth.reset.submitting']() : m['auth.reset.submit']()}
           </Button>

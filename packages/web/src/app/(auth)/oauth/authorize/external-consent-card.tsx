@@ -1,9 +1,10 @@
 'use client';
 
 import { useId, useState } from 'react';
-import { ShieldCheck, TriangleAlert } from 'lucide-react';
-import { EXTERNAL_SCOPE_CHOICES, type AuthorizeContextResponse } from '@crowi/api-contract';
+import { TriangleAlert } from 'lucide-react';
+import { type AuthorizeContextResponse, CROWI_MCP_CLIENT_ID, EXTERNAL_SCOPE_CHOICES } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
+import { ConnectedAppIcon } from '@/components/connected-app-icon';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -52,6 +53,14 @@ export function ExternalConsentCard({
   const [choice, setChoice] = useState<Choice>(scopeChoice.preselect);
   const id = useId();
   const choiceLabel = (value: Choice) => (value === 'read' ? m['oauth.consent.external_choice_read']() : m['oauth.consent.external_choice_read_write']());
+  const choiceHint = (value: Choice) => {
+    if (value === 'read')
+      return scopes.includes('feeds:read') ? m['oauth.consent.external_choice_read_hint_with_feeds']() : m['oauth.consent.external_choice_read_hint']();
+    if (!scopes.includes('feeds:write')) return m['oauth.consent.external_choice_read_write_hint']();
+    return scopes.includes('pages:write')
+      ? m['oauth.consent.external_choice_read_write_hint_with_feeds']()
+      : m['oauth.consent.external_choice_read_write_hint_feeds_only']();
+  };
   // A single `read_write` choice means the app holds no read permission at all.
   const fixedLabel = choice === 'read' ? choiceLabel(choice) : m['oauth.consent.external_choice_write_only']();
 
@@ -74,7 +83,7 @@ export function ExternalConsentCard({
           {metadataHost === null ? m['oauth.consent.local_badge']() : m['oauth.consent.external_badge']()}
         </span>
         <div className="flex items-center gap-2">
-          <ShieldCheck className="size-5 shrink-0 text-[var(--crowi-primary)]" />
+          <ConnectedAppIcon clientId={CROWI_MCP_CLIENT_ID} host={metadataHost} className="size-6" />
           <CardTitle className="break-words [overflow-wrap:anywhere]">{m['oauth.consent.external_title']({ name: clientName })}</CardTitle>
         </div>
         {metadataHost !== null && <CardDescription className="break-all">{metadataHost}</CardDescription>}
@@ -99,17 +108,23 @@ export function ExternalConsentCard({
           <fieldset className="space-y-2" disabled={disabled || isSubmitting}>
             <legend className="mb-2 text-sm font-medium">{m['oauth.consent.external_permission_legend']()}</legend>
             {scopeChoice.options.map((value) => (
-              <div key={value} className="flex items-center gap-2 text-sm">
+              <div key={value} className="flex items-start gap-2 text-sm">
                 <input
                   type="radio"
                   id={`${id}-${value}`}
                   name={`${id}-permission`}
                   value={value}
-                  className="accent-primary size-4 shrink-0"
+                  className="accent-primary mt-0.5 size-4 shrink-0"
+                  aria-describedby={`${id}-${value}-hint`}
                   checked={choice === value}
                   onChange={() => setChoice(value)}
                 />
-                <label htmlFor={`${id}-${value}`}>{choiceLabel(value)}</label>
+                <div>
+                  <label htmlFor={`${id}-${value}`}>{choiceLabel(value)}</label>
+                  <p id={`${id}-${value}-hint`} className="text-muted-foreground">
+                    {choiceHint(value)}
+                  </p>
+                </div>
               </div>
             ))}
           </fieldset>
@@ -117,6 +132,7 @@ export function ExternalConsentCard({
           <div className="space-y-1 text-sm">
             <p className="font-medium">{m['oauth.consent.external_permission_legend']()}</p>
             <p>{fixedLabel}</p>
+            <p className="text-muted-foreground">{choiceHint(choice)}</p>
           </div>
         )}
 

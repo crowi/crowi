@@ -4,6 +4,8 @@ import { CROWI_MCP_CLIENT_ID } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
 import { AlertCircle, Check, Copy, ExternalLink } from 'lucide-react';
+import { ClaudeMark, OpenAiMark } from '@/components/connected-app-marks';
+import { ConnectedAppIcon } from '@/components/connected-app-icon';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -67,8 +69,14 @@ function OAuthClientTabs({ endpoint, readOnly }: { endpoint: string; readOnly: b
       {readOnly && <p className="text-sm">{m['me.mcp.read_only_local']()}</p>}
       <Tabs defaultValue="claude" className="space-y-3">
         <TabsList>
-          <TabsTrigger value="claude">{m['me.mcp.tab_claude']()}</TabsTrigger>
-          <TabsTrigger value="codex">{m['me.mcp.tab_codex']()}</TabsTrigger>
+          <TabsTrigger value="claude">
+            <ClaudeMark />
+            {m['me.mcp.tab_claude']()}
+          </TabsTrigger>
+          <TabsTrigger value="codex">
+            <OpenAiMark />
+            {m['me.mcp.tab_codex']()}
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="claude" className="space-y-3">
@@ -99,13 +107,14 @@ function ExternalServices({ hosts, readOnly }: { hosts: readonly string[]; readO
         {hosts.map((host) => {
           const name = aiServiceName(host);
           return (
-            <li key={host} className="px-3 py-2 [overflow-wrap:anywhere]">
+            <li key={host} className="flex items-center gap-2 px-3 py-2 [overflow-wrap:anywhere]">
+              <ConnectedAppIcon host={host} />
               {name === null ? (
                 <span className="font-mono">{host}</span>
               ) : (
-                <>
+                <span>
                   <span className="font-medium">{name}</span> <span className="font-mono text-muted-foreground">{host}</span>
-                </>
+                </span>
               )}
             </li>
           );
@@ -136,8 +145,14 @@ function PatInstructions({ endpoint }: { endpoint: string }) {
         <Note>{m['me.mcp.token_placeholder_note']({ placeholder: TOKEN_PLACEHOLDER })}</Note>
         <Tabs defaultValue="claude" className="space-y-3">
           <TabsList>
-            <TabsTrigger value="claude">{m['me.mcp.tab_claude']()}</TabsTrigger>
-            <TabsTrigger value="codex">{m['me.mcp.tab_codex']()}</TabsTrigger>
+            <TabsTrigger value="claude">
+              <ClaudeMark />
+              {m['me.mcp.tab_claude']()}
+            </TabsTrigger>
+            <TabsTrigger value="codex">
+              <OpenAiMark />
+              {m['me.mcp.tab_codex']()}
+            </TabsTrigger>
           </TabsList>
 
           <TabsContent value="claude" className="space-y-3">

@@ -105,6 +105,15 @@ export async function saveExternalOAuthPolicy(crowi: Crowi, input: ExternalOAuth
 /** The widest set of scopes an external client can ever hold. */
 export const EXTERNAL_CLIENT_SCOPES: readonly Scope[] = EXTERNAL_SCOPE_CHOICES.read_write;
 
+/**
+ * The external scopes among `declared`. Adding files is part of writing pages for these clients, one choice on the
+ * consent screen, so it always comes with `pages:write` and never alone, also for a client recorded before it existed.
+ */
+export function externalScopesOf(declared: Iterable<string>): Scope[] {
+  const names = new Set(declared);
+  return EXTERNAL_CLIENT_SCOPES.filter((scope) => names.has(scope === 'attachments:write' ? 'pages:write' : scope));
+}
+
 /** The scopes an external client may hold under `policy`. */
 export function permittedExternalScopes(policy: ExternalOAuthPolicy): readonly Scope[] {
   return policy.scopeCap === 'read' ? EXTERNAL_SCOPE_CHOICES.read : EXTERNAL_SCOPE_CHOICES.read_write;

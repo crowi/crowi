@@ -19,11 +19,11 @@ export async function completeTestSignInCallback(
   deps: FederatedAuthRouteDeps,
   input: { name: string; returnedState: string; code: string | undefined; error: string | undefined },
 ): Promise<Response> {
-  const { crowi, stateUtil, getEnabledDriver, getAuthTestResultStore } = deps;
+  const { crowi, stateUtil, getConfiguredDriver, getAuthTestResultStore } = deps;
   const { name, returnedState, code, error } = input;
 
   const urls = crowi.getFederatedAuthPublicUrls();
-  const driver = urls ? getEnabledDriver(name) : null;
+  const driver = urls ? getConfiguredDriver(name) : null;
   if (!urls || !driver) {
     return c.json(PROVIDER_NOT_FOUND_BODY, 404);
   }

@@ -8,6 +8,14 @@ import { adminAuthProvidersRoutes } from '@crowi/api-contract';
 import { Types } from 'mongoose';
 
 import { listExternalGroupRoles, listFederatedAuthProviders, resolveMemberDirectory } from 'src/auth/external-member-directory';
+import {
+  countSignInDependencies,
+  DISABLED_PROVIDERS_KEY,
+  hasUsableProvider,
+  isProviderDisabled,
+  readDisabledProviders,
+  readRegistrationMethods,
+} from 'src/auth/sign-in-policy';
 import type Crowi from 'src/crowi';
 import { runExternalRoleSyncNow } from 'src/service/page-access/external-role-sync-now';
 import { createLogger } from 'src/util/logger';
@@ -26,13 +34,53 @@ const logFailure = (operation: string, err: unknown): void => {
   });
 };
 
+const conflictBody = <Code extends 'WOULD_LOCK_OUT_SELF' | 'NO_USABLE_PROVIDER'>(code: Code, message: string) => ({ error: { code, message } });
+
+/** Every registered provider with its switch and the number of people who depend on it. */
+async function listProviderRows(crowi: Crowi) {
+  const counts = await countSignInDependencies(crowi);
+  return listFederatedAuthProviders(crowi).map((provider) => ({
+    ...provider,
+    enabled: !isProviderDisabled(crowi, provider.name),
+    ...(counts.get(provider.name) ?? { linkedUsers: 0, usersWithoutOtherSignIn: 0 }),
+  }));
+}
+
 export const registerAdminAuthProvidersRoutes = (app: CrowiRouteApp, crowi: Crowi) =>
   app
     .openapi(adminAuthProvidersRoutes.listAuthProvidersRoute, async (c) => {
       try {
-        return c.json({ items: listFederatedAuthProviders(crowi) }, 200);
+        const canSendPasswordReset = crowi.getMailer().isConfigured() && Boolean(crowi.getBaseUrl());
+        return c.json({ items: await listProviderRows(crowi), canSendPasswordReset }, 200);
       } catch (err) {
         logFailure('list-providers', err);
+        return c.json(INTERNAL_ERROR_BODY, 500);
+      }
+    })
+    .openapi(adminAuthProvidersRoutes.updateAuthProviderRoute, async (c) => {
+      const { name } = c.req.valid('param');
+      const { enabled } = c.req.valid('json');
+      try {
+        if (!listFederatedAuthProviders(crowi).some((provider) => provider.name === name)) return c.json(providerNotFoundBody, 404);
+
+        const disabled = readDisabledProviders(crowi);
+        const next = enabled ? disabled.filter((entry) => entry !== name) : [...new Set([...disabled, name])];
+        if (!enabled && !disabled.includes(name)) {
+          const own = await countSignInDependencies(crowi, { userId: c.get('user')._id });
+          if ((own.get(name)?.usersWithoutOtherSignIn ?? 0) > 0) {
+            return c.json(conflictBody('WOULD_LOCK_OUT_SELF', 'Set a password for your account first: you would have no way to sign in'), 409);
+          }
+          // Only the change that removes the last provider: an already broken setup must stay repairable.
+          if (readRegistrationMethods(crowi) === 'external-only' && hasUsableProvider(crowi, disabled) && !hasUsableProvider(crowi, next)) {
+            return c.json(conflictBody('NO_USABLE_PROVIDER', 'Registration is limited to external accounts and this is the last usable provider'), 409);
+          }
+        }
+        await crowi.getConfigService().saveConfigValue('crowi', DISABLED_PROVIDERS_KEY, next);
+
+        const row = (await listProviderRows(crowi)).find((provider) => provider.name === name);
+        return row ? c.json(row, 200) : c.json(providerNotFoundBody, 404);
+      } catch (err) {
+        logFailure('update-provider', err);
         return c.json(INTERNAL_ERROR_BODY, 500);
       }
     })

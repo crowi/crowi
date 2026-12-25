@@ -20,21 +20,26 @@ export function setEditorOwner(owner: string | null | undefined): void {
 }
 
 /**
- * The `userId` claim of a JWT payload (no signature verification: it only tells
- * whose credential a token is). `null` when absent or unreadable.
+ * The claims of a JWT payload (no signature verification: they only tell whose
+ * credential a token is, and of which kind). `null` when absent or unreadable.
  */
-export function readUserId(token: string | null): string | null {
+export function readClaims(token: string | null): { userId?: unknown; type?: unknown } | null {
   if (!token) return null;
   const payload = token.split('.')[1];
   if (!payload) return null;
   try {
     const b64 = payload.replace(/-/g, '+').replace(/_/g, '/');
     const json = atob(b64.padEnd(b64.length + ((4 - (b64.length % 4)) % 4), '='));
-    const claims = JSON.parse(json) as { userId?: unknown };
-    return typeof claims.userId === 'string' && claims.userId !== '' ? claims.userId : null;
+    return JSON.parse(json) as { userId?: unknown; type?: unknown } | null;
   } catch {
     return null;
   }
+}
+
+/** The `userId` claim; `null` when absent or unreadable. */
+export function readUserId(token: string | null): string | null {
+  const userId = readClaims(token)?.userId;
+  return typeof userId === 'string' && userId !== '' ? userId : null;
 }
 
 /**

@@ -17,10 +17,8 @@ import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/
  * - The app and mail settings hooks use a *different* shape (return null on
  *   non-200, parse 400 ZodIssues into per-field errors, invalidate instead
  *   of setQueryData). Those don't fit here — keep them inline.
- * - The 422 validation error path is opt-in via `mapValidationError`. No
- *   current call site uses it (share / security omit it and fall through to
- *   the generic Error); it is retained for sections that need to surface a
- *   discriminated validation failure.
+ * - A refused update is opt-in via `mapValidationError`: a section that omits
+ *   it, or returns null from it, falls through to the generic Error.
  */
 
 interface ErrorBody {
@@ -44,7 +42,7 @@ interface AdminSettingsHooksConfig<Settings, UpdateRequest> {
   /** User-facing fallback message when update fails for an unknown reason. */
   updateErrorMessage: string;
   /**
-   * Optional 422 mapper. Returning a non-null Error replaces the generic
+   * Optional mapper for a 400 / 409 / 422 refusal. Returning a non-null Error replaces the generic
    * one — lets a section surface a discriminated validation failure with its
    * own `code` instead of the localised message string.
    */
@@ -106,12 +104,8 @@ export function createAdminSettingsHooks<Settings, UpdateRequest>(
           return (await response.json()) as Settings;
         }
         const body = await readJson(response);
-        // `admin.artifact`'s
-        // `ARTIFACT_SETTINGS_REJECTED` is a 400, not the 422 every other
-        // section's `mapValidationError` was written against; widening this
-        // condition is additive (existing 422-only callers are unaffected
-        // since they never see a 400 body here in the first place).
-        if ((response.status === 422 || response.status === 400) && mapValidationError && isErrorBody(body)) {
+        // A refusal of the input itself arrives as 400 or 422, and one that depends on the current state of the wiki as 409.
+        if ((response.status === 422 || response.status === 400 || response.status === 409) && mapValidationError && isErrorBody(body)) {
           const mapped = mapValidationError(body);
           if (mapped) throw mapped;
         }

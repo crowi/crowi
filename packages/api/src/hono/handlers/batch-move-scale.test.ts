@@ -2,14 +2,14 @@ import { validateEnvelopeField } from 'src/models/authorization-operation';
 import * as planner from 'src/service/page-access/batch-move-planner';
 import { SCALE_TIMEOUT_MS, useBatchMoveScale } from 'src/test/batch-move-scale-fixtures';
 
-/** `/pages/batch-moves*` at the size limits: 500 Pages and 500 replaced stubs. */
+/** `/pages/batch-moves*` in size: a run long enough to be cut off, and the limit of 500 Pages and 500 replaced stubs. */
 describe('Routes /api/pages/batch-moves at the Page limits (Hono)', () => {
   const { tagOf, pagesCollection, nextKey, operationOf, moveOf, preview, execute, tokenOf, finish, bulkPages, acceptInvalidations } = useBatchMoveScale();
 
   it(
-    'accepts 500 Pages, answers 202 past the deadline and finishes with the same key (AC-21)',
+    'accepts 150 Pages, answers 202 past the deadline and finishes with the same key (AC-21)',
     async () => {
-      const ids = await bulkPages(Array.from({ length: 500 }, (_, i) => `${tagOf()}/big/p${String(i).padStart(3, '0')}`));
+      const ids = await bulkPages(Array.from({ length: 150 }, (_, i) => `${tagOf()}/big/p${String(i).padStart(3, '0')}`));
       const moves = [moveOf('/big', '/moved')];
       const token = await tokenOf(moves);
       const realNow = Date.now.bind(Date);
@@ -31,13 +31,11 @@ describe('Routes /api/pages/batch-moves at the Page limits (Hono)', () => {
       acceptInvalidations();
 
       const replanned = jest.spyOn(planner, 'planBatchMove');
-      const started = Date.now();
       const done = await finish(moves, token, key);
-      console.log(`500 Pages resumed in ${Date.now() - started}ms`);
       expect(done.status).toBe(200);
       expect(replanned).not.toHaveBeenCalled();
-      expect(done.body.counts).toMatchObject({ pages: 500, moved: 500 });
-      expect(await pagesCollection().countDocuments({ _id: { $in: ids }, path: { $regex: `^${tagOf()}/moved/` }, accessPolicyTransition: null })).toBe(500);
+      expect(done.body.counts).toMatchObject({ pages: 150, moved: 150 });
+      expect(await pagesCollection().countDocuments({ _id: { $in: ids }, path: { $regex: `^${tagOf()}/moved/` }, accessPolicyTransition: null })).toBe(150);
       const operation = await operationOf(key);
       for (const field of ['intent', 'progress', 'result'] as const) expect(validateEnvelopeField(operation[field])).toBeNull();
       expect(JSON.stringify(operation.intent).length + JSON.stringify(operation.result).length).toBeLessThan(2000);

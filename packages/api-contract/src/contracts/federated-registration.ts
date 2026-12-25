@@ -65,7 +65,7 @@ export const submitFederatedRegistrationRoute = createRoute({
       content: { 'application/json': { schema: ApiErrorSchema } },
     },
     409: {
-      description: 'Username/email already taken, or the identity is already linked to a different user',
+      description: 'Username/email already taken, the identity is already linked to a different user, or the provider was switched off (PROVIDER_DISABLED)',
       content: { 'application/json': { schema: ApiErrorSchema } },
     },
     500: {

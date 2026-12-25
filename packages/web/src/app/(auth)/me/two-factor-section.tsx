@@ -4,9 +4,11 @@ import type { TwoFactorStatusResponse } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
 import { useRef, useState } from 'react';
+import { PasskeyReviewLink } from '@/components/passkey/passkey-review-link';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
+import { useHasPasskeys } from '@/lib/use-passkeys';
 import { useTwoFactorStatus } from '@/lib/use-two-factor';
 import { TwoFactorFactorDialog } from './two-factor-factor-dialog';
 import { TwoFactorSetupDialog } from './two-factor-setup-dialog';
@@ -15,8 +17,9 @@ const LOW_BACKUP_CODES = 3;
 
 type Dialog = 'setup' | 'regenerate' | 'disable';
 
-export function TwoFactorSection() {
+export function TwoFactorSection({ ownerId }: { ownerId: string }) {
   const { data: status, isLoading } = useTwoFactorStatus();
+  const hasPasskeys = useHasPasskeys(ownerId);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [justEnabled, setJustEnabled] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -44,13 +47,27 @@ export function TwoFactorSection() {
     <div ref={rootRef} tabIndex={-1} className="min-w-0 space-y-4">
       {justEnabled && (
         <Alert variant="success">
-          <AlertDescription>{m['me.two_factor.enabled_done']()}</AlertDescription>
+          <AlertDescription>
+            <p>{m['me.two_factor.enabled_done']()}</p>
+            {hasPasskeys && (
+              <>
+                <p>{m['passkey.s44']()}</p>
+                <PasskeyReviewLink />
+              </>
+            )}
+          </AlertDescription>
         </Alert>
       )}
       <TwoFactorState status={status} onOpen={openDialog} />
 
       {/* Outside the state branches: enabling changes the state while the codes are still on screen. */}
-      <TwoFactorSetupDialog open={dialog === 'setup'} onOpenChange={close} onEnabled={() => setJustEnabled(true)} onRestoreFocus={restoreFocus} />
+      <TwoFactorSetupDialog
+        open={dialog === 'setup'}
+        hasPasskeys={hasPasskeys}
+        onOpenChange={close}
+        onEnabled={() => setJustEnabled(true)}
+        onRestoreFocus={restoreFocus}
+      />
       <TwoFactorFactorDialog mode="regenerate" open={dialog === 'regenerate'} onOpenChange={close} onRestoreFocus={restoreFocus} />
       <TwoFactorFactorDialog mode="disable" open={dialog === 'disable'} onOpenChange={close} onRestoreFocus={restoreFocus} />
     </div>

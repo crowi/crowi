@@ -48,7 +48,8 @@ export type ResetAllCredentialsResult =
   | { ok: true; user: UserDocument; auditRecorded: boolean; passkeysRemoved: number }
   | { ok: false; reason: 'user-not-found' | 'nothing-to-reset' };
 
-const HAS_FACTOR = { $or: [{ 'mfa.totp.enabledAt': { $ne: null } }, { 'mfa.passkeys.0': { $exists: true } }] };
+/** The accounts that have a second factor to remove: two-factor on, or at least one passkey. */
+export const HAS_FACTOR = { $or: [{ 'mfa.totp.enabledAt': { $ne: null } }, { 'mfa.passkeys.0': { $exists: true } }] };
 
 /**
  * For authenticated callers only. One update moves every fence and drops the
@@ -100,7 +101,7 @@ export async function resetAllCredentials(crowi: Crowi, input: ResetAllCredentia
   const passkeyAuditRecorded = await recordPasskeyRecovery(crowi, {
     user,
     removed: passkeysRemoved,
-    source: 'operator',
+    source: input.actorId ? 'admin' : 'operator',
     actorId: input.actorId ?? null,
     reason: input.reason,
     operationId: input.operationId,

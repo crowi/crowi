@@ -25,10 +25,12 @@ import { Types } from 'mongoose';
 
 import type Crowi from 'src/crowi';
 import type { PersonalAccessTokenDocument } from 'src/models/personal-access-token';
+import { hasSecondFactor } from 'src/service/mfa-operator-recovery';
 import { INITIAL_API_CREDENTIAL_VERSION } from 'src/util/jwt';
 
 import type { CrowiRouteApp } from '../app';
 import { INTERNAL_ERROR_BODY } from './_helpers/errors';
+import { hasRecentSignIn, RECENT_AUTH_BODY } from './_helpers/passkey-http';
 
 const debug = Debug('crowi:hono:handlers:access-token');
 
@@ -94,6 +96,12 @@ export const registerAccessTokenRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
       const uniqueScopes = [...new Set(scopes)];
 
       try {
+        // A token outlives the session it was made from, so an account that protects itself with a second factor
+        // has to have signed in just now to make one.
+        if ((await hasSecondFactor(crowi, user._id)) && !hasRecentSignIn(c)) {
+          return c.json(RECENT_AUTH_BODY, 409);
+        }
+
         const { token, tokenHash } = PersonalAccessToken.generateToken();
         const created = await PersonalAccessToken.create({
           tokenHash,
