@@ -701,6 +701,19 @@ function isFlowNode(node: LNode): boolean {
   return node.type === 'element' && !PHRASING_TAGS.has(String(node.tagName)) && node.tagName !== 'svg' && node.tagName !== 'math';
 }
 
+/**
+ * Whether a generated fragment can sit inside a phrasing wrapper such as `ins` / `del` and stay there: the same
+ * parser and the same predicate that decide hoisting above, so a `false` here is exactly "would be moved out".
+ */
+export function isWrappableGeneratedHtml(value: string): boolean {
+  try {
+    return !parseFragment(value).some(isFlowNode);
+  } catch (error) {
+    if (error instanceof SanitizeFailureError) return false;
+    throw error;
+  }
+}
+
 function isBlank(nodes: LNode[]): boolean {
   return nodes.every((n) => n.type === 'text' && String(n.value).trim() === '');
 }

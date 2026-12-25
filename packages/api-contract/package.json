@@ -10,6 +10,13 @@
   "main": "dist/index.js",
   "module": "dist/index.mjs",
   "types": "dist/index.d.ts",
+  "typesVersions": {
+    "*": {
+      "html-sanitizer": [
+        "dist/html-sanitizer.d.ts"
+      ]
+    }
+  },
   "sideEffects": false,
   "exports": {
     ".": {
