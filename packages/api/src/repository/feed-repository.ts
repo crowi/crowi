@@ -48,4 +48,6 @@ export type FeedRepository = Readonly<{
   countByOwner: (ownerId: string) => Promise<number>;
   /** Up to `limit` feeds `actorId` sees under `scope`, newest `updatedAt` then id first, older than `position`. */
   listVisible: (input: FeedListReadInput) => Promise<FeedListReadResult>;
+  /** The same feeds as `listVisible`, each with its definition. */
+  listVisibleWithDefinition: (input: FeedListReadInput) => Promise<Readonly<{ rows: readonly FeedRecord[]; hasMore: boolean }>>;
 }>;

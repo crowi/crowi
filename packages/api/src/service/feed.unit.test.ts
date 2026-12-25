@@ -62,6 +62,7 @@ const setup = (options: SetupOptions = {}) => {
     deleteWorkspaceById: jest.fn(async () => true),
     countByOwner: jest.fn(async () => options.count ?? 0),
     listVisible: jest.fn(async () => ({ rows: [record()], hasMore: false })),
+    listVisibleWithDefinition: jest.fn(async () => ({ rows: [record()], hasMore: false })),
   } satisfies FeedRepository;
   const userRepository = {
     findByUsernames: jest.fn(async (names: readonly string[]) => users.filter((u) => names.includes(u.username as string))),
@@ -71,6 +72,15 @@ const setup = (options: SetupOptions = {}) => {
     findFeedPage: jest.fn(async () => ({ rows: options.rows ?? [], hasMore: options.hasMore ?? false })),
     findFeedCandidates: jest.fn(async () => options.rows ?? []),
     findReadableFeedPositions: jest.fn(async () => []),
+    findFeedPageRevisions: jest.fn(async () => ({ rows: [], hasMore: false })),
+    readReadablePageRevisions: jest.fn(async () => []),
+  };
+  const reads = {
+    findByUserAndPageIds: jest.fn(async () => new Map()),
+    setReadState: jest.fn(async () => null),
+    setReadStates: jest.fn(async () => undefined),
+    findOrCreateBaseline: jest.fn(async ({ baselineAt }: { baselineAt: Date }) => baselineAt),
+    removeByPageId: jest.fn(async () => undefined),
   };
   const capabilities = options.capabilities === undefined ? { timeSort: true } : options.capabilities;
   const driver = {
@@ -101,7 +111,7 @@ const setup = (options: SetupOptions = {}) => {
     readCatalog: jest.fn(async (_actor: FeedRoleActor) => catalog),
     readMembers: jest.fn(async (ids: readonly string[]) => new Map(ids.map((roleId) => [roleId, options.members?.[roleId] ?? []]))),
   };
-  const deps: FeedServiceDependencies = { feeds, users: userRepository, pages, authorizer, access, relations, roleReader, search };
+  const deps: FeedServiceDependencies = { feeds, users: userRepository, pages, reads, authorizer, access, relations, roleReader, search };
   const setCatalog = (next: FeedRoleCatalog) => {
     catalog = next;
   };

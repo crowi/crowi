@@ -19,6 +19,8 @@ import Page from './page';
 import PageDeletionRecord from './page-deletion-record';
 import PageHistoryEvent from './page-history-event';
 import PageHistoryOperation from './page-history-operation';
+import PageRead from './page-read';
+import PageReadBaseline from './page-read-baseline';
 import PageYjsUpdate from './page-yjs-update';
 import PendingAuthRegistration from './pending-auth-registration';
 import { RoleExternalKey } from './role-external-key';
@@ -48,6 +50,8 @@ export default {
   Bookmark,
   Like,
   Seen,
+  PageRead,
+  PageReadBaseline,
   Comment,
   Attachment,
   Share,

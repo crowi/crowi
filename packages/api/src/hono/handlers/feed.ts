@@ -13,10 +13,14 @@ import {
   feedValidationDetails,
   getFeedRoute,
   getFeedSchemaRoute,
+  getFeedUnreadCountsRoute,
   listFeedItemsRoute,
   listFeedsRoute,
+  markFeedReadAllRoute,
+  markFeedReadRoute,
   previewFeedRoute,
   scopeSatisfies,
+  undoFeedReadAllRoute,
   updateFeedRoute,
   type ValidationError,
 } from '@crowi/api-contract';
@@ -121,6 +125,11 @@ export const registerFeedRoutes = (app: CrowiRouteApp, crowi: Crowi, services: F
   applyScope(app, deleteFeedRoute, 'feeds:write');
   applyScope(app, listFeedItemsRoute, 'feeds:read');
   applyScope(app, listFeedItemsRoute, 'pages:read');
+  // Read state is the caller's own, so reading scopes are enough for it.
+  for (const route of [getFeedUnreadCountsRoute, markFeedReadRoute, markFeedReadAllRoute, undoFeedReadAllRoute]) {
+    applyScope(app, route, 'feeds:read');
+    applyScope(app, route, 'pages:read');
+  }
 
   // One limiter per app, after the scope guards (a refused token spends nothing) and before body validation.
   const previewLimiter = createRateLimiter({
@@ -187,6 +196,12 @@ export const registerFeedRoutes = (app: CrowiRouteApp, crowi: Crowi, services: F
       },
       feedValidationHook,
     )
+    .openapi(getFeedUnreadCountsRoute, async (c) => {
+      noStore(c);
+      const response = await services.countUnreadForVisibleFeeds({ ...roleActorOf(c), now: new Date() });
+      debug('countUnreadForVisibleFeeds %d', response.counts.length);
+      return c.json(response, 200);
+    })
     .openapi(getFeedRoute, async (c) => {
       const { id } = c.req.valid('param');
       noStore(c);
@@ -233,6 +248,42 @@ export const registerFeedRoutes = (app: CrowiRouteApp, crowi: Crowi, services: F
         if (result.kind === 'not-found') return c.json(FEED_NOT_FOUND_BODY, 404);
         if (result.kind === 'unavailable') return c.json(feedUnavailableBody(result.keywordUnavailableCode), 503);
         return c.json(toValidationError(result.details, result.keywordUnavailableCode), 400);
+      },
+      feedValidationHook,
+    )
+    .openapi(
+      markFeedReadRoute,
+      async (c) => {
+        const { id } = c.req.valid('param');
+        noStore(c);
+        const result = await services.markFeedRead({ actorId: actorIdOf(c), feedId: id, request: c.req.valid('json'), now: new Date() });
+        debug('markFeedRead %s %s', id, result.kind);
+        return result.kind === 'ok' ? c.json(result.response, 200) : c.json(FEED_NOT_FOUND_BODY, 404);
+      },
+      feedValidationHook,
+    )
+    .openapi(
+      markFeedReadAllRoute,
+      async (c) => {
+        const { id } = c.req.valid('param');
+        noStore(c);
+        const result = await services.markFeedAllRead({ ...roleActorOf(c), feedId: id, request: c.req.valid('json'), now: new Date() });
+        debug('markFeedReadAll %s %s', id, result.kind);
+        if (result.kind === 'ok') return c.json(result.response, 200);
+        if (result.kind === 'not-found') return c.json(FEED_NOT_FOUND_BODY, 404);
+        if (result.kind === 'unavailable') return c.json(feedUnavailableBody(result.keywordUnavailableCode), 503);
+        return c.json(toValidationError(result.details, result.keywordUnavailableCode), 400);
+      },
+      feedValidationHook,
+    )
+    .openapi(
+      undoFeedReadAllRoute,
+      async (c) => {
+        const { id } = c.req.valid('param');
+        noStore(c);
+        const result = await services.undoFeedAllRead({ actorId: actorIdOf(c), feedId: id, request: c.req.valid('json'), now: new Date() });
+        debug('undoFeedReadAll %s %s', id, result.kind);
+        return result.kind === 'ok' ? c.json(result.response, 200) : c.json(FEED_NOT_FOUND_BODY, 404);
       },
       feedValidationHook,
     );

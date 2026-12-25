@@ -1,5 +1,7 @@
 import { Types } from 'mongoose';
+import { createPageListReadAuthorizer } from 'src/adapters/mongoose/page-list-read-authorizer';
 import { ensurePageIndexes } from 'src/models/page';
+import { buildFeedPageFilter, FEED_PAGE_SORT } from 'src/repository/mongoose/feed-query-filter';
 import { crowi } from 'src/test/setup';
 
 /**
@@ -138,6 +140,35 @@ describe('newest-first listings and the unread badge use an index', () => {
     ])('reads %s from an index', async (_name, query) => {
       const explained = await query().explain('queryPlanner');
       expect(stagesOf(explained)).not.toContain('COLLSCAN');
+    });
+  });
+
+  describe('PageRead', () => {
+    beforeAll(async () => {
+      await ensurePageIndexes(crowi);
+      const PageRead = crowi.model('PageRead');
+      await PageRead.init();
+      await PageRead.collection.insertMany(Array.from({ length: 40 }, () => ({ user, page: new Types.ObjectId(), lastReadRevisionId: null, readAt: null })));
+    });
+
+    it('scans a feed for unread pages without an in-memory sort', async () => {
+      const scope = await createPageListReadAuthorizer(crowi)({ actorId: user.toString(), lifecycle: 'live' });
+      const explained = await crowi
+        .model('Page')
+        .find(buildFeedPageFilter({ scope, plan: { match: [], exclude: [] } }))
+        .sort(FEED_PAGE_SORT)
+        .limit(101)
+        .explain('queryPlanner');
+      expect(stagesOf(explained)).not.toContain('SORT');
+      expect(indexKeysOf(explained)).toContainEqual({ updatedAt: -1, _id: -1 });
+    });
+
+    it('looks read rows up by reader and page', async () => {
+      const explained = await crowi
+        .model('PageRead')
+        .find({ user, page: { $in: [new Types.ObjectId(), new Types.ObjectId()] } })
+        .explain('queryPlanner');
+      expect(indexKeysOf(explained)).toContainEqual({ user: 1, page: 1 });
     });
   });
 });

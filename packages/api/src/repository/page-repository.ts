@@ -25,6 +25,8 @@ export type PageListRowSource = Readonly<{
   updatedAt?: Date | string | null;
   latestRevision?: string;
   contentType?: string | null;
+  /** The stored `revision` pointer, for read state. It never reaches a response. */
+  canonicalRevisionId?: string | null;
 }>;
 
 export type PageListWindow = Readonly<{ limit: number; offset: number }>;
@@ -108,6 +110,12 @@ export type FeedPageReadInput = Readonly<{
 }>;
 export type FeedPageReadResult = Readonly<{ rows: readonly PageListRowSource[]; hasMore: boolean }>;
 
+/** A Page a scan looks at, without populating anything. */
+export type FeedRevisionPageRow = Readonly<{ id: string; revisionId: string | null; updatedAt: Date | null }>;
+export type FeedRevisionScanInput = Readonly<{ scope: PageListReadScope; plan: FeedQueryPlan; cursor?: FeedPosition; limit: number }>;
+export type FeedRevisionScanResult = Readonly<{ rows: readonly FeedRevisionPageRow[]; hasMore: boolean }>;
+export type ReadablePageRevision = Readonly<{ pageId: string; revisionId: string | null }>;
+
 /** A position of a Page that has an update time. */
 export type DatedFeedPosition = Readonly<{ updatedAt: Date; id: string }>;
 export type FeedPositionReadInput = Readonly<{
@@ -130,6 +138,10 @@ export type PageRepository = Readonly<{
   findReadableFeedPositions: (input: FeedPositionReadInput) => Promise<readonly DatedFeedPosition[]>;
   /** Published Pages `scope` may read that `plan` selects, between the two positions, newest `updatedAt` then id first. */
   findFeedPage: (input: FeedPageReadInput) => Promise<FeedPageReadResult>;
+  /** The same selection and order as `findFeedPage`, as plain revision pointers. */
+  findFeedPageRevisions: (input: FeedRevisionScanInput) => Promise<FeedRevisionScanResult>;
+  /** Of `pageIds`, those `scope` may read, with their stored revision pointer. In no particular order. */
+  readReadablePageRevisions: (scope: PageListReadScope, pageIds: readonly string[]) => Promise<readonly ReadablePageRevision[]>;
   /** Pages `creatorId` created that `scope` may read, newest `createdAt` first. `total` counts the same set. */
   listByCreator: (creatorId: string, scope: PageListReadScope, window: PageListWindow) => Promise<PageListResult>;
   /** Pages whose path starts with `prefix` (literally, case-sensitive, the prefix itself excluded) that `scope` may read, by path then id. */
