@@ -677,9 +677,15 @@ interface CssValueNode {
   readonly unclosed?: true;
 }
 
+/**
+ * `null` unless the argument is one string or one word. Browsers end an
+ * unquoted `url(` at its first `)` even when the name is written with an escape
+ * (`\75rl(`), which the parsers read as an ordinary function: a quote inside it
+ * would otherwise hide the CSS after that `)` in what looks like a string.
+ */
 function extractUrlArgumentValue(node: CssValueNode): string | null {
-  const child = (node.nodes ?? []).find((n) => n.type === 'string' || n.type === 'word');
-  if (!child) return null;
+  const [child, ...rest] = (node.nodes ?? []).filter((n) => n.type !== 'space');
+  if (!child || rest.length > 0 || (child.type !== 'string' && child.type !== 'word')) return null;
   return decodeCssEscapes(child.value);
 }
 
@@ -989,8 +995,10 @@ function collectStyleElements(document: DefaultTreeAdapterTypes.Document): Defau
   return styles;
 }
 
-/** 1 pass over raw `<style>` text — string/comment/escape-aware — measuring paren depth and CSS "word token" count before PostCSS/value-parser ever run (S2). Also flags an unmatched closing paren: PostCSS's own stylesheet tokenizer never validates bracket balance inside a declaration value or at-rule params (only unclosed *opens* surface as a `CssSyntaxError`; e.g. `a{p:calc(1px))}` and `a{p:foo)}` parse without error, and value-parser hands the stray `)` back as an inert `word` node that no AI-R17/18/19 check inspects), so without this flag a structurally malformed stylesheet is silently accepted instead of failing AI-R15. */
-export function scanCssText(text: string): Readonly<{ maxParenDepth: number; wordTokens: number; hasUnbalancedClosingParen: boolean }> {
+/** 1 pass over raw `<style>` text — string/comment/escape-aware — measuring paren depth and CSS "word token" count before PostCSS/value-parser ever run (S2). Also flags an unmatched closing paren: PostCSS's own stylesheet tokenizer never validates bracket balance inside a declaration value or at-rule params (only unclosed *opens* surface as a `CssSyntaxError`; e.g. `a{p:calc(1px))}` and `a{p:foo)}` parse without error, and value-parser hands the stray `)` back as an inert `word` node that no AI-R17/18/19 check inspects), so without this flag a structurally malformed stylesheet is silently accepted instead of failing AI-R15. `hasNewlineInString` exists for the same reason: browsers end a string at an unescaped newline and read what follows as CSS, while PostCSS keeps it inside the string, where nothing inspects it. */
+export function scanCssText(
+  text: string,
+): Readonly<{ maxParenDepth: number; wordTokens: number; hasUnbalancedClosingParen: boolean; hasNewlineInString: boolean }> {
   const n = text.length;
   let i = 0;
   let depth = 0;
@@ -998,6 +1006,7 @@ export function scanCssText(text: string): Readonly<{ maxParenDepth: number; wor
   let wordTokens = 0;
   let inWord = false;
   let hasUnbalancedClosingParen = false;
+  let hasNewlineInString = false;
 
   const endWord = () => {
     if (inWord) {
@@ -1029,6 +1038,7 @@ export function scanCssText(text: string): Readonly<{ maxParenDepth: number; wor
           i += 1;
           break;
         }
+        if (text[i] === '\n' || text[i] === '\r' || text[i] === '\f') hasNewlineInString = true;
         i += 1;
       }
       continue;
@@ -1071,7 +1081,7 @@ export function scanCssText(text: string): Readonly<{ maxParenDepth: number; wor
     i += 1;
   }
   endWord();
-  return { maxParenDepth: maxDepth, wordTokens, hasUnbalancedClosingParen };
+  return { maxParenDepth: maxDepth, wordTokens, hasUnbalancedClosingParen, hasNewlineInString };
 }
 
 const ARTIFACT_CSS_AT_RULE_ALLOWLIST = new Set([
@@ -1183,11 +1193,44 @@ const ARTIFACT_CSS_FUNCTION_ALLOWLIST = new Set([
   'selector',
 ]);
 
+/**
+ * Functions that may appear in a selector. They only choose which elements a
+ * rule applies to and cannot fetch anything, so they need no judgement of their
+ * arguments beyond the `url()` check every function gets.
+ */
+const ARTIFACT_CSS_SELECTOR_FUNCTION_ALLOWLIST = new Set([
+  'is',
+  'where',
+  'not',
+  'has',
+  'nth-child',
+  'nth-last-child',
+  'nth-of-type',
+  'nth-last-of-type',
+  'lang',
+  'dir',
+  'host',
+  'host-context',
+  'part',
+  'slotted',
+  'state',
+  'highlight',
+  'view-transition-group',
+  'view-transition-image-pair',
+  'view-transition-old',
+  'view-transition-new',
+]);
+
+const ARTIFACT_CSS_SELECTOR_STRING_MAX_LENGTH = 1024;
+
 const ARTIFACT_CSS_STRING_LENGTH_LIMITS: Readonly<Record<string, number>> = {
   path: 4096,
   counters: 64,
   local: 128,
   format: 32,
+  // A fallback such as `var(--font, "Segoe UI")`. A custom property may already
+  // hold any string, and no allowed function reads a string as a URL.
+  var: 1024,
 };
 
 interface AtRuleLikeNode {
@@ -1205,6 +1248,8 @@ interface CssWalkContext {
   readonly insideFontFaceSrc: boolean;
   readonly insideImportParams: boolean;
   readonly insideSelectorArg: boolean;
+  /** Set while analyzing a rule's selector or the parameters of `@scope`, where a function is a pseudo-class and a string is an attribute value. */
+  readonly insideSelector: boolean;
   /** Set only while analyzing an `@supports` at-rule's own params — `selector()` is a resource-free "condition" function exclusive to that context (§規則表 AI-R17), not a general-purpose value-position exemption. */
   readonly insideSupportsCondition: boolean;
 }
@@ -1310,7 +1355,8 @@ function analyzeValueNodes(nodes: readonly CssValueNode[], baseCtx: CssWalkConte
         }
         return { failure: { ruleId: 'AI-R19' }, hasExemptFontReference };
       }
-      if (!ctx.insideSelectorArg && !ARTIFACT_CSS_FUNCTION_ALLOWLIST.has(normalizedName)) {
+      const allowedFunctions = ctx.insideSelector ? ARTIFACT_CSS_SELECTOR_FUNCTION_ALLOWLIST : ARTIFACT_CSS_FUNCTION_ALLOWLIST;
+      if (!ctx.insideSelectorArg && !allowedFunctions.has(normalizedName)) {
         return { failure: { ruleId: 'AI-R17', target: safeArtifactIdentifier(normalizedName, 'css-function') }, hasExemptFontReference };
       }
       for (let i = children.length - 1; i >= 0; i -= 1) stack.push({ node: children[i], parentFunctionName: normalizedName, ctx });
@@ -1318,6 +1364,10 @@ function analyzeValueNodes(nodes: readonly CssValueNode[], baseCtx: CssWalkConte
     }
     if (node.type === 'string') {
       if (ctx.insideSelectorArg) continue;
+      if (ctx.insideSelector) {
+        if (Array.from(node.value).length <= ARTIFACT_CSS_SELECTOR_STRING_MAX_LENGTH) continue;
+        return { failure: { ruleId: 'AI-R18' }, hasExemptFontReference };
+      }
       // `@import "https://fonts.googleapis.com/x"` is the quoted-string form
       // of `@import url("https://fonts.googleapis.com/x")` — a bare
       // (non-nested) string directly in an `@import`'s params *is* the
@@ -1372,7 +1422,7 @@ function walkPostcssTree(root: AtRuleLikeNode, counter: CssValueCounter): CssWal
       if (normalizedName === 'import') {
         const paramsResult = analyzeValueNodes(
           (artifactParserSeam.parseValue(node.params ?? '').nodes as unknown as CssValueNode[]) ?? [],
-          { insideFontFaceSrc: false, insideImportParams: true, insideSelectorArg: false, insideSupportsCondition: false },
+          { insideFontFaceSrc: false, insideImportParams: true, insideSelectorArg: false, insideSelector: false, insideSupportsCondition: false },
           counter,
         );
         // A URL-shaped failure inside `@import`'s params carries its own
@@ -1394,7 +1444,13 @@ function walkPostcssTree(root: AtRuleLikeNode, counter: CssValueCounter): CssWal
       } else {
         const paramsResult = analyzeValueNodes(
           (artifactParserSeam.parseValue(node.params ?? '').nodes as unknown as CssValueNode[]) ?? [],
-          { insideFontFaceSrc: false, insideImportParams: false, insideSelectorArg: false, insideSupportsCondition: normalizedName === 'supports' },
+          {
+            insideFontFaceSrc: false,
+            insideImportParams: false,
+            insideSelectorArg: false,
+            insideSelector: normalizedName === 'scope',
+            insideSupportsCondition: normalizedName === 'supports',
+          },
           counter,
         );
         if (paramsResult.failure) return { failure: paramsResult.failure, hasExemptFontReference };
@@ -1406,7 +1462,13 @@ function walkPostcssTree(root: AtRuleLikeNode, counter: CssValueCounter): CssWal
     if (node.type === 'decl') {
       const declResult = analyzeValueNodes(
         (artifactParserSeam.parseValue(node.value ?? '').nodes as unknown as CssValueNode[]) ?? [],
-        { insideFontFaceSrc: isFontFaceSrcDecl(node), insideImportParams: false, insideSelectorArg: false, insideSupportsCondition: false },
+        {
+          insideFontFaceSrc: isFontFaceSrcDecl(node),
+          insideImportParams: false,
+          insideSelectorArg: false,
+          insideSelector: false,
+          insideSupportsCondition: false,
+        },
         counter,
       );
       if (declResult.failure) return { failure: declResult.failure, hasExemptFontReference };
@@ -1414,14 +1476,9 @@ function walkPostcssTree(root: AtRuleLikeNode, counter: CssValueCounter): CssWal
       continue;
     }
     if (node.type === 'rule') {
-      // A plain rule's own selector is analyzed the same way a value is
-      // (§規則表 AC-AI-7: "selector() の外の :has(a) が拒否される") — a
-      // pseudo-class function like `:has()`/`:not()` parses as an ordinary
-      // value-parser `function` node once the leading `:` is stripped off
-      // as a `div`, so the shared function-name allowlist applies here too.
       const selectorResult = analyzeValueNodes(
         (artifactParserSeam.parseValue(node.selector ?? '').nodes as unknown as CssValueNode[]) ?? [],
-        { insideFontFaceSrc: false, insideImportParams: false, insideSelectorArg: false, insideSupportsCondition: false },
+        { insideFontFaceSrc: false, insideImportParams: false, insideSelectorArg: false, insideSelector: true, insideSupportsCondition: false },
         counter,
       );
       if (selectorResult.failure) return { failure: selectorResult.failure, hasExemptFontReference };
@@ -1442,19 +1499,19 @@ function computeArtifactCssAnalysis(document: DefaultTreeAdapterTypes.Document):
 
   let maxParenDepth = 0;
   let totalWordTokens = 0;
-  let hasUnbalancedClosingParen = false;
+  let isMalformed = false;
   for (const text of styleTexts) {
     const scan = scanCssText(text);
     if (scan.maxParenDepth > maxParenDepth) maxParenDepth = scan.maxParenDepth;
     totalWordTokens += scan.wordTokens;
-    if (scan.hasUnbalancedClosingParen) hasUnbalancedClosingParen = true;
+    if (scan.hasUnbalancedClosingParen || scan.hasNewlineInString) isMalformed = true;
   }
   if (maxParenDepth > ARTIFACT_CSS_MAX_PAREN_DEPTH) return { failure: { ruleId: 'AI-R20b' }, hasExemptFontReference: false };
   // An unmatched closing paren is a structural CSS defect that neither PostCSS's
   // stylesheet parser nor value-parser treats as an error (§S2) — mapped to
   // AI-R15 (priority 32) here, ahead of the AI-R20a token-count pre-check
   // (priority 37), matching the table's stage ordering.
-  if (hasUnbalancedClosingParen) return { failure: { ruleId: 'AI-R15' }, hasExemptFontReference: false };
+  if (isMalformed) return { failure: { ruleId: 'AI-R15' }, hasExemptFontReference: false };
   if (totalWordTokens > ARTIFACT_CSS_MAX_TOKENS) return { failure: { ruleId: 'AI-R20a' }, hasExemptFontReference: false };
 
   const roots: AtRuleLikeNode[] = [];
