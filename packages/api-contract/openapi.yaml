@@ -106437,6 +106437,13 @@ paths:
                     type: string
                   minItems: 1
                   maxItems: 100
+                revision_ids:
+                  type: object
+                  additionalProperties:
+                    type: string
+                  description: >-
+                    The revision the caller read, per page id of `page_ids`. A
+                    page whose current revision differs is not marked.
               required:
                 - page_ids
               additionalProperties: false
@@ -106459,6 +106466,11 @@ paths:
                           type: string
                         marked:
                           type: boolean
+                        updated:
+                          type: boolean
+                          description: >-
+                            True when the page was left unmarked because it was
+                            updated after the revision in `revision_ids`.
                       required:
                         - pageId
                         - marked

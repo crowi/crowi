@@ -10,6 +10,7 @@ import {
   FeedItemSchema,
   FeedReadAllChangeSchema,
   FeedReadRequestSchema,
+  FeedReadResponseSchema,
   FeedItemsRequestSchema,
   FeedItemsResponseSchema,
   FeedListResponseSchema,
@@ -369,6 +370,15 @@ describe('feed read state shapes', () => {
     assert.equal(FeedReadRequestSchema.safeParse(ids(1)).success, true);
     assert.equal(FeedReadRequestSchema.safeParse(ids(100)).success, true);
     assert.equal(FeedReadRequestSchema.safeParse(ids(101)).success, false);
+  });
+
+  it('takes an optional revision per requested page only', () => {
+    const request = (revision_ids: unknown) => FeedReadRequestSchema.safeParse({ page_ids: ['a', 'b'], revision_ids }).success;
+    assert.equal(request(undefined), true);
+    assert.equal(request({ a: 'r1' }), true);
+    assert.equal(request({ c: 'r1' }), false);
+    const result = (updated: boolean | undefined) => FeedReadResponseSchema.safeParse({ results: [{ pageId: 'a', marked: false, updated }] }).success;
+    assert.deepEqual([result(undefined), result(true)], [true, true]);
   });
 
   it('requires both earlier values of a change, or neither', () => {

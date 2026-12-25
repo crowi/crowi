@@ -37822,6 +37822,10 @@ export interface paths {
                 content: {
                     "application/json": {
                         page_ids: string[];
+                        /** @description The revision the caller read, per page id of `page_ids`. A page whose current revision differs is not marked. */
+                        revision_ids?: {
+                            [key: string]: string;
+                        };
                     };
                 };
             };
@@ -37836,6 +37840,8 @@ export interface paths {
                             results: {
                                 pageId: string;
                                 marked: boolean;
+                                /** @description True when the page was left unmarked because it was updated after the revision in `revision_ids`. */
+                                updated?: boolean;
                             }[];
                         };
                     };

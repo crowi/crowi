@@ -469,11 +469,29 @@ export const FeedPreviewRequestSchema = z
   .strict();
 export type FeedPreviewRequest = z.infer<typeof FeedPreviewRequestSchema>;
 
-export const FeedReadRequestSchema = z.object({ page_ids: z.array(z.string()).min(1).max(FEED_READ_LIMITS.maxPageIdsPerRequest) }).strict();
+export const FeedReadRequestSchema = z
+  .object({
+    page_ids: z.array(z.string()).min(1).max(FEED_READ_LIMITS.maxPageIdsPerRequest),
+    revision_ids: z
+      .record(z.string(), z.string())
+      .optional()
+      .describe('The revision the caller read, per page id of `page_ids`. A page whose current revision differs is not marked.'),
+  })
+  .strict()
+  .refine(({ page_ids, revision_ids }) => Object.keys(revision_ids ?? {}).every((pageId) => page_ids.includes(pageId)), {
+    message: 'Every key of revision_ids must be one of page_ids',
+    path: ['revision_ids'],
+  });
 export type FeedReadRequest = z.infer<typeof FeedReadRequestSchema>;
 
 export const FeedReadResponseSchema = z.object({
-  results: z.array(z.object({ pageId: z.string(), marked: z.boolean() })),
+  results: z.array(
+    z.object({
+      pageId: z.string(),
+      marked: z.boolean(),
+      updated: z.boolean().optional().describe('True when the page was left unmarked because it was updated after the revision in `revision_ids`.'),
+    }),
+  ),
 });
 export type FeedReadResponse = z.infer<typeof FeedReadResponseSchema>;
 
