@@ -30,6 +30,30 @@ export async function createPageViaApi(context: BrowserContext, input: { path: s
   return pageId;
 }
 
+/** Create a feed of the pages under `pathPrefix` as the user backing `context` (`POST /api/feeds`). Returns the feed id. */
+export async function createFeedViaApi(context: BrowserContext, input: { name: string; pathPrefix: string }): Promise<string> {
+  const accessToken = await accessTokenFromContext(context);
+  const response = await fetch(`${E2E_API_URL}/api/feeds`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${accessToken}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({
+      name: input.name,
+      definition: { schemaVersion: 1, match: [{ field: 'path', op: 'prefix', values: [input.pathPrefix] }], sort: { by: 'updatedAt', dir: 'desc' } },
+    }),
+  });
+  if (!response.ok) {
+    throw new Error(`Failed to create E2E feed ${input.name}: HTTP ${response.status} ${await response.text()}`);
+  }
+
+  const body = (await response.json()) as { feed?: { id?: string } };
+  const feedId = body.feed?.id;
+  if (!feedId) throw new Error(`Create feed response did not include a feed id: ${JSON.stringify(body)}`);
+  return feedId;
+}
+
 /**
  * Upload a file attachment to a page as the user backing `context`
  * (`POST /api/pages/:pageId/attachments`, multipart). Returns the new
