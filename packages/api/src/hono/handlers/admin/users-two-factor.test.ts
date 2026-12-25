@@ -13,11 +13,11 @@ const PASSWORD = 'correct horse 1!';
 
 let sequence = 0;
 
-async function newUser(options: { admin?: boolean; lang?: string; status?: 'suspended' | 'deleted' | 'invited' } = {}) {
+async function newUser(options: { admin?: boolean; password?: boolean; lang?: string; status?: 'suspended' | 'deleted' | 'invited' } = {}) {
   sequence += 1;
   const name = `tfr-${sequence}`;
   const { user } = await createTestUser({ name, username: name, email: `${name}@example.com`, admin: options.admin });
-  user.setPassword(PASSWORD);
+  if (options.password) user.setPassword(PASSWORD);
   if (options.lang) user.lang = options.lang;
   if (options.status) {
     const User = crowi.model('User');
@@ -150,7 +150,7 @@ describe('POST /api/admin/users/{id}/reset-two-factor', () => {
   });
 
   it('ends every credential and factor, keeps the password, identities and admin flag, and records who and why', async () => {
-    const target = await enrolledUser({ admin: true });
+    const target = await enrolledUser({ admin: true, password: true });
     await addPasskey(target._id);
     await crowi.model('UserIdentity').create({ userId: target._id, provider: 'google', providerUserId: `g-${target._id}` });
     const session = await adminSession(target, ['pwd', 'otp']);

@@ -2,6 +2,8 @@
 import type { PasskeyError } from '@crowi/api-contract';
 import type { Context } from 'hono';
 
+import { isTotpEnabled } from 'src/models/user-authentication-state';
+import { hasRecentLocalAuth } from 'src/service/passkey-credentials';
 import type { PasskeyBudgetScope } from 'src/service/webauthn-challenge';
 
 import type { CrowiHonoBindings } from '../../app';
@@ -23,5 +25,9 @@ export const sessionClaims = (c: Context<CrowiHonoBindings>) => {
   const auth = c.get('authContext');
   return auth.kind === 'web' ? { amr: auth.amr ?? [], authTime: auth.authTime } : { amr: [], authTime: undefined };
 };
+
+/** Whether the caller signed in to this web session just now, with their second factor when they have one. */
+export const hasRecentSignIn = (c: Context<CrowiHonoBindings>, now = new Date()): boolean =>
+  hasRecentLocalAuth({ ...sessionClaims(c), totpEnabled: isTotpEnabled(c.get('user')), now });
 
 export type BudgetRequest = { scope: PasskeyBudgetScope; subject: string };

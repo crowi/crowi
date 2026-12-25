@@ -32,7 +32,6 @@ import { isPasskeyEligible, resolvePasskeyCapability } from 'src/service/passkey
 import {
   authorizePasskeyRegistration,
   commitPasskeyRegistration,
-  hasRecentLocalAuth,
   type PasskeyFailure,
   passkeyFailure,
   passkeysOf,
@@ -57,6 +56,7 @@ import { isAllowedAuthOrigin } from 'src/util/auth-origin';
 import type { CrowiHonoBindings, CrowiRouteApp } from '../app';
 
 import {
+  hasRecentSignIn,
   JSON_CONTENT_TYPE,
   PASSKEY_BODY_LIMIT_BYTES,
   PASSKEY_UNAVAILABLE_BODY,
@@ -256,7 +256,7 @@ export const registerMePasskeyRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
       try {
         const budget = await spend(c, 'manage');
         if (!budget.ok) return c.json(rateLimitedBody(budget.retryAfterSeconds), 429);
-        if (!hasRecentLocalAuth({ ...sessionClaims(c), totpEnabled: isTotpEnabled(c.get('user')), now: new Date() })) return c.json(RECENT_AUTH_BODY, 409);
+        if (!hasRecentSignIn(c)) return c.json(RECENT_AUTH_BODY, 409);
 
         const userId = c.get('user')._id;
         const renamed = await renamePasskey(crowi, { userId, passkeyId: id, name, ...sessionVersions(c), rpId: capabilityHere().rpId });
@@ -274,12 +274,12 @@ export const registerMePasskeyRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         const now = new Date();
         const budget = await spend(c, 'manage');
         if (!budget.ok) return c.json(rateLimitedBody(budget.retryAfterSeconds), 429);
-        const claims = sessionClaims(c);
-        if (!hasRecentLocalAuth({ ...claims, totpEnabled: isTotpEnabled(c.get('user')), now })) return c.json(RECENT_AUTH_BODY, 409);
+        if (!hasRecentSignIn(c, now)) return c.json(RECENT_AUTH_BODY, 409);
 
         const removed = await removePasskey(crowi, { userId: c.get('user')._id, passkeyId: id, ...sessionVersions(c) });
         if (!removed.ok) return c.json(failureBody(removed), removed.status as 404);
         const { user } = removed;
+        const claims = sessionClaims(c);
         const tokens = reissueSession(crowi, { user, amr: claims.amr, authTime: claims.authTime ?? unixSeconds(now) });
         await appendPasskeyEvent(crowi, { kind: 'passkey.removed', userId: user._id, actorId: user._id, metadata: { source: 'web' } });
         sendPasskeyNotice(crowi, user, 'removed');

@@ -19,10 +19,8 @@ import Debug from 'debug';
 import { hasLinkedFederatedIdentity, removeIdentityAndJournal } from 'src/auth/auth-provider-linking';
 import type Crowi from 'src/crowi';
 import type { UserDocument, UserModel } from 'src/models/user';
-import { isTotpEnabled } from 'src/models/user-authentication-state';
 import { appendAdminActionAudit } from 'src/service/admin-action-audit';
 import { disableTwoFactorByOperator, readTwoFactorSummaries } from 'src/service/mfa-operator-recovery';
-import { hasRecentLocalAuth } from 'src/service/passkey-credentials';
 import { issueAdminPasswordResetLink } from 'src/service/password-reset-link';
 import { drainUserActivation } from 'src/services/auth-registration';
 import { createPager, MAX_PAGE_LIST } from 'src/util/admin-pager';
@@ -32,7 +30,7 @@ import { isValidObjectId, toAdminUserPublic } from 'src/util/ts-rest-helpers';
 import type { CrowiRouteApp } from '../../app';
 import { createJwtAdminRequired } from '../../middleware/admin';
 import { INTERNAL_ERROR_BODY } from '../_helpers/errors';
-import { RECENT_AUTH_BODY, sessionClaims } from '../_helpers/passkey-http';
+import { hasRecentSignIn, RECENT_AUTH_BODY } from '../_helpers/passkey-http';
 
 const debug = Debug('crowi:hono:handlers:admin:users');
 
@@ -403,7 +401,7 @@ export const registerAdminUsersRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
       if (!isValidObjectId(id)) return c.json(invalidIdBody(id), 400);
       const operator = c.get('user');
       if (String(operator._id) === id) return c.json(cannotResetOwnTwoFactorBody, 409);
-      if (!hasRecentLocalAuth({ ...sessionClaims(c), totpEnabled: isTotpEnabled(operator), now: new Date() })) return c.json(RECENT_AUTH_BODY, 409);
+      if (!hasRecentSignIn(c)) return c.json(RECENT_AUTH_BODY, 409);
 
       try {
         const target = (await User.findById(id).select('email lang status').read('primary')) as UserDocument | null;
