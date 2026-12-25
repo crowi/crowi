@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, screen, act } from '@testing-library/react';
 import { CollabForceReloadDialog } from './collab-force-reload-dialog';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 afterEach(() => {
   cleanup();

@@ -20,7 +20,7 @@ import {
   SearchPageTypeSchema,
   type UpdateFeedRequest,
 } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 export type FeedScope = 'all' | 'mine' | 'shared';
 

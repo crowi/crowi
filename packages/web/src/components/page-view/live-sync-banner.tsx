@@ -1,7 +1,7 @@
 'use client';
 
 import { RefreshCw, X } from 'lucide-react';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import type { LiveSyncBannerState } from './live-sync-banner-state';

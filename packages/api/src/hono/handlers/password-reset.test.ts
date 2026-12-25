@@ -8,6 +8,8 @@ import { app, crowi, Fixture } from 'src/test/setup';
 import { listSecurityEvents } from 'src/models/security-event';
 import type { UserDocument } from 'src/models/user';
 import { enrollTotpForTest, totpCodeForTest } from 'src/test/mfa-fixtures';
+import { PASSKEY_ORIGIN, PASSKEY_RP_ID, usePublicWebUrl } from 'src/test/passkey-http';
+import { clearPasswordSignInSettings, linkIdentity, setPasswordSignInScope, useUsableProviders } from 'src/test/password-sign-in';
 import { BAD_ORIGINS, claimsOf, ORIGIN, preauthCookie, userRow, verifySecondFactor, withOrigin } from 'src/test/two-factor-http';
 import { createJwtUtil } from 'src/util/jwt';
 import { createMailTokenUtil } from 'src/util/mail-token';
@@ -512,6 +514,84 @@ describe('Routes /api/auth password reset (Hono)', () => {
       });
       expect(res.status).toBe(200);
       expect(claimsOf(res.body.accessToken)).toMatchObject({ amr: ['recovery'] });
+    }
+  });
+});
+
+describe('POST /api/auth/reset-password while password sign-in is for administrators only', () => {
+  let previousUrls: typeof crowi.federatedAuthPublicUrls;
+  const reset = (token: string) => withOrigin(request(app).post('/api/auth/reset-password')).send({ token, password: 'brand-new-pw' });
+  const addPasskey = (userId: Types.ObjectId) =>
+    crowi.model('User').collection.updateOne({ _id: userId }, { $set: { 'mfa.passkeys': [{ id: 'k', rpId: PASSKEY_RP_ID, credentialId: `c-${userId}` }] } });
+  const account = async (email: string, setup: { linked?: boolean; passkey?: boolean; totp?: boolean }) => {
+    const user = await createActiveUser(email);
+    if (setup.linked) await linkIdentity(user._id, 'zeta');
+    if (setup.passkey) await addPasskey(user._id);
+    const secret = setup.totp ? (await enrollTotpForTest(crowi, user._id)).secret : '';
+    const fresh = (await crowi.model('User').findById(user._id)) as UserDocument;
+    return { user: fresh, secret, token: resetTokenFor(fresh, email) };
+  };
+  const passwordIs = async (userId: Types.ObjectId, password: string) =>
+    (await crowi.model('User').findById(userId).select('+password'))?.isPasswordValid(password);
+
+  beforeAll(() => {
+    previousUrls = crowi.federatedAuthPublicUrls;
+  });
+
+  beforeEach(async () => {
+    usePublicWebUrl(PASSKEY_ORIGIN);
+    useUsableProviders('zeta');
+    await setPasswordSignInScope('admins-only');
+    jest.spyOn(crowi.getMailer(), 'sendPasskeyNotice').mockResolvedValue(undefined);
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await clearPasswordSignInSettings();
+  });
+
+  afterAll(() => {
+    crowi.federatedAuthPublicUrls = previousUrls;
+  });
+
+  it('changes the password of an account with another way in but issues no session', async () => {
+    const { user, token } = await account('reset-linked@example.com', { linked: true });
+    const res = await reset(token);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ user: expect.objectContaining({ email: 'reset-linked@example.com' }), signInMethodRequired: true });
+    expect(await passwordIs(user._id, 'brand-new-pw')).toBe(true);
+  });
+
+  it('gives an account with no way in, including one whose passkeys the reset removed, a setup session', async () => {
+    for (const passkey of [false, true]) {
+      const { token } = await account(`reset-setup-${passkey}@example.com`, { passkey });
+      const res = await reset(token);
+      expect(res.status).toBe(200);
+      expect(res.body.signInSetupRequired).toBe(true);
+      expect(claimsOf(res.body.accessToken)).toMatchObject({ amr: ['recovery', 'password_setup'] });
+    }
+  });
+
+  it.each([
+    { linked: true, passkey: false },
+    { linked: false, passkey: true },
+  ])('judges a two-factor reset after the second factor, on the account as committed (%o)', async (setup) => {
+    const email = `reset-mfa-scope-${setup.linked}@example.com`;
+    const { user, secret, token } = await account(email, { ...setup, totp: true });
+    const pending = await reset(token);
+    expect(pending.status).toBe(202);
+    const verified = await verifySecondFactor({
+      challengeToken: pending.body.challengeToken,
+      cookie: preauthCookie(pending).value,
+      code: await totpCodeForTest(secret, new Date()),
+    });
+    expect(verified.status).toBe(200);
+    expect(await passwordIs(user._id, 'brand-new-pw')).toBe(true);
+    if (setup.linked) {
+      expect(verified.body).toEqual({ user: expect.objectContaining({ email }), signInMethodRequired: true });
+    } else {
+      expect(verified.body.signInSetupRequired).toBe(true);
+      expect(claimsOf(verified.body.accessToken)).toMatchObject({ amr: ['recovery', 'password_setup', 'otp'] });
     }
   });
 });

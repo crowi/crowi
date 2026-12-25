@@ -7,8 +7,10 @@ import type { UserDocument } from 'src/models/user';
 import type { FederatedHandoffStore } from 'src/service/federated-handoff';
 import { createLinkCompletionStore } from 'src/service/link-completion';
 import * as externalRoleSync from 'src/service/page-access/external-role-sync';
+import { saveTwoFactorRequirement } from 'src/service/two-factor-requirement';
 import { failQueriesOf } from 'src/test/authorization-fixtures';
 import { enrollTotpForTest, totpCodeForTest } from 'src/test/mfa-fixtures';
+import { setPasswordSignInScope } from 'src/test/password-sign-in';
 import { app, crowi, Fixture, randomUsername } from 'src/test/setup';
 import { withOrigin } from 'src/test/two-factor-http';
 import {
@@ -1044,6 +1046,8 @@ describe('federated auth (RFC-0014 phase 1)', () => {
       return { user, token: webTokenFor(user) };
     };
 
+    const seedReload = async (user: UserDocument) => (await crowi.model('User').findById(user._id)) as UserDocument;
+
     const mockTokenFetch = () =>
       mockFetch(jest.fn(async () => new Response(JSON.stringify({ access_token: 'tok' }), { status: 200 })) as unknown as typeof fetch);
 
@@ -1152,6 +1156,124 @@ describe('federated auth (RFC-0014 phase 1)', () => {
     // that expects a fresh identity insert).
     beforeEach(async () => {
       await crowi.model('UserIdentity').deleteMany({ provider: 'fed-oauth2', providerUserId: 'oauth2-user-1' });
+    });
+
+    describe('a session limited to setting up a sign-in method', () => {
+      const CONTINUE = '/oauth/authorize?client_id=crowi-cli';
+      const setupTokenFor = (user: UserDocument) =>
+        createJwtUtil(crowi).generateTokens(user, { amr: ['pwd', 'password_setup'], authTime: Math.floor(Date.now() / 1000) }).accessToken;
+      let sequence = 0;
+      const seedSetupUser = async () => {
+        sequence += 1;
+        const user = await seedActiveUser(`fed-setup-${sequence}@example.com`, `fed-setup-${sequence}`);
+        return { user, token: setupTokenFor(user) };
+      };
+      const start = (token: string, body: object = { continuePath: CONTINUE }) =>
+        request(app).post('/api/auth/providers/fed-oauth2/link-start').set('authorization', `Bearer ${token}`).send(body);
+      const complete = (token: string, code: string) =>
+        request(app).post(`/api/auth/providers/fed-oauth2/link-completions/${code}`).set('authorization', `Bearer ${token}`);
+      async function callback(startRes: request.Response, query = 'code=idp-code') {
+        const state = new URL(startRes.body.authorizationUrl).searchParams.get('state') as string;
+        const restoreFetch = mockTokenFetch();
+        try {
+          const res = await request(app)
+            .get(`/api/auth/providers/fed-oauth2/callback?${query}&state=${state}`)
+            .set('Cookie', extractLinkCookiePair(startRes))
+            .redirects(0);
+          return new URL(locationOf(res));
+        } finally {
+          restoreFetch();
+        }
+      }
+
+      it('returns to the setup screen with its destination and is replaced by an ordinary session, also on a replay', async () => {
+        const { token } = await seedSetupUser();
+        const started = await start(token);
+        expect(started.status).toBe(200);
+        const landing = await callback(started);
+        expect(landing.pathname).toBe('/_sign-in-setup');
+        expect(landing.searchParams.get('continue')).toBe(CONTINUE);
+        const code = landing.searchParams.get('link_completion') as string;
+
+        for (const attempt of ['first', 'replay']) {
+          const res = await complete(token, code);
+          expect([attempt, res.status, res.body.result]).toEqual([attempt, 200, 'linked']);
+          expect(createJwtUtil(crowi).verifyToken(res.body.tokens.accessToken, 'access')).toMatchObject({ amr: ['ext'] });
+          expect((await request(app).get('/api/me').set('authorization', `Bearer ${res.body.tokens.accessToken}`)).status).toBe(200);
+        }
+      });
+
+      it('can be finished while two-step verification is required too, and then reaches ordinary routes', async () => {
+        const { token } = await seedSetupUser();
+        await saveTwoFactorRequirement(crowi, true);
+        try {
+          const started = await start(token);
+          expect(started.status).toBe(200);
+          const landing = await callback(started);
+          const res = await complete(token, landing.searchParams.get('link_completion') as string);
+
+          expect([res.status, res.body.result]).toEqual([200, 'linked']);
+          const { accessToken } = res.body.tokens;
+          expect(createJwtUtil(crowi).verifyToken(accessToken, 'access')).toMatchObject({ amr: ['ext'] });
+          const pages = await request(app).get('/api/pages/list').query({ path: '/' }).set('authorization', `Bearer ${accessToken}`);
+          expect(pages.status).toBe(200);
+        } finally {
+          await saveTwoFactorRequirement(crowi, false);
+        }
+      });
+
+      it('lands a failed callback on the setup screen and keeps the limited session when the account is taken', async () => {
+        const { token } = await seedSetupUser();
+        const failed = await callback(await start(token), 'error=access_denied');
+        expect([failed.pathname, failed.searchParams.get('link'), failed.searchParams.get('continue')]).toEqual(['/_sign-in-setup', 'link_failed', CONTINUE]);
+
+        const { user: owner } = await seedSetupUser();
+        await crowi.model('UserIdentity').create({ userId: owner._id, provider: 'fed-oauth2', providerUserId: 'oauth2-user-1' });
+        const landing = await callback(await start(token));
+        const res = await complete(token, landing.searchParams.get('link_completion') as string);
+        expect([res.status, res.body.error.code]).toEqual([409, 'FEDERATED_IDENTITY_IN_USE']);
+        expect(res.body.tokens).toBeUndefined();
+      });
+
+      it('returns an ordinary session to /me with no new tokens', async () => {
+        const { user } = await seedSetupUser();
+        const token = webTokenFor(user);
+        const landing = await callback(await start(token));
+        expect([landing.pathname, landing.searchParams.get('continue')]).toEqual(['/me', null]);
+        const res = await complete(token, landing.searchParams.get('link_completion') as string);
+        expect(res.body).toEqual({ result: 'linked' });
+      });
+
+      it('asks a two-factor account to confirm before the link starts', async () => {
+        const { user } = await seedSetupUser();
+        const { backupCodes } = await enrollTotpForTest(crowi, user._id);
+        const token = setupTokenFor(await seedReload(user));
+        const bare = await start(token);
+        expect([bare.status, bare.body.error.code]).toEqual([409, 'TWO_FACTOR_CONFIRMATION_REQUIRED']);
+        const confirmed = await start(token, { factor: { password: 'Password!1', method: 'backup_code', code: backupCodes[0] }, continuePath: CONTINUE });
+        expect(confirmed.status).toBe(200);
+      });
+    });
+
+    describe('DELETE identity while password sign-in is for administrators only', () => {
+      afterAll(async () => {
+        await setPasswordSignInScope('all');
+      });
+
+      it('refuses to disconnect the only way in, and disconnects it once there is another', async () => {
+        const { user, token } = await seedWebUser('fed-last@example.com', 'fed-last');
+        await crowi.model('UserIdentity').create({ userId: user._id, provider: 'fed-oauth2', providerUserId: 'oauth2-user-1' });
+        await setPasswordSignInScope('admins-only');
+        const unlink = () => request(app).delete('/api/auth/providers/fed-oauth2/identity').set('authorization', `Bearer ${token}`);
+
+        const refused = await unlink();
+        expect([refused.status, refused.body.error.code]).toEqual([409, 'LAST_SIGN_IN_METHOD_REQUIRED']);
+
+        await crowi
+          .model('User')
+          .collection.updateOne({ _id: user._id }, { $set: { 'mfa.passkeys': [{ id: 'k', rpId: 'web.test.example', credentialId: `c-${user._id}` }] } });
+        expect((await unlink()).status).toBe(204);
+      });
     });
 
     describe('POST link-start with two-factor enabled', () => {

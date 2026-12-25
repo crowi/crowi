@@ -1,10 +1,13 @@
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SessionReauthProvider } from '@/lib/session-reauth-context';
 import { mkAccessToken, mkToken } from '@/lib/test-utils/mocks';
 import { assertionResponse, capabilityHere, errorBody, fakeApi, json, stubPasskeySupport, tokenPair } from '@/lib/test-utils/passkeys';
+
+const appInfo = vi.hoisted(() => ({ current: undefined as { passwordSignIn: 'all' | 'admins-only' } | undefined }));
+vi.mock('@/lib/use-app-info', () => ({ useAppInfo: () => ({ data: appInfo.current }) }));
 
 const webauthn = vi.hoisted(() => ({ startAuthentication: vi.fn(), cancelCeremony: vi.fn() }));
 vi.mock('@simplewebauthn/browser', () => ({
@@ -66,6 +69,7 @@ beforeEach(() => {
   router.push.mockReset();
   localStorage.setItem('accessToken', mkAccessToken('user-a'));
   localStorage.setItem('refreshToken', mkAccessToken('user-a'));
+  appInfo.current = undefined;
 });
 
 afterEach(() => {
@@ -653,5 +657,63 @@ describe('SessionReauthModal two-step verification setup', () => {
     expect(webauthn.cancelCeremony).toHaveBeenCalled();
     expect(localStorage.getItem('accessToken')).toBe(mkAccessToken('user-a', 3));
     expect(within(dialog).queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('SessionReauthModal while only administrators may use a password', () => {
+  const render1 = (isAdmin: boolean) => {
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <SessionReauthProvider pageId="p" currentUserId="user-a" currentEmail="editor@example.com" currentUserIsAdmin={isAdmin}>
+          <SessionReauthModal />
+        </SessionReauthProvider>
+      </QueryClientProvider>,
+    );
+    act(() => void window.dispatchEvent(new CustomEvent('auth:session-expired')));
+    return screen.getByRole('dialog');
+  };
+
+  beforeEach(() => {
+    stubPasskeySupport();
+    fakeApi({ 'GET /api/auth/passkeys/capability': () => json(capabilityHere()) });
+  });
+
+  it('asks a non-administrator for no password, keeping the passkey button, the other tab and the discard', async () => {
+    appInfo.current = { passwordSignIn: 'admins-only' };
+    const dialog = render1(false);
+
+    expect(within(dialog).queryByLabelText(m['edit.reauth_email_label']())).toBeNull();
+    expect(within(dialog).queryByLabelText(m['edit.reauth_password_label']())).toBeNull();
+    expect(await within(dialog).findByRole('button', { name: m['passkey.s19']() })).toBeInTheDocument();
+    expect(within(dialog).getByText(m['edit.reauth_sign_in_elsewhere'](), { exact: false })).toBeInTheDocument();
+    expect(within(dialog).getByRole('link', { name: m['passkey.s50.link']() })).toHaveAttribute('href', '/login');
+    expect(within(dialog).getByRole('button', { name: m['edit.reauth_discard']() })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['an administrator', 'admins-only' as const, true],
+    ['everyone may use a password', 'all' as const, false],
+    ['the setting cannot be read', undefined, false],
+  ])('keeps the fields for %s', (_label, scope, isAdmin) => {
+    appInfo.current = scope && { passwordSignIn: scope };
+    const dialog = render1(isAdmin);
+
+    expect(within(dialog).getByLabelText(m['edit.reauth_password_label']())).toBeInTheDocument();
+    expect(within(dialog).getByText(m['passkey.s50.hint'](), { exact: false })).toBeInTheDocument();
+  });
+
+  it('sends a limited session to the setup screen in another tab, with nothing to sign in with', () => {
+    const dialog = render1(false);
+    act(() => {
+      localStorage.setItem('accessToken', mkToken('user-a', 'access', 4, { amr: ['pwd', 'password_setup'] }));
+      window.dispatchEvent(new StorageEvent('storage', { key: 'accessToken' }));
+    });
+
+    expect(within(dialog).getByText(m['edit.sign_in_setup_description']())).toBeInTheDocument();
+    expect(within(dialog).getByRole('link', { name: m['edit.sign_in_setup_link']() })).toHaveAttribute('href', '/_sign-in-setup');
+    expect(within(dialog).getByRole('link', { name: m['edit.sign_in_setup_link']() })).toHaveAttribute('target', '_blank');
+    expect(within(dialog).getByRole('button', { name: m['edit.reauth_discard']() })).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText(m['edit.reauth_password_label']())).toBeNull();
+    expect(within(dialog).queryByRole('button', { name: m['passkey.s19']() })).toBeNull();
   });
 });

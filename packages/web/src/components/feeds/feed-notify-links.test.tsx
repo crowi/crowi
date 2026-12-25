@@ -23,7 +23,7 @@ vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { slackSummaryText } from '@/lib/feed-notify';
 import { FeedCover } from './feed-cover';
 import { FeedReader } from './feed-reader';

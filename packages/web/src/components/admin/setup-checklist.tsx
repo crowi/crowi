@@ -5,7 +5,7 @@ import { ChevronRight, HardDrive, Search, Mail, Users, Check } from 'lucide-reac
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { useAppSettings, useUpdateAppSettings } from '@/lib/use-admin-app-settings';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 /**
  * Initial-setup checklist surfaced on the admin dashboard. Each item is a

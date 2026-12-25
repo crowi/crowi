@@ -1,7 +1,7 @@
 'use client';
 
 import type { TwoFactorRequirementConditions } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { CircleCheck, CircleX } from 'lucide-react';
 import { useId, useState } from 'react';
 import { RecentSignIn } from '@/components/recent-sign-in';

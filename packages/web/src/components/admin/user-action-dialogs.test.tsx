@@ -1,7 +1,7 @@
 import type { AdminUserListItem } from '@crowi/api-contract';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { AdminMailError } from '@/lib/use-admin-users';
 
 // Pure component tests: every mutation hook this file's dialogs use is

@@ -13,7 +13,7 @@ vi.mock('./api-client', () => ({
   apiClient: { admin: { security: { $get: securityGet, $put: securityPut } } },
 }));
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { appInfoKeys } from './use-app-info';
 import { adminAppSettingsKeys } from './use-admin-app-settings';
 import { useUpdateAdminSecuritySettings } from './use-admin-security';

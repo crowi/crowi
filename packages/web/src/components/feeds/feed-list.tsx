@@ -1,7 +1,7 @@
 'use client';
 
 import { FEED_LIMITS, type FeedSummary } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { ListFilter, Plus } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';

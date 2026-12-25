@@ -1,7 +1,7 @@
 'use client';
 
 import type { AiIntegrationEndpointsInfo } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { Check, Copy } from 'lucide-react';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';

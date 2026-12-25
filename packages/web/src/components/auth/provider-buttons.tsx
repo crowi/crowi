@@ -1,6 +1,6 @@
 'use client';
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { useState } from 'react';
 import { BRAND_MARK_BY_PROVIDER } from '@/components/brand-icons';
 import { Button } from '@/components/ui/button';

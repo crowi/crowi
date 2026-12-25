@@ -1,7 +1,7 @@
 'use client';
 
 import type { AdminUserRef, AiIntegrationClient, AiIntegrationRefusalReason } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
 import { ChevronDown } from 'lucide-react';
 import { useId, useState } from 'react';

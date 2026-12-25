@@ -2,7 +2,7 @@
 
 import type { Notification } from '@crowi/api-contract';
 import { NotificationActionEnum } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { Bell } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';

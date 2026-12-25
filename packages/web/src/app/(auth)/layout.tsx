@@ -15,7 +15,7 @@ import { CreatePageButton } from '@/components/create-page/create-page-dialog';
 import { useNotificationsSocket } from '@/lib/use-notifications-socket';
 import { useConnection } from '@/lib/connection-context';
 import { isReauthSuppressed, useReauthSuppressed } from '@/lib/session-reauth-context';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { UserMenuItems } from '@/components/user-menu-items';
 import { UserDropdownIdentity } from '@/components/user-dropdown-identity';
 import { SiteBrand } from '@/components/site-brand';

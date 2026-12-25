@@ -1,5 +1,5 @@
 import { SearchMissesForm } from '@/components/admin/search-misses-form';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 /** Static segment: wins over the catch-all `[section]` placeholder for `/admin/search-misses`. */
 export default function AdminSearchMissesPage() {

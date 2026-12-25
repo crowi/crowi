@@ -21,6 +21,7 @@ import {
   usePublicWebUrl,
   webCall,
 } from 'src/test/passkey-http';
+import { clearPasswordSignInSettings, linkIdentity, setPasswordSignInScope, useUsableProviders } from 'src/test/password-sign-in';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, cookieAuthHeaders } from 'src/test/test-helpers';
 import { claimsOf } from 'src/test/two-factor-http';
@@ -638,5 +639,72 @@ describe('/me/passkeys', () => {
       await exhaustBudget('register-start', String(user.id));
       expect((await startRegistration(user.accessToken)).status).toBe(429);
     });
+  });
+});
+
+describe('/me/passkeys while password sign-in is for administrators only', () => {
+  let previousUrls: typeof crowi.federatedAuthPublicUrls;
+  const setupSession = async (userId: Parameters<typeof sessionFor>[0]) => sessionFor(userId, { amr: ['pwd', 'password_setup'] });
+
+  beforeAll(() => {
+    previousUrls = crowi.federatedAuthPublicUrls;
+  });
+
+  beforeEach(async () => {
+    usePublicWebUrl(PASSKEY_ORIGIN);
+    useUsableProviders('zeta');
+    await setPasswordSignInScope('admins-only');
+    jest.spyOn(crowi.getMailer(), 'sendPasskeyNotice').mockResolvedValue(undefined);
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await clearPasswordSignInSettings();
+  });
+
+  afterAll(() => {
+    crowi.federatedAuthPublicUrls = previousUrls;
+  });
+
+  it('replaces a setup session with an ordinary passkey one once a passkey is registered', async () => {
+    const user = await createPasskeyUser();
+    const session = await setupSession(user.id);
+    const added = await registerPasskey(session.accessToken);
+    expect(claimsOf(added.accessToken)).toMatchObject({ amr: ['webauthn'] });
+  });
+
+  it('asks a two-factor account for a code before a setup session can register', async () => {
+    const user = await createPasskeyUser();
+    const { backupCodes } = await enrollTotpForTest(crowi, user.id);
+    const session = await setupSession(user.id);
+
+    const started = await startRegistration(session.accessToken);
+    const bare = await authorizeRegistration(session.accessToken, cookieOf(started, 'crowi.preauth')!, started.body.intentToken, {
+      kind: 'password',
+      password: PASSKEY_PASSWORD,
+    });
+    expect([bare.status, codeOf(bare)]).toEqual([409, 'TWO_FACTOR_CONFIRMATION_REQUIRED']);
+
+    const proven = await authorizeWithPassword(session.accessToken, { method: 'backup_code', code: backupCodes[0] });
+    const res = await finishRegistration(session.accessToken, proven.cookie, {
+      intentToken: proven.intentToken,
+      authorization: proven.authorization,
+      response: authenticator().register(proven.options),
+    });
+    expect(res.status).toBe(200);
+    expect(claimsOf(res.body.accessToken)).toMatchObject({ amr: ['webauthn'] });
+  });
+
+  it('refuses to remove the passkey that is the only way in, and removes it once an external account is linked', async () => {
+    const user = await createPasskeyUser();
+    const added = await registerPasskey(user.accessToken);
+    const [{ id }] = added.res.body.passkeys;
+
+    const refused = await webCall('delete', `/me/passkeys/${id}`, added.accessToken);
+    expect([refused.status, codeOf(refused)]).toEqual([409, 'LAST_SIGN_IN_METHOD_REQUIRED']);
+    expect((await passkeyRows(user.id)).passkeys).toHaveLength(1);
+
+    await linkIdentity(user.id, 'zeta');
+    expect((await webCall('delete', `/me/passkeys/${id}`, added.accessToken)).status).toBe(200);
   });
 });

@@ -23,6 +23,7 @@ import {
 } from '@simplewebauthn/server';
 import { decodeAttestationObject, decodeClientDataJSON, isoBase64URL } from '@simplewebauthn/server/helpers';
 import type { Types } from 'mongoose';
+import { wouldRemoveLastSignInMethod } from 'src/auth/sign-in-policy';
 import type Crowi from 'src/crowi';
 import { checkSelfServiceFactor } from 'src/hono/handlers/_helpers/two-factor-factor';
 import type { UserDocument } from 'src/models/user';
@@ -53,7 +54,8 @@ export type PasskeyFailureCode =
   | 'CURRENT_PASSWORD_INVALID'
   | 'TWO_FACTOR_CODE_INVALID'
   | 'TWO_FACTOR_CONFIRMATION_REQUIRED'
-  | 'TWO_FACTOR_ENCRYPTION_UNAVAILABLE';
+  | 'TWO_FACTOR_ENCRYPTION_UNAVAILABLE'
+  | 'LAST_SIGN_IN_METHOD_REQUIRED';
 
 export type PasskeyFailure = { ok: false; status: 400 | 404 | 409 | 503; code: PasskeyFailureCode; message: string };
 
@@ -68,6 +70,7 @@ const FAILURES: Record<PasskeyFailureCode, { status: PasskeyFailure['status']; m
   TWO_FACTOR_CODE_INVALID: { status: 400, message: 'The verification code is incorrect' },
   TWO_FACTOR_CONFIRMATION_REQUIRED: { status: 409, message: 'Confirm with a two-factor code' },
   TWO_FACTOR_ENCRYPTION_UNAVAILABLE: { status: 503, message: 'Two-factor secret encryption is not available' },
+  LAST_SIGN_IN_METHOD_REQUIRED: { status: 409, message: 'This is your only way to sign in, so it cannot be removed' },
 };
 
 export const passkeyFailure = (code: PasskeyFailureCode): PasskeyFailure => ({ ok: false, code, ...FAILURES[code] });
@@ -546,6 +549,8 @@ export async function renamePasskey(
 }
 
 export async function removePasskey(crowi: Crowi, input: ManageInput): Promise<{ ok: true; user: UserDocument } | PasskeyFailure> {
+  const owner = await crowi.model('User').findById(input.userId);
+  if (owner && (await wouldRemoveLastSignInMethod(crowi, owner, { passkeyId: input.passkeyId }))) return passkeyFailure('LAST_SIGN_IN_METHOD_REQUIRED');
   const user = await crowi
     .model('User')
     .findOneAndUpdate(

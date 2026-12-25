@@ -1,4 +1,4 @@
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { isRoleConditionsUnavailable, keywordFailureMessage } from './feed-definition';
 import { FeedUnavailableError, FeedValidationError } from './use-feeds';
 

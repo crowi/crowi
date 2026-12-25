@@ -85,6 +85,7 @@ import { registerAdminAuthTestSignInRoutes } from './handlers/admin/auth-test-si
 import { registerAdminFeedDeletionRoutes } from './handlers/admin/feed-deletion';
 import { registerAdminMailRoutes } from './handlers/admin/mail';
 import { registerPageDeletionRoutes } from './handlers/admin/page-deletion';
+import { registerAdminPasswordSignInRoutes } from './handlers/admin/password-sign-in';
 import { registerAdminPluginsRoutes } from './handlers/admin/plugins';
 import { registerAccessChangeApprovalRoutes } from './handlers/access-change-approval';
 import { registerAccessChangePlanRoutes } from './handlers/access-change-plans';
@@ -635,7 +636,8 @@ export const buildHonoApp = (crowi: Crowi) => {
   // so the broad apply pattern is safe.
   const withAdminApp = registerAdminAppRoutes(withAdminFeedDeletion, crowi);
   const withAdminAuth = registerAdminAuthRoutes(withAdminApp, crowi);
-  const withAdminAuthProviders = registerAdminAuthProvidersRoutes(withAdminAuth, crowi);
+  const withAdminPasswordSignIn = registerAdminPasswordSignInRoutes(withAdminAuth, crowi);
+  const withAdminAuthProviders = registerAdminAuthProvidersRoutes(withAdminPasswordSignIn, crowi);
   const withAdminAuthTestSignIn = registerAdminAuthTestSignInRoutes(withAdminAuthProviders, crowi, { getAuthTestResultStore });
   const withAdminSecurity = registerAdminSecurityRoutes(withAdminAuthTestSignIn, crowi);
   const withAdminWikiGuidelines = registerAdminWikiGuidelinesRoutes(withAdminSecurity, crowi);

@@ -15,7 +15,7 @@ import { apiClient } from '@/lib/api-client';
 import { errorMessage } from '@/lib/error-message';
 import { useAppInfo } from '@/lib/use-app-info';
 import { useAuthProviders } from '@/lib/use-auth-providers';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
 
 /** Registration on a wiki that only accepts external accounts: the same buttons as the login screen. */

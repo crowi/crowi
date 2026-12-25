@@ -1,7 +1,7 @@
 'use client';
 
 import type { TwoFactorBackupCodesResponse, TwoFactorMethod } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { useEffect, useId, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -17,7 +17,8 @@ type Mode =
   | { mode: 'regenerate' }
   /** While two-factor is required, turning it off only serves to set it up again with another authenticator. */
   | { mode: 'disable'; required?: boolean }
-  | { mode: 'link'; provider: string; providerLabel: string };
+  /** `continuePath` is where a sign-in method setup goes on to once the provider is linked. */
+  | { mode: 'link'; provider: string; providerLabel: string; continuePath?: string };
 
 type Props = Mode & {
   open: boolean;
@@ -40,7 +41,7 @@ function FactorFlow({ target, open, setLocked, onClose }: { target: Mode; open: 
   const [regenerated, setRegenerated] = useState<Pick<TwoFactorBackupCodesResponse, 'backupCodes' | 'backupCodesGeneratedAt'> | null>(null);
   const regenerate = useRegenerateBackupCodes();
   const disable = useDisableTwoFactor();
-  const link = useConfirmProviderLink(target.mode === 'link' ? target.provider : '');
+  const link = useConfirmProviderLink(target.mode === 'link' ? target.provider : '', target.mode === 'link' ? target.continuePath : undefined);
   const { mode } = target;
 
   const { cancel: cancelRegenerate } = regenerate;

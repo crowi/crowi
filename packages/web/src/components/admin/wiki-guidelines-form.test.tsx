@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WIKI_GUIDELINES_MAX_LENGTH } from '@crowi/api-contract';
 import { overwriteGetLocale } from '@paraglide/runtime.js';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 const { useWikiGuidelines, useUpdateWikiGuidelines } = vi.hoisted(() => ({
   useWikiGuidelines: vi.fn(),

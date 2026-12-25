@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { UnsavedChangesDialog } from '@/components/editor/unsaved-changes-dialog';
 import { isPlainPrimaryClick } from '@/lib/is-plain-primary-click';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 export interface UnsavedChangesGuardProps {
   /** Whether anything differs from what was loaded, whether or not it can be saved right now. */

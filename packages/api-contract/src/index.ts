@@ -10,6 +10,7 @@ export * from './schemas/admin/artifact';
 export * from './schemas/admin/auth-providers';
 export * from './schemas/admin/auth-test-sign-in';
 export * from './schemas/admin/mail';
+export * from './schemas/admin/password-sign-in';
 export * from './schemas/admin/plugins';
 export * from './schemas/admin/roles';
 export * from './schemas/admin/search';

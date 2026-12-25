@@ -10,7 +10,7 @@ const { autocomplete, users } = vi.hoisted(() => ({ autocomplete: vi.fn(), users
 vi.mock('@/lib/api-client', () => ({ apiClient: { pages: { autocomplete: { $get: autocomplete } }, users: { $get: users } } }));
 vi.mock('@/lib/use-app-info', () => ({ useAppInfo: () => ({ data: undefined }) }));
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { type FeedFormCondition, type FeedFormDefinition, toFeedRequestDefinition } from '@/lib/feed-definition';
 import { FeedConditionRow, type FeedRoleChoices } from './feed-condition-row';
 

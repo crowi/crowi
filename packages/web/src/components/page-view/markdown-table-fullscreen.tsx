@@ -2,7 +2,7 @@
 
 import { memo, useCallback, useRef, useState } from 'react';
 import { Maximize2 } from 'lucide-react';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { mergeListClassName } from '@/components/editor/list-classnames';
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { PageContentBoundary, usePageContentOverlay } from '@/components/page-view/page-content-boundary';

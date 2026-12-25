@@ -9,7 +9,7 @@ import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { apiClient } from '@/lib/api-client';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 export function ForgotPasswordForm() {
   const [email, setEmail] = useState('');

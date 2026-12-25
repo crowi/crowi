@@ -1,7 +1,7 @@
 import { Suspense } from 'react';
 import { FederatedRegisterForm } from './federated-register-form';
 import { FederatedRegisterFormFallback } from './federated-register-form-fallback';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { initRequestLocale } from '@/lib/request-locale';
 
 export async function generateMetadata() {

@@ -1,4 +1,4 @@
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { type FeedCount, formatUnreadCount, isExactZero } from '@/lib/feed-unread';
 import { cn } from '@/lib/utils';
 

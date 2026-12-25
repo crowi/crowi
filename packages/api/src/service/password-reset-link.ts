@@ -42,3 +42,6 @@ export async function issueAdminPasswordResetLink(
   await recordPasskeyRecovery(crowi, { user, removed: passkeysRemoved, source: 'admin', actorId });
   return { user, ...mintPasswordResetUrl(crowi, user) };
 }
+
+/** Whether "forgot password" can reach a user: mail can be sent and there is a URL to link to. */
+export const canSendPasswordReset = (crowi: Crowi): boolean => crowi.getMailer().isConfigured() && Boolean(crowi.getBaseUrl());

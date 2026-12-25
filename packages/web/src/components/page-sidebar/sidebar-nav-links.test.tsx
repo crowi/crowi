@@ -16,7 +16,7 @@ vi.mock('@/lib/use-auth', () => ({ useAuth }));
 vi.mock('@/lib/use-admin-users', () => ({ useAdminPendingUsersCount: () => ({ data: undefined }) }));
 vi.mock('@/lib/use-reload-on-current-route', () => ({ useReloadOnCurrentRoute: () => ({ isCurrent: false, onClick: undefined }) }));
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { SidebarNavLinks } from './sidebar-nav-links';
 
 beforeEach(() => {

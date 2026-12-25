@@ -6,7 +6,7 @@
  *
  * The running frame and its maximize control are shared with the artifact page (`maximizable-artifact-frame.tsx`).
  */
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { RotateCw } from 'lucide-react';
 import { createContext, isValidElement, type ReactElement, type ReactNode, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { normalizeOrigin, useArtifactFrameBridge } from '@/components/page-view/artifact-frame-bridge';

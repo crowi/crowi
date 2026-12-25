@@ -1,7 +1,7 @@
 'use client';
 
 import { PageGrantEnum } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { type RefObject, useRef } from 'react';
 import { GrantSelect } from '@/components/editor/grant-select';
 import {

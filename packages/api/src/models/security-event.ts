@@ -19,6 +19,8 @@ export const SECURITY_EVENT_KINDS = [
   'passkey.removed',
   'passkey.recovery',
   'passkey.authentication_rejected',
+  'password_sign_in.admins_only_enabled',
+  'password_sign_in.all_enabled',
 ] as const;
 
 export type SecurityEventKind = (typeof SECURITY_EVENT_KINDS)[number];

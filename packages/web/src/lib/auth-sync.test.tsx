@@ -341,6 +341,21 @@ describe('AuthSync: two-step verification setup required', () => {
     expect(assign).toHaveBeenCalledWith('/_two-factor-setup?continue=%2Foauth%2Fdevice%3Fuser_code%3DABCD');
   });
 
+  it('goes to the sign-in method setup screen once asked to, and stays there', () => {
+    const announceMethod = () => act(() => void window.dispatchEvent(new CustomEvent('auth:sign-in-method-setup-required')));
+    at('/wiki', '?a=1');
+    announceMethod();
+    expect(assign).toHaveBeenCalledWith('/_sign-in-setup?continue=%2Fwiki%3Fa%3D1');
+
+    assign.mockReset();
+    at('/_sign-in-setup');
+    announceMethod();
+    at('/_edit');
+    suppressed.value = true;
+    announceMethod();
+    expect(assign).not.toHaveBeenCalled();
+  });
+
   it('stays on the setup screen, and leaves an open editor to its own dialog', () => {
     at('/_two-factor-setup', '?continue=%2Fpage');
     announce();

@@ -23,7 +23,7 @@ vi.mock('@/lib/use-app-info', () => ({ useAppInfo: () => ({ data: undefined }) }
 vi.mock('next/link', () => nextLinkMockModule());
 vi.mock('next/navigation', () => nextNavigationMockModule({ push: vi.fn(), replace, searchParamsGet }));
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { slackSummaryText } from '@/lib/feed-notify';
 import { FeedList, FeedListPage } from './feed-list';
 

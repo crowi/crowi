@@ -13,7 +13,7 @@ import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { errorMessage } from '@/lib/error-message';
 import { useAuth } from '@/lib/use-auth';
 import { MailSettingsValidationFailure, MailTestFailure, useMailSettings, useSendTestMail, useUpdateMailSettings } from '@/lib/use-admin-mail-settings';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 export function MailSettingsForm() {
   const { data, isLoading, isError, refetch } = useMailSettings();

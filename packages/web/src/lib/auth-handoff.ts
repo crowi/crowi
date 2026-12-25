@@ -1,6 +1,6 @@
 'use client';
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { apiClient, apiOrigin } from './api-client';
 import { storeTokens } from './auth-token';
 import { buildHandoffCanonicalMessage, buildStartCanonicalMessage, createAndStoreSenderKey, takeStoredSenderKey } from './handoff-sender-key';

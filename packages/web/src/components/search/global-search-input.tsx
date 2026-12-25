@@ -8,7 +8,7 @@ import { useRecentlyViewedPages } from '@/lib/use-recently-viewed';
 import { useSearchFocus } from '@/lib/search-focus-context';
 import { pagePathToHref } from '@/lib/page-path';
 import { SearchSuggestionItem } from './search-suggestion-item';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 const SUGGESTION_DEBOUNCE_MS = 200;
 const SUGGESTION_LIMIT = 5;

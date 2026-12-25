@@ -11,6 +11,7 @@
 import { passwordResetRoutes } from '@crowi/api-contract';
 import Debug from 'debug';
 
+import { resolveInteractiveSessionOutcome, signInSetupFlag } from 'src/auth/sign-in-policy';
 import type Crowi from 'src/crowi';
 import { CREDENTIAL_FENCE_COUNTERS, credentialFenceUpdate } from 'src/service/mfa-reset';
 import { recordPasskeyRecovery } from 'src/service/passkey-notice';
@@ -221,11 +222,29 @@ export const registerPasswordResetRoutes = (app: CrowiRouteApp, crowi: Crowi) =>
         });
         await recordPasskeyRecovery(crowi, { user: saved, removed: passkeysRemoved, source: 'web', actorId: saved._id });
 
+        // Security notification — best-effort, never blocks/fails the reset.
+        const notifyPasswordChanged = () =>
+          void crowi
+            .getMailer()
+            .sendPasswordChangedNotice(saved.email, saved.lang)
+            .catch((err) => debug('failed to send password-changed notice:', err));
+
+        // Judged on the account as the reset left it: the passkeys are already gone.
+        // The password is already changed, so the notice goes out even when the judgement fails.
+        const outcome = await resolveInteractiveSessionOutcome(crowi, saved, ['recovery']).catch((err) => {
+          notifyPasswordChanged();
+          throw err;
+        });
+        if (outcome.kind === 'no-session') {
+          notifyPasswordChanged();
+          return c.json({ user: toAuthUser(saved), signInMethodRequired: true as const }, 200);
+        }
+
         // Not enrolled when read above. An enrollment that landed in between yields
         // a challenge or rejection instead of tokens, which is a plain failure here.
         const result = await completeInteractiveAuth(crowi, {
           user: saved,
-          source: { kind: 'password_reset', amr: ['recovery'] },
+          source: { kind: 'password_reset', amr: outcome.amr },
           challengePurpose: 'password_reset',
           bindingSecret: '',
           requestOrigin,
@@ -234,13 +253,9 @@ export const registerPasswordResetRoutes = (app: CrowiRouteApp, crowi: Crowi) =>
           return c.json(INVALID_TOKEN_BODY, 401);
         }
 
-        // Security notification — best-effort, never blocks/fails the reset.
-        void crowi
-          .getMailer()
-          .sendPasswordChangedNotice(saved.email, saved.lang)
-          .catch((err) => debug('failed to send password-changed notice:', err));
+        notifyPasswordChanged();
 
-        return c.json({ ...result.tokens, user: toAuthUser(saved) }, 200);
+        return c.json({ ...result.tokens, user: toAuthUser(saved), ...signInSetupFlag(outcome.amr) }, 200);
       } catch (error) {
         debug('reset-password error:', error);
         return c.json(INTERNAL_ERROR_BODY, 500);

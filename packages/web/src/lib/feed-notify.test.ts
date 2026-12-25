@@ -1,5 +1,5 @@
 import type { FeedNotificationSettingsResponse } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { describe, expect, it } from 'vitest';
 import { buildSlackPatch, feedNotifyFormOf, filterSlackChannels, slackFailureMessage, slackSummaryText, testSendFailureMessage } from './feed-notify';
 

@@ -3,7 +3,7 @@
 import { useId, useState } from 'react';
 import { TriangleAlert } from 'lucide-react';
 import { type AuthorizeContextResponse, CROWI_MCP_CLIENT_ID, EXTERNAL_SCOPE_CHOICES } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { ConnectedAppIcon } from '@/components/connected-app-icon';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';

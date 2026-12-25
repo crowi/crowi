@@ -1,4 +1,4 @@
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { describeDegradedClauses } from '@/lib/feed-definition';
 

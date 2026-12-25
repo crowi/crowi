@@ -1,7 +1,7 @@
 'use client';
 
 import type { RegistrationMethods, RegistrationMode, SecuritySettings, UpdateSecuritySettingsRequest } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { Save } from 'lucide-react';
 import { useState } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -50,16 +50,24 @@ const buildChanges = (formData: FormData, baseline: FormData): UpdateSecuritySet
 };
 
 /** Who may create an account. Applies to sign-up with a password and to a first sign-in with an external account alike. */
-export function RegistrationForm({ settings }: { settings: SecuritySettings }) {
+export function RegistrationForm({ settings, adminsOnly = false }: { settings: SecuritySettings; adminsOnly?: boolean }) {
   const [formData, setFormData] = useState<FormData>(() => toFormData(settings));
   // The comparison source for "what changed"; replaced only by a successful save.
   const [baseline, setBaseline] = useState<FormData>(() => toFormData(settings));
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  // Limiting password sign-in changes this setting elsewhere on the page.
+  const [seenMethods, setSeenMethods] = useState(settings.registrationMethods);
+  if (seenMethods !== settings.registrationMethods) {
+    setSeenMethods(settings.registrationMethods);
+    setFormData((prev) => ({ ...prev, registrationMethods: settings.registrationMethods }));
+    setBaseline((prev) => ({ ...prev, registrationMethods: settings.registrationMethods }));
+  }
 
   const updateSettings = useUpdateAdminSecuritySettings();
   const isPending = updateSettings.isPending;
-  const changes = buildChanges(formData, baseline);
+  // While only administrators may use a password, the methods are not this form's to change.
+  const changes = buildChanges(adminsOnly ? { ...formData, registrationMethods: baseline.registrationMethods } : formData, baseline);
   const isDirty = Object.keys(changes).length > 0;
 
   const edit = (patch: Partial<FormData>) => {
@@ -143,10 +151,10 @@ export function RegistrationForm({ settings }: { settings: SecuritySettings }) {
         <div className="space-y-2">
           <Label htmlFor="registrationMethods">{m['admin.auth.field_registration_methods']()}</Label>
           <Select
-            value={formData.registrationMethods}
+            value={adminsOnly ? 'external-only' : formData.registrationMethods}
             onValueChange={(value: RegistrationMethods) => edit({ registrationMethods: value })}
             name="registrationMethods"
-            disabled={isPending}
+            disabled={isPending || adminsOnly}
           >
             <SelectTrigger id="registrationMethods" className="w-full text-left whitespace-normal data-[size=default]:h-auto data-[size=default]:min-h-9">
               <SelectValue />
@@ -158,6 +166,7 @@ export function RegistrationForm({ settings }: { settings: SecuritySettings }) {
               </SelectItem>
             </SelectContent>
           </Select>
+          {adminsOnly && <p className="text-xs text-muted-foreground">{m['errors.password_sign_in_admins_only']()}</p>}
           {noneUsable &&
             (baseline.registrationMethods === 'external-only' ? (
               <Alert variant="destructive">

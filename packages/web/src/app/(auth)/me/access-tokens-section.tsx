@@ -24,7 +24,7 @@ import { RecentSignIn } from '@/components/recent-sign-in';
 import { isScopeImplied, minimalScopes, uncheckScope } from '@/lib/access-token-scopes';
 import { AccessTokenRecentAuthError, useAccessTokens, useCreateAccessToken, useDeleteAccessToken } from '@/lib/use-access-tokens';
 import { useAuth } from '@/lib/use-auth';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
 
 /** Expiry presets surfaced in the create dialog (days; `null` = never). */

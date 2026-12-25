@@ -25,7 +25,7 @@ vi.mock('@/lib/use-app-info', () => ({ useAppInfo: () => ({ data: undefined }) }
 vi.mock('next/link', () => nextLinkMockModule());
 vi.mock('next/navigation', () => nextNavigationMockModule({ push: vi.fn() }));
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { feedKeys } from '@/lib/feed-api';
 import { type NotifyPayload, setNotifyBackend } from '@/lib/notify';
 import { FeedNotifySettings } from './feed-notify-settings';

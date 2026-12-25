@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { type AppInfoQuery, makeAppInfo } from '@/lib/use-app-info.test-helpers';
 
 // LoginForm reads /app/info to decide whether to surface the "sign up" link.
@@ -791,5 +791,63 @@ describe('LoginForm passkey autofill', () => {
     await mount();
 
     expect(waits()).toHaveLength(0);
+  });
+});
+
+describe('LoginForm while only administrators may use a password', () => {
+  const adminsOnly = {
+    data: makeAppInfo({ canSelfRegister: false, registration: 'external-only', passwordSignIn: 'admins-only' }),
+    isLoading: false,
+    isError: false,
+  };
+  const google = { data: [{ name: 'google', buttonLabel: 'Google' }] };
+  const emailField = () => screen.queryByLabelText(m['auth.login.email_label']());
+  const toggle = () => screen.queryByRole('button', { name: m['auth.login.password_toggle']() });
+  const submitPassword = () => fireEvent.submit(document.querySelector('#email')!.closest('form')!);
+  const refusal = (passkey: boolean, providers: { name: string; buttonLabel: string }[]) => ({
+    kind: 'error',
+    message: m['errors.password_sign_in_not_allowed'](),
+    signInMethods: { providers, passkey },
+  });
+
+  beforeEach(() => {
+    mockAppInfo(adminsOnly);
+    useAuthProviders.mockReturnValue(google);
+    usable.current = true;
+  });
+
+  it('folds the password fields for a wiki with passkeys only too, and opens them on request', () => {
+    useAuthProviders.mockReturnValue({ data: [] });
+    render(<LoginForm />);
+
+    expect(emailField()).toBeNull();
+    fireEvent.click(toggle()!);
+    expect(emailField()).toHaveFocus();
+  });
+
+  it('after a refusal shows only the ways the account has, with the password folded again', async () => {
+    loginWithPassword.mockResolvedValue(refusal(false, [{ name: 'okta', buttonLabel: 'Okta' }]));
+    render(<LoginForm />);
+    fireEvent.click(toggle()!);
+
+    submitPassword();
+
+    expect(await screen.findByText(m['errors.password_sign_in_not_allowed']())).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: m['auth.providers.sign_in_with']({ provider: 'Okta' }) })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: m['auth.providers.sign_in_with']({ provider: 'Google' }) })).toBeNull();
+    expect(screen.queryByRole('button', { name: m['passkey.s19']() })).toBeNull();
+    expect(emailField()).toBeNull();
+    expect(toggle()).not.toBeNull();
+  });
+
+  it('sends a limited session to the setup screen with the destination kept', async () => {
+    searchParams.current = new URLSearchParams({ continue: '/oauth/authorize?client_id=cli' });
+    loginWithPassword.mockResolvedValue({ kind: 'authenticated', username: 'alice', signInSetupRequired: true });
+    render(<LoginForm />);
+    fireEvent.click(toggle()!);
+
+    submitPassword();
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith('/_sign-in-setup?continue=%2Foauth%2Fauthorize%3Fclient_id%3Dcli'));
   });
 });

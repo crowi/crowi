@@ -1,6 +1,6 @@
 'use client';
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { use } from 'react';
 import { FeedBuilder } from '@/components/feeds/feed-builder';
 import { ErrorAlert } from '@/components/ui/error-alert';

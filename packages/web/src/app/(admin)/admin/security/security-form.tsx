@@ -10,7 +10,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { formatLineList, parseLineList, sameList } from '@/lib/line-list';
 import { useUpdateAdminSecuritySettings } from '@/lib/use-admin-security';
 import type { SecuritySettings, UpdateSecuritySettingsRequest } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 interface SecurityFormProps {
   settings: SecuritySettings;

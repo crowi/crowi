@@ -21,7 +21,7 @@ vi.mock('@/lib/use-admin-security', () => ({
   useUpdateAdminSecuritySettings: () => ({ mutateAsync, isPending: isPendingRef.value }),
 }));
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { SecurityForm } from './security-form';
 
 const BASE_SETTINGS: SecuritySettings = {

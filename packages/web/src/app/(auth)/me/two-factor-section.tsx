@@ -1,7 +1,7 @@
 'use client';
 
 import type { TwoFactorStatusResponse } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
 import { useRef, useState } from 'react';
 import { PasskeyReviewLink } from '@/components/passkey/passkey-review-link';

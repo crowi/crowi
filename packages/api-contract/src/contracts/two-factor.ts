@@ -6,9 +6,9 @@
  * The challenge token in the body and the browser-bound cookie set with the
  * 202 response are the credential; no JWT is involved.
  */
-import { createRoute } from '@hono/zod-openapi';
+import { createRoute, z } from '@hono/zod-openapi';
 
-import { TokenAuthResponseSchema } from '../schemas/auth';
+import { SignInMethodRequiredResponseSchema, TokenAuthResponseSchema } from '../schemas/auth';
 import { InternalServerErrorSchema, ValidationErrorSchema } from '../schemas/common';
 import { AuthRequestRejectedErrorSchema, TwoFactorInvalidErrorSchema, TwoFactorVerifyRequestSchema } from '../schemas/two-factor';
 
@@ -25,8 +25,8 @@ export const twoFactorVerifyRoute = createRoute({
   },
   responses: {
     200: {
-      description: 'Second factor accepted; signed in',
-      content: { 'application/json': { schema: TokenAuthResponseSchema } },
+      description: 'Second factor accepted; signed in, or (signInMethodRequired) done without a session',
+      content: { 'application/json': { schema: z.union([TokenAuthResponseSchema, SignInMethodRequiredResponseSchema]) } },
     },
     400: {
       description: 'Validation failed',

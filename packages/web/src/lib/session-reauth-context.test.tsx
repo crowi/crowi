@@ -33,10 +33,10 @@ const { loginWithPassword, clearTokens } = vi.hoisted(() => ({
 vi.mock('@/lib/auth-login', () => ({ loginWithPassword }));
 vi.mock('@/lib/auth-token', async (importActual) => ({ ...(await importActual<typeof import('@/lib/auth-token')>()), clearTokens }));
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { getEditorOwner } from './editor-reauth-account';
 import { SessionReauthProvider, useReauthSuppressed, useSessionReauthRequired, isReauthSuppressed } from './session-reauth-context';
-import { mkAccessToken } from './test-utils/mocks';
+import { mkAccessToken, mkToken } from './test-utils/mocks';
 import { SessionReauthModal } from '@/components/editor/session-reauth-modal';
 
 // A spy on the real QueryClient so we can assert the token queries get
@@ -369,5 +369,74 @@ describe('SessionReauthProvider: two-step verification setup', () => {
     act(() => void fireEvent.click(probe));
     expect(probe.textContent).toBe('closed');
     expect(invalidated()).toEqual(['yjsToken', 'presenceToken', 'notificationsToken']);
+  });
+});
+
+describe('SessionReauthProvider: sign-in method setup', () => {
+  const methodRequired = () => act(() => void window.dispatchEvent(new CustomEvent('auth:sign-in-method-setup-required')));
+  const twoFactorRequired = () => act(() => void window.dispatchEvent(new CustomEvent('auth:two-factor-setup-required')));
+  const invalidated = () => invalidateSpy.mock.calls.map(([filters]) => (filters as { queryKey: unknown[] }).queryKey[0]);
+  const setupToken = (iat: number) => mkToken('user-a', 'access', iat, { amr: ['pwd', 'password_setup'] });
+
+  function Probe() {
+    const { isReauthing, reauthReason, currentUserIsAdmin, resolveReauth } = useSessionReauthRequired();
+    return (
+      <button type="button" onClick={resolveReauth} data-admin={String(currentUserIsAdmin)}>
+        {isReauthing ? reauthReason : 'closed'}
+      </button>
+    );
+  }
+  function renderProbe(isAdmin?: boolean) {
+    const queryClient = new QueryClient();
+    invalidateSpy = vi.fn().mockResolvedValue(undefined);
+    queryClient.invalidateQueries = invalidateSpy as unknown as typeof queryClient.invalidateQueries;
+    render(
+      <QueryClientProvider client={queryClient}>
+        <SessionReauthProvider pageId="page-1" currentUserId="user-a" currentEmail="editor@example.com" currentUserIsAdmin={isAdmin}>
+          <Probe />
+        </SessionReauthProvider>
+      </QueryClientProvider>,
+    );
+    return screen.getByRole('button');
+  }
+
+  it('keeps the administrator flag of the account that opened the editor', () => {
+    expect(renderProbe(true).getAttribute('data-admin')).toBe('true');
+  });
+
+  it('opens for the setup, gives way to any reason that needs a sign-in, and ignores further notices', () => {
+    const probe = renderProbe();
+    methodRequired();
+    methodRequired();
+    twoFactorRequired();
+    expect(probe.textContent).toBe('sign-in-method-setup');
+    dispatchSessionExpired();
+    expect(probe.textContent).toBe('expired');
+    methodRequired();
+    expect(probe.textContent).toBe('expired');
+    otherTabWrites(mkAccessToken('user-b'));
+    expect(probe.textContent).toBe('account-changed');
+  });
+
+  it('stays open while another tab writes a limited token, and closes on an ordinary one, renewing the notifications token', () => {
+    const probe = renderProbe();
+    methodRequired();
+    otherTabWrites(setupToken(5));
+    expect(probe.textContent).toBe('sign-in-method-setup');
+    expect(invalidated()).toEqual([]);
+
+    otherTabWrites(mkAccessToken('user-a', 6));
+    expect(probe.textContent).toBe('closed');
+    expect(invalidated()).toEqual(['yjsToken', 'presenceToken', 'notificationsToken']);
+  });
+
+  it.each([
+    ['an expired session', () => dispatchSessionExpired()],
+    ['the two-step verification setup', () => void twoFactorRequired()],
+  ])('turns %s into the sign-in method setup when the account signs in with a limited session', (_label, open) => {
+    const probe = renderProbe();
+    open();
+    otherTabWrites(setupToken(5));
+    expect(probe.textContent).toBe('sign-in-method-setup');
   });
 });

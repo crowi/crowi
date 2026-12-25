@@ -1,6 +1,6 @@
 'use client';
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { SlidersHorizontal } from 'lucide-react';
 import { PageGrantControl } from '@/components/page-grant-control';
 import { Button } from '@/components/ui/button';

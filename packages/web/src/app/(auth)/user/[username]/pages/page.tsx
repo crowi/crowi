@@ -3,7 +3,7 @@
 import { use } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, FolderTree } from 'lucide-react';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { Button } from '@/components/ui/button';
 import { UserSubpages } from '@/components/user-page';
 import { usePageTitle } from '@/lib/use-page-title';

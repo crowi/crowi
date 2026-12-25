@@ -1,7 +1,7 @@
 'use client';
 
 import type { FeedNotificationContent, FeedNotificationSettingsResponse } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 export interface FeedNotifyPreviewProps {
   feedName: string;

@@ -3,76 +3,22 @@ process.env.WS_TOKEN_SECRET = process.env.WS_TOKEN_SECRET ?? 'test-ws-token-secr
 import type { Types } from 'mongoose';
 import request from 'supertest';
 
-import { buildHonoApp } from 'src/hono';
 import type { UserDocument } from 'src/models/user';
 import { isTwoFactorExemptAmr, isTwoFactorSetupRequired, saveTwoFactorRequirement, turnOffTwoFactorRequirement } from 'src/service/two-factor-requirement';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
 import { enrollTotpForTest, totpCodeForTest } from 'src/test/mfa-fixtures';
 import { app, crowi, Fixture } from 'src/test/setup';
 import { authHeaders, cookieAuthHeaders, createTestUser } from 'src/test/test-helpers';
+import { concrete, DUMMY_ID, PUBLIC_ROUTES, registeredRoutes } from 'src/test/route-inventory';
 import { preauthCookie, verifySecondFactor, withOrigin } from 'src/test/two-factor-http';
 import { createJwtUtil } from 'src/util/jwt';
 import { createMailTokenUtil } from 'src/util/mail-token';
 
 const PASSWORD = 'correct horse 1!';
 const PROBE = 'crowi.preauth-check=1';
-const DUMMY_ID = '0123456789abcdef01234567';
 
 /** What a session that has not set two-step verification up may still call. */
 const SETUP_ROUTES = ['GET /auth/me', 'POST /auth/logout', 'GET /me/two-factor', 'POST /me/two-factor/setup', 'POST /me/two-factor/setup/confirm'];
-
-/** The routes that need no authentication. */
-const PUBLIC_ROUTES = [
-  'GET /healthz',
-  'GET /readyz',
-  'GET /app/info',
-  'GET /openapi.json',
-  'GET /docs',
-  'GET /installer',
-  'POST /installer/createAdmin',
-  'POST /auth/login',
-  'POST /auth/register',
-  'POST /auth/refresh',
-  'POST /auth/two-factor/verify',
-  'POST /auth/handoff',
-  'POST /auth/forgot-password',
-  'GET /auth/providers',
-  'GET /auth/providers/:name/start',
-  'GET /auth/providers/:name/callback',
-  'GET /auth/federated-registration/:token',
-  'POST /auth/federated-registration/:token',
-  'POST /auth/federated-registration/:token/logout',
-  'GET /invite/accept',
-  'POST /invite/accept',
-  'GET /auth/reset-password',
-  'POST /auth/reset-password',
-  'GET /auth/activate',
-  'POST /auth/activate',
-  'GET /auth/confirm-email-change',
-  'POST /auth/confirm-email-change',
-  'POST /oauth/token',
-  'POST /oauth/revoke',
-  'POST /oauth/device/authorize',
-  'GET /oauth/device',
-  'GET /.well-known/oauth-authorization-server',
-  'GET /.well-known/oauth-protected-resource',
-  'GET /.well-known/oauth-protected-resource/*',
-  'PUT /attachment-uploads/:token',
-  'GET /artifact/:pageId/:revisionId',
-  'GET /artifact/:pageId/attachments/:attachmentId',
-  'GET /files/:id',
-  'GET /auth/passkeys/capability',
-  'POST /auth/passkeys/options',
-  'POST /auth/passkeys/verify',
-];
-
-/** `:id{[0-9a-f]{24}}` → `:id`. */
-const withoutConstraints = (path: string): string => path.replace(/\{(?:[^{}]|\{[^{}]*\})*\}/g, '');
-const concrete = (path: string): string =>
-  path
-    .replace(/:(token|key)/g, 'x')
-    .replace(/:\w+/g, DUMMY_ID)
-    .replace(/\*/g, 'x');
 
 describe('two-factor required', () => {
   const User = () => crowi.model('User');
@@ -156,13 +102,7 @@ describe('two-factor required', () => {
 
   describe('every registered route', () => {
     it('answers TWO_FACTOR_SETUP_REQUIRED unless it is a setup route or needs no authentication', async () => {
-      const routes = [
-        ...new Set(
-          buildHonoApp(crowi)
-            .routes.filter((route) => route.method !== 'ALL')
-            .map((route) => `${route.method} ${withoutConstraints(route.path)}`),
-        ),
-      ];
+      const routes = registeredRoutes(crowi);
       expect(routes.length).toBeGreaterThan(200);
       expect([...SETUP_ROUTES, ...PUBLIC_ROUTES].filter((route) => !routes.includes(route))).toEqual([]);
 

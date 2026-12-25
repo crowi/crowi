@@ -10,8 +10,8 @@ export const MFA_ENROLLMENT_TTL_MS = 10 * 60 * 1000;
 export const MFA_NO_ATTEMPTS: Readonly<MfaAttemptState> = { windowStartedAt: null, count: 0 };
 /** `amr` values that show a second factor was presented. A passkey with user verification is two factors in one. */
 export const MFA_ASSURANCE_AMR: readonly string[] = ['otp', 'recovery', 'hwk', 'swk', 'webauthn'];
-/** `hwk` / `swk` are reserved. */
-export const AMR_VALUES: readonly string[] = ['pwd', 'otp', 'recovery', 'activation', 'invite', 'ext', 'hwk', 'swk', 'webauthn'];
+/** `hwk` / `swk` are reserved. `password_setup` marks a session that may only set up a sign-in method. */
+export const AMR_VALUES: readonly string[] = ['pwd', 'otp', 'recovery', 'activation', 'invite', 'ext', 'hwk', 'swk', 'webauthn', 'password_setup'];
 
 /** Pipeline expression: `field` plus one, a row without it counting as 0. */
 export const nextCounter = (field: string) => ({ $add: [{ $ifNull: [`$${field}`, 0] }, 1] });

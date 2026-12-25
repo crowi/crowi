@@ -8,7 +8,7 @@ vi.mock('@/lib/api-client', () => ({ apiClient: { feeds: { preview: { $post: pre
 vi.mock('next/link', () => nextLinkMockModule());
 vi.mock('@/lib/use-app-info', () => ({ useAppInfo: () => ({ data: undefined }) }));
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { type FeedPreviewState, FeedRateLimitError, FeedUnavailableError, FeedValidationError, useFeedPreview } from '@/lib/use-feeds';
 import { FeedPreview } from './feed-preview';
 

@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 const { verifyTwoFactor } = vi.hoisted(() => ({ verifyTwoFactor: vi.fn() }));
 vi.mock('@/lib/auth-login', () => ({ verifyTwoFactor }));

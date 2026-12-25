@@ -1,4 +1,4 @@
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { loginPost, verifyPost, storeTokens, optionsPost, passkeyVerifyPost, authenticate } = vi.hoisted(() => ({

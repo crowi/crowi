@@ -31,7 +31,7 @@ vi.mock('@/components/feeds/feed-list', async () => {
   return { FeedListPage: () => <div>list {useSearchParams().get('scope')}</div> };
 });
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import EditFeedPage from './[id]/edit/page';
 import FeedNotifyPage from './[id]/notify/page';
 import FeedPage from './[id]/page';

@@ -1,6 +1,6 @@
 'use client';
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { OptionSelect } from '@/components/page-access/binding-row-parts';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { FeedScope } from '@/lib/feed-definition';

@@ -2,30 +2,36 @@ import type { SecuritySettings, UpdateSecuritySettingsRequest } from '@crowi/api
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { mutateAsync, isPendingRef, useAuthProviders, useAdminSecuritySettings, admin, setEnabled, usePasskeyCapability, refetch } = vi.hoisted(() => ({
-  mutateAsync: vi.fn(),
-  isPendingRef: { value: false },
-  useAuthProviders: vi.fn(),
-  useAdminSecuritySettings: vi.fn(),
-  admin: { useAdminAuthProviders: vi.fn(), error: { current: null as Error | null } },
-  setEnabled: vi.fn(),
-  usePasskeyCapability: vi.fn(),
-  refetch: vi.fn(),
-}));
+const { mutateAsync, isPendingRef, useAuthProviders, useAdminSecuritySettings, admin, setEnabled, usePasskeyCapability, refetch, passwordSignInScope } =
+  vi.hoisted(() => ({
+    mutateAsync: vi.fn(),
+    isPendingRef: { value: false },
+    useAuthProviders: vi.fn(),
+    useAdminSecuritySettings: vi.fn(),
+    admin: { useAdminAuthProviders: vi.fn(), error: { current: null as Error | null } },
+    setEnabled: vi.fn(),
+    usePasskeyCapability: vi.fn(),
+    refetch: vi.fn(),
+    passwordSignInScope: { current: 'all' },
+  }));
 vi.mock('@/lib/use-admin-security', () => ({
+  useAdminPasswordSignIn: () => ({ data: { scope: passwordSignInScope.current } }),
   useAdminSecuritySettings,
   useUpdateAdminSecuritySettings: () => ({ mutateAsync, isPending: isPendingRef.value }),
 }));
 vi.mock('@/lib/use-auth-providers', () => ({ useAuthProviders }));
-vi.mock('@/lib/use-admin-auth-providers', () => ({
+vi.mock('@/lib/use-admin-auth-providers', async (importActual) => ({
+  AuthProviderRequestError: (await importActual<typeof import('@/lib/use-admin-auth-providers')>()).AuthProviderRequestError,
   useAdminAuthProviders: admin.useAdminAuthProviders,
   useSetAuthProviderEnabled: () => ({ mutate: setEnabled, reset: vi.fn(), isPending: false, error: admin.error.current }),
 }));
 vi.mock('@/lib/use-passkeys', () => ({ usePasskeyCapability }));
-// Reads with a query client of its own; its place on the page is what is checked here.
+// Both read with a query client of their own; their place on the page is what is checked here.
+vi.mock('./password-sign-in-card', () => ({ PasswordSignInCard: () => <div data-testid="password-sign-in" /> }));
 vi.mock('./two-factor-requirement-card', () => ({ TwoFactorRequirementCard: () => <div data-testid="two-factor-requirement" /> }));
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
+import { AuthProviderRequestError } from '@/lib/use-admin-auth-providers';
 import AdminAuthPage from './page';
 import { RegistrationForm } from './registration-form';
 
@@ -49,11 +55,17 @@ const provider = (overrides: Record<string, unknown> = {}) => ({
   enabled: true,
   linkedUsers: 0,
   usersWithoutOtherSignIn: 0,
+  usersNeedingSetup: 0,
   ...overrides,
 });
 
-const listing = (items: unknown[], canSendPasswordReset = true) =>
-  admin.useAdminAuthProviders.mockReturnValue({ data: { items, canSendPasswordReset }, isLoading: false, error: null, refetch });
+const listing = (items: unknown[], canSendPasswordReset = true, extra: Record<string, unknown> = {}) =>
+  admin.useAdminAuthProviders.mockReturnValue({
+    data: { items, canSendPasswordReset, passwordSignInScope: 'all', passkeyAvailable: false, ...extra },
+    isLoading: false,
+    error: null,
+    refetch,
+  });
 
 beforeEach(() => {
   useAdminSecuritySettings.mockReturnValue({ data: BASE_SETTINGS, isLoading: false, error: null });
@@ -61,6 +73,7 @@ beforeEach(() => {
   listing([]);
   usePasskeyCapability.mockReturnValue({ capability: null });
   admin.error.current = null;
+  passwordSignInScope.current = 'all';
   setEnabled.mockReset();
 });
 
@@ -76,13 +89,15 @@ const methods = () => screen.getAllByRole('listitem').map((item) => item.textCon
 const toggleOf = (name: string) => screen.getByRole('switch', { name: m['admin.auth.provider_switch_label']({ provider: name }) });
 
 describe('AdminAuthPage', () => {
-  it('orders the cards as sign-in methods, registration, then the two-step verification requirement', () => {
+  it('orders the cards as sign-in methods, password sign-in, registration, then the two-step verification requirement', () => {
     render(<AdminAuthPage />);
 
     const methodList = screen.getAllByRole('listitem')[0];
+    const password = screen.getByTestId('password-sign-in');
     const registration = screen.getAllByRole('combobox')[0];
     const requirement = screen.getByTestId('two-factor-requirement');
-    expect(methodList.compareDocumentPosition(registration)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(methodList.compareDocumentPosition(password)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(password.compareDocumentPosition(registration)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(registration.compareDocumentPosition(requirement)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
@@ -165,6 +180,65 @@ describe('AdminAuthPage', () => {
     render(<AdminAuthPage />);
     expect(screen.getByText(m['admin.auth.open_to_any_external']())).toBeInTheDocument();
     expect(screen.queryByText(m['admin.auth.external_only_unavailable']())).toBeNull();
+  });
+
+  it('fixes the registration methods at external-only while only administrators may use a password', () => {
+    passwordSignInScope.current = 'admins-only';
+    render(<AdminAuthPage />);
+
+    const methods = screen.getAllByRole('combobox')[1];
+    expect(methods).toBeDisabled();
+    expect(methods).toHaveTextContent(m['admin.auth.registration_methods_external']());
+    expect(screen.getByText(m['errors.password_sign_in_admins_only']())).toBeInTheDocument();
+    expect(submitButton()).toBeDisabled();
+  });
+
+  describe('switching a provider off while only administrators may use a password', () => {
+    const open = (counts: Record<string, number>, options: { canReset?: boolean; passkey?: boolean; other?: boolean } = {}) => {
+      const { canReset = true, passkey = true, other = false } = options;
+      listing([provider({ linkedUsers: 5, ...counts }), ...(other ? [provider({ name: 'okta', buttonLabel: 'Okta' })] : [])], canReset, {
+        passwordSignInScope: 'admins-only',
+        passkeyAvailable: passkey,
+      });
+      render(<AdminAuthPage />);
+      fireEvent.click(toggleOf('Google'));
+      return screen.getByRole('alertdialog');
+    };
+
+    it('says who is left without a way in, how those with another account get in, and who has to set one up', () => {
+      const dialog = open({ usersWithoutOtherSignIn: 2, usersNeedingSetup: 3 }, { other: true });
+
+      expect(dialog).toHaveTextContent(m['admin.auth.disable_no_way_in']({ count: 2 }));
+      expect(dialog).toHaveTextContent(m['admin.auth.disable_no_way_in_other_provider']());
+      expect(dialog).toHaveTextContent(m['admin.auth.disable_recoverable_setup']());
+      expect(dialog).toHaveTextContent(m['admin.auth.disable_needs_setup']({ count: 3 }));
+      expect(dialog).not.toHaveTextContent(m['admin.auth.disable_without_other']({ count: 2 }));
+    });
+
+    it('leaves out the other account when there is none, and keeps the stranded wording without reset mail', () => {
+      const dialog = open({ usersWithoutOtherSignIn: 2 }, { canReset: false });
+
+      expect(dialog).not.toHaveTextContent(m['admin.auth.disable_no_way_in_other_provider']());
+      expect(dialog).toHaveTextContent(m['admin.auth.disable_stranded']());
+      expect(dialog).not.toHaveTextContent(m['admin.auth.disable_needs_setup']({ count: 0 }));
+    });
+  });
+
+  it('keeps the wording of everyone for the provider counts', () => {
+    listing([provider({ linkedUsers: 2, usersWithoutOtherSignIn: 2 })]);
+    render(<AdminAuthPage />);
+    fireEvent.click(toggleOf('Google'));
+
+    expect(screen.getByRole('alertdialog')).toHaveTextContent(m['admin.auth.disable_without_other']({ count: 2 }));
+    expect(screen.getByRole('alertdialog')).not.toHaveTextContent(m['admin.auth.disable_no_way_in']({ count: 2 }));
+  });
+
+  it('says what to do when the last external account is refused while only administrators may use a password', () => {
+    listing([provider()], true, { passwordSignInScope: 'admins-only' });
+    admin.error.current = new AuthProviderRequestError(m['errors.no_usable_provider'](), undefined, 'NO_USABLE_PROVIDER');
+    render(<AdminAuthPage />);
+
+    expect(screen.getByText(m['admin.auth.disable_last_while_admins_only']())).toBeInTheDocument();
   });
 
   it('keeps the registration settings usable when the providers cannot be loaded', () => {

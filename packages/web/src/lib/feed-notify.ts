@@ -7,7 +7,7 @@ import type {
   SlackChannel,
   UpdateFeedSlackNotificationRequest,
 } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 export const SLACK_CHANNEL_OPTIONS_MAX = 50;
 

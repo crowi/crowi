@@ -1,7 +1,7 @@
 'use client';
 
 import type { Feed, FeedItem, FeedUnreadCountsResponse } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { Bell, CheckCheck, ChevronDown, Info, LayoutTemplate, ListFilter, MoreHorizontal, Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { type ReactNode, type Ref, useState } from 'react';

@@ -1,5 +1,5 @@
 import type { ChangeViewBlock, PageChangeViewResponse, PageWithRevision } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { createElement, createRef, type PropsWithChildren } from 'react';

@@ -1,4 +1,4 @@
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { Clock, LayoutTemplate, ListFilter, ListTree, Lock, Pencil, Search, User } from 'lucide-react';
 
 export const PATH_MODE_LABELS = {

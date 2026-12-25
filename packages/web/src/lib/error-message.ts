@@ -1,5 +1,5 @@
 import type { ErrorCode } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 /**
  * Localize a server-returned error `code` for display.
@@ -134,6 +134,13 @@ export const ERROR_MESSAGE_KEYS = {
   PROVIDER_DISABLED: m['errors.provider_disabled'],
   NO_USABLE_PROVIDER: m['errors.no_usable_provider'],
   WOULD_LOCK_OUT_SELF: m['errors.would_lock_out_self'],
+  // password sign-in limited to administrators
+  PASSWORD_SIGN_IN_NOT_ALLOWED: m['errors.password_sign_in_not_allowed'],
+  SIGN_IN_METHOD_SETUP_REQUIRED: m['errors.sign_in_method_setup_required'],
+  NO_USABLE_SIGN_IN_METHOD: m['errors.no_usable_sign_in_method'],
+  PASSWORD_SIGN_IN_ADMINS_ONLY: m['errors.password_sign_in_admins_only'],
+  ADMIN_PASSWORD_REQUIRED: m['errors.admin_password_required'],
+  LAST_SIGN_IN_METHOD_REQUIRED: m['errors.last_sign_in_method_required'],
   // federated sign-in (RFC-0014)
   FEDERATED_HANDOFF_INVALID: m['errors.federated_handoff_invalid'],
   FEDERATED_HANDOFF_CONSUMED: m['errors.federated_handoff_consumed'],

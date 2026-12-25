@@ -1,7 +1,7 @@
 'use client';
 
 import type { SlackChannel } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { Search } from 'lucide-react';
 import { useId, useRef, useState } from 'react';
 import { Input } from '@/components/ui/input';

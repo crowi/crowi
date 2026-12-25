@@ -2,7 +2,7 @@
 
 import type { PageWithRevision, PresenceCommentChangedMessage, PresencePageUpdatedMessage, TocEntryResponse } from '@crowi/api-contract';
 import { PageStatusEnum } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { useQueryClient } from '@tanstack/react-query';
 import { Edit2, FilePlus2, Info, Loader2, Trash2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';

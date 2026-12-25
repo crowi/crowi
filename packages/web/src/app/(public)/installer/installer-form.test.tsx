@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 const { createAdmin, loginWithPassword } = vi.hoisted(() => ({ createAdmin: vi.fn(), loginWithPassword: vi.fn() }));
 vi.mock('@/lib/api-client', () => ({ apiClient: { installer: { createAdmin: { $post: createAdmin } } } }));

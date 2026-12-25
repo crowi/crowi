@@ -86,7 +86,7 @@ Switching off removes the button from the login screen and stops sign-in, new re
 
 **What is kept**: the client ID and secret, users' linked accounts and the role mappings. Switching back on restores everything as it was. While off, the administrator's test sign-in, "sync now" and unlinking (by the user or an administrator) still work.
 
-Before switching off you are shown how many people have it linked, and how many of those have neither a password nor another usable external account. If mail and `CLIENT_URL` are configured, they can get in by setting a password from "Forgot password"; if not, they cannot get in until you switch it back on. Resetting a password also ends that person's personal access tokens and OAuth connections (CLI, MCP, iOS app), which then have to be connected again.
+Before switching off you are shown how many people have it linked, and how many of those have neither a password nor another usable external account. If mail and `CLIENT_URL` are configured, they can get in by setting a password from "Forgot password"; if not, they cannot get in until you switch it back on. Resetting a password also ends that person's personal access tokens and OAuth connections (CLI, MCP, iOS app), which then have to be connected again. While [password sign-in is limited to administrators](./admin#limiting-password-sign-in-to-administrators), the counts and what happens to those people are different.
 
 You cannot switch it off if you are one of those people (no password and no other usable external account); set a password for yourself first. While registration is limited to external accounts, the last usable one cannot be switched off either.
 
