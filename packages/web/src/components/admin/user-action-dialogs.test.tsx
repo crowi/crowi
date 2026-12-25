@@ -42,6 +42,7 @@ function makeUser(overrides: Partial<AdminUserListItem> = {}): AdminUserListItem
     admin: false,
     linkedProviders: [],
     home: { state: 'done', code: null },
+    twoFactor: { enabled: false, passkeyCount: 0, backupCodesSaved: null },
     ...overrides,
   };
 }
