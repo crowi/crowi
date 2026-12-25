@@ -17,7 +17,7 @@ const actor: CollabLiveEdit['actor'] = { user: { id: 'u1', username: 'alice', na
 
 const rel = (text: Y.Text, index: number, assoc: number): unknown => Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(text, index, assoc));
 
-function setup(options: { reduced?: boolean } = {}) {
+function setup(options: { reduced?: boolean; updatesHeld?: () => boolean } = {}) {
   const server = new Y.Doc();
   const serverText = server.getText('content');
   serverText.insert(0, BODY);
@@ -26,7 +26,7 @@ function setup(options: { reduced?: boolean } = {}) {
   const yText = client.getText('content');
   const awareness = new Awareness(client);
   const undoManager = new Y.UndoManager(yText);
-  const highlight = liveEditHighlight(yText, { reducedMotion: () => options.reduced ?? false });
+  const highlight = liveEditHighlight(yText, { reducedMotion: () => options.reduced ?? false, updatesHeld: options.updatesHeld });
   const parent = document.createElement('div');
   document.body.append(parent);
   const view = new EditorView({
@@ -211,6 +211,45 @@ describe('liveEditHighlight', () => {
     vi.advanceTimersByTime(LIVE_EDIT_RESOLVE_TIMEOUT_MS);
     s.deliver();
     expect(s.marked()).toEqual([]);
+  });
+
+  it('keeps waiting while an input method holds the updates back, however long the user composes', () => {
+    let held = true;
+    const t = setup({ updatesHeld: () => held });
+    const change = t.replace('beta', 'BETA!');
+    t.show(change);
+    vi.advanceTimersByTime(LIVE_EDIT_RESOLVE_TIMEOUT_MS * 4 + 1);
+    t.view.dispatch({ changes: { from: 0, insert: 'x' } });
+    expect(t.marked()).toEqual([]);
+
+    held = false;
+    t.deliver();
+    expect(t.marked()).toEqual(['BETA!']);
+    vi.advanceTimersByTime(LIVE_EDIT_HOLD_MS + LIVE_EDIT_FADE_MS);
+    expect(t.marked()).toEqual([]);
+  });
+
+  it('shows a deletion only once it is made, when an input method held it back', () => {
+    let held = true;
+    const t = setup({ updatesHeld: () => held });
+    t.show(t.remove('beta\n'));
+    expect(t.markedLines()).toEqual([]);
+    vi.advanceTimersByTime(LIVE_EDIT_HOLD_MS + LIVE_EDIT_FADE_MS);
+    held = false;
+    t.deliver();
+    expect(t.markedLines()).toEqual(['gamma']);
+  });
+
+  it('stops waiting once the updates flow again and the one it needs is not among them', () => {
+    let held = true;
+    const t = setup({ updatesHeld: () => held });
+    const change = t.replace('beta', 'BETA!');
+    t.show(change);
+    vi.advanceTimersByTime(LIVE_EDIT_RESOLVE_TIMEOUT_MS * 2);
+    held = false;
+    vi.advanceTimersByTime(LIVE_EDIT_RESOLVE_TIMEOUT_MS);
+    t.deliver();
+    expect(t.marked()).toEqual([]);
   });
 
   it('never shows positions of another document', () => {

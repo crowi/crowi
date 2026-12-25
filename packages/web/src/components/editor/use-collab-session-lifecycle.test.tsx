@@ -39,6 +39,7 @@ const { getYjsToken, FakeProvider, providerInstances } = vi.hoisted(() => {
     destroy = vi.fn();
     disconnect = vi.fn();
     sendStateless = vi.fn();
+    onMessage = vi.fn();
     // As Hocuspocus 4 behaves on a socket open whose authentication then fails: the counter is reset to 1 and no sync
     // status ever brings it back to 0. The recovery path must not rely on it.
     unsyncedChanges = 1;
