@@ -367,6 +367,21 @@ describe('output', () => {
     expect(out().includes('Continue:')).toBe(mode === 'human');
   });
 
+  it('keeps an item excerpt in --json and out of the human and table columns', async () => {
+    const body = items();
+    const withExcerpt = items({ items: body.items.map((row) => ({ ...row, excerpt: 'EXCERPT_TEXT' })) });
+    answer = () => jsonResponse(200, withExcerpt);
+    await run('feed', 'read', 'f1', '--json');
+    expect(JSON.parse(out())).toEqual(withExcerpt);
+    for (const format of ['human', 'table']) {
+      stdout.mockClear();
+      await run('feed', 'read', 'f1', '--format', format);
+      expect(out()).toContain('/team/a');
+      expect(out()).not.toContain('EXCERPT');
+      expect(out()).not.toContain('excerpt');
+    }
+  });
+
   it('labels a deleted owner in the list table, not in --json or --template', async () => {
     answer = () => jsonResponse(200, { feeds: [feed({ owner: { id: 'u1', username: 'alice', name: 'Alice', deleted: true } })] });
     await run('feed', 'list', '--format', 'table');
