@@ -1406,6 +1406,7 @@
   "page.artifact.preparing": "Preparing artifact...",
   "page.artifact.restore": "Restore",
   "page.artifact.retry_button": "Try again",
+  "page.artifact.update_failed": "Could not load the update to this page",
   "page.artifact.sandbox_notice_generated": "Running sandboxed, agent-generated content.",
   "page.artifact.sandbox_notice_input_note": "Anything you type here is not guaranteed to stay private.",
   "page.artifact_download_failed": "HTML download failed",

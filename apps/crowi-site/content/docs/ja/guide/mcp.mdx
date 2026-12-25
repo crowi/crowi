@@ -94,6 +94,8 @@ curl --fail-with-body -X PUT --data-binary @photo.png '<upload_url>'
 
 ページを読み取るとき (`crowi_get_page` / `crowi_get_revision`) も、結果の `content_type` にその種別が出ます。返ってきた本文が markdown なのか HTML なのかを、AI はそれを見て判断できます。
 
+タブや画面の切り替えがある artifact は、選んでいるものを `location.hash` に持たせ、読み込み時にそこから復元するように作ります。ページが更新されても、読者は同じ画面にとどまれます。
+
 外部の stylesheet は使えませんが、管理者が Web フォントを許可している wiki では Google Fonts の stylesheet だけは使え、許可されていなければ FONT_REFERENCE_FORBIDDEN で拒否されます。
 
 `href` に書けるのは、同じ文書内の `#id` と wiki ページのパス (`/guide#overview` のようにページの fragment も付けられます) です。ページのパスに `?` (query) は付けられず、`/admin` や `/logout`、API、配信の経路といった予約された経路への絶対リンクは保存時に拒否されます。相対リンクの経路は、リンクが押されたときに親がページの位置から解決したうえで判定します。ページ ID の形 (`<wiki origin>/<page id>` や `/<page id>`) も artifact の中では使えません。`#` だけ・`#a?b` のような壊れた同一文書リンクは `#id` に直します。
