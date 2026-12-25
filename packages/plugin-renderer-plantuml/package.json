@@ -1,6 +1,6 @@
 {
   "name": "@crowi/plugin-renderer-plantuml",
-  "version": "0.1.0",
+  "version": "0.1.1-rc.0",
   "description": "PlantUML diagram renderer for Crowi 2.x. Sends ```plantuml fenced blocks to a PlantUML server and embeds the returned SVG (or PNG) as an image. Cache TTL 1h.",
   "repository": {
     "type": "git",

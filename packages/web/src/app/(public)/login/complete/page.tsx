@@ -11,7 +11,7 @@ export async function generateMetadata() {
 
 export default async function LoginCompletePage({ searchParams }: { searchParams: Promise<{ continue?: string | string[] }> }) {
   return (
-    <div className="bg-crowi-login min-h-screen flex flex-col items-center justify-center p-4">
+    <div className="bg-crowi-login relative min-h-screen flex flex-col items-center justify-center px-4 pt-16 pb-4 sm:pb-16">
       <LoginPreferences continueTo={(await searchParams).continue} />
       <div className="w-full max-w-md">
         <div className="text-center mb-8">

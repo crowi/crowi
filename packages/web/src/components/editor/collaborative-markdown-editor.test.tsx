@@ -44,6 +44,7 @@ const { getYjsToken, FakeProvider, providerInstances } = vi.hoisted(() => {
       instances.push({ destroy: this.destroy, document: this.document, awareness: this.awareness, config });
     }
     sendStateless = vi.fn();
+    onMessage = vi.fn();
   }
   return { getYjsToken: vi.fn(), FakeProvider, providerInstances: instances };
 });
@@ -207,6 +208,7 @@ describe('CollaborativeMarkdownEditor', () => {
       yText: null,
       yUndoManager: null,
       awareness: null,
+      inboundGate: null,
       status: 'connecting' as const,
       synced: false,
       hasEverSynced: false,

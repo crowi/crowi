@@ -6,6 +6,7 @@ import { HocuspocusProvider, WebSocketStatus } from '@hocuspocus/provider';
 import type { Awareness } from 'y-protocols/awareness';
 import * as Y from 'yjs';
 import { installRemoteAwarenessSanitizer } from './collab-awareness-sanitize';
+import { type CollabInboundGate, installCollabInboundGate, textWithHeld } from './collab-inbound-gate';
 import { resolveWsUrl } from './resolve-ws-url';
 
 /**
@@ -136,6 +137,8 @@ interface UseCollabDocumentResult {
   yUndoManager: Y.UndoManager | null;
   awareness: CollabAwareness | null;
   provider: HocuspocusProvider | null;
+  /** Holds remote document changes while an editor composes (see `collabCompositionHold`). */
+  inboundGate: CollabInboundGate | null;
   status: CollabStatus;
   /**
    * editor-preview-reliability §2 — `true` once the HocuspocusProvider
@@ -271,6 +274,7 @@ export function useCollabDocument(options: UseCollabDocumentOptions): UseCollabD
     yUndoManager: Y.UndoManager;
     awareness: CollabAwareness;
     provider: HocuspocusProvider;
+    inboundGate: CollabInboundGate;
   }
   const [session, setSession] = useState<SessionHandles | null>(null);
   const [status, setStatus] = useState<CollabStatus>('connecting');
@@ -325,7 +329,8 @@ export function useCollabDocument(options: UseCollabDocumentOptions): UseCollabD
       if (captured) return;
       captured = true;
       try {
-        const kept = onBeforeDisposeRef.current?.(pageId, doc.getText('content').toString(), reason, { locallyEdited });
+        // With the changes the gate still holds, or restoring the copy would undo them.
+        const kept = onBeforeDisposeRef.current?.(pageId, textWithHeld(doc, gate), reason, { locallyEdited });
         if (kept === false) captured = false;
         else markUnkept(false);
       } catch (err) {
@@ -333,6 +338,7 @@ export function useCollabDocument(options: UseCollabDocumentOptions): UseCollabD
       }
     };
     let provider: HocuspocusProvider | null = null;
+    let gate: CollabInboundGate | null = null;
     captureCurrentRef.current = capture;
     const stop = (reason: CollabStopReason): void => {
       if (stoppedHere) return;
@@ -358,10 +364,12 @@ export function useCollabDocument(options: UseCollabDocumentOptions): UseCollabD
       },
       onStatus: ({ status: wsStatus }) => {
         if (wsStatus === WebSocketStatus.Connecting) {
+          gate?.drop();
           setStatus('connecting');
         } else if (wsStatus === WebSocketStatus.Connected) {
           setStatus('connected');
         } else if (wsStatus === WebSocketStatus.Disconnected) {
+          gate?.suspend();
           // A dropped socket invalidates the sync gate — the doc may
           // diverge from the server while offline, so block edit/save
           // until the reconnect re-syncs (onSynced fires again).
@@ -390,6 +398,7 @@ export function useCollabDocument(options: UseCollabDocumentOptions): UseCollabD
         // rebuild on a fresh token resets `hasEverSynced` via the effect
         // cleanup anyway, so the unavoidable rebind-to-new-Y.Doc still happens
         // for a real failure — just not the spurious mid-recovery remount.
+        gate?.suspend();
         setSynced(false);
         setStatus('auth-failed');
       },
@@ -424,6 +433,8 @@ export function useCollabDocument(options: UseCollabDocumentOptions): UseCollabD
     // can opt out via `awareness: null` — we never do, so the runtime
     // value is always set. Non-null assertion at the type boundary.
     const live = provider;
+    const inboundGate = installCollabInboundGate(live);
+    gate = inboundGate;
     const awareness = live.awareness as CollabAwareness;
     // Before the session is published, so it runs ahead of the cursor renderer's own listener.
     const removeAwarenessSanitizer = installRemoteAwarenessSanitizer(awareness);
@@ -432,7 +443,7 @@ export function useCollabDocument(options: UseCollabDocumentOptions): UseCollabD
     // external Hocuspocus resource has been constructed. Ownership of
     // the Y.Doc + provider lifetime is exactly this effect — see
     // cleanup below.
-    setSession({ ydoc: doc, yText: doc.getText('content'), yUndoManager: undoManager, awareness, provider: live });
+    setSession({ ydoc: doc, yText: doc.getText('content'), yUndoManager: undoManager, awareness, provider: live, inboundGate });
 
     return () => {
       // A stopped document still waiting on a refused capture is offered under its stop reason.
@@ -443,6 +454,7 @@ export function useCollabDocument(options: UseCollabDocumentOptions): UseCollabD
       doc.off('afterTransaction', onAfterTransaction);
       undoManager.destroy();
       removeAwarenessSanitizer();
+      inboundGate.dispose();
       live.destroy();
       doc.destroy();
       setSession(null);
@@ -495,6 +507,7 @@ export function useCollabDocument(options: UseCollabDocumentOptions): UseCollabD
     yUndoManager: session?.yUndoManager ?? null,
     awareness: session?.awareness ?? null,
     provider: session?.provider ?? null,
+    inboundGate: session?.inboundGate ?? null,
     status,
     synced,
     hasEverSynced,

@@ -12,7 +12,7 @@ import { isIosAppSignIn } from '@/lib/login-redirect';
 export function LoginPreferences({ continueTo }: { continueTo: string | string[] | undefined }) {
   if (isIosAppSignIn(continueTo)) return null;
   return (
-    <div className="fixed right-4 top-4 flex items-center gap-2">
+    <div className="absolute right-4 top-4 flex items-center gap-2">
       <ThemeToggle />
       <LocaleSwitcher />
     </div>
