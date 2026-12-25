@@ -116,7 +116,7 @@ const setup = (options: SetupOptions = {}) => {
   const setCatalog = (next: FeedRoleCatalog) => {
     catalog = next;
   };
-  return { services: createFeedServices(deps), feeds, userRepository, pages, access, roleReader, setCatalog, driver, search };
+  return { services: createFeedServices(deps), reads, feeds, userRepository, pages, access, roleReader, setCatalog, driver, search };
 };
 
 const request = (extra: Record<string, unknown> = {}) => ({ name: 'f', visibility: 'private' as const, definition: DEFINITION, ...extra });
@@ -608,5 +608,48 @@ describe('keyword conditions', () => {
     await expect(items(s)).rejects.toThrow('feed page query failed');
     s.pages.findFeedCandidates.mockRejectedValueOnce(new FeedPageQueryTimeoutError());
     expect(await items(s)).toEqual({ kind: 'unavailable' });
+  });
+});
+
+describe('evaluateFeedForDelivery', () => {
+  const row = (n: number): PageListRowSource => ({
+    id: id(200 + n),
+    path: `/a/${n}`,
+    creator: null,
+    lastUpdateUser: null,
+    updatedAt: new Date(DATE.getTime() - n),
+  });
+  const input = { feed: record(), actorId: OWNER, limit: 2, maxScanRows: 500, now: DATE };
+
+  it('neither reads nor creates read state, and scans past the rows accept drops', async () => {
+    const { services, reads, pages } = setup();
+    pages.findFeedPage.mockResolvedValueOnce({ rows: [row(1), row(2)], hasMore: true });
+    pages.findFeedPage.mockResolvedValueOnce({ rows: [row(3), row(4)], hasMore: true });
+    const result = await services.evaluateFeedForDelivery({ ...input, accept: async (pageId) => pageId !== row(1).id && pageId !== row(2).id });
+    expect(result).toMatchObject({ kind: 'ok', totalItems: 2, truncated: true, hasRaw: true, newest: { id: row(1).id } });
+    for (const method of Object.values(reads)) expect(method).not.toHaveBeenCalled();
+    expect(pages.findFeedPage).toHaveBeenCalledTimes(2);
+  });
+
+  it('stops at the row limit and reports the rest as truncated', async () => {
+    const { services, pages } = setup();
+    pages.findFeedPage.mockResolvedValue({ rows: [row(1), row(2)], hasMore: true });
+    const result = await services.evaluateFeedForDelivery({ ...input, maxScanRows: 4, accept: async () => false });
+    expect(result).toMatchObject({ kind: 'ok', candidates: [], truncated: true, hasRaw: true });
+    expect(pages.findFeedPage).toHaveBeenCalledTimes(2);
+  });
+
+  it('excludes the given last updater in the query', async () => {
+    const { services, pages } = setup();
+    await services.evaluateFeedForDelivery({ ...input, excludeLastUpdateUser: OWNER });
+    expect(pages.findFeedPage).toHaveBeenCalledWith(
+      expect.objectContaining({ plan: expect.objectContaining({ exclude: [{ kind: 'user', field: 'lastUpdateUser', userIds: [OWNER] }] }) }),
+    );
+  });
+
+  it('answers unavailable on a query timeout', async () => {
+    const { services, pages } = setup();
+    pages.findFeedPage.mockRejectedValueOnce(new FeedPageQueryTimeoutError());
+    expect(await services.evaluateFeedForDelivery(input)).toEqual({ kind: 'unavailable' });
   });
 });

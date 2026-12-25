@@ -1,4 +1,5 @@
 import {
+  ALL_SCOPES,
   type CreateFeedRequest,
   FEED_LIMITS,
   type FeedCondition,
@@ -129,7 +130,36 @@ export type FeedServiceDependencies = Readonly<{
   /** The active search driver, read once per request, and the bridge from a list scope to what it filters with. */
   search: Readonly<{ getDriver: () => SearchDriver | null | undefined; resolveViewer: FeedSearchViewerResolver }>;
 }>;
+export type EvaluateFeedForDeliveryInput = Readonly<{
+  feed: FeedRecord;
+  /** Whose read access bounds the candidates. */
+  actorId: string;
+  since?: FeedPosition;
+  /** Candidates to collect after `accept`. */
+  limit: number;
+  /** Rows read before `accept`, at most. */
+  maxScanRows: number;
+  now: Date;
+  excludeLastUpdateUser?: string;
+  accept?: (pageId: string) => Promise<boolean>;
+}>;
+export type FeedDeliveryEvaluation =
+  | Readonly<{
+      kind: 'ok';
+      candidates: readonly PageListRowSource[];
+      totalItems: number;
+      /** A limit stopped the scan with rows left over, so `totalItems` is a lower bound. */
+      truncated: boolean;
+      /** The position of the newest row read, accepted or not. */
+      newest?: FeedPosition;
+      hasRaw: boolean;
+    }>
+  | Readonly<{ kind: 'validation-error'; details: FeedValidationDetails }>
+  | Readonly<{ kind: 'unavailable' }>
+  | Readonly<{ kind: 'degraded'; clauses: string[]; reason: FeedKeywordUnavailableCode }>;
 export type FeedServices = Readonly<{
+  /** Read-only: it neither reads nor creates read state. */
+  evaluateFeedForDelivery: (input: EvaluateFeedForDeliveryInput) => Promise<FeedDeliveryEvaluation>;
   createFeed: (input: CreateFeedServiceInput) => Promise<FeedCreateResult>;
   getFeed: (input: GetFeedServiceInput) => Promise<FeedGetResult>;
   listFeeds: (input: ListFeedsServiceInput) => Promise<FeedListResult>;
@@ -285,6 +315,34 @@ const toSummary = (record: FeedSummaryRecord, owner: FeedUserRef): FeedSummary =
   createdAt: record.createdAt.toISOString(),
   updatedAt: record.updatedAt.toISOString(),
 });
+
+/** The excerpts of the rows' revisions by revision id. An excerpt is optional: a slow read drops all of them. */
+export const readRevisionExcerpts = async (
+  revisions: Pick<RevisionRepository, 'findRenderSources'>,
+  rows: readonly PageListRowSource[],
+): Promise<ReadonlyMap<string, string>> => {
+  const excerpts = new Map<string, string>();
+  const ids = [...new Set(rows.flatMap((row) => (row.revision?.id ? [row.revision.id] : [])))];
+  if (ids.length === 0) return excerpts;
+  let sources: Awaited<ReturnType<RevisionRepository['findRenderSources']>>;
+  try {
+    sources = await revisions.findRenderSources(ids);
+  } catch (err) {
+    if (!(err instanceof RevisionQueryTimeoutError)) throw err;
+    debug('feed excerpts skipped: timeout %d', rows.length);
+    return excerpts;
+  }
+  for (const source of sources) {
+    try {
+      const excerpt = buildRevisionExcerpt(source);
+      if (excerpt) excerpts.set(source.id, excerpt);
+    } catch {
+      // One broken revision must not fail the whole read.
+      debug('feed excerpt failed: revision %s', source.id);
+    }
+  }
+  return excerpts;
+};
 
 export const createFeedServices = (deps: FeedServiceDependencies): FeedServices => {
   const userRefs = async (ids: readonly string[]): Promise<(id: string) => FeedUserRef> => {
@@ -533,31 +591,6 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
     }
   };
 
-  /** The excerpts of the rows' revisions by revision id. An excerpt is optional: a slow read drops all of them. */
-  const readExcerpts = async (rows: readonly PageListRowSource[]): Promise<ReadonlyMap<string, string>> => {
-    const excerpts = new Map<string, string>();
-    const ids = [...new Set(rows.flatMap((row) => (row.revision?.id ? [row.revision.id] : [])))];
-    if (ids.length === 0) return excerpts;
-    let sources: Awaited<ReturnType<FeedServiceDependencies['revisions']['findRenderSources']>>;
-    try {
-      sources = await deps.revisions.findRenderSources(ids);
-    } catch (err) {
-      if (!(err instanceof RevisionQueryTimeoutError)) throw err;
-      debug('feed excerpts skipped: timeout %d', rows.length);
-      return excerpts;
-    }
-    for (const source of sources) {
-      try {
-        const excerpt = buildRevisionExcerpt(source);
-        if (excerpt) excerpts.set(source.id, excerpt);
-      } catch {
-        // One broken revision must not fail the list.
-        debug('feed excerpt failed: revision %s', source.id);
-      }
-    }
-    return excerpts;
-  };
-
   const toItemsResponse = async (
     scope: PageListReadScope,
     rows: readonly PageListRowSource[],
@@ -572,7 +605,7 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
         actorId,
       ),
       rows.length === 0 ? Promise.resolve([]) : deps.access.projectCallerAccess([{ scope, rows }], credential),
-      withExcerpt ? readExcerpts(rows) : undefined,
+      withExcerpt ? readRevisionExcerpts(deps.revisions, rows) : undefined,
     ]);
     const access = accessMaps[0];
     return {
@@ -815,7 +848,87 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
     });
   };
 
+  const evaluateFeedForDelivery = async (input: EvaluateFeedForDeliveryInput): Promise<FeedDeliveryEvaluation> => {
+    const { feed, actorId, since, limit, maxScanRows, now, excludeLastUpdateUser, accept } = input;
+    const definition = parseDefinition(feed.definition);
+    if (!definition.ok) return { kind: 'validation-error', details: definition.details };
+    const actor = { actorId, hasRolesReadScope: true };
+    const planned = await planFor({ definition: definition.value, actor, catalog: catalogOf(actor), now });
+    if (!planned.ok) return { kind: 'validation-error', details: planned.details };
+    const { degraded, expandedRoles } = planned.value;
+    const plan: FeedQueryPlan =
+      excludeLastUpdateUser === undefined
+        ? planned.value.plan
+        : {
+            ...planned.value.plan,
+            exclude: [...planned.value.plan.exclude, { kind: 'user', field: 'lastUpdateUser', userIds: [excludeLastUpdateUser] }],
+          };
+    let search: KeywordSearch | undefined;
+    if (plan.keyword) {
+      const found = await readKeywordSearch();
+      if (!found.ok) {
+        if (found.reason === 'unreachable') return { kind: 'unavailable' };
+        return { kind: 'degraded', clauses: [...new Set([...degraded, `match.${plan.keyword.matchIndex}`])], reason: found.reason };
+      }
+      search = found.value;
+    }
+
+    const scope = await issuePageListScope(deps.authorizer, { actorId, lifecycle: 'live' });
+    const candidates: PageListRowSource[] = [];
+    let cursor: FeedPosition | undefined;
+    let newest: FeedPosition | undefined;
+    let examined = 0;
+    let truncated = false;
+    // A keyword evaluation may return no rows yet continue, so the number of batches is bounded too.
+    const batchSize = plan.keyword ? limit : FEED_READ_SCAN_BATCH;
+    const maxBatches = Math.ceil(maxScanRows / batchSize) + 5;
+    try {
+      for (let batches = 1; ; batches++) {
+        const evaluation: EvaluationInput = {
+          actorId,
+          credential: { kind: 'web', scopes: ALL_SCOPES },
+          plan,
+          degraded,
+          expandedRoles,
+          limit: Math.min(batchSize, maxScanRows - examined),
+          now,
+          ...(cursor ? { cursor } : {}),
+          ...(since ? { since } : {}),
+          ...(search ? { search } : {}),
+        };
+        const found = plan.keyword
+          ? await selectByKeyword(scope, evaluation, plan.keyword, search as KeywordSearch)
+          : await selectByMetadata(scope, evaluation);
+        if (found === null) return { kind: 'unavailable' };
+        for (const [index, row] of found.rows.entries()) {
+          examined++;
+          newest ??= positionOfPageRow(row);
+          if (accept && !(await accept(row.id))) continue;
+          candidates.push(row);
+          if (candidates.length === limit) {
+            truncated = index < found.rows.length - 1 || found.next !== undefined;
+            break;
+          }
+        }
+        if (candidates.length === limit || found.next === undefined) break;
+        if (examined >= maxScanRows || batches >= maxBatches) {
+          truncated = true;
+          break;
+        }
+        cursor = found.next;
+      }
+    } catch (err) {
+      if (err instanceof FeedPageQueryTimeoutError || err instanceof FeedKeywordUnavailableError) return { kind: 'unavailable' };
+      // The driver error can quote the filter, which holds the member ids of the expanded roles.
+      if (expandedRoles) throw new Error('feed delivery evaluation failed');
+      throw err;
+    }
+    return { kind: 'ok', candidates, totalItems: candidates.length, truncated, ...(newest ? { newest } : {}), hasRaw: examined > 0 };
+  };
+
   return {
+    evaluateFeedForDelivery,
+
     countUnreadForVisibleFeeds: async ({ actorId, hasRolesReadScope, now }) => {
       const actor = { actorId, hasRolesReadScope };
       const baselineAt = await ensureReadBaseline(deps.reads, actorId, now);

@@ -100,6 +100,7 @@ describe('ALL_BOOT_STEPS', () => {
       'renderer',
       'plugins',
       'mailer',
+      'feedDelivery',
       'lru',
     ]);
   });
@@ -156,6 +157,7 @@ describe('ALL_BOOT_STEPS', () => {
       renderer: 'setupRenderer',
       plugins: 'setupPlugins',
       mailer: 'setupMailer',
+      feedDelivery: 'feedDelivery',
       lru: 'setupLRU',
     });
   });
@@ -800,5 +802,13 @@ describe('authorization recovery at boot', () => {
     expect(reclaim).not.toHaveBeenCalled();
     expect(marked).not.toHaveBeenCalled();
     expect(await collectionOf('authorizationoperations').findOne({ _id: inserted.insertedId })).toEqual(before);
+  });
+
+  it('attaches the feed delivery after the state its evaluation reads, and never in the CLI', () => {
+    const names = ALL_BOOT_STEPS.map((step) => step.name);
+    const step = ALL_BOOT_STEPS.find((candidate) => candidate.name === 'feedDelivery') as BootStep;
+    expect(step.after).toEqual(['models', 'activationState', 'cutoverState', 'plugins']);
+    expect(names.indexOf('feedDelivery')).toBe(names.indexOf('mailer') + 1);
+    expect(CLI_SKIP_STEPS.has('feedDelivery')).toBe(true);
   });
 });

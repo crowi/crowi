@@ -6,6 +6,9 @@ import Comment from './comment';
 // import with allow-js flag
 import Config from './config';
 import Feed from './feed';
+import FeedDelivery from './feed-delivery';
+import FeedNotification from './feed-notification';
+import FeedNotificationPref from './feed-notification-pref';
 import MigrationApplication from './migration-application';
 import Notification from './notification';
 import OAuthAuthorizationCode from './oauth-authorization-code';
@@ -59,6 +62,9 @@ export default {
   Notification,
   Watcher,
   Feed,
+  FeedNotification,
+  FeedNotificationPref,
+  FeedDelivery,
   Config,
   MigrationApplication,
   PluginRenderCache,
