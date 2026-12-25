@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { UPLOAD_ALLOWED_MIME } from '@crowi/api-contract';
 import { Types } from 'mongoose';
-import { app, crowi } from 'src/test/setup';
+import { app, crowi, uploadRoot } from 'src/test/setup';
 import {
   bearerAuthHeaders as authHeaders,
   cookieAuthHeaders as cookieHeaders,
@@ -1489,17 +1489,17 @@ describe('Routes /api attachments (Hono)', () => {
     });
 
     /**
-     * The local storage driver writes to `<rootDir>/<key>` where `rootDir`
-     * defaults to `data/uploads` relative to cwd. We seed a profile-style
-     * file directly through the driver so the test does not need to wire a
-     * full upload flow.
+     * The local storage driver writes to `<rootDir>/<key>`; in tests
+     * `rootDir` is `uploadRoot`. We seed a profile-style file directly
+     * through the driver so the test does not need to wire a full upload
+     * flow.
      */
     const seedKey = async (key: string, contents: Buffer) => {
       const driver = crowi.getPlugins().active.storage;
       if (!driver) throw new Error('storage driver missing in test env');
       await driver.put(key, contents, { contentType: 'image/png' });
       // Track for cleanup if running against real filesystem (storage-local).
-      const candidate = path.resolve(process.cwd(), 'data/uploads', key);
+      const candidate = path.resolve(uploadRoot, key);
       tmpFiles.push(candidate);
     };
 
@@ -1528,9 +1528,10 @@ describe('Routes /api attachments (Hono)', () => {
       expect(upload.status).toBe(200);
       const attachment = await crowi.model('Attachment').findById(upload.body.attachment._id);
       if (!attachment) throw new Error('uploaded attachment not found');
-      const stored = path.resolve(process.cwd(), 'data/uploads', attachment.filePath);
+      const stored = path.resolve(uploadRoot, attachment.filePath);
       tmpFiles.push(stored);
       expect(fs.existsSync(stored)).toBe(true);
+      expect(fs.existsSync(path.resolve(process.cwd(), 'data/uploads', attachment.filePath))).toBe(false);
 
       const res = await getByKey(`user/../${attachment.filePath}`, otherAccessToken);
       expect(res.status).toBe(403);
