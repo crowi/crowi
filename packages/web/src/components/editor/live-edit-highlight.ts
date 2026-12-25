@@ -39,6 +39,8 @@ export interface LiveEditHighlightOptions {
   /** Whether the user asked for less motion; read each time a change is shown. */
   reducedMotion?: () => boolean;
   now?: () => number;
+  /** Whether updates that reached this browser are kept out of the document for now (see `CollabInboundGate`). */
+  updatesHeld?: () => boolean;
 }
 
 export interface LiveEditHighlight {
@@ -223,7 +225,22 @@ class LiveEditView {
     this.clearTimers();
     const { color, background } = colorsOf(change.actor.user.id);
     this.shown = { change, label, color, background, receivedAt: this.options.now(), shownAt: null, spans: [], labelAt: null, timers: [] };
-    this.schedule(LIVE_EDIT_RESOLVE_TIMEOUT_MS);
+    this.awaitPositions(this.shown);
+  }
+
+  /** Gives the positions their time to resolve, which only runs while updates reach the document. */
+  private awaitPositions(shown: Shown): void {
+    shown.timers.push(
+      setTimeout(() => {
+        if (this.shown !== shown) return;
+        if (this.options.updatesHeld()) {
+          shown.receivedAt = this.options.now();
+          this.awaitPositions(shown);
+        } else {
+          this.dispatchEffect(refreshLiveEdit.of(null));
+        }
+      }, LIVE_EDIT_RESOLVE_TIMEOUT_MS),
+    );
   }
 
   private locate(update: ViewUpdate): void {
@@ -232,6 +249,11 @@ class LiveEditView {
     const now = this.options.now();
     if (shown.shownAt !== null && now - shown.shownAt >= LIVE_EDIT_TOTAL_MS) {
       this.clear();
+      return;
+    }
+    // A deletion's position resolves before the deletion arrives, and would use up its time on screen unseen.
+    if (shown.shownAt === null && this.options.updatesHeld()) {
+      this.decorations = Decoration.none;
       return;
     }
 
@@ -387,6 +409,7 @@ export function liveEditHighlight(yText: Y.Text, options: LiveEditHighlightOptio
   const resolved: Required<LiveEditHighlightOptions> = {
     reducedMotion: options.reducedMotion ?? defaultReducedMotion,
     now: options.now ?? Date.now,
+    updatesHeld: options.updatesHeld ?? (() => false),
   };
   const views = new Set<LiveEditView>();
   const plugin = ViewPlugin.define((view) => new LiveEditView(view, yText, resolved, views), { decorations: (value) => value.decorations });

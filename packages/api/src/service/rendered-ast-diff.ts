@@ -436,13 +436,19 @@ const markAll = (node: AstNode, mark: Mark, ctx: Context): AstNode | null => {
 // ---------------------------------------------------------------------------
 // text
 
+const wordSegmenter = new Intl.Segmenter('ja', { granularity: 'word' });
+
 const tokenizeBounded = (value: string, cap: number): string[] | null => {
   if (value.length > CHANGE_VIEW_MAX_TEXT_LENGTH) return null;
-  const pattern = /[A-Za-z0-9_]+|\s+|[\s\S]/gu;
+  const pattern = /[A-Za-z0-9_]+|\s+|[^A-Za-z0-9_\s]+/gu;
   const tokens: string[] = [];
-  for (let match = pattern.exec(value); match !== null; match = pattern.exec(value)) {
-    if (tokens.length === cap) return null;
-    tokens.push(match[0]);
+  for (const [run] of value.matchAll(pattern)) {
+    // Text without spaces, such as Japanese, has to be split by a dictionary to be compared by words.
+    const words = /[A-Za-z0-9_\s]/u.test(run) ? [{ segment: run }] : wordSegmenter.segment(run);
+    for (const { segment } of words) {
+      if (tokens.length === cap) return null;
+      tokens.push(segment);
+    }
   }
   return tokens;
 };
@@ -489,31 +495,108 @@ const tokenOps = (a: string[], b: string[], ctx: Context): TokenOp[] => {
   return ops;
 };
 
+const SENTENCE_END = /[。．！？.!?]$/u;
+
+/** How natural it is to start a mark at `at`: at a sentence, after punctuation or a space, or anywhere. */
+const startQuality = (ops: readonly TokenOp[], at: number): number => {
+  const previous = ops[at - 1]?.token;
+  if (previous === undefined) return 3;
+  if (/^\s+$/u.test(previous)) return at > 1 && SENTENCE_END.test(ops[at - 2].token) ? 3 : 1;
+  if (SENTENCE_END.test(previous)) return 2;
+  return /^\p{P}+$/u.test(previous) ? 1 : 0;
+};
+
+/** How many tokens a mark is moved at most, so that a long repetition does not use up the pair budget. */
+const MAX_MARK_MOVE = 100;
+
+/**
+ * An insertion or deletion next to a repetition of its own text can be marked at several places with the same result.
+ * Moves each to the one that starts most naturally: `[ます。次に進み]ます。` becomes `ます。[次に進みます。]`.
+ */
+const settleMarks = (ops: TokenOp[], ctx: Context): void => {
+  for (let start = 0; start < ops.length; ) {
+    const { kind } = ops[start];
+    let end = start + 1;
+    while (end < ops.length && ops[end].kind === kind) end++;
+    const alone = (start === 0 || ops[start - 1].kind === 'same') && (end === ops.length || ops[end].kind === 'same');
+    if (kind === 'same' || !alone) {
+      start = end;
+      continue;
+    }
+    const length = end - start;
+    let first = start;
+    while (first > 0 && start - first < MAX_MARK_MOVE && ops[first - 1].kind === 'same' && ops[first - 1].token === ops[first + length - 1].token) {
+      charge(ctx);
+      first--;
+    }
+    let best = first;
+    for (let at = first; at < start + MAX_MARK_MOVE; at++) {
+      if (startQuality(ops, at) > startQuality(ops, best)) best = at;
+      const next = ops[at + length];
+      // Up to where the mark stood, the next token is known to repeat; past it only an unchanged one may be taken in.
+      if (!next || next.token !== ops[at].token || (at + length >= end && next.kind !== 'same')) break;
+      charge(ctx);
+    }
+    for (let i = start; i < end; i++) ops[i].kind = 'same';
+    for (let i = best; i < best + length; i++) ops[i].kind = kind;
+    start = Math.max(end, best + length);
+  }
+};
+
+type Stretch = { same: string } | { del: string; ins: string };
+
+/** Unchanged text this short between two replacements is read as part of them. */
+const MAX_JOINED_LENGTH = 2;
+
+const isReplacement = (stretch: Stretch | undefined): stretch is { del: string; ins: string } =>
+  stretch !== undefined && 'del' in stretch && stretch.del !== '' && stretch.ins !== '';
+
+const toStretches = (ops: readonly TokenOp[]): Stretch[] => {
+  const stretches: Stretch[] = [];
+  for (const { kind, token } of ops) {
+    const last = stretches.at(-1);
+    if (kind === 'same') {
+      if (last && 'same' in last) last.same += token;
+      else stretches.push({ same: token });
+    } else if (last && 'del' in last) last[kind] += token;
+    else stretches.push({ del: '', ins: '', [kind]: token });
+  }
+  const joined: Stretch[] = [];
+  for (const stretch of stretches) {
+    const between = joined.at(-1);
+    const before = joined.at(-2);
+    if (isReplacement(stretch) && isReplacement(before) && between && 'same' in between) {
+      const { length } = between.same.trim();
+      // Words that only a space keeps apart stay separate.
+      if (length > 0 && length <= MAX_JOINED_LENGTH) {
+        joined.pop();
+        before.del += between.same + stretch.del;
+        before.ins += between.same + stretch.ins;
+        continue;
+      }
+    }
+    joined.push(stretch);
+  }
+  return joined;
+};
+
 const textDiff = (before: string, after: string, ctx: Context): AstNode[] => {
   const a = tokenizeBounded(before, CHANGE_VIEW_MAX_TEXT_TOKENS);
   const b = tokenizeBounded(after, CHANGE_VIEW_MAX_TEXT_TOKENS);
   if (a === null || b === null) return [wrap('del', [textNode(before)]), wrap('ins', [textNode(after)])];
 
+  const ops = tokenOps(a, b, ctx);
+  settleMarks(ops, ctx);
   const nodes: AstNode[] = [];
-  const run = { same: '', del: '', ins: '' };
-  // Within one changed stretch every deletion is emitted before every insertion, so each merges into one node.
-  const flushChange = () => {
-    if (run.del) nodes.push(wrap('del', [textNode(run.del)]));
-    if (run.ins) nodes.push(wrap('ins', [textNode(run.ins)]));
-    run.del = '';
-    run.ins = '';
-  };
-  const flushSame = () => {
-    if (run.same) nodes.push(textNode(run.same));
-    run.same = '';
-  };
-  for (const { kind, token } of tokenOps(a, b, ctx)) {
-    if (kind === 'same') flushChange();
-    else flushSame();
-    run[kind] += token;
+  // Within one changed stretch the deletion comes before the insertion, each as one node.
+  for (const stretch of toStretches(ops)) {
+    if ('same' in stretch) {
+      nodes.push(textNode(stretch.same));
+      continue;
+    }
+    if (stretch.del) nodes.push(wrap('del', [textNode(stretch.del)]));
+    if (stretch.ins) nodes.push(wrap('ins', [textNode(stretch.ins)]));
   }
-  flushSame();
-  flushChange();
   return nodes;
 };
 

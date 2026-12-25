@@ -63,10 +63,11 @@ module.exports = {
   // The directory where Jest should store its cached dependency information
   // cacheDirectory: "/tmp/jest_0",
 
-  // A worker keeps some memory from every test file it has run: four of them pass 12 GB before the suite ends. Replacing
-  // a worker over this size holds the same run under 6 GB and takes no longer. Not on CI, whose shards are short enough:
-  // jest can replace a worker that has already been handed its next file, which then starts over.
-  ...(process.env.CI ? {} : { workerIdleMemoryLimit: '1000MB' }),
+  // A worker keeps 50 to 60 MB from every test file it has run. Over a whole suite, or over one CI shard, that adds up
+  // to more than 12 GB across the workers, and a CI runner that runs out of memory disappears without leaving a log.
+  // Replacing a worker over this size holds the run under 6 GB and takes no longer. Jest can replace a worker that has
+  // already been handed its next file; that file then starts over.
+  workerIdleMemoryLimit: '1000MB',
 
   // Automatically clear mock calls and instances between every test
   clearMocks: true,
@@ -353,6 +354,9 @@ module.exports = {
 
   // Automatically restore mock state between every test
   // restoreMocks: false,
+
+  // Splits `--shard` by expected duration instead of by path hash.
+  testSequencer: '<rootDir>/src/test/shard-sequencer.js',
 
   // The root directory that Jest should scan for tests and modules within
   // rootDir: null,

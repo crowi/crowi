@@ -253,6 +253,50 @@ describe('rendered AST diff', () => {
     expect(marks(markedOf(one(p(huge), p(`${huge}い`))))).toHaveLength(2);
   });
 
+  it('marks Japanese by words, starts a mark at a sentence, and joins replacements a particle would split', () => {
+    const changes = (before: string, after: string) => marks(markedOf(one(p(before), p(after))));
+    expect(changes('コメント: すぐに送る', 'コメント: 10 分ごとにまとめる')).toEqual(['del:すぐに送る', 'ins:10 分ごとにまとめる']);
+    expect(changes('長い名前は 60 文字で省略します。', '長い名前は 40 文字で省略します。末尾ではなく、途中を省きます。')).toEqual([
+      'del:60',
+      'ins:40',
+      'ins:末尾ではなく、途中を省きます。',
+    ]);
+    expect(changes('最初に確認します。次に保存します。最後に送ります。', '確認します。最後に送ります。')).toEqual(['del:最初に', 'del:次に保存します。']);
+    // A pure insertion or deletion next to a short word is not turned into a replacement.
+    expect(changes('東京の駅', '東京の駅の出口')).toEqual(['ins:の出口']);
+  });
+
+  it('keeps the words of a space-separated language apart', () => {
+    const changes = (before: string, after: string) => marks(markedOf(one(p(before), p(after))));
+    expect(changes('the quick brown fox jumps', 'the quick red fox leaps')).toEqual(['del:brown', 'ins:red', 'del:jumps', 'ins:leaps']);
+    expect(changes('one two', 'three four')).toEqual(['del:one', 'ins:three', 'del:two', 'ins:four']);
+    expect(changes('We send it. Then we wait.', 'We send it. We check it. Then we wait.')).toEqual(['ins:We check it. ']);
+  });
+
+  it('spends little of the pair budget on finding where a mark starts in a long repetition', () => {
+    const page = (extra: string) => root(...Array.from({ length: 9 }, (_, i) => p(`${i} ${'これはテストです。'.repeat(390)}${extra}`)));
+    const outcome = diffRenderedAst(page(''), page('これはテストです。'), options({ maxPairs: 50_000 }));
+    expect(outcome.kind === 'ok' && outcome.blocks.map((block) => marks(markedOf(block)))).toEqual(Array(9).fill(['ins:これはテストです。']));
+  });
+
+  it('gives back both texts from any marked text', () => {
+    const words = ['の', '。', '送る', 'ます。', ' ', 'a', 'b ', '確認し', '、', '👨‍👩‍👧', '. ', 'の'];
+    let seed = 7;
+    const pick = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    const sentence = () => Array.from({ length: 1 + pick(12) }, () => words[pick(words.length)]).join('');
+    const read = (node: N, skip: string): string => (node.type === skip ? '' : (node.value ?? '') + (node.children ?? []).map((c) => read(c, skip)).join(''));
+    let checked = 0;
+    for (let i = 0; i < 400; i++) {
+      const [shared, before, after] = [sentence(), sentence(), sentence()];
+      const [block] = diff(root(p(`${shared}${before}${shared}`)), root(p(`${shared}${after}${shared}`)));
+      if (block.kind !== 'changed') continue;
+      checked++;
+      expect(read(markedOf(block), 'crowiChangeIns')).toBe(`${shared}${before}${shared}`);
+      expect(read(markedOf(block), 'crowiChangeDel')).toBe(`${shared}${after}${shared}`);
+    }
+    expect(checked).toBeGreaterThan(300);
+  });
+
   it('does not tokenize a text past the length limit, even when it is one unbroken run', () => {
     const run = 'y'.repeat(CHANGE_VIEW_MAX_TEXT_LENGTH - 2);
     expect(marks(markedOf(one(p(`${run} a`), p(`${run} b`))))).toEqual(['del:a', 'ins:b']);
