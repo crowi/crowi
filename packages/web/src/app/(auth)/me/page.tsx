@@ -163,10 +163,10 @@ function ProfileSettingsLayout({ profile, dateLocale }: { profile: NonNullable<R
               <CardDescription>{m['me.account_info.lead']()}</CardDescription>
             </CardHeader>
             <CardContent className="space-y-2">
-              <div className="grid grid-cols-2 gap-4 text-sm">
+              <div className="grid gap-4 text-sm sm:grid-cols-2">
                 <div>
                   <p className="text-muted-foreground">{m['me.account_info.account_id']()}</p>
-                  <p className="font-mono">{profile.id}</p>
+                  <p className="font-mono wrap-anywhere">{profile.id}</p>
                 </div>
                 <div>
                   <p className="text-muted-foreground">{m['me.account_info.created_at']()}</p>
