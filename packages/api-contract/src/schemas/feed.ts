@@ -361,6 +361,14 @@ export const UpdateFeedRequestSchema = z
   .strict();
 export type UpdateFeedRequest = z.infer<typeof UpdateFeedRequestSchema>;
 
+/** Caps of the read-state routes: how many unread pages a count or "mark all read" handles, and how far it looks. */
+export const FEED_READ_LIMITS = {
+  maxCount: 100,
+  scanLimit: 500,
+  maxPageIdsPerRequest: 100,
+  maxCountsFeeds: 100,
+} as const;
+
 const queryLimit = z.coerce.number().int().min(1).max(FEED_LIMITS.maxLimit).default(FEED_DEFAULT_LIMIT);
 
 export const ListFeedsRequestSchema = z.object({
@@ -379,11 +387,26 @@ export const FeedItemsRequestSchema = z.object({
       "a move that keeps a page's updatedAt is invisible to since; there are no removal events. " +
       'To poll: follow nextCursor with the same since until it is absent, then store newestCursor as the next since.',
   ),
+  unread: z
+    .preprocess((value) => value === true || value === 'true' || value === '1', z.boolean())
+    .default(false)
+    .describe('Only the pages the caller has not read. Following nextCursor misses none; a response may hold few or no items and still carry it.'),
 });
 export type FeedItemsRequest = z.infer<typeof FeedItemsRequestSchema>;
 
+export const FeedItemReadStateSchema = z.object({
+  unread: z.boolean(),
+  lastReadRevisionId: z.string().nullable().describe('The revision the caller read last, or null when they never read it or marked it unread.'),
+  readAt: z.string().datetime().nullable(),
+});
+export type FeedItemReadState = z.infer<typeof FeedItemReadStateSchema>;
+
+/** `read` is absent where no read state is reported (a preview). */
+export const FeedItemSchema = PageListRowWithCallerAccessSchema.extend({ read: FeedItemReadStateSchema.optional() });
+export type FeedItem = z.infer<typeof FeedItemSchema>;
+
 export const FeedItemsResponseSchema = z.object({
-  items: z.array(PageListRowWithCallerAccessSchema),
+  items: z.array(FeedItemSchema),
   nextCursor: FeedCursorSchema.optional(),
   newestCursor: FeedCursorSchema.optional(),
   degraded: FeedDegradedSchema.optional(),
@@ -398,6 +421,59 @@ export const FeedPreviewRequestSchema = z
   })
   .strict();
 export type FeedPreviewRequest = z.infer<typeof FeedPreviewRequestSchema>;
+
+export const FeedReadRequestSchema = z.object({ page_ids: z.array(z.string()).min(1).max(FEED_READ_LIMITS.maxPageIdsPerRequest) }).strict();
+export type FeedReadRequest = z.infer<typeof FeedReadRequestSchema>;
+
+export const FeedReadResponseSchema = z.object({
+  results: z.array(z.object({ pageId: z.string(), marked: z.boolean() })),
+});
+export type FeedReadResponse = z.infer<typeof FeedReadResponseSchema>;
+
+export const FeedReadAllRequestSchema = z.object({ cursor: FeedCursorSchema.optional() }).strict();
+export type FeedReadAllRequest = z.infer<typeof FeedReadAllRequestSchema>;
+
+/** The state a page had before "mark all read", as undo takes it back. */
+export const FeedReadAllChangeSchema = z
+  .object({
+    pageId: z.string(),
+    previousRevisionId: z
+      .string()
+      .regex(/^[0-9a-f]{24}$/)
+      .nullable(),
+    previousReadAt: z.string().datetime().nullable(),
+  })
+  .refine((change) => (change.previousRevisionId === null) === (change.previousReadAt === null), {
+    message: 'previousRevisionId and previousReadAt must both be null or both be set',
+  });
+export type FeedReadAllChange = z.infer<typeof FeedReadAllChangeSchema>;
+
+export const FeedReadAllResponseSchema = z.object({
+  changes: z.array(FeedReadAllChangeSchema),
+  count: z.number().int().min(0),
+  truncated: z.boolean().describe('The scan stopped before the end of the feed: more unread pages may remain.'),
+  nextCursor: FeedCursorSchema.optional().describe('Send back as `cursor` to continue from where the scan stopped.'),
+});
+export type FeedReadAllResponse = z.infer<typeof FeedReadAllResponseSchema>;
+
+export const FeedReadUndoRequestSchema = z.object({ changes: z.array(FeedReadAllChangeSchema).min(1).max(FEED_READ_LIMITS.maxCount) }).strict();
+export type FeedReadUndoRequest = z.infer<typeof FeedReadUndoRequestSchema>;
+
+export const FeedReadUndoResponseSchema = z.object({ restored: z.number().int().min(0) });
+export type FeedReadUndoResponse = z.infer<typeof FeedReadUndoResponseSchema>;
+
+export const FeedUnreadCountSchema = z.object({
+  feedId: z.string(),
+  count: z.number().int().min(0).max(FEED_READ_LIMITS.maxCount),
+  truncated: z.boolean().describe('The count is a lower bound.'),
+});
+export type FeedUnreadCount = z.infer<typeof FeedUnreadCountSchema>;
+
+export const FeedUnreadCountsResponseSchema = z.object({
+  counts: z.array(FeedUnreadCountSchema),
+  truncated: z.boolean().describe('Some feeds are missing from `counts`.'),
+});
+export type FeedUnreadCountsResponse = z.infer<typeof FeedUnreadCountsResponseSchema>;
 
 /** Why a `text` condition cannot be used with the wiki's active search driver. */
 export const FeedKeywordUnavailableCodeSchema = z.enum(['unsupported', 'rebuild-required', 'not-configured', 'unreachable']);

@@ -7,6 +7,9 @@ import {
   FEED_LIMITS,
   FeedCursorSchema,
   FeedDefinitionSchema,
+  FeedItemSchema,
+  FeedReadAllChangeSchema,
+  FeedReadRequestSchema,
   FeedItemsRequestSchema,
   FeedItemsResponseSchema,
   FeedListResponseSchema,
@@ -21,7 +24,6 @@ import {
   feedValidationDetails,
   isWellFormedFeedPath,
 } from './feed';
-import { PageListRowWithCallerAccessSchema } from './page';
 
 const SORT = { by: 'updatedAt', dir: 'desc' };
 const PATH = { field: 'path', op: 'prefix', values: ['/docs'] };
@@ -288,7 +290,7 @@ describe('schemas/feed requests and responses', () => {
     assert.deepEqual(UpdateFeedRequestSchema.parse({ description: null }), { description: null });
     assert.equal(UpdateFeedRequestSchema.safeParse({ owner: 'x' }).success, false);
     assert.deepEqual(ListFeedsRequestSchema.parse({}), { scope: 'all', limit: FEED_DEFAULT_LIMIT });
-    assert.deepEqual(FeedItemsRequestSchema.parse({ limit: '100' }), { limit: 100 });
+    assert.deepEqual(FeedItemsRequestSchema.parse({ limit: '100' }), { limit: 100, unread: false });
     assert.equal(FeedItemsRequestSchema.safeParse({ limit: '101' }).success, false);
     assert.equal(FeedPreviewRequestSchema.parse({ definition: definition() }).limit, FEED_DEFAULT_LIMIT);
     assert.equal(FeedPreviewRequestSchema.safeParse({ definition: definition(), limit: '5' }).success, false);
@@ -320,7 +322,7 @@ describe('schemas/feed requests and responses', () => {
     assert.equal(FeedResponseSchema.safeParse({ feed, notice: 'n' }).success, true);
     const list = FeedListResponseSchema.parse({ feeds: [feed], nextCursor: 'abc' });
     assert.equal('definition' in list.feeds[0], false);
-    assert.equal(FeedItemsResponseSchema.shape.items.element, PageListRowWithCallerAccessSchema);
+    assert.equal(FeedItemsResponseSchema.shape.items.element, FeedItemSchema);
     assert.equal(FeedItemsResponseSchema.safeParse({ items: [], nextCursor: 'a', newestCursor: 'b', degraded: { clauses: [] } }).success, true);
   });
 
@@ -353,5 +355,36 @@ describe('schemas/feed requests and responses', () => {
     const error = { code: 'RATE_LIMITED', message: 'slow down', details: { retryAfterSeconds: 3 } };
     assert.equal(FeedRateLimitedErrorSchema.safeParse({ error }).success, true);
     assert.equal(FeedRateLimitedErrorSchema.safeParse({ error: { ...error, details: { retryAfterSeconds: 0 } } }).success, false);
+  });
+});
+
+describe('feed read state shapes', () => {
+  it('takes one to one hundred page ids', () => {
+    const ids = (n: number) => ({ page_ids: Array.from({ length: n }, () => 'a') });
+    assert.equal(FeedReadRequestSchema.safeParse(ids(0)).success, false);
+    assert.equal(FeedReadRequestSchema.safeParse(ids(1)).success, true);
+    assert.equal(FeedReadRequestSchema.safeParse(ids(100)).success, true);
+    assert.equal(FeedReadRequestSchema.safeParse(ids(101)).success, false);
+  });
+
+  it('requires both earlier values of a change, or neither', () => {
+    const id = 'a'.repeat(24);
+    const at = '2026-01-01T00:00:00.000Z';
+    const change = (previousRevisionId: string | null, previousReadAt: string | null) =>
+      FeedReadAllChangeSchema.safeParse({ pageId: id, previousRevisionId, previousReadAt }).success;
+    assert.equal(change(null, null), true);
+    assert.equal(change(id, at), true);
+    assert.equal(change(id, null), false);
+    assert.equal(change(null, at), false);
+  });
+
+  it('keeps the read state of an item optional', () => {
+    assert.equal(FeedItemSchema.shape.read.safeParse(undefined).success, true);
+    assert.equal(FeedItemSchema.shape.read.safeParse({ unread: true, lastReadRevisionId: null, readAt: null }).success, true);
+  });
+
+  it('reads unread as true only for true and 1', () => {
+    const unread = (value: unknown) => FeedItemsRequestSchema.parse({ unread: value }).unread;
+    assert.deepEqual([unread('true'), unread('1'), unread(true), unread('false'), unread('0'), unread(undefined)], [true, true, true, false, false, false]);
   });
 });

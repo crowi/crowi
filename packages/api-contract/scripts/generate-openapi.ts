@@ -85,6 +85,7 @@ import {
   pageCollabRoutes,
   pagePreviewRoutes,
   pageRoutes,
+  pageReadRoutes,
   batchMoveRoutes,
   presenceRoutes,
   revisionRoutes,
@@ -550,6 +551,7 @@ const routeGroups = [
   // -> pageCollab -> presence -> notification — see
   // `packages/api/src/hono/index.ts:buildHonoApp`).
   pageRoutes,
+  pageReadRoutes,
   batchMoveRoutes,
   // A Page's access policy, registered between page and page-preview to mirror the buildHonoApp chain.
   pageAccessRoutes,
