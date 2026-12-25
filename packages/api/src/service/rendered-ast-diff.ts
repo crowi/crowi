@@ -15,6 +15,8 @@ export const CHANGE_VIEW_MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 export const CHANGE_VIEW_MAX_PAIRS = 50_000;
 export const CHANGE_VIEW_DIFF_BUDGET_MS = 1_000;
 export const CHANGE_VIEW_MAX_TEXT_TOKENS = 2_000;
+/** V8 can throw a RangeError from a regexp run over megabytes of unbroken text, so a longer text is not split into tokens. */
+export const CHANGE_VIEW_MAX_TEXT_LENGTH = 65_536;
 export const CHANGE_VIEW_LCS_CELL_CAP = 4_096;
 export const CHANGE_VIEW_MAX_SEQ_DEPTH = 32;
 export const CHANGE_VIEW_ALIGN_CELL_CAP = 2_500;
@@ -189,7 +191,7 @@ const positionalGap: Gap = (a, b, ctx) => {
 };
 
 const addBigrams = (grams: Map<string, number>, text: string): void => {
-  const chars = Array.from(text.replace(/\s+/g, ''));
+  const chars = Array.from(text.slice(0, CHANGE_VIEW_MAX_TEXT_LENGTH).replace(/\s+/g, ''));
   const add = (gram: string) => grams.set(gram, (grams.get(gram) ?? 0) + 1);
   if (chars.length === 1) add(chars[0]);
   for (let i = 0; i + 1 < chars.length; i++) add(chars[i] + chars[i + 1]);
@@ -435,6 +437,7 @@ const markAll = (node: AstNode, mark: Mark, ctx: Context): AstNode | null => {
 // text
 
 const tokenizeBounded = (value: string, cap: number): string[] | null => {
+  if (value.length > CHANGE_VIEW_MAX_TEXT_LENGTH) return null;
   const pattern = /[A-Za-z0-9_]+|\s+|[\s\S]/gu;
   const tokens: string[] = [];
   for (let match = pattern.exec(value); match !== null; match = pattern.exec(value)) {

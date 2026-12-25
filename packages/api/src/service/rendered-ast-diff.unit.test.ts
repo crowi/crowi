@@ -2,7 +2,15 @@ import { createJiti } from 'jiti';
 
 import { sanitizeWebHast } from '@crowi/api-contract/html-sanitizer';
 
-import { blocksByteLength, CHANGE_VIEW_MAX_TEXT_TOKENS, countAstNodes, type DiffBlock, type DiffOptions, diffRenderedAst } from './rendered-ast-diff';
+import {
+  blocksByteLength,
+  CHANGE_VIEW_MAX_TEXT_LENGTH,
+  CHANGE_VIEW_MAX_TEXT_TOKENS,
+  countAstNodes,
+  type DiffBlock,
+  type DiffOptions,
+  diffRenderedAst,
+} from './rendered-ast-diff';
 
 type N = { type: string; children?: N[]; value?: string; data?: Record<string, any>; [key: string]: unknown };
 
@@ -243,6 +251,12 @@ describe('rendered AST diff', () => {
     expect(marks(markedOf(one(p(long), p(`${long}y`))))).toEqual([`del:${long}`, `ins:${long}y`]);
     const huge = `${'あ'.repeat(200_000)}`;
     expect(marks(markedOf(one(p(huge), p(`${huge}い`))))).toHaveLength(2);
+  });
+
+  it('does not tokenize a text past the length limit, even when it is one unbroken run', () => {
+    const run = 'y'.repeat(CHANGE_VIEW_MAX_TEXT_LENGTH - 2);
+    expect(marks(markedOf(one(p(`${run} a`), p(`${run} b`))))).toEqual(['del:a', 'ins:b']);
+    expect(marks(markedOf(one(p(`${run}y a`), p(`${run}y b`))))).toEqual([`del:${run}y a`, `ins:${run}y b`]);
   });
 
   it('ignores what differs between renders of the same content, and never mutates its inputs', () => {
