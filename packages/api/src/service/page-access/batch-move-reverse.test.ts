@@ -107,6 +107,26 @@ describe('batch move reverse table', () => {
     return { ids, operationId };
   };
 
+  /** The same for one folder entry that carried each of `names` along. */
+  const folderMoved = async (from: string, to: string, names: string[]) => {
+    const ids = await bulkPages(
+      names.map((name) => at(`${to}/${name}`)),
+      { creator: alice._id, policyId: root._id, createdAt: OLD },
+    );
+    const operationId = await fabricateBatch({
+      actorId: alice._id,
+      entries: [
+        {
+          fromPath: at(from),
+          toPath: at(to),
+          includeDescendants: true,
+          movers: names.map((name, i) => ({ pageId: ids[i], fromPath: at(`${from}/${name}`), toPath: at(`${to}/${name}`) })),
+        },
+      ],
+    });
+    return { ids, operationId };
+  };
+
   /** A policy of its own on a Page, leaving `actor` out unless named. */
   const ownPolicy = (pageId: Types.ObjectId, owner: Types.ObjectId, extra: { _id: Types.ObjectId; level: string }[] = []) =>
     publishPolicy(crowi, [binding('user', owner, 'manage'), ...extra.map((e) => binding('user', e._id, e.level))], { kind: 'page', anchorPageId: pageId });
@@ -165,9 +185,10 @@ describe('batch move reverse table', () => {
   });
 
   it('returns one page at a time when the folder holds older pages, and leaves them (AC-5)', async () => {
-    const one = await page('/a/x');
-    const two = await page('/a/y');
-    const operationId = await run([folder('/a', '/b')]);
+    const {
+      ids: [one, two],
+      operationId,
+    } = await folderMoved('/a', '/b', ['x', 'y']);
     // Neither was created after the batch: one predates it, one has no creation date at all. No history is read.
     const [older] = await bulkPages([at('/b/old')], { creator: alice._id, policyId: root._id, createdAt: OLD });
     const [undated] = await bulkPages([at('/b/undated')], { creator: alice._id, policyId: root._id, createdAt: null });
@@ -176,10 +197,10 @@ describe('batch move reverse table', () => {
 
     expect(reverse.entries[0]).toMatchObject({ form: 'pages', reason: 'OTHER_PAGES_INSIDE', comesAlong: [], renamedInside: [] });
     expect(reverse.moves).toEqual(
-      [one, two].map((p) => ({ page_id: String(p._id), to_path: expect.any(String), include_descendants: false, create_redirect: false })),
+      [one, two].map((id) => ({ page_id: String(id), to_path: expect.any(String), include_descendants: false, create_redirect: false })),
     );
     await run(reverse.moves);
-    expect(await Promise.all([one._id, two._id, older, undated].map(pathOf))).toEqual([at('/a/x'), at('/a/y'), at('/b/old'), at('/b/undated')]);
+    expect(await Promise.all([one, two, older, undated].map(pathOf))).toEqual([at('/a/x'), at('/a/y'), at('/b/old'), at('/b/undated')]);
   });
 
   it('leaves an older page that moved in from elsewhere, whether or not it has history (AC-5)', async () => {
@@ -217,8 +238,7 @@ describe('batch move reverse table', () => {
 
   it('names no path and no count of a draft or a private page that was already there (AC-5)', async () => {
     const other = await makeUser(crowi);
-    await page('/a/x');
-    const operationId = await run([folder('/a', '/b')]);
+    const { operationId } = await folderMoved('/a', '/b', ['x']);
     await nobodyCanRead('/b/secret', other._id);
     const [draft] = await bulkPages([at('/b/draft')], { creator: other._id, policyId: root._id, createdAt: OLD, fields: { status: 'draft', grant: 4 } });
 
@@ -232,9 +252,7 @@ describe('batch move reverse table', () => {
   });
 
   it('previews a two-row table although the destination holds thousands of pages (AC-6)', async () => {
-    await page('/a/x');
-    await page('/a/y');
-    const operationId = await run([folder('/a', '/b')]);
+    const { operationId } = await folderMoved('/a', '/b', ['x', 'y']);
     await bulkPages(
       Array.from({ length: 4_100 }, (_, i) => at(`/b/n${i}`)),
       { creator: alice._id, policyId: root._id, createdAt: OLD },
@@ -556,18 +574,19 @@ describe('batch move reverse table', () => {
       },
     ],
   ])('leaves out an anchor that had nothing under it when %s (AC-25)', async (_label, addUnder) => {
-    const anchor = await page('/a/anchor');
-    const plain = await page('/a/plain');
-    const head = await ownPolicy(anchor._id, alice._id);
-    await protect(anchor._id, head);
+    const {
+      ids: [anchor, plain],
+      operationId,
+    } = await folderMoved('/a', '/b', ['anchor', 'plain']);
+    const head = await ownPolicy(anchor, alice._id);
+    await protect(anchor, head);
     await bulkPages([at('/b/already')], { creator: alice._id, policyId: root._id, createdAt: OLD });
-    const operationId = await run([folder('/a', '/b')]);
-    await addUnder(anchor._id, head);
+    await addUnder(anchor, head);
 
     const reverse = await reverseOf(operationId);
 
     expect(reverse.entries[0].notReturned.map((n) => n.reason)).toEqual(['OWN_ACCESS_AREA']);
-    expect(reverse.moves.map((m) => m.page_id)).toEqual([String(plain._id)]);
+    expect(reverse.moves.map((m) => m.page_id)).toEqual([String(plain)]);
     expect((await preview(reverse.moves)).conflicts).toEqual([]);
   });
 
@@ -776,7 +795,11 @@ describe('batch move reverse table', () => {
       expect((await preview(first.moves)).conflicts).toEqual([]);
 
       // The first table came back, and a part of the second on its own.
-      for (const mover of movers.slice(0, 150)) await setPath(mover.pageId, mover.fromPath);
+      await pages().bulkWrite(
+        movers.slice(0, 150).map(({ pageId, fromPath }) => ({
+          updateOne: { filter: { _id: pageId }, update: { $set: { path: fromPath, authorizationPath: fromPath } } },
+        })),
+      );
       const later = await reverseOf(operationId);
       expect(later.moves).toHaveLength(100);
       expect(later.remaining).toBe(50);
