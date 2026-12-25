@@ -51,7 +51,7 @@ export const feedKeys = {
   detailOf: (id: string) => ['feeds', 'detail', id] as const,
   detail: (id: string, actorId: string) => [...feedKeys.detailOf(id), actorId] as const,
   itemsOf: (id: string) => ['feeds', 'items', id] as const,
-  items: (id: string, updatedAt: string, actorId: string) => [...feedKeys.itemsOf(id), updatedAt, actorId] as const,
+  items: (id: string, updatedAt: string, actorId: string, unread: boolean) => [...feedKeys.itemsOf(id), updatedAt, actorId, unread] as const,
 };
 
 type FeedApiErrorInit = {
@@ -107,7 +107,7 @@ const ERROR_CLASSES: Record<number, typeof FeedApiError> = {
 
 type ErrorResponse = { status: number; headers?: Headers; json: () => Promise<unknown> };
 
-async function toFeedApiError(response: ErrorResponse): Promise<FeedApiError> {
+export async function toFeedApiError(response: ErrorResponse): Promise<FeedApiError> {
   const body = (await response.json().catch(() => null)) as {
     error?: {
       code?: string;
@@ -159,7 +159,7 @@ export function useOwnFeedCount() {
   });
 }
 
-export function useFeedsInfinite(scope: FeedScope, limit: number = FEED_LIST_PAGE_SIZE) {
+export function useFeedsInfinite(scope: FeedScope, limit: number = FEED_LIST_PAGE_SIZE, options?: { enabled?: boolean }) {
   return useInfiniteQuery({
     queryKey: feedKeys.list(scope),
     queryFn: async ({ pageParam }) => {
@@ -169,6 +169,7 @@ export function useFeedsInfinite(scope: FeedScope, limit: number = FEED_LIST_PAG
     },
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage) => lastPage.nextCursor,
+    enabled: options?.enabled ?? true,
     ...freshness,
   });
 }
@@ -190,16 +191,21 @@ export function useFeed(id: string | null, options?: { refetchOnMount?: 'always'
   });
 }
 
-export function useFeedItems(id: string | null, updatedAt: string | null, options?: { enabled?: boolean; limit?: number }) {
+export function useFeedItems(
+  id: string | null,
+  updatedAt: string | null,
+  options?: { enabled?: boolean; limit?: number; unread?: boolean; refetchOnMount?: 'always' },
+) {
   const limit = options?.limit ?? FEED_VIEW_PAGE_SIZE;
+  const unread = options?.unread ?? false;
   const queryClient = useQueryClient();
   const actorId = useAuth().user?.id ?? '';
   return useInfiniteQuery({
-    queryKey: feedKeys.items(id ?? '', updatedAt ?? '', actorId),
+    queryKey: feedKeys.items(id ?? '', updatedAt ?? '', actorId, unread),
     queryFn: async ({ pageParam }): Promise<FeedItemsResponse> => {
       const response = await apiClient.feeds[':id'].items.$get({
         param: { id: id ?? '' },
-        query: { limit: String(limit), ...(pageParam ? { cursor: pageParam } : {}) },
+        query: { limit: String(limit), ...(pageParam ? { cursor: pageParam } : {}), ...(unread ? { unread: 'true' as const } : {}) },
       });
       if (!response.ok) throw await toFeedApiError(response);
       const page = await response.json();
@@ -214,6 +220,7 @@ export function useFeedItems(id: string | null, updatedAt: string | null, option
     getNextPageParam: (lastPage) => lastPage.nextCursor,
     enabled: !!id && !!updatedAt && !!actorId && (options?.enabled ?? true),
     ...freshness,
+    ...(options?.refetchOnMount ? { refetchOnMount: options.refetchOnMount } : {}),
   });
 }
 

@@ -1,4 +1,4 @@
-import { decodeRouteParamSegment, isNumericSegment, trailingNumericRunStart } from '@crowi/api-contract';
+import { decodeRouteParamSegment, isNumericSegment, pageDisplayName, trailingNumericRunStart } from '@crowi/api-contract';
 
 export {
   decodePagePathFromUrl,
@@ -52,6 +52,17 @@ export function pageDisplayParent(path: string): string {
   if (segments.length === 0) return '/';
   const start = trailingNumericRunStart(segments);
   return start === 0 ? '/' : `/${segments.slice(0, start).join('/')}/`;
+}
+
+/**
+ * The parent to show next to a title made of numbers only (a date page), which would not tell pages apart on its own.
+ *
+ *   /user/foo/memo/2026/12/24 → '/user/foo/memo/'
+ *   /docs/guide               → null
+ */
+export function pageTitleContext(path: string): string | null {
+  const name = pageDisplayName(path);
+  return /^[\d/]*\d[\d/]*$/.test(name) ? pageDisplayParent(path) : null;
 }
 
 /**
