@@ -39,8 +39,22 @@ description: CrowiPlugin / PluginContext / 拡張ポイント / スキーママ�
 | `registerRenderer` | 本文の記法を足すレンダラ |
 | `registerAuth` | 外部アカウントでのサインインのプロバイダ |
 | `registerNotifier` | 通知の宛先 |
+| `registerFeedDigest` | フィードのまとめを 1 通送るドライバ |
+| `registerFeedChannelDirectory` | フィードのまとめの送り先の一覧 |
 | `registerHooks` | コアのイベントバスへのリスナ |
 | `registerRoutes` | `/api/plugins/<name>/...` 配下の HTTP ルート |
+
+### フィードのまとめ (`FeedDigest` と `FeedChannelDirectory`)
+
+2 つとも送り先の名前 (`'slack'` など) を指定して登録します。同じ名前は 1 つのプラグインだけが登録できます。
+
+`registerFeedDigest` で登録する `FeedDigestDriver.sendDigest(digest)` は、コアが組み立てた `FeedDigest` を 1 通送ります。`FeedDigest` は文面の言語 (`locale`)、フィード (`id`・`name`)、`feedUrl`、送り先 (`destination`)、最大 10 件の `items` (題名・URL・更新した人・平文の書き出し)、全体の件数 (`totalItems`、`truncated` なら下限)、試し送信かどうか (`test`) を持ちます。どのページを載せるか、いつ送るか、再試行と停止はコアが決めます。
+
+- 例外を投げず、`{ ok: true }` か `{ ok: false, code, retryable }` を返します。`code` は `not-configured` / `channel-unavailable` / `rate-limited` / `transient` / `rejected` / `unsupported` のどれかです。
+- `retryable` は同じ配信をすぐ後にやり直すかを決めます。`not-configured` / `channel-unavailable` / `rejected` / `unsupported` が続くと、コアはそのフィードの通知を停止します。
+- コアは 60 秒で打ち切ります。配信は少なくとも 1 回なので、まれに同じ内容が 2 回届きます。
+
+`registerFeedChannelDirectory` で登録する `FeedChannelDirectory.listChannels()` は、送り先の一覧を返します。例外を投げず、`{ ok: true, channels: [{ id, name, isMember }] }` か `{ ok: false, code }` を返します。一覧を読めるのはフィードを作った人だけで、認可はコアが行います。
 
 ### ストレージの条件付き取得と部分取得 (`openRead`)
 

@@ -39,8 +39,22 @@ Every `register*` is optional. Only the ones you implement are registered.
 | `registerRenderer` | A renderer that adds body syntax |
 | `registerAuth` | A provider for signing in with an external account |
 | `registerNotifier` | A destination for notifications |
+| `registerFeedDigest` | A driver that sends one digest of a feed |
+| `registerFeedChannelDirectory` | The list of destinations a feed digest can be sent to |
 | `registerHooks` | Listeners on the core event bus |
 | `registerRoutes` | HTTP routes under `/api/plugins/<name>/...` |
+
+### Feed digests (`FeedDigest` and `FeedChannelDirectory`)
+
+Both are registered under a target name (such as `'slack'`). Only one plugin can register a given name.
+
+`FeedDigestDriver.sendDigest(digest)`, registered with `registerFeedDigest`, sends one `FeedDigest` that core has built. It carries the language of the wording (`locale`), the feed (`id`, `name`), `feedUrl`, the `destination`, up to 10 `items` (title, URL, last updater, plain-text excerpt), the total number of pages (`totalItems`, a lower bound when `truncated`), and whether it is a test send (`test`). Core decides which pages go in, when to send, retries, and pausing.
+
+- Do not throw; return `{ ok: true }` or `{ ok: false, code, retryable }`. `code` is one of `not-configured`, `channel-unavailable`, `rate-limited`, `transient`, `rejected`, `unsupported`.
+- `retryable` decides whether the same delivery is tried again shortly. When `not-configured`, `channel-unavailable`, `rejected` or `unsupported` repeats, core pauses the feed's notification.
+- Core gives up after 60 seconds. Delivery is at least once, so the same content occasionally arrives twice.
+
+`FeedChannelDirectory.listChannels()`, registered with `registerFeedChannelDirectory`, returns the destinations. Do not throw; return `{ ok: true, channels: [{ id, name, isMember }] }` or `{ ok: false, code }`. Only the person who created a feed can read the list, and core does the authorization.
 
 ### Conditional and partial storage reads (`openRead`)
 

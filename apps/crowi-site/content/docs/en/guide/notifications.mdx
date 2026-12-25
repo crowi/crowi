@@ -38,6 +38,12 @@ Sending to Slack needs a plugin that can post to Slack. Without one, nothing is 
 - Rarely, for example when the server stops right after sending, the same content arrives a second time.
 - A temporary failure (Slack being busy or unavailable, for instance) never stops the notification; what piled up is sent together once sending works again. When a failure that will not go away repeats, the Slack notification is paused and the creator of the feed is told in the bell.
 
+### The settings screen
+
+Open "Notifications" on the feed's screen (also in the "…" menu of the reading screen and in the menu of a row in the feed list). Anyone can switch their own Crowi notification; only the person who created the feed can change the Slack settings. Both are saved with "Save" at the bottom of the screen.
+
+The Slack destination is chosen by searching a list of public channels. A private channel cannot be chosen. When the Crowi app is not in the chosen channel, add it to the channel in Slack. When the screen says the list cannot be read, ask an administrator to update the Slack app.
+
 ## Notification states
 
 A notification is unread, read, or opened.
