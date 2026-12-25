@@ -395,7 +395,7 @@ describe('ingestHtmlArtifact', () => {
       expectRejected(result, 'AI-R07', 'ELEMENT_FORBIDDEN');
     });
 
-    it.each(['onclick', 'ONCLICK', 'OnClick', 'style', 'srcdoc', 'ping', 'manifest', 'referrerpolicy'])('rejects forbidden attribute %s', async (attr) => {
+    it.each(['onclick', 'ONCLICK', 'OnClick', 'srcdoc', 'ping', 'manifest', 'referrerpolicy'])('rejects forbidden attribute %s', async (attr) => {
       const body = `<div ${attr}="x"></div>`;
       const result = await ingestValid({ body });
       expectRejected(result, 'AI-R08', 'ATTRIBUTE_FORBIDDEN');
@@ -1053,6 +1053,36 @@ describe('ingestHtmlArtifact', () => {
       const selector = (length: number) => `a:not([title="${'a'.repeat(length)}"]) { color: red; }`;
       expectAccepted(await ingestValid({ style: selector(1024) }));
       expectRejected(await ingestValid({ style: selector(1025) }), 'AI-R18', 'CSS_STRING_ARGUMENT_FORBIDDEN');
+    });
+
+    it.each([
+      '<p style="color: red; height: 40px">x</p>',
+      '<p style="">x</p>',
+      '<p style=" ">x</p>',
+      '<p style="background: url(&quot; #g &quot;)">x</p>',
+      '<p style="background: url(data:image/png;base64,AAAA)">x</p>',
+      '<svg><rect style="fill: url(#g)"></rect></svg>',
+    ])('accepts the style attribute in %s', async (body) => {
+      expectAccepted(await ingestValid({ body }));
+    });
+
+    it.each([
+      ['background: url(https://example.com/x.png)', 'AI-R19'],
+      ['background: \\75rl(https://example.com/x.png)', 'AI-R19'],
+      ['background: url(&quot;&#xa0;#x&quot;)', 'AI-R19'],
+      ['background: url(&quot;&#xa0;data:image/png;base64,AAAA&quot;)', 'AI-R19'],
+      ['background: image-set(&quot;https://example.com/x.png&quot; 1x)', 'AI-R17'],
+      ['color: red } @import url(https://example.com/x.css); a { color: red', 'AI-R15'],
+      ['@import url(https://example.com/x.css);', 'AI-R19'],
+      ['background: url(data:font/woff2;base64,AAAA)', 'AI-R19'],
+    ])('judges the style attribute "%s" like a style element', async (style, ruleId) => {
+      expectRejected(await ingestValid({ body: `<p style="${style}">x</p>` }), ruleId);
+      expectRejected(await ingestValid({ body: `<svg><rect style="${style}"></rect></svg>` }), ruleId);
+    });
+
+    it('counts style attributes toward the CSS size limit', async () => {
+      const half = `--x: ${'a'.repeat(ARTIFACT_CSS_MAX_BYTES / 2)}`;
+      expectRejected(await ingestValid({ body: `<p style="${half}">x</p><p style="${half}">x</p>` }), 'AI-R20c');
     });
 
     it('accepts a string as a var() fallback, but not one that an unlisted function would load', async () => {

@@ -10,6 +10,15 @@ import { expect, test } from '../src/fixtures';
  */
 const ARTIFACT_HTML = '<!doctype html><html><head><meta charset="utf-8"></head><body><p>hello from the embedded e2e</p><input></body></html>';
 
+/** A chart as an AI writes one: a fragment whose script sets the bar heights through style attributes in markup. */
+const CHART_HTML =
+  '<style>.b{display:inline-block;width:40px;background:#4a7;margin:4px}</style><div id=c></div><button id=x>add</button>' +
+  '<script>let n=[40,80,60];const d=()=>c.innerHTML=n.map(h=>`<span class=b style="height:${h}px"></span>`).join("");x.onclick=()=>{n.push(100);d()};d()</script>';
+
+/** The request runs into the policy; it sits in the head, ahead of the script Crowi adds to listen for that. */
+const BLOCKED_HTML =
+  '<!doctype html><html><head><meta charset="utf-8"><script>fetch("https://example.invalid/").catch(() => {});</script></head><body><p>partly blocked</p></body></html>';
+
 interface ArtifactSettings {
   sameOriginEnabled: boolean;
   allowWebFonts: boolean;
@@ -32,10 +41,10 @@ async function writeArtifactSettings(context: BrowserContext, settings: Artifact
   await api(context, '/admin/artifact', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(settings) });
 }
 
-async function uploadArtifact(context: BrowserContext, pageId: string): Promise<{ id: string; markdown: string }> {
+async function uploadArtifact(context: BrowserContext, pageId: string, html = ARTIFACT_HTML): Promise<{ id: string; markdown: string }> {
   const form = new FormData();
   form.append('artifact', 'true');
-  form.append('file', new Blob([ARTIFACT_HTML], { type: 'text/html' }), 'chart.html');
+  form.append('file', new Blob([html], { type: 'text/html' }), 'chart.html');
   const body = (await (await api(context, `/pages/${pageId}/attachments`, { method: 'POST', body: form })).json()) as {
     attachment: { _id: string };
     markdown: string;
@@ -120,5 +129,26 @@ test.describe('embedded artifact', () => {
     await expect(embed.getByText(/この埋め込みは表示できません|This embed can't be displayed/)).toBeVisible();
     await expect(embed.locator('iframe')).toHaveCount(0);
     await expect(embed.getByRole('link', { name: 'chart.html' })).toHaveAttribute('href', `/api/attachments/${attachment.id}`);
+  });
+
+  test('shows a chart whose script writes style attributes, and says when the policy blocked something', async ({ userAPage }) => {
+    const context = userAPage.context();
+    const pageId = await createPageViaApi(context, { path: `/e2e/embedded-chart/${Date.now()}`, body: '# Charts' });
+    const chart = await uploadArtifact(context, pageId, CHART_HTML);
+    const blocked = await uploadArtifact(context, pageId, BLOCKED_HTML);
+    await updatePageViaApi(context, { pageId, body: `# Charts\n\n${chart.markdown}\n\n${blocked.markdown}\n` });
+    await userAPage.goto(`/${pageId}`);
+
+    const embeds = userAPage.locator('[data-crowi-content-boundary="document"] [data-testid="embedded-artifact"]');
+    const notice = /一部の表示がブロックされました|Part of this content was blocked/;
+    // The second is the later one to start, so its notice shows the first had its chance to report one.
+    await expect(embeds.nth(1).getByText(notice)).toBeVisible({ timeout: 30_000 });
+
+    const inner = embeds.nth(0).frameLocator('iframe').frameLocator('iframe');
+    const heights = () => inner.locator('.b').evaluateAll((bars) => bars.map((bar) => (bar as HTMLElement).offsetHeight));
+    await expect.poll(heights).toEqual([40, 80, 60]);
+    await inner.locator('button').click();
+    await expect.poll(heights).toEqual([40, 80, 60, 100]);
+    await expect(embeds.nth(0).getByText(notice)).toHaveCount(0);
   });
 });

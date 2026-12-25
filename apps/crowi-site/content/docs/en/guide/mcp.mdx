@@ -190,7 +190,7 @@ Add HTML such as a chart or a small tool with `crowi_embed_html`: pass the page 
 
 - The limit is 256 KiB, or the administrator's artifact size limit if that is smaller.
 - The HTML is validated before it is stored, and nothing is stored when it fails. Fix the HTML using `ruleId`, `reason` and `target` from the response.
-- Put styles in a `<style>` element. Elements that a script creates from text containing `style="…"` or `onclick="…"` pass the validation, but the browser ignores those attributes, so the result looks or behaves wrong. Use `element.style.height = '80px'`, classes and `addEventListener` instead.
+- Put styles in a `<style>` element or in `style` attributes. Event attributes such as `onclick="…"` are not allowed. One that a script writes as text, or a `<style>` element that a script creates, passes the validation, but the browser stops it. “Part of this content was blocked” then appears above the frame (for an event attribute, once the reader clicks or otherwise triggers it). Attach behavior with `addEventListener`, and keep CSS rules in the HTML's own `<style>`.
 - For an HTML file you already have on disk, you can instead pass `artifact: true` to `crowi_begin_attachment_upload` and send it as `text/html`.
 
 See [Artifact pages](./artifacts) for how it is displayed.
