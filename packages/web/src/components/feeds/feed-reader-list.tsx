@@ -9,7 +9,7 @@ import { PageRowsSkeleton } from '@/components/page-list/page-list-shared';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { ErrorAlert } from '@/components/ui/error-alert';
-import { formatDate, formatDistanceToNow } from '@/lib/date-utils';
+import { formatDayHeading, formatDistanceToNow } from '@/lib/date-utils';
 import { hasKeywordCondition, keywordStateOf } from '@/lib/feed-definition';
 import { feedLoadErrorMessage } from '@/lib/feed-errors';
 import { type FeedReaderFilter, feedCountOf, feedEntryHref } from '@/lib/feed-unread';
@@ -37,7 +37,7 @@ export function groupItemsByDay(items: FeedItem[]): FeedDayGroup[] {
     const key = `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
     const last = groups[groups.length - 1];
     if (last?.key === key) last.items.push(item);
-    else groups.push({ key, label: formatDate(updatedAtOf(item)), items: [item] });
+    else groups.push({ key, label: formatDayHeading(updatedAtOf(item)), items: [item] });
   }
   return groups;
 }
@@ -202,6 +202,8 @@ function Row({ item, selected, updated, onOpen }: { item: FeedItem; selected: bo
   const user = resolveDisplayUser(item);
   const context = pageTitleContext(item.path);
 
+  // An artifact has no body to quote, so its line says what it is instead.
+  const excerpt = item.excerpt || (item.contentType === 'artifact' ? m['feeds.reader.artifact_excerpt']() : undefined);
   return (
     <li className={cn('[&+li]:border-t', selected && 'bg-accent text-accent-foreground')}>
       <button
@@ -242,7 +244,7 @@ function Row({ item, selected, updated, onOpen }: { item: FeedItem; selected: bo
               </span>
             )}
           </span>
-          {item.excerpt && <span className="mt-0.5 block truncate text-xs leading-normal text-muted-foreground">{item.excerpt}</span>}
+          {excerpt && <span className="mt-0.5 block truncate text-xs leading-normal text-muted-foreground">{excerpt}</span>}
         </span>
       </button>
     </li>

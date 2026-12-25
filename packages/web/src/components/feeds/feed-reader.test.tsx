@@ -326,6 +326,28 @@ describe('the list', () => {
     expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(2);
   });
 
+  it('heads each local day as today, yesterday, or its date', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 4, 20, 18));
+    pages = [new Date(2026, 4, 20, 9), new Date(2026, 4, 19, 9), new Date(2026, 4, 2, 9), new Date(2025, 11, 22, 9)].map((date, index) =>
+      stored(index + 1, { updatedAt: date.toISOString() }),
+    );
+    renderReader();
+    await loaded(4);
+
+    expect(screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual(['今日', '昨日', '5月2日', '2025年12月22日']);
+    vi.useRealTimers();
+  });
+
+  it('says what an artifact is where an excerpt would be', async () => {
+    pages = [stored(1, { contentType: 'artifact' }), stored(2)];
+    renderReader();
+    await loaded();
+
+    expect(within(rowOf(1)).getByText(m['feeds.reader.artifact_excerpt']())).toBeInTheDocument();
+    expect(within(rowOf(2)).queryByText(m['feeds.reader.artifact_excerpt']())).not.toBeInTheDocument();
+  });
+
   it('asks for unread only on the unread filter and drops pages repeated across loads', async () => {
     pageSize = 1;
     api.items.mockImplementation(async ({ query }) =>
@@ -1042,7 +1064,7 @@ describe('the feed itself', () => {
     const cover = within(pane());
     expect(cover.getByText('Reports of the team')).toBeInTheDocument();
     expect(cover.getByText('/projects')).toBeInTheDocument();
-    expect(cover.getByText(`7 ${m['feeds.builder.time_unit_d']()}`)).toBeInTheDocument();
+    expect(cover.getByText(m['feeds.view.within']({ period: `7 ${m['feeds.builder.time_unit_d']()}` }))).toBeInTheDocument();
     expect(cover.getByText(m['users.deleted_user']())).toBeInTheDocument();
     expect(cover.getByText(m['feeds.builder.viewer']())).toBeInTheDocument();
     expect(cover.getByText(m['feeds.view.locked_condition']())).toBeInTheDocument();

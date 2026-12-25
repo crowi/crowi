@@ -2,8 +2,10 @@
 
 import type { FeedResponseDefinition, FeedVisibility } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
+import { getLocale } from '@paraglide/runtime.js';
+import { Fragment, type ReactNode } from 'react';
 import { describeFeedDefinition, displayRoleName, type FeedDefinitionViewRow, toLocalDateTimeInput } from '@/lib/feed-definition';
-import { FIELD_LABELS, PATH_MODE_LABELS, TYPE_LABELS, UNIT_LABELS } from '@/lib/feed-labels';
+import { FIELD_LABELS, TYPE_LABELS, UNIT_LABELS } from '@/lib/feed-labels';
 import { displayUserName } from '@/lib/page-display-user';
 
 export interface FeedDefinitionPanelProps {
@@ -27,16 +29,29 @@ function Part({ label, value }: { label: string; value: string | number }) {
   );
 }
 
+/** Several values of one condition as a single wrapping run, separated the way the locale lists things. */
+function Run({ items }: { items: ReactNode[] }) {
+  const parts = new Intl.ListFormat(getLocale(), { style: 'narrow', type: 'conjunction' }).formatToParts(items.map((_, index) => String(index)));
+  return (
+    <div className="[overflow-wrap:anywhere]">
+      {parts.map((part, index) => (
+        // A stored condition may repeat a value, so position is the identity.
+        <Fragment key={index}>{part.type === 'element' ? items[Number(part.value)] : part.value}</Fragment>
+      ))}
+    </div>
+  );
+}
+
 function ConditionValue({ row }: { row: FeedDefinitionViewRow }) {
   switch (row.kind) {
     case 'path':
       return (
         <>
-          <div className="text-muted-foreground">{PATH_MODE_LABELS[row.op]()}</div>
           {row.values.map((value, index) => (
             // One condition may repeat a value, so the value alone is not a key.
-            <div key={`${index}-${value}`} className="font-mono [overflow-wrap:anywhere]">
-              {value}
+            <div key={`${index}-${value}`} className="[overflow-wrap:anywhere]">
+              <span className="font-mono">{value}</span>
+              {row.op === 'exact' && <span className="text-muted-foreground">{m['feeds.view.this_page_only']()}</span>}
             </div>
           ))}
         </>
@@ -51,39 +66,28 @@ function ConditionValue({ row }: { row: FeedDefinitionViewRow }) {
     case 'author':
     case 'lastUpdater':
       return (
-        <>
-          {row.users.map((user) => (
-            <div key={user.id} className="[overflow-wrap:anywhere]">
-              {displayUserName(user, user.username)}
-            </div>
-          ))}
-          {row.roles?.map((role, index) => (
+        <Run
+          items={[
+            ...row.users.map((user) => <span key={user.id}>{displayUserName(user, user.username)}</span>),
             // A stored condition may repeat a role, so the id alone is not a key.
-            <div key={`${index}-${'id' in role ? role.id : 'hidden'}`} className="[overflow-wrap:anywhere]">
-              <span className="text-muted-foreground">{m['feeds.roles.label']()}</span>{' '}
-              <span>{'name' in role ? displayRoleName(role.name) : m['feeds.roles.hidden']()}</span>
-            </div>
-          ))}
-          {row.viewer && <div>{m['feeds.builder.viewer']()}</div>}
-        </>
+            ...(row.roles ?? []).map((role, index) => (
+              <span key={`${index}-${'id' in role ? role.id : 'hidden'}`}>{'name' in role ? displayRoleName(role.name) : m['feeds.roles.hidden']()}</span>
+            )),
+            ...(row.viewer ? [<span key="viewer">{m['feeds.builder.viewer']()}</span>] : []),
+          ]}
+        />
       );
     case 'createdAt':
     case 'updatedAt':
       return (
         <>
           {typeof row.after === 'string' && <Part label={m['feeds.builder.time_start_after']()} value={formatInstant(row.after)} />}
-          {typeof row.after === 'object' && <Part label={m['feeds.builder.time_start_within']()} value={formatWithin(row.after.within)} />}
+          {typeof row.after === 'object' && <div>{m['feeds.view.within']({ period: formatWithin(row.after.within) })}</div>}
           {row.before !== undefined && <Part label={m['feeds.builder.time_before']()} value={formatInstant(row.before)} />}
         </>
       );
     case 'type':
-      return (
-        <>
-          {row.in.map((type) => (
-            <div key={type}>{TYPE_LABELS[type]()}</div>
-          ))}
-        </>
-      );
+      return <Run items={row.in.map((type) => <span key={type}>{TYPE_LABELS[type]()}</span>)} />;
     case 'text':
       return <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">{row.query}</div>;
     case 'locked':
