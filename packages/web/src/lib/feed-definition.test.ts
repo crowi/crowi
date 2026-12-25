@@ -7,6 +7,8 @@ import {
   buildUpdateFeedPayload,
   describeDegradedClauses,
   describeFeedDefinition,
+  feedFormKey,
+  isUnsendableFeedRow,
   type FeedFormCondition,
   type FeedFormDefinition,
   fromLocalDateTimeInput,
@@ -495,5 +497,51 @@ describe('keyword conditions', () => {
 
     expect(buildUpdateFeedPayload(initialOf(definition), changed, fields, limits, catalog, true)).toEqual({ name: 'New' });
     expect(buildUpdateFeedPayload(initialOf(definition), changed, fields, limits, catalog)).toHaveProperty('definition');
+  });
+});
+
+describe('feedFormKey', () => {
+  const keyOf = (form: FeedFormDefinition, fields: Parameters<typeof feedFormKey>[0] = FIELDS) => feedFormKey(fields, form);
+
+  it('ignores row ids and a blank description, and changes with what is sent', () => {
+    const form = formWith([pathRow(['/a'])]);
+
+    expect(keyOf(formWith([pathRow(['/a'])]))).toBe(keyOf(form));
+    expect(keyOf(form, { ...FIELDS, description: '  ' })).toBe(keyOf(form));
+    for (const patch of [{ name: 'Other' }, { description: 'text' }, { visibility: 'workspace' as const }]) {
+      expect(keyOf(form, { ...FIELDS, ...patch })).not.toBe(keyOf(form));
+    }
+    expect(keyOf(formWith([pathRow(['/b'])]))).not.toBe(keyOf(form));
+    expect(keyOf(formWith([], [pathRow(['/a'])]))).not.toBe(keyOf(form));
+  });
+
+  it('compares a locked definition by what the server sent', () => {
+    const locked = (path: string) => formOf([{ ...PATH, values: [path] }], { schemaVersion: 2 } as unknown as Partial<FeedResponseDefinition>);
+
+    expect(keyOf(locked('/a'))).toBe(keyOf(locked('/a')));
+    expect(keyOf(locked('/a'))).not.toBe(keyOf(locked('/b')));
+  });
+});
+
+describe('isUnsendableFeedRow', () => {
+  const rowOf = (clause: unknown) => formOf([clause]).match[0];
+
+  it('is true for deleted or hidden references and an unusable keyword, also inside a locked row', () => {
+    const deleted = { field: 'author', users: [DELETED_FEED_USER] };
+    const hidden = { field: 'author', roles: [{ hidden: true }] };
+
+    for (const clause of [deleted, hidden, { ...deleted, extra: true }, { ...hidden, extra: true }]) {
+      expect(isUnsendableFeedRow(rowOf(clause), catalog, false)).toBe(true);
+    }
+    for (const clause of [
+      { field: 'text', query: 'a' },
+      { field: 'text', query: 'a', extra: true },
+    ]) {
+      expect(isUnsendableFeedRow(rowOf(clause), catalog, true)).toBe(true);
+      expect(isUnsendableFeedRow(rowOf(clause), catalog, false)).toBe(false);
+    }
+    for (const clause of [PATH, { field: 'author', users: [FEED_OWNER], roles: [DESIGN] }, { ...PATH, extra: true }]) {
+      expect(isUnsendableFeedRow(rowOf(clause), catalog, true)).toBe(false);
+    }
   });
 });

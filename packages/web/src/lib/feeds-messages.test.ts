@@ -35,6 +35,42 @@ describe('feeds.* copy', () => {
     }
   });
 
+  it('has the sentences of the builder and not the retired ones', () => {
+    for (const key of [
+      'back_to_feed',
+      'ai_example',
+      'remove_condition_named',
+      'time_period_updated',
+      'depth_from',
+      'updated_load',
+      'conditions_not_saveable',
+    ]) {
+      expect(ja).toHaveProperty([`feeds.builder.${key}`]);
+    }
+    const retired = [
+      'unsaved_note',
+      'basic',
+      'preview',
+      'preview_invalid',
+      'exclude_toggle',
+      'add_common',
+      'add_more',
+      'people_or',
+      'time_start',
+      'time_start_none',
+      'time_end',
+      'remove_condition',
+    ];
+    for (const key of retired) {
+      expect(ja).not.toHaveProperty([`feeds.builder.${key}`]);
+      expect(en).not.toHaveProperty([`feeds.builder.${key}`]);
+    }
+    // The read-only panel of the view screen still uses these.
+    for (const key of ['time_start_within', 'time_start_after', 'time_before', 'depth_min', 'depth_max', 'viewer', 'match_heading', 'exclude_heading']) {
+      expect(ja).toHaveProperty([`feeds.builder.${key}`]);
+    }
+  });
+
   it('says who sees a shared feed, what each reader gets and what can be inferred', () => {
     for (const phrase of ['その人が読めるページだけ', 'ロール名はそのロールを選べる人にだけ表示', '全利用者に公開', '推測']) {
       expect(ja['feeds.builder.disclosure']).toContain(phrase);

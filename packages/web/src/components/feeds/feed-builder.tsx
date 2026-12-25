@@ -1,7 +1,8 @@
 'use client';
 
-import type { Feed, FeedSchemaResponse, FeedVisibility } from '@crowi/api-contract';
+import type { Feed, FeedSchemaResponse } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
+import { ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { type ReactNode, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react';
@@ -13,16 +14,21 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { NotFoundCard } from '@/components/ui/not-found-card';
 import { Textarea } from '@/components/ui/textarea';
+import { UnsavedChangesGuard } from '@/components/unsaved-changes/unsaved-changes-guard';
 import { type NamedUsers, useKnownUsers } from '@/components/user-picker';
 import {
   buildCreateFeedPayload,
   buildUpdateFeedPayload,
+  descriptionOf,
   type FeedFormCondition,
   type FeedFormDefinition,
+  type FeedFormFields,
   type FeedLocalizedValidation,
+  feedFormKey,
+  hasGoneUser,
   hasUnavailableRoleIssue,
   hasUnsendableRole,
-  isGoneUser,
+  isUnsendableFeedRow,
   keywordFailureMessage,
   keywordStateOf,
   localizeFeedValidationErrors,
@@ -47,7 +53,8 @@ import {
   useUpdateFeed,
 } from '@/lib/use-feeds';
 import { usePageTitle } from '@/lib/use-page-title';
-import { type FeedAddConditionKind, FeedAddConditionMenu } from './feed-add-condition-menu';
+import { FeedAddConditionBar, type FeedAddConditionKind } from './feed-add-condition-bar';
+import { FeedAiHint } from './feed-ai-hint';
 import { FeedConditionRow, type FeedRoleChoices } from './feed-condition-row';
 import { FeedPreview } from './feed-preview';
 
@@ -56,7 +63,9 @@ const PREVIEW_DEBOUNCE_MS = 1200;
 export type FeedBuilderProps = { mode: 'create' } | { mode: 'edit'; feed: Feed };
 
 type Section = 'match' | 'exclude';
-type Fields = { name: string; description: string; visibility: FeedVisibility };
+type Snapshot = Parameters<typeof buildUpdateFeedPayload>[0] & { id: string };
+/** What the form was loaded from, which is what a change is measured against. */
+type Baseline = { snapshot: Snapshot | null; fields: FeedFormFields; form: FeedFormDefinition };
 type SaveFailure = 'forbidden' | 'unavailable' | 'failed' | 'not_found';
 
 const NO_ERRORS: FeedLocalizedValidation = { formErrors: [], fieldErrors: {}, rowErrors: {} };
@@ -92,6 +101,22 @@ const emptyForm = (): FeedFormDefinition => ({
   exclude: [],
   lockedDefinition: false,
 });
+
+function baselineOf(feed: Feed | undefined): Baseline {
+  if (!feed) return { snapshot: null, fields: { name: '', description: '', visibility: 'private' }, form: emptyForm() };
+  const snapshot: Snapshot = {
+    id: feed.id,
+    name: feed.name,
+    description: descriptionOf(feed.description ?? ''),
+    visibility: feed.visibility,
+    definition: feed.definition,
+  };
+  return {
+    snapshot,
+    fields: { name: feed.name, description: feed.description ?? '', visibility: feed.visibility },
+    form: toFeedFormDefinition(feed.definition).definition,
+  };
+}
 
 /** Every user the server named in the definition, so the pickers can show them. */
 function namedUsersOf(feed: Feed | undefined): NamedUsers {
@@ -148,38 +173,35 @@ function FeedBuilderForm({
     descriptionError: useId(),
     visibilityError: useId(),
     definitionError: useId(),
+    blocked: useId(),
   };
   const { limits, conditions, withinUnits } = schema;
   // A list that could not be read again may name roles the reader no longer has.
   const catalog = schemaFailed ? undefined : schema;
   const roleChoices: FeedRoleChoices = { catalog, pending: schemaPending, failed: schemaFailed, retry: refetchSchema };
 
-  // Taken once: a refetch of the feed must not overwrite what is being edited.
-  const [snapshot] = useState(() => {
-    if (props.mode === 'create') return null;
-    const { feed } = props;
-    return { id: feed.id, name: feed.name, description: feed.description ?? null, visibility: feed.visibility, definition: feed.definition };
-  });
-  const [fields, setFields] = useState<Fields>(() => ({
-    name: snapshot?.name ?? '',
-    description: snapshot?.description ?? '',
-    visibility: snapshot?.visibility ?? 'private',
-  }));
-  const [form, setForm] = useState<FeedFormDefinition>(() => (snapshot ? toFeedFormDefinition(snapshot.definition).definition : emptyForm()));
-  const [named] = useState(() => namedUsersOf(props.mode === 'edit' ? props.feed : undefined));
+  const latest = props.mode === 'edit' ? props.feed : undefined;
+  // A later read of the feed does not replace what is being edited; see `adopt`.
+  const [base, setBase] = useState(() => baselineOf(latest));
+  const { snapshot } = base;
+  const [fields, setFields] = useState<FeedFormFields>(base.fields);
+  const [form, setForm] = useState<FeedFormDefinition>(base.form);
+  const [named, setNamed] = useState(() => namedUsersOf(latest));
   const { resolve, remember } = useKnownUsers(named);
 
   const [errors, setErrors] = useState<FeedLocalizedValidation>(NO_ERRORS);
-  const [previewInvalid, setPreviewInvalid] = useState(false);
   const [saveFailure, setSaveFailure] = useState<SaveFailure | null>(null);
   const [keywordFailure, setKeywordFailure] = useState<string | null>(null);
-  const [excludeOpen, setExcludeOpen] = useState(() => form.exclude.length > 0);
   const [announcement, setAnnouncement] = useState({ text: '', count: 0 });
   const [focusInvalid, setFocusInvalid] = useState(0);
+  // A save was asked for while the changed conditions cannot be sent.
+  const [blockedSave, setBlockedSave] = useState(false);
+  const [focusBlocked, setFocusBlocked] = useState(0);
 
   const formRef = useRef<HTMLFormElement>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
   const rowRefs = useRef(new Map<string, HTMLElement>());
-  const addRefs = useRef<Record<Section, HTMLButtonElement | null>>({ match: null, exclude: null });
+  const addRefs = useRef<Record<Section, HTMLDivElement | null>>({ match: null, exclude: null });
   const touched = useRef(new Set<string>());
   const addedRow = useRef<string | null>(null);
   // Applied after the removal has rendered: the add button it may target is disabled until then.
@@ -194,18 +216,20 @@ function FeedBuilderForm({
   const converted = useMemo(() => toFeedRequestDefinition(form, catalog), [form, catalog]);
   const locked = form.lockedDefinition;
   const keywordState = keywordStateOf(conditions);
-  const hasKeyword = [...form.match, ...form.exclude].some((row) => row.kind === 'text');
+  const allRows = [...form.match, ...form.exclude];
+  const hasKeyword = allRows.some((row) => row.kind === 'text');
   const keywordBlocked = !locked && hasKeyword && keywordState.unavailableReason !== undefined;
   const blocked = !locked && (converted.blockedByDeletedUser || converted.blockedByHiddenRole || keywordBlocked);
   // A new feed has no saved conditions to keep, so there the row errors stop the save instead.
   const detailsOnly = locked || (blocked && snapshot !== null);
-  const deletedUserInRows =
-    !locked &&
-    [...form.match, ...form.exclude].some(
-      (row) => (row.kind === 'author' || row.kind === 'lastUpdater') && row.users.some((s) => s.user && isGoneUser(s.user)),
-    );
-  const hiddenRoleInRows = !locked && [...form.match, ...form.exclude].some((row) => hasUnsendableRole(row, catalog));
+  const deletedUserInRows = !locked && allRows.some(hasGoneUser);
+  const hiddenRoleInRows = !locked && allRows.some((row) => hasUnsendableRole(row, catalog));
   const lockedRowBlocks = !locked && converted.blockedInLockedRow;
+
+  const baseKey = useMemo(() => feedFormKey(base.fields, base.form), [base]);
+  const formKey = useMemo(() => feedFormKey(fields, form), [fields, form]);
+  const conditionsChanged = useMemo(() => feedFormKey(base.fields, form) !== baseKey, [base, form, baseKey]);
+  const conditionsUnsendable = snapshot !== null && blocked && conditionsChanged;
 
   const eligible = !detailsOnly && !blocked && validateFeedForm(form, limits, conditions, catalog).valid;
   const previewDefinition = eligible ? converted.definition : null;
@@ -244,32 +268,45 @@ function FeedBuilderForm({
     (message): message is string => !!message,
   );
 
+  const firstAddButton = (section: Section) => addRefs.current[section]?.querySelector<HTMLButtonElement>('button:not(:disabled)');
+
   useEffect(() => {
     if (focusInvalid === 0) return;
     const invalid = formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"], [data-error-focus]');
-    (invalid ?? addRefs.current.match)?.focus();
+    (invalid ?? firstAddButton('match'))?.focus();
   }, [focusInvalid]);
+
+  // Also an effect because a save chosen in the leave dialog runs while the dialog still traps the focus.
+  useEffect(() => {
+    if (focusBlocked === 0) return;
+    formRef.current?.querySelector<HTMLElement>('[data-condition-blocked] [data-remove-condition]')?.focus();
+  }, [focusBlocked]);
 
   useEffect(() => {
     const next = focusAfterRemove.current;
     if (!next) return;
     focusAfterRemove.current = null;
-    const element = next.rowId ? rowRefs.current.get(next.rowId)?.querySelector<HTMLElement>('[data-remove-condition]') : addRefs.current[next.section];
+    const element = next.rowId ? rowRefs.current.get(next.rowId)?.querySelector<HTMLElement>('[data-remove-condition]') : firstAddButton(next.section);
     element?.focus();
   }, [form]);
 
+  useEffect(() => {
+    const row = addedRow.current ? rowRefs.current.get(addedRow.current) : null;
+    row?.querySelector<HTMLElement>('input:not([type="hidden"]), [role="combobox"]')?.focus();
+    addedRow.current = null;
+  }, [form]);
+
   const clearFeedback = () => {
-    setPreviewInvalid(false);
     setSaveFailure(null);
     setKeywordFailure(null);
   };
 
-  const changeFields = (patch: Partial<Fields>) => {
+  const changeFields = (patch: Partial<FeedFormFields>) => {
     setFields((current) => ({ ...current, ...patch }));
     for (const key of Object.keys(patch)) touched.current.add(key);
     setErrors((current) => {
       const next = { ...current.fieldErrors };
-      for (const key of Object.keys(patch)) delete next[key as keyof Fields];
+      for (const key of Object.keys(patch)) delete next[key as keyof FeedFormFields];
       return { ...current, fieldErrors: next, formErrors: [] };
     });
     clearFeedback();
@@ -295,12 +332,6 @@ function FeedBuilderForm({
     clearRowErrors();
     announce(m['feeds.builder.condition_added']());
     addedRow.current = row.id;
-  };
-
-  const focusAddedRow = () => {
-    const row = addedRow.current ? rowRefs.current.get(addedRow.current) : null;
-    row?.querySelector<HTMLElement>('input:not([type="hidden"]), [role="combobox"]')?.focus();
-    addedRow.current = null;
   };
 
   const removeCondition = (section: Section, index: number) => {
@@ -338,7 +369,6 @@ function FeedBuilderForm({
 
   const showInvalid = (result: FeedLocalizedValidation) => {
     setErrors(result);
-    if (form.exclude.some((row) => result.rowErrors[row.id])) setExcludeOpen(true);
     setFocusInvalid((count) => count + 1);
   };
 
@@ -348,24 +378,41 @@ function FeedBuilderForm({
     void request(previewDefinition, cursor, { auto: false });
   };
 
-  const onPreview = () => {
-    const result = validateFeedForm(form, limits, conditions, catalog);
-    if (!result.valid) {
-      showInvalid(result);
-      setPreviewInvalid(true);
-      return;
-    }
-    setErrors(NO_ERRORS);
-    setPreviewInvalid(false);
-    requestPreview();
-  };
-
   const payload = useMemo(
     () => (snapshot ? buildUpdateFeedPayload(snapshot, form, fields, limits, catalog, keywordBlocked) : null),
     [snapshot, form, fields, limits, catalog, keywordBlocked],
   );
   const saving = create.isPending || update.isPending;
   const saved = create.isSuccess || update.isSuccess;
+  const dirty = !saved && formKey !== baseKey;
+
+  const incoming = useMemo(() => (latest ? baselineOf(latest) : null), [latest]);
+  const incomingDiffers = useMemo(() => incoming !== null && feedFormKey(incoming.fields, incoming.form) !== baseKey, [incoming, baseKey]);
+  const updatedElsewhere = incomingDiffers && !saving && !saved;
+
+  const adopt = (next: Baseline) => {
+    setBase(next);
+    setFields(next.fields);
+    setForm(next.form);
+    setNamed((current) => ({ ...current, ...namedUsersOf(latest) }));
+    setErrors(NO_ERRORS);
+    clearFeedback();
+    setBlockedSave(false);
+  };
+
+  // Adjusted while rendering: with no draft there is nothing to show of the old copy, not even for one frame.
+  if (incoming && updatedElsewhere && !dirty) adopt(incoming);
+
+  // What was typed belonged to the copy that has been replaced.
+  useEffect(() => {
+    touched.current.clear();
+  }, [base]);
+
+  const loadIncoming = () => {
+    if (!incoming) return;
+    adopt(incoming);
+    nameRef.current?.focus();
+  };
 
   const onFailure = (error: unknown) => {
     if (error instanceof FeedValidationError) {
@@ -383,14 +430,21 @@ function FeedBuilderForm({
 
   const save = () => {
     if (saving || saved) return;
+    // Sending the details alone here would drop the changed conditions without a word.
+    if (conditionsUnsendable) {
+      setErrors(validateFeedForm(form, limits, conditions, catalog, { detailsOnly: true, fields }));
+      clearFeedback();
+      setBlockedSave(true);
+      setFocusBlocked((count) => count + 1);
+      return;
+    }
     const result = validateFeedForm(form, limits, conditions, catalog, { detailsOnly, fields });
     if (!result.valid) {
       showInvalid(result);
       return;
     }
     setErrors(NO_ERRORS);
-    setSaveFailure(null);
-    setKeywordFailure(null);
+    clearFeedback();
     const options = {
       onSuccess: (data: { feed: { id: string } }) => {
         notify.info(m['feeds.builder.save_success']());
@@ -406,45 +460,50 @@ function FeedBuilderForm({
     return <NotFoundCard title={m['feeds.view.not_found_title']()} body={m['feeds.view.not_found_body']()} />;
   }
 
-  const total = form.match.length + form.exclude.length;
+  const showBlocked = blockedSave && conditionsUnsendable;
   let keywordAddBlocked = keywordState.unavailableReason;
   if (hasKeyword) keywordAddBlocked = m['feeds.builder.keyword_duplicate']();
   else if (schemaFailed) keywordAddBlocked ??= m['feeds.builder.keyword_unchecked']();
-  const section = (name: Section, addLabel: string): ReactNode => (
-    <>
-      {form[name].map((row, index) => (
-        <FeedConditionRow
-          key={row.id}
-          ref={(element) => {
-            if (element) rowRefs.current.set(row.id, element);
-            else rowRefs.current.delete(row.id);
-          }}
-          row={row}
-          limits={limits}
-          withinUnits={withinUnits}
-          resolve={resolve}
-          remember={remember}
-          roleChoices={roleChoices}
-          keywordUnavailableReason={keywordState.unavailableReason}
-          error={rowErrors[row.id]}
-          onChange={(next) => changeCondition(name, next)}
-          onRemove={() => removeCondition(name, index)}
-          onLeave={() => leaveRow(row.id)}
-        />
-      ))}
-      <FeedAddConditionMenu
-        conditions={conditions}
-        disabled={total >= limits.maxConditions}
-        label={addLabel}
-        describedBy={name === 'match' && fieldErrors.definition ? ids.definitionError : undefined}
-        keyword={name === 'match' ? { disabledReason: keywordAddBlocked } : undefined}
-        onAdd={(kind) => addCondition(name, kind)}
-        onAdded={focusAddedRow}
-        triggerRef={(element) => {
-          addRefs.current[name] = element;
+  const rows = (name: Section): ReactNode =>
+    form[name].map((row, index) => (
+      <FeedConditionRow
+        key={row.id}
+        ref={(element) => {
+          if (element) rowRefs.current.set(row.id, element);
+          else rowRefs.current.delete(row.id);
         }}
+        row={row}
+        limits={limits}
+        withinUnits={withinUnits}
+        resolve={resolve}
+        remember={remember}
+        roleChoices={roleChoices}
+        keywordUnavailableReason={keywordState.unavailableReason}
+        error={rowErrors[row.id]}
+        blockedDescribedBy={showBlocked && isUnsendableFeedRow(row, catalog, keywordBlocked) ? ids.blocked : undefined}
+        onChange={(next) => changeCondition(name, next)}
+        onRemove={() => removeCondition(name, index)}
+        onLeave={() => leaveRow(row.id)}
       />
-    </>
+    ));
+  const addBar = (name: Section, label: string): ReactNode => (
+    <FeedAddConditionBar
+      ref={(element) => {
+        addRefs.current[name] = element;
+      }}
+      label={label}
+      conditions={conditions}
+      present={form[name].map((row) => {
+        if (row.kind !== 'locked') return row.kind;
+        const raw = row.raw as { field?: unknown } | null;
+        return typeof raw?.field === 'string' ? raw.field : '';
+      })}
+      limitReached={allRows.length >= limits.maxConditions}
+      maxConditions={limits.maxConditions}
+      describedBy={name === 'match' && fieldErrors.definition ? ids.definitionError : undefined}
+      keyword={name === 'match' ? { disabledReason: keywordAddBlocked } : undefined}
+      onAdd={(kind) => addCondition(name, kind)}
+    />
   );
 
   const fieldError = (id: string, message: string | undefined) =>
@@ -459,53 +518,115 @@ function FeedBuilderForm({
     { value: 'workspace' as const, label: m['feeds.builder.visibility_workspace'](), help: m['feeds.builder.visibility_workspace_help']() },
   ];
 
+  const feedHref = snapshot ? `/_feeds/${snapshot.id}` : '/_feeds';
+
   return (
-    // Everything that can take focus leaves room for the sticky save bar when it is scrolled into view.
-    <form
-      ref={formRef}
-      noValidate
-      onSubmit={(event) => event.preventDefault()}
-      className="min-w-0 space-y-6 [&_a]:scroll-mb-28 [&_button]:scroll-mb-28 [&_input]:scroll-mb-28 [&_summary]:scroll-mb-28 [&_textarea]:scroll-mb-28 [&_[tabindex]]:scroll-mb-28"
-    >
-      {/* Edits made after the payload was sent would be lost when the save moves to the feed. */}
-      <fieldset disabled={saving || saved} className="min-w-0 space-y-6">
-        <h1 className="text-2xl font-semibold">{snapshot ? m['feeds.builder.edit_title']() : m['feeds.builder.new_title']()}</h1>
+    <>
+      {/* Everything that can take focus leaves room for the sticky save bar when it is scrolled into view. */}
+      <form
+        ref={formRef}
+        noValidate
+        onSubmit={(event) => event.preventDefault()}
+        className="min-w-0 space-y-6 [&_a]:scroll-mb-28 [&_button]:scroll-mb-28 [&_input]:scroll-mb-28 [&_textarea]:scroll-mb-28 [&_[tabindex]]:scroll-mb-28"
+      >
+        <Link href={feedHref} className="inline-flex max-w-full items-start gap-1 text-sm text-muted-foreground hover:text-foreground">
+          <ArrowLeft className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <span className="min-w-0 [overflow-wrap:anywhere]">
+            {snapshot ? m['feeds.builder.back_to_feed']({ name: snapshot.name }) : m['feeds.builder.back_to_list']()}
+          </span>
+        </Link>
 
-        <FormErrorList errors={summary.length > 0 ? [m['feeds.builder.validation_summary'](), ...summary] : []} />
+        {/* Edits made after the payload was sent would be lost when the save moves to the feed. */}
+        <fieldset disabled={saving || saved} className="min-w-0 space-y-6">
+          <h1 className="text-2xl font-semibold">{snapshot ? m['feeds.builder.edit_title']() : m['feeds.builder.new_title']()}</h1>
 
-        <section className="min-w-0 space-y-4">
-          <h2 className="text-lg font-semibold">{m['feeds.builder.basic']()}</h2>
-          <div className="min-w-0 space-y-1">
-            <Label htmlFor={ids.name}>{m['feeds.builder.name']()}</Label>
-            <Input
-              id={ids.name}
-              className="min-w-0 [overflow-wrap:anywhere]"
-              autoComplete="off"
-              placeholder={m['feeds.builder.name_placeholder']()}
-              value={fields.name}
-              onChange={(event) => changeFields({ name: event.target.value })}
-              onBlur={() => leaveField('name')}
-              aria-invalid={fieldErrors.name ? true : undefined}
-              aria-describedby={fieldErrors.name ? ids.nameError : undefined}
-            />
-            {fieldError(ids.nameError, fieldErrors.name)}
+          <FormErrorList errors={summary.length > 0 ? [m['feeds.builder.validation_summary'](), ...summary] : []} />
+
+          <FeedAiHint />
+
+          <section className="grid min-w-0 gap-4 md:grid-cols-2">
+            <div className="min-w-0 space-y-1">
+              <Label htmlFor={ids.name}>{m['feeds.builder.name']()}</Label>
+              <Input
+                ref={nameRef}
+                id={ids.name}
+                className="min-w-0 [overflow-wrap:anywhere]"
+                autoComplete="off"
+                placeholder={m['feeds.builder.name_placeholder']()}
+                value={fields.name}
+                onChange={(event) => changeFields({ name: event.target.value })}
+                onBlur={() => leaveField('name')}
+                aria-invalid={fieldErrors.name ? true : undefined}
+                aria-describedby={fieldErrors.name ? ids.nameError : undefined}
+              />
+              {fieldError(ids.nameError, fieldErrors.name)}
+            </div>
+            <div className="min-w-0 space-y-1">
+              <Label htmlFor={ids.description}>{m['feeds.builder.description']()}</Label>
+              <Textarea
+                id={ids.description}
+                className="min-w-0 [overflow-wrap:anywhere]"
+                placeholder={m['feeds.builder.description_placeholder']()}
+                value={fields.description}
+                onChange={(event) => changeFields({ description: event.target.value })}
+                onBlur={() => leaveField('description')}
+                aria-invalid={fieldErrors.description ? true : undefined}
+                aria-describedby={fieldErrors.description ? ids.descriptionError : undefined}
+              />
+              {fieldError(ids.descriptionError, fieldErrors.description)}
+            </div>
+          </section>
+
+          <section className="min-w-0 space-y-3">
+            <h2 className="text-lg font-semibold">{locked ? m['feeds.builder.conditions']() : m['feeds.builder.match_heading']()}</h2>
+            {deletedUserInRows && (
+              <Alert>
+                <AlertDescription>
+                  <p>{m['feeds.builder.deleted_user_banner']()}</p>
+                  <p>{m['feeds.builder.deleted_user_details_only']()}</p>
+                </AlertDescription>
+              </Alert>
+            )}
+            {hiddenRoleInRows && (
+              <Alert>
+                <AlertDescription>{m['feeds.builder.role_blocked_banner']()}</AlertDescription>
+              </Alert>
+            )}
+            {keywordBlocked && snapshot !== null && (
+              <Alert>
+                <AlertDescription>{m['feeds.builder.keyword_blocked_banner']()}</AlertDescription>
+              </Alert>
+            )}
+            {lockedRowBlocks && (
+              <Alert>
+                <AlertDescription>{m['feeds.builder.locked_blocked_banner']()}</AlertDescription>
+              </Alert>
+            )}
+            {fieldError(ids.definitionError, fieldErrors.definition)}
+            {locked ? (
+              <p className="rounded-md border p-3 text-sm">{m['feeds.builder.locked_definition']()}</p>
+            ) : (
+              <>
+                {rows('match')}
+                {addBar('match', m['feeds.builder.add_condition']())}
+              </>
+            )}
+          </section>
+
+          {!locked && (
+            <section className="min-w-0 space-y-3">
+              <h2 className="text-lg font-semibold">{m['feeds.builder.exclude_heading']()}</h2>
+              {form.exclude.length === 0 && <p className="text-sm text-muted-foreground">{m['feeds.builder.exclude_empty']()}</p>}
+              {rows('exclude')}
+              {addBar('exclude', m['feeds.builder.exclude_add']())}
+            </section>
+          )}
+          <div role="status" aria-live="polite" className="sr-only">
+            <span key={announcement.count}>{announcement.text}</span>
           </div>
-          <div className="min-w-0 space-y-1">
-            <Label htmlFor={ids.description}>{m['feeds.builder.description']()}</Label>
-            <Textarea
-              id={ids.description}
-              className="min-w-0 [overflow-wrap:anywhere]"
-              placeholder={m['feeds.builder.description_placeholder']()}
-              value={fields.description}
-              onChange={(event) => changeFields({ description: event.target.value })}
-              onBlur={() => leaveField('description')}
-              aria-invalid={fieldErrors.description ? true : undefined}
-              aria-describedby={fieldErrors.description ? ids.descriptionError : undefined}
-            />
-            {fieldError(ids.descriptionError, fieldErrors.description)}
-          </div>
+
           <fieldset className="min-w-0 space-y-2">
-            <legend className="text-sm font-medium">{m['feeds.builder.visibility']()}</legend>
+            <legend className="mb-2 text-lg font-semibold">{m['feeds.builder.visibility']()}</legend>
             {visibilityOptions.map((option) => (
               <label key={option.value} className="flex items-start gap-2 text-sm">
                 <input
@@ -540,89 +661,46 @@ function FeedBuilderForm({
             )}
             {fieldError(ids.visibilityError, fieldErrors.visibility)}
           </fieldset>
-        </section>
 
-        <section className="min-w-0 space-y-4">
-          <h2 className="text-lg font-semibold">{m['feeds.builder.conditions']()}</h2>
-          {deletedUserInRows && (
-            <Alert>
-              <AlertDescription>
-                <p>{m['feeds.builder.deleted_user_banner']()}</p>
-                <p>{m['feeds.builder.deleted_user_details_only']()}</p>
-              </AlertDescription>
-            </Alert>
-          )}
-          {hiddenRoleInRows && (
-            <Alert>
-              <AlertDescription>{m['feeds.builder.role_blocked_banner']()}</AlertDescription>
-            </Alert>
-          )}
-          {keywordBlocked && snapshot !== null && (
-            <Alert>
-              <AlertDescription>{m['feeds.builder.keyword_blocked_banner']()}</AlertDescription>
-            </Alert>
-          )}
-          {lockedRowBlocks && (
-            <Alert>
-              <AlertDescription>{m['feeds.builder.locked_blocked_banner']()}</AlertDescription>
-            </Alert>
-          )}
-          {fieldError(ids.definitionError, fieldErrors.definition)}
-
-          {locked ? (
-            <p className="rounded-md border p-3 text-sm">{m['feeds.builder.locked_definition']()}</p>
-          ) : (
-            <>
-              <div className="min-w-0 space-y-3">
-                <h3 className="text-sm font-medium">{m['feeds.builder.match_heading']()}</h3>
-                {section('match', m['feeds.builder.add_condition']())}
-              </div>
-              <details className="min-w-0" open={excludeOpen} onToggle={(event) => setExcludeOpen(event.currentTarget.open)}>
-                <summary className="cursor-pointer text-sm font-medium">{m['feeds.builder.exclude_toggle']()}</summary>
-                <div className="min-w-0 space-y-3 pt-3">
-                  <h3 className="text-sm font-medium">{m['feeds.builder.exclude_heading']()}</h3>
-                  {form.exclude.length === 0 && <p className="text-sm text-muted-foreground">{m['feeds.builder.exclude_empty']()}</p>}
-                  {section('exclude', m['feeds.builder.exclude_add']())}
-                </div>
-              </details>
-            </>
-          )}
-          <div role="status" aria-live="polite" className="sr-only">
-            <span key={announcement.count}>{announcement.text}</span>
+          <div className="min-w-0 space-y-3">
+            {hasKeyword && keywordState.lagMs > 0 && (
+              <p className="text-xs text-muted-foreground">{m['feeds.view.keyword_lag']({ seconds: Math.ceil(keywordState.lagMs / 1000) })}</p>
+            )}
+            <FeedPreview state={preview} definitionKey={previewKey} onRequestMore={requestPreview} onRetry={() => requestPreview(preview.failedCursor)} />
           </div>
-        </section>
+        </fieldset>
 
-        <div className="min-w-0 space-y-3">
-          <Button type="button" variant="outline" disabled={detailsOnly} onClick={onPreview}>
-            {m['feeds.builder.preview']()}
-          </Button>
-          {previewInvalid && (
-            <p role="status" className="text-sm text-destructive">
-              {m['feeds.builder.preview_invalid']()}
+        <div className="sticky bottom-0 space-y-2 border-t bg-background py-3">
+          <div role="status">
+            {updatedElsewhere && dirty && (
+              <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 text-sm">
+                <span className="min-w-0">{m['feeds.builder.updated_notice']()}</span>
+                <Button type="button" variant="outline" size="sm" className="h-auto min-h-8 max-w-full whitespace-normal" onClick={loadIncoming}>
+                  {m['feeds.builder.updated_load']()}
+                </Button>
+              </div>
+            )}
+          </div>
+          {saveFailure === 'forbidden' && <ErrorAlert message={m['feeds.builder.forbidden']()} />}
+          {saveFailure === 'unavailable' && <ErrorAlert message={keywordFailure ?? m['feeds.view.timeout']()} />}
+          {saveFailure === 'failed' && <ErrorAlert message={m['feeds.builder.save_error']()} onRetry={save} />}
+          {showBlocked && (
+            <p id={ids.blocked} role="alert" className="text-sm text-destructive">
+              {m['feeds.builder.conditions_not_saveable']()}
             </p>
           )}
-          {hasKeyword && keywordState.lagMs > 0 && (
-            <p className="text-xs text-muted-foreground">{m['feeds.view.keyword_lag']({ seconds: Math.ceil(keywordState.lagMs / 1000) })}</p>
-          )}
-          <FeedPreview state={preview} definitionKey={previewKey} onRequestMore={requestPreview} onRetry={() => requestPreview(preview.failedCursor)} />
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button asChild variant="outline">
+              <Link href={feedHref}>{m['feeds.builder.cancel']()}</Link>
+            </Button>
+            {/* Not a submit button: Enter in a field would press it and save half-written conditions, for everyone when the feed is shared. */}
+            <Button type="button" onClick={save} disabled={saving || saved || (snapshot !== null && payload === null && !conditionsUnsendable)}>
+              {saving ? m['feeds.builder.saving']() : detailsOnly && !conditionsUnsendable ? m['feeds.builder.save_details']() : m['feeds.builder.save']()}
+            </Button>
+          </div>
         </div>
-      </fieldset>
-
-      <div className="sticky bottom-0 space-y-2 border-t bg-background py-3">
-        {saveFailure === 'forbidden' && <ErrorAlert message={m['feeds.builder.forbidden']()} />}
-        {saveFailure === 'unavailable' && <ErrorAlert message={keywordFailure ?? m['feeds.view.timeout']()} />}
-        {saveFailure === 'failed' && <ErrorAlert message={m['feeds.builder.save_error']()} onRetry={save} />}
-        <p className="text-xs text-muted-foreground">{m['feeds.builder.unsaved_note']()}</p>
-        <div className="flex flex-wrap justify-end gap-2">
-          <Button asChild variant="outline">
-            <Link href={snapshot ? `/_feeds/${snapshot.id}` : '/_feeds'}>{m['feeds.builder.cancel']()}</Link>
-          </Button>
-          {/* Not a submit button: Enter in a field would press it and save half-written conditions, for everyone when the feed is shared. */}
-          <Button type="button" onClick={save} disabled={saving || saved || (snapshot !== null && payload === null)}>
-            {saving ? m['feeds.builder.saving']() : detailsOnly ? m['feeds.builder.save_details']() : m['feeds.builder.save']()}
-          </Button>
-        </div>
-      </div>
-    </form>
+      </form>
+      <UnsavedChangesGuard dirty={dirty} onSave={save} isSaving={saving} />
+    </>
   );
 }

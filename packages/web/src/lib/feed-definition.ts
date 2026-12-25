@@ -125,6 +125,9 @@ export function newConditionId(): string {
 /** A picked user who can no longer be written back into a definition. */
 export const isGoneUser = (user: FeedFormUser): boolean => user.deleted === true || user.username === '';
 
+export const hasGoneUser = (row: FeedFormCondition): boolean =>
+  (row.kind === 'author' || row.kind === 'lastUpdater') && row.users.some((slot) => slot.user !== null && isGoneUser(slot.user));
+
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** JSON with every object's keys sorted, so equal values serialize equally. */
@@ -422,9 +425,7 @@ export function toFeedRequestDefinition(
   } else {
     const toClause = (row: FeedFormCondition): FeedCondition => {
       if (row.kind === 'locked') lockedCount += 1;
-      if (row.kind === 'author' || row.kind === 'lastUpdater') {
-        blockedByDeletedUser ||= row.users.some((slot) => slot.user !== null && isGoneUser(slot.user));
-      }
+      blockedByDeletedUser ||= hasGoneUser(row);
       return inspect(requestClauseOf(row), row.kind === 'locked') as FeedCondition;
     };
     const match = form.match.map(toClause);
@@ -437,6 +438,29 @@ export function toFeedRequestDefinition(
 /** What makes two editable definitions the same conditions: role names and their visibility do not. */
 const comparisonKey = (form: FeedFormDefinition): string =>
   stableStringify([form.match, form.exclude].map((rows) => rows.map((row) => mapClauseRefs(requestClauseOf(row)).clause)));
+
+export type FeedFormFields = FieldsInput;
+
+/** What makes two states of the form send the same feed. A locked definition is compared as the server sent it. */
+export const feedFormKey = (fields: FeedFormFields, form: FeedFormDefinition): string =>
+  stableStringify([fields.name, descriptionOf(fields.description), fields.visibility, form.lockedDefinition ? form.rawDefinition : comparisonKey(form)]);
+
+/** Whether a row holds something that cannot be written back: a deleted or hidden reference, or a keyword this wiki cannot evaluate. */
+export function isUnsendableFeedRow(row: FeedFormCondition, catalog: FeedRoleCatalogInput, keywordBlocked: boolean): boolean {
+  switch (row.kind) {
+    case 'text':
+      return keywordBlocked;
+    case 'author':
+    case 'lastUpdater':
+      return hasGoneUser(row) || hasUnsendableRole(row, catalog);
+    case 'locked': {
+      const mapped = mapClauseRefs(row.raw, { catalog });
+      return mapped.deletedUser || mapped.hiddenRole || (keywordBlocked && isRecord(row.raw) && row.raw.field === 'text');
+    }
+    default:
+      return false;
+  }
+}
 
 const exceedsDefinitionSize = (definition: FeedDefinition, limits: FeedLimits): boolean =>
   new TextEncoder().encode(JSON.stringify(definition)).length > limits.maxDefinitionBytes;
@@ -592,7 +616,7 @@ export function validateFeedForm(
   return { valid, fieldErrors, rowErrors, formErrors };
 }
 
-const descriptionOf = (description: string): string | null => (description.trim() === '' ? null : description);
+export const descriptionOf = (description: string): string | null => (description.trim() === '' ? null : description);
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- `limits` belongs to the public signature
 export function buildCreateFeedPayload(form: FeedFormDefinition, fields: FieldsInput, _limits: FeedLimits, catalog: FeedRoleCatalogInput): CreateFeedRequest {

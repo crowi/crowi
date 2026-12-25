@@ -23,6 +23,10 @@ interface UnsavedChangesDialogProps {
   onDiscard: () => void;
   /** Disables the Save action while a save is already in flight. */
   isSaving?: boolean;
+  title?: string;
+  description?: string;
+  /** Lets a caller without an `AlertDialogTrigger` decide where focus goes once the dialog closes. */
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 /**
@@ -40,13 +44,22 @@ interface UnsavedChangesDialogProps {
  *                with their unsaved buffer intact. Same effect as
  *                clicking the backdrop or pressing Escape.
  */
-export function UnsavedChangesDialog({ open, onOpenChange, onSave, onDiscard, isSaving = false }: UnsavedChangesDialogProps) {
+export function UnsavedChangesDialog({
+  open,
+  onOpenChange,
+  onSave,
+  onDiscard,
+  isSaving = false,
+  title,
+  description,
+  onCloseAutoFocus,
+}: UnsavedChangesDialogProps) {
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent>
+      <AlertDialogContent onCloseAutoFocus={onCloseAutoFocus}>
         <AlertDialogHeader>
-          <AlertDialogTitle>{m['edit.unsaved_title']()}</AlertDialogTitle>
-          <AlertDialogDescription>{m['edit.unsaved_description']()}</AlertDialogDescription>
+          <AlertDialogTitle>{title ?? m['edit.unsaved_title']()}</AlertDialogTitle>
+          <AlertDialogDescription>{description ?? m['edit.unsaved_description']()}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter className="sm:justify-between">
           <AlertDialogCancel disabled={isSaving}>{m['edit.unsaved_action_keep_editing']()}</AlertDialogCancel>
