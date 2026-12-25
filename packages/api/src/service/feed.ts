@@ -13,6 +13,7 @@ import {
   type FeedLatestPage,
   type FeedListResponse,
   type FeedPreviewRequest,
+  type FeedPreviewResponse,
   type FeedReadAllChange,
   type FeedReadAllRequest,
   type FeedReadAllResponse,
@@ -35,9 +36,10 @@ import type { SearchDriver } from '@crowi/plugin-api';
 import Debug from 'debug';
 import type { FeedRecord, FeedRepository, FeedSummaryRecord, FeedUpdateInput } from 'src/repository/feed-repository';
 import type { PageReadRepository, PageReadRow } from 'src/repository/page-read-repository';
-import { FeedPageQueryTimeoutError, type PageListRowSource, type PageRepository } from 'src/repository/page-repository';
+import { type FeedCountResult, FeedPageQueryTimeoutError, type PageListRowSource, type PageRepository } from 'src/repository/page-repository';
 import { RevisionQueryTimeoutError, type RevisionRepository } from 'src/repository/revision-repository';
 import type { UserProfileRow, UserRepository } from 'src/repository/user-repository';
+import type { FeedChangeSignal } from 'src/service/feed-change-signal';
 import { decodeFeedCursor, encodeFeedCursor, FeedCursorDecodeError, type FeedPosition, positionOfPageRow } from 'src/service/feed-cursor';
 import { compileFeedQueryPlan, FeedPlanValidationError, type FeedQueryPlan, type StoredFeedDefinition } from 'src/service/feed-query-plan';
 import type { FeedRoleActor, FeedRoleCatalog, FeedRoleReader } from 'src/service/feed-role-reader';
@@ -104,10 +106,12 @@ export type FeedUpdateResult =
   | Readonly<{ kind: 'ok'; response: FeedResponse }>
   | FeedDefinitionRefusal
   | Readonly<{ kind: 'not-found' }>
-  | Readonly<{ kind: 'forbidden' }>;
+  | Readonly<{ kind: 'forbidden' }>
+  /** The feed has another version than the request named; `response` is what is stored. */
+  | Readonly<{ kind: 'conflict'; response: FeedResponse }>;
 export type FeedDeleteResult = Readonly<{ kind: 'ok' }> | Readonly<{ kind: 'not-found' }> | Readonly<{ kind: 'forbidden' }>;
 export type FeedAdminDeleteResult = Readonly<{ kind: 'ok' }> | Readonly<{ kind: 'not-found' }>;
-export type FeedPreviewResult = Readonly<{ kind: 'ok'; response: FeedItemsResponse }> | FeedDefinitionRefusal;
+export type FeedPreviewResult = Readonly<{ kind: 'ok'; response: FeedPreviewResponse }> | FeedDefinitionRefusal;
 export type FeedItemsResult = Readonly<{ kind: 'ok'; response: FeedItemsResponse }> | Readonly<{ kind: 'not-found' }> | FeedDefinitionRefusal;
 export type FeedReadResult = Readonly<{ kind: 'ok'; response: FeedReadResponse }> | Readonly<{ kind: 'not-found' }>;
 export type FeedReadAllResult = Readonly<{ kind: 'ok'; response: FeedReadAllResponse }> | Readonly<{ kind: 'not-found' }> | FeedDefinitionRefusal;
@@ -122,7 +126,10 @@ const ROLE_NOT_AVAILABLE_MESSAGE = 'Role is not available to the caller.';
 export type FeedServiceDependencies = Readonly<{
   feeds: FeedRepository;
   /** The same repository instance `access` was built from: caller access finds each row's evidence in it. */
-  pages: Pick<PageRepository, 'findFeedPage' | 'findFeedCandidates' | 'findReadableFeedPositions' | 'findFeedPageRevisions' | 'readReadablePageRevisions'>;
+  pages: Pick<
+    PageRepository,
+    'findFeedPage' | 'findFeedCandidates' | 'findReadableFeedPositions' | 'findFeedPageRevisions' | 'readReadablePageRevisions' | 'countFeedPages'
+  >;
   reads: PageReadRepository;
   revisions: Pick<RevisionRepository, 'findRenderSources'>;
   users: Pick<UserRepository, 'findByUsernames' | 'findByIds'>;
@@ -132,6 +139,8 @@ export type FeedServiceDependencies = Readonly<{
   roleReader: FeedRoleReader;
   /** The active search driver, read once per request, and the bridge from a list scope to what it filters with. */
   search: Readonly<{ getDriver: () => SearchDriver | null | undefined; resolveViewer: FeedSearchViewerResolver }>;
+  /** Called once an update or deletion of a feed has been written. */
+  signal: FeedChangeSignal;
 }>;
 export type EvaluateFeedForDeliveryInput = Readonly<{
   feed: FeedRecord;
@@ -377,6 +386,7 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
     return {
       feed: {
         ...toSummary(record, userRef(record.ownerId)),
+        version: record.version,
         definition: toResponseDefinition(record.definition, userRef, roleRef),
         ...(degraded ? { degraded } : {}),
       },
@@ -627,7 +637,9 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
     };
   };
 
-  const evaluate = async (input: EvaluationInput): Promise<Readonly<{ kind: 'ok'; response: FeedItemsResponse }> | FeedDefinitionRefusal> => {
+  const evaluate = async (
+    input: EvaluationInput,
+  ): Promise<Readonly<{ kind: 'ok'; response: FeedItemsResponse; scope: PageListReadScope }> | FeedDefinitionRefusal> => {
     const { actorId, plan, expandedRoles, search } = input;
     const scope = await issuePageListScope(deps.authorizer, { actorId, lifecycle: 'live' });
     let found: KeywordFeedEvaluationResult | null;
@@ -657,7 +669,38 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
     }
     // A reader without a username cannot be described to the search driver.
     if (found === null) return { kind: 'unavailable' };
-    return { kind: 'ok', response: await toItemsResponse(scope, found.rows, input, found) };
+    return { kind: 'ok', response: await toItemsResponse(scope, found.rows, input, found), scope };
+  };
+
+  /**
+   * How many Pages a preview's definition selects, under the scope and plan its items were read with. `items` is the
+   * first page of them: a keyword evaluation that reached the end has already seen them all.
+   */
+  const countPreview = async (scope: PageListReadScope, input: EvaluationInput, items: FeedItemsResponse): Promise<FeedCountResult> => {
+    const { actorId, plan, search, now } = input;
+    const { keyword } = plan;
+    try {
+      if (!keyword) return await deps.pages.countFeedPages({ scope, plan });
+      if (items.nextCursor === undefined) return { kind: 'count', value: items.items.length, capped: false };
+      const viewer = await searchViewerOf(scope, actorId);
+      if (viewer === null || viewer === 'refused' || !search) return { kind: 'unknown' };
+      const { rows, next } = await evaluateKeywordFeed({
+        driver: search.driver,
+        availability: search.availability,
+        scope,
+        ...viewer,
+        plan,
+        keyword,
+        now,
+        limit: FEED_LIMITS.maxCount,
+        pages: deps.pages,
+      });
+      return { kind: 'count', value: Math.min(rows.length, FEED_LIMITS.maxCount), capped: next !== undefined };
+    } catch {
+      // The error can quote the filter, which holds the member ids of the expanded roles.
+      debug('feed preview count failed');
+      return { kind: 'unknown' };
+    }
   };
 
   /** The feed as `actorId` may see it; a feed they may not see reads the same as a feed that does not exist. */
@@ -1103,20 +1146,28 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
       if (Object.keys(patch).length === 0) return { kind: 'ok', response: await toResponse(record, true, catalog) };
       // A kept definition is described by the catalog read before the write.
       if (definition === undefined && hasRoles(record.definition)) await catalog();
-      const updated = await deps.feeds.updateByOwner(feedId, actorId, patch);
-      return updated === null ? { kind: 'not-found' } : { kind: 'ok', response: await toResponse(updated, true, catalog) };
+      const written = await deps.feeds.updateByOwner(feedId, actorId, patch, request.version === undefined ? undefined : { expectedVersion: request.version });
+      if (written.kind === 'not-found') return { kind: 'not-found' };
+      if (written.kind === 'conflict') return { kind: 'conflict', response: await toResponse(written.record, false, catalog) };
+      deps.signal({ ownerId: written.record.ownerId, feedId });
+      return { kind: 'ok', response: await toResponse(written.record, true, catalog) };
     },
 
     deleteFeed: async ({ actorId, feedId }) => {
       const record = await findVisible(actorId, feedId);
       if (record === null) return { kind: 'not-found' };
       if (record.ownerId !== actorId) return { kind: 'forbidden' };
-      return (await deps.feeds.deleteByOwner(feedId, actorId)) ? { kind: 'ok' } : { kind: 'not-found' };
+      if (!(await deps.feeds.deleteByOwner(feedId, actorId))) return { kind: 'not-found' };
+      deps.signal({ ownerId: record.ownerId, feedId });
+      return { kind: 'ok' };
     },
 
     deleteWorkspaceFeed: async ({ feedId }) => {
       if (!isValidObjectId(feedId)) return { kind: 'not-found' };
-      return (await deps.feeds.deleteWorkspaceById(feedId)) ? { kind: 'ok' } : { kind: 'not-found' };
+      const deleted = await deps.feeds.deleteWorkspaceById(feedId);
+      if (deleted === null) return { kind: 'not-found' };
+      deps.signal({ ownerId: deleted.ownerId, feedId });
+      return { kind: 'ok' };
     },
 
     previewFeed: async ({ actorId, hasRolesReadScope, credential, request, now }) => {
@@ -1130,7 +1181,13 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
       if (!positions.ok) return { kind: 'validation-error', details: positions.details };
       const planned = await planFor({ definition: definition.value, actor, catalog, now });
       if (!planned.ok) return { kind: 'validation-error', details: planned.details };
-      return evaluate({ actorId, credential, ...planned.value, limit: request.limit, ...positions.value, now, search: keyword.search });
+      const evaluation: EvaluationInput = { actorId, credential, ...planned.value, limit: request.limit, ...positions.value, now, search: keyword.search };
+      const evaluated = await evaluate(evaluation);
+      if (evaluated.kind !== 'ok') return evaluated;
+      const { response, scope } = evaluated;
+      if (request.cursor !== undefined) return { kind: 'ok', response };
+      const count = await countPreview(scope, evaluation, response);
+      return { kind: 'ok', response: count.kind === 'count' ? { ...response, count: { value: count.value, capped: count.capped } } : response };
     },
 
     listFeedItems: async ({ actorId, hasRolesReadScope, credential, feedId, query, now }) => {
@@ -1156,7 +1213,18 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
         }
         search = found.value;
       }
-      return evaluate({ actorId, credential, ...planned.value, limit: query.limit, ...positions.value, now, search, read, withExcerpt: true });
+      const evaluated = await evaluate({
+        actorId,
+        credential,
+        ...planned.value,
+        limit: query.limit,
+        ...positions.value,
+        now,
+        search,
+        read,
+        withExcerpt: true,
+      });
+      return evaluated.kind === 'ok' ? { kind: 'ok', response: evaluated.response } : evaluated;
     },
   };
 };

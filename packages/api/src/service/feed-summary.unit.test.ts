@@ -28,6 +28,7 @@ const record = (n: number, definition: FeedDefinition = DEFINITION): FeedRecord 
   definition,
   createdAt: DATE,
   updatedAt: DATE,
+  version: 0,
 });
 
 const pageRow = (n: number, extra: Partial<FeedRevisionPageRow> = {}): FeedRevisionPageRow => ({

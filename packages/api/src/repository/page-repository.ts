@@ -110,6 +110,10 @@ export type FeedPageReadInput = Readonly<{
 }>;
 export type FeedPageReadResult = Readonly<{ rows: readonly PageListRowSource[]; hasMore: boolean }>;
 
+export type FeedCountReadInput = Readonly<{ scope: PageListReadScope; plan: FeedQueryPlan }>;
+/** `capped`: at least `value` Pages are selected. `unknown`: they could not be counted. */
+export type FeedCountResult = Readonly<{ kind: 'count'; value: number; capped: boolean }> | Readonly<{ kind: 'unknown' }>;
+
 /** A Page a scan looks at, without populating anything. */
 export type FeedRevisionPageRow = Readonly<{
   id: string;
@@ -144,6 +148,8 @@ export type PageRepository = Readonly<{
   findReadableFeedPositions: (input: FeedPositionReadInput) => Promise<readonly DatedFeedPosition[]>;
   /** Published Pages `scope` may read that `plan` selects, between the two positions, newest `updatedAt` then id first. */
   findFeedPage: (input: FeedPageReadInput) => Promise<FeedPageReadResult>;
+  /** How many Pages `findFeedPage` would select in all, up to `FEED_LIMITS.maxCount`. Never rejects. */
+  countFeedPages: (input: FeedCountReadInput) => Promise<FeedCountResult>;
   /** The same selection and order as `findFeedPage`, as plain revision pointers. */
   findFeedPageRevisions: (input: FeedRevisionScanInput) => Promise<FeedRevisionScanResult>;
   /** Of `pageIds`, those `scope` may read, with their stored revision pointer. In no particular order. */

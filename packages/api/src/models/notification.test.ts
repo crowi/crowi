@@ -9,7 +9,7 @@ import { recordMongoOps } from 'src/test/mongo-ops';
 /**
  * Expected instance-scoped channel for `recipient` (feature-redis-key-prefix
  * §1/§2) — computed through the SAME `resolveRedisKeyspace(crowi)` the
- * production `publishNotificationsChange` uses, rather than a hardcoded
+ * production publish uses, rather than a hardcoded
  * slug, so this test doesn't have to know/guess what the shared test
  * harness's `CLIENT_URL` resolves to.
  */

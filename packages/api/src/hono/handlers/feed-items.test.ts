@@ -1,5 +1,6 @@
-import { FeedItemsResponseSchema } from '@crowi/api-contract';
+import { FeedItemsResponseSchema, FeedPreviewResponseSchema } from '@crowi/api-contract';
 import type { FeedServices } from 'src/service/feed';
+import { FEED_SEARCH_MAX_CALLS } from 'src/service/feed-search';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import { SEARCH_RECORDING_ENABLED_KEY } from 'src/service/search-miss-recording';
 import { binding, collectionOf, publishPolicy, resetNonRootPolicies } from 'src/test/authorization-fixtures';
@@ -86,6 +87,34 @@ describe('feed items and preview', () => {
     expect([withSince.status, withSince.body.error.code]).toEqual([400, 'VALIDATION_ERROR']);
   });
 
+  it('counts on the first request of a preview only, and never on items', async () => {
+    const first = await preview({ definition, limit: 1 });
+    expect(FeedPreviewResponseSchema.safeParse(first.body).success).toBe(true);
+    const total = (await preview({ definition })).body.items.length;
+    expect(first.body.count).toEqual({ value: total, capped: false });
+    expect(first.body.items).toHaveLength(1);
+    const next = await preview({ definition, limit: 1, cursor: first.body.nextCursor });
+    expect(next.status).toBe(200);
+    expect(next.body).not.toHaveProperty('count');
+    expect((await items()).body).not.toHaveProperty('count');
+  });
+
+  it('serves the preview without a count when counting the Pages fails', async () => {
+    const Page = crowi.model('Page');
+    const spy = jest.spyOn(Page, 'countDocuments').mockImplementationOnce((() => {
+      throw new Error('connection lost');
+    }) as never);
+    try {
+      const res = await preview({ definition });
+      expect(spy).toHaveBeenCalled();
+      expect(res.status).toBe(200);
+      expect(res.body.items.length).toBeGreaterThan(0);
+      expect(res.body).not.toHaveProperty('count');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('decides visibility before reading the cursor, while a malformed cursor is refused regardless', async () => {
     expect((await items('?cursor=abc', otherToken)).status).toBe(404);
     expect((await items('?cursor=***', otherToken)).status).toBe(400);
@@ -153,9 +182,30 @@ describe('feed items and preview', () => {
       expect(first.body.items[0]).toHaveProperty('access');
       expect(paths(await keywordItems(`?limit=1&cursor=${first.body.nextCursor}`))).toEqual(['/feed-items/needle-in-path']);
       expect(paths(await keywordItems(`?since=${first.body.newestCursor}`))).toEqual([]);
-      expect(paths(await preview({ definition: text }))).toEqual(['/feed-items/in-body', '/feed-items/needle-in-path']);
+      const previewed = await preview({ definition: text });
+      expect(paths(previewed)).toEqual(['/feed-items/in-body', '/feed-items/needle-in-path']);
+      expect(previewed.body.count).toEqual({ value: 2, capped: false });
+      const short = await preview({ definition: text, limit: 1 });
+      expect(short.body.count).toEqual({ value: 2, capped: false });
       expect((await keywordItems('', otherToken)).status).toBe(404);
       expect(await writes()).toEqual(before);
+    });
+
+    it('bounds the search calls of a preview count whose walk never reaches the end', async () => {
+      const page = await crowi.model('Page').findOne({ path: '/feed-items/in-body' }).orFail();
+      const match = { id: String(page._id), updatedAt: page.updatedAt.toISOString() };
+      // One matching Page, then older hits that match nothing, always with more to read.
+      const query = jest.fn(async ({ after }: { after?: { updatedAt: string } }) => {
+        const hit = after ? { id: '0'.repeat(24), updatedAt: new Date(Date.parse(after.updatedAt) - 1000).toISOString() } : match;
+        return { total: 1000, hits: [hit], next: hit };
+      });
+      const driver = { supportsAuthorizationFilter: true, capabilities: async () => ({ timeSort: true }), query };
+
+      const res = await withSearchDriver(driver, async () => preview({ definition: text, limit: 1 }));
+
+      expect(res.body.count).toEqual({ value: 1, capped: true });
+      // One call fills the single row of the items; the count walks on until the call limit.
+      expect(query).toHaveBeenCalledTimes(1 + FEED_SEARCH_MAX_CALLS);
     });
 
     it('marks the clause when the driver cannot serve it, and answers 503 with no rows when the search fails', async () => {

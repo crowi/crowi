@@ -35506,6 +35506,8 @@ export interface paths {
                                 visibility: "private" | "workspace";
                                 createdAt: string;
                                 updatedAt: string;
+                                /** @description Counts the updates of the feed. Send it back on an update to be refused when the feed has changed since. */
+                                version: number;
                                 definition: {
                                     /** @enum {number} */
                                     schemaVersion: 1;
@@ -35807,6 +35809,8 @@ export interface paths {
                                 maxFeedsPerOwner: number;
                                 maxLimit: number;
                                 maxCursorLength: number;
+                                /** @description The most pages a preview counts. */
+                                maxCount: number;
                             };
                             withinUnits: ("h" | "d" | "w")[];
                             visibility: {
@@ -36036,7 +36040,7 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description Matching pages the caller may read, evaluated for this reader and the roles they can select */
+                /** @description Matching pages the caller may read, evaluated for this reader and the roles they can select. A request without `cursor` also carries `count`, counted up to `limits.maxCount` */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -36174,6 +36178,12 @@ export interface paths {
                                 clauses: string[];
                                 /** @enum {boolean} */
                                 roleConditionsUnavailable?: true;
+                            };
+                            /** @description How many pages the definition selects for this reader. Only on a request without `cursor`, and absent when they could not be counted. */
+                            count?: {
+                                value: number;
+                                /** @description True means at least `value` pages match; the exact number is not known. */
+                                capped: boolean;
                             };
                         };
                     };
@@ -36460,6 +36470,8 @@ export interface paths {
                                 visibility: "private" | "workspace";
                                 createdAt: string;
                                 updatedAt: string;
+                                /** @description Counts the updates of the feed. Send it back on an update to be refused when the feed has changed since. */
+                                version: number;
                                 definition: {
                                     /** @enum {number} */
                                     schemaVersion: 1;
@@ -36911,6 +36923,8 @@ export interface paths {
                                 dir: "desc";
                             };
                         };
+                        /** @description The `version` of the feed the caller read. When given, an update of a feed that has another version is refused with 409 and changes nothing. When omitted, the update applies over whatever is stored. */
+                        version?: number;
                     };
                 };
             };
@@ -36937,6 +36951,8 @@ export interface paths {
                                 visibility: "private" | "workspace";
                                 createdAt: string;
                                 updatedAt: string;
+                                /** @description Counts the updates of the feed. Send it back on an update to be refused when the feed has changed since. */
+                                version: number;
                                 definition: {
                                     /** @enum {number} */
                                     schemaVersion: 1;
@@ -37165,6 +37181,182 @@ export interface paths {
                                 /** @enum {string} */
                                 code: "NOT_FOUND";
                                 message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description The feed has another version than the one sent; nothing changed. `details.feed` is the current feed */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "FEED_VERSION_CONFLICT";
+                                message: string;
+                                details: {
+                                    feed: {
+                                        id: string;
+                                        owner: {
+                                            id: string;
+                                            username: string;
+                                            name: string;
+                                            /** @enum {boolean} */
+                                            deleted?: true;
+                                        };
+                                        name: string;
+                                        description: string | null;
+                                        /** @enum {string} */
+                                        visibility: "private" | "workspace";
+                                        createdAt: string;
+                                        updatedAt: string;
+                                        /** @description Counts the updates of the feed. Send it back on an update to be refused when the feed has changed since. */
+                                        version: number;
+                                        definition: {
+                                            /** @enum {number} */
+                                            schemaVersion: 1;
+                                            match: ({
+                                                /** @enum {string} */
+                                                field: "path";
+                                                /** @enum {string} */
+                                                op: "prefix" | "glob" | "exact";
+                                                values: string[];
+                                            } | {
+                                                /** @enum {string} */
+                                                field: "depth";
+                                                min?: number;
+                                                max?: number;
+                                            } | {
+                                                /** @enum {string} */
+                                                field: "author";
+                                                users?: {
+                                                    id: string;
+                                                    username: string;
+                                                    name: string;
+                                                    /** @enum {boolean} */
+                                                    deleted?: true;
+                                                }[];
+                                                /** @enum {boolean} */
+                                                viewer?: true;
+                                                roles?: ({
+                                                    id: string;
+                                                    name: string;
+                                                } | {
+                                                    /** @enum {boolean} */
+                                                    hidden: true;
+                                                })[];
+                                            } | {
+                                                /** @enum {string} */
+                                                field: "lastUpdater";
+                                                users?: {
+                                                    id: string;
+                                                    username: string;
+                                                    name: string;
+                                                    /** @enum {boolean} */
+                                                    deleted?: true;
+                                                }[];
+                                                /** @enum {boolean} */
+                                                viewer?: true;
+                                            } | {
+                                                /** @enum {string} */
+                                                field: "createdAt" | "updatedAt";
+                                                /** @description Lower bound, inclusive: a page whose field equals this instant matches (within includes the exact instant now - duration). */
+                                                after?: string | {
+                                                    within: string;
+                                                };
+                                                /**
+                                                 * Format: date-time
+                                                 * @description Upper bound, inclusive: a page whose field equals this instant matches.
+                                                 */
+                                                before?: string;
+                                            } | {
+                                                /** @enum {string} */
+                                                field: "type";
+                                                in: ("portal" | "public" | "user")[];
+                                            } | {
+                                                /** @enum {string} */
+                                                field: "text";
+                                                query: string;
+                                            })[];
+                                            exclude?: ({
+                                                /** @enum {string} */
+                                                field: "path";
+                                                /** @enum {string} */
+                                                op: "prefix" | "glob" | "exact";
+                                                values: string[];
+                                            } | {
+                                                /** @enum {string} */
+                                                field: "depth";
+                                                min?: number;
+                                                max?: number;
+                                            } | {
+                                                /** @enum {string} */
+                                                field: "author";
+                                                users?: {
+                                                    id: string;
+                                                    username: string;
+                                                    name: string;
+                                                    /** @enum {boolean} */
+                                                    deleted?: true;
+                                                }[];
+                                                /** @enum {boolean} */
+                                                viewer?: true;
+                                                roles?: ({
+                                                    id: string;
+                                                    name: string;
+                                                } | {
+                                                    /** @enum {boolean} */
+                                                    hidden: true;
+                                                })[];
+                                            } | {
+                                                /** @enum {string} */
+                                                field: "lastUpdater";
+                                                users?: {
+                                                    id: string;
+                                                    username: string;
+                                                    name: string;
+                                                    /** @enum {boolean} */
+                                                    deleted?: true;
+                                                }[];
+                                                /** @enum {boolean} */
+                                                viewer?: true;
+                                            } | {
+                                                /** @enum {string} */
+                                                field: "createdAt" | "updatedAt";
+                                                /** @description Lower bound, inclusive: a page whose field equals this instant matches (within includes the exact instant now - duration). */
+                                                after?: string | {
+                                                    within: string;
+                                                };
+                                                /**
+                                                 * Format: date-time
+                                                 * @description Upper bound, inclusive: a page whose field equals this instant matches.
+                                                 */
+                                                before?: string;
+                                            } | {
+                                                /** @enum {string} */
+                                                field: "type";
+                                                in: ("portal" | "public" | "user")[];
+                                            } | {
+                                                /** @enum {string} */
+                                                field: "text";
+                                                query: string;
+                                            })[];
+                                            sort: {
+                                                /** @enum {string} */
+                                                by: "updatedAt";
+                                                /** @enum {string} */
+                                                dir: "desc";
+                                            };
+                                        };
+                                        degraded?: {
+                                            clauses: string[];
+                                            /** @enum {boolean} */
+                                            roleConditionsUnavailable?: true;
+                                        };
+                                    };
+                                };
                             };
                         };
                     };
@@ -55209,6 +55401,8 @@ export interface components {
             visibility: "private" | "workspace";
             createdAt: string;
             updatedAt: string;
+            /** @description Counts the updates of the feed. Send it back on an update to be refused when the feed has changed since. */
+            version: number;
             definition: {
                 /** @enum {number} */
                 schemaVersion: 1;
@@ -55653,6 +55847,8 @@ export interface components {
                 visibility: "private" | "workspace";
                 createdAt: string;
                 updatedAt: string;
+                /** @description Counts the updates of the feed. Send it back on an update to be refused when the feed has changed since. */
+                version: number;
                 definition: {
                     /** @enum {number} */
                     schemaVersion: 1;
@@ -56173,6 +56369,8 @@ export interface components {
                     dir: "desc";
                 };
             };
+            /** @description The `version` of the feed the caller read. When given, an update of a feed that has another version is refused with 409 and changes nothing. When omitted, the update applies over whatever is stored. */
+            version?: number;
         };
         ListFeedsRequest: {
             /**
@@ -56347,6 +56545,8 @@ export interface components {
                 maxFeedsPerOwner: number;
                 maxLimit: number;
                 maxCursorLength: number;
+                /** @description The most pages a preview counts. */
+                maxCount: number;
             };
             withinUnits: ("h" | "d" | "w")[];
             visibility: {

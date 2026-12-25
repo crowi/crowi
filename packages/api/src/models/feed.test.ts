@@ -15,7 +15,7 @@ describe('Feed model', () => {
     const feed = await Feed.create({ ownerId: new Types.ObjectId(), name: 'n', visibility: 'private', definition });
 
     const stored = await mongoose.connection.collection('feeds').findOne({ _id: feed._id });
-    expect(stored).toMatchObject({ name: 'n', description: null, visibility: 'private', definition });
+    expect(stored).toMatchObject({ name: 'n', description: null, visibility: 'private', definition, version: 0 });
     expect(stored?.createdAt).toBeInstanceOf(Date);
     expect(stored?.updatedAt).toBeInstanceOf(Date);
   });

@@ -44,6 +44,7 @@ import { createPageAutocompleteService } from '../service/page-autocomplete';
 import { createPageChildrenService } from '../service/page-children';
 import { createFederatedHandoffStore } from '../service/federated-handoff';
 import { createFeedServices } from '../service/feed';
+import { createFeedChangeSignal } from '../service/feed-change-signal';
 import { createFeedNotificationServices } from '../service/feed-notification';
 import { createFeedDeliveryServices } from '../service/feed-delivery';
 import { isPageReadableByEveryone } from '../plugin/plugin-context';
@@ -580,6 +581,7 @@ export const buildHonoApp = (crowi: Crowi) => {
     relations: { likes: likeRepository, seen: seenRepository },
     roleReader: createFeedRoleReader(crowi),
     search: { getDriver: () => crowi.getSearcher(), resolveViewer: createFeedSearchViewer() },
+    signal: createFeedChangeSignal(crowi),
   });
   const feedDeliveryShared = {
     feeds: feedRepository,

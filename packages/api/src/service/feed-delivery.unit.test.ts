@@ -28,6 +28,7 @@ const feed: FeedRecord = {
   definition: { schemaVersion: 1, match: [], sort: { by: 'updatedAt', dir: 'desc' } } as never,
   createdAt: START,
   updatedAt: START,
+  version: 0,
 };
 
 const row = (n: number, updatedAt = new Date(START.getTime() - minutes(100 - n))): PageListRowSource => ({

@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { FeedSchemaResponseSchema, FeedServiceUnavailableErrorSchema, FeedTimeConditionSchema, FeedValidationErrorSchema } from '../schemas/feed';
+import {
+  FeedItemsResponseSchema,
+  FeedPreviewResponseSchema,
+  FeedSchemaResponseSchema,
+  FeedServiceUnavailableErrorSchema,
+  FeedTimeConditionSchema,
+  FeedValidationErrorSchema,
+  FeedVersionConflictErrorSchema,
+} from '../schemas/feed';
 import { adminFeedRoutes } from './admin/feed';
 import { feedRoutes } from './feed';
 
@@ -39,7 +47,7 @@ describe('feed route contract', () => {
         { method: 'post', path: '/feeds/preview', security: bearer, statuses: [200, 400, 401, 403, 429, 500, 503] },
         { method: 'get', path: '/feeds/unread-counts', security: bearer, statuses: [200, 401, 403, 500] },
         { method: 'get', path: '/feeds/{id}', security: bearer, statuses: [200, 401, 403, 404, 500] },
-        { method: 'patch', path: '/feeds/{id}', security: bearer, statuses: [200, 400, 401, 403, 404, 500, 503] },
+        { method: 'patch', path: '/feeds/{id}', security: bearer, statuses: [200, 400, 401, 403, 404, 409, 500, 503] },
         { method: 'delete', path: '/feeds/{id}', security: bearer, statuses: [200, 401, 403, 404, 500] },
         { method: 'get', path: '/feeds/{id}/items', security: bearer, statuses: [200, 400, 401, 403, 404, 500, 503] },
         { method: 'post', path: '/feeds/{id}/read', security: bearer, statuses: [200, 400, 401, 403, 404, 500] },
@@ -61,6 +69,15 @@ describe('feed route contract', () => {
       assert.equal(schema.safeParse({ error: { ...error, keywordUnavailableCode: 'unreachable' } }).success, true);
       assert.equal(schema.safeParse({ error: { ...error, keywordUnavailableCode: 'other' } }).success, false);
     }
+  });
+
+  it('answers a preview with a count, an update conflict with the feed, and leaves the items response as it was', () => {
+    const schemaOf = (route: { responses: object }, status: number) =>
+      (route.responses as Record<number, { content: { 'application/json': { schema: unknown } } }>)[status].content['application/json'].schema;
+    assert.equal(schemaOf(feedRoutes.previewFeedRoute, 200), FeedPreviewResponseSchema);
+    assert.equal(schemaOf(feedRoutes.listFeedItemsRoute, 200), FeedItemsResponseSchema);
+    assert.equal(schemaOf(feedRoutes.updateFeedRoute, 409), FeedVersionConflictErrorSchema);
+    assert.match((feedRoutes.previewFeedRoute.responses as Record<number, { description: string }>)[200].description, /`count`/);
   });
 
   it('has one admin route', () => {

@@ -19021,6 +19021,11 @@
           "updatedAt": {
             "type": "string"
           },
+          "version": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Counts the updates of the feed. Send it back on an update to be refused when the feed has changed since."
+          },
           "definition": {
             "type": "object",
             "properties": {
@@ -19699,6 +19704,7 @@
           "visibility",
           "createdAt",
           "updatedAt",
+          "version",
           "definition"
         ]
       },
@@ -21123,6 +21129,11 @@
               "updatedAt": {
                 "type": "string"
               },
+              "version": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Counts the updates of the feed. Send it back on an update to be refused when the feed has changed since."
+              },
               "definition": {
                 "type": "object",
                 "properties": {
@@ -21801,6 +21812,7 @@
               "visibility",
               "createdAt",
               "updatedAt",
+              "version",
               "definition"
             ]
           },
@@ -23637,6 +23649,11 @@
               "sort"
             ],
             "additionalProperties": false
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The `version` of the feed the caller read. When given, an update of a feed that has another version is refused with 409 and changes nothing. When omitted, the update applies over whatever is stored."
           }
         },
         "additionalProperties": false
@@ -24377,6 +24394,10 @@
               },
               "maxCursorLength": {
                 "type": "integer"
+              },
+              "maxCount": {
+                "type": "integer",
+                "description": "The most pages a preview counts."
               }
             },
             "required": [
@@ -24392,7 +24413,8 @@
               "maxTextQueryLength",
               "maxFeedsPerOwner",
               "maxLimit",
-              "maxCursorLength"
+              "maxCursorLength",
+              "maxCount"
             ]
           },
           "withinUnits": {
@@ -147542,6 +147564,11 @@
                         "updatedAt": {
                           "type": "string"
                         },
+                        "version": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "description": "Counts the updates of the feed. Send it back on an update to be refused when the feed has changed since."
+                        },
                         "definition": {
                           "type": "object",
                           "properties": {
@@ -148220,6 +148247,7 @@
                         "visibility",
                         "createdAt",
                         "updatedAt",
+                        "version",
                         "definition"
                       ]
                     },
@@ -148596,6 +148624,10 @@
                         },
                         "maxCursorLength": {
                           "type": "integer"
+                        },
+                        "maxCount": {
+                          "type": "integer",
+                          "description": "The most pages a preview counts."
                         }
                       },
                       "required": [
@@ -148611,7 +148643,8 @@
                         "maxTextQueryLength",
                         "maxFeedsPerOwner",
                         "maxLimit",
-                        "maxCursorLength"
+                        "maxCursorLength",
+                        "maxCount"
                       ]
                     },
                     "withinUnits": {
@@ -149475,7 +149508,7 @@
         },
         "responses": {
           "200": {
-            "description": "Matching pages the caller may read, evaluated for this reader and the roles they can select",
+            "description": "Matching pages the caller may read, evaluated for this reader and the roles they can select. A request without `cursor` also carries `count`, counted up to `limits.maxCount`",
             "content": {
               "application/json": {
                 "schema": {
@@ -150095,6 +150128,26 @@
                       "required": [
                         "clauses"
                       ]
+                    },
+                    "count": {
+                      "type": "object",
+                      "properties": {
+                        "value": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 100
+                        },
+                        "capped": {
+                          "type": "boolean",
+                          "description": "True means at least `value` pages match; the exact number is not known."
+                        }
+                      },
+                      "required": [
+                        "value",
+                        "capped"
+                      ],
+                      "additionalProperties": false,
+                      "description": "How many pages the definition selects for this reader. Only on a request without `cursor`, and absent when they could not be counted."
                     }
                   },
                   "required": [
@@ -150768,6 +150821,11 @@
                         },
                         "updatedAt": {
                           "type": "string"
+                        },
+                        "version": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "description": "Counts the updates of the feed. Send it back on an update to be refused when the feed has changed since."
                         },
                         "definition": {
                           "type": "object",
@@ -151447,6 +151505,7 @@
                         "visibility",
                         "createdAt",
                         "updatedAt",
+                        "version",
                         "definition"
                       ]
                     },
@@ -152232,6 +152291,11 @@
                       "sort"
                     ],
                     "additionalProperties": false
+                  },
+                  "version": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "The `version` of the feed the caller read. When given, an update of a feed that has another version is refused with 409 and changes nothing. When omitted, the update applies over whatever is stored."
                   }
                 },
                 "additionalProperties": false
@@ -152299,6 +152363,11 @@
                         },
                         "updatedAt": {
                           "type": "string"
+                        },
+                        "version": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "description": "Counts the updates of the feed. Send it back on an update to be refused when the feed has changed since."
                         },
                         "definition": {
                           "type": "object",
@@ -152978,6 +153047,7 @@
                         "visibility",
                         "createdAt",
                         "updatedAt",
+                        "version",
                         "definition"
                       ]
                     },
@@ -153232,6 +153302,791 @@
                   "required": [
                     "error"
                   ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The feed has another version than the one sent; nothing changed. `details.feed` is the current feed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "FEED_VERSION_CONFLICT"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "properties": {
+                            "feed": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "owner": {
+                                  "type": "object",
+                                  "properties": {
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "username": {
+                                      "type": "string"
+                                    },
+                                    "name": {
+                                      "type": "string"
+                                    },
+                                    "deleted": {
+                                      "type": "boolean",
+                                      "enum": [
+                                        true
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "id",
+                                    "username",
+                                    "name"
+                                  ]
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "description": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "visibility": {
+                                  "type": "string",
+                                  "enum": [
+                                    "private",
+                                    "workspace"
+                                  ]
+                                },
+                                "createdAt": {
+                                  "type": "string"
+                                },
+                                "updatedAt": {
+                                  "type": "string"
+                                },
+                                "version": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "description": "Counts the updates of the feed. Send it back on an update to be refused when the feed has changed since."
+                                },
+                                "definition": {
+                                  "type": "object",
+                                  "properties": {
+                                    "schemaVersion": {
+                                      "type": "number",
+                                      "enum": [
+                                        1
+                                      ]
+                                    },
+                                    "match": {
+                                      "type": "array",
+                                      "items": {
+                                        "oneOf": [
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "field": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "path"
+                                                ]
+                                              },
+                                              "op": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "prefix",
+                                                  "glob",
+                                                  "exact"
+                                                ]
+                                              },
+                                              "values": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 512,
+                                                  "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
+                                                },
+                                                "minItems": 1,
+                                                "maxItems": 50
+                                              }
+                                            },
+                                            "required": [
+                                              "field",
+                                              "op",
+                                              "values"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "field": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "depth"
+                                                ]
+                                              },
+                                              "min": {
+                                                "type": "integer",
+                                                "minimum": 0,
+                                                "maximum": 32
+                                              },
+                                              "max": {
+                                                "type": "integer",
+                                                "minimum": 0,
+                                                "maximum": 32
+                                              }
+                                            },
+                                            "required": [
+                                              "field"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "field": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "author"
+                                                ]
+                                              },
+                                              "users": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "id": {
+                                                      "type": "string"
+                                                    },
+                                                    "username": {
+                                                      "type": "string"
+                                                    },
+                                                    "name": {
+                                                      "type": "string"
+                                                    },
+                                                    "deleted": {
+                                                      "type": "boolean",
+                                                      "enum": [
+                                                        true
+                                                      ]
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "id",
+                                                    "username",
+                                                    "name"
+                                                  ]
+                                                },
+                                                "minItems": 1,
+                                                "maxItems": 50
+                                              },
+                                              "viewer": {
+                                                "type": "boolean",
+                                                "enum": [
+                                                  true
+                                                ]
+                                              },
+                                              "roles": {
+                                                "type": "array",
+                                                "items": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "object",
+                                                      "properties": {
+                                                        "id": {
+                                                          "type": "string"
+                                                        },
+                                                        "name": {
+                                                          "type": "string"
+                                                        }
+                                                      },
+                                                      "required": [
+                                                        "id",
+                                                        "name"
+                                                      ],
+                                                      "additionalProperties": false
+                                                    },
+                                                    {
+                                                      "type": "object",
+                                                      "properties": {
+                                                        "hidden": {
+                                                          "type": "boolean",
+                                                          "enum": [
+                                                            true
+                                                          ]
+                                                        }
+                                                      },
+                                                      "required": [
+                                                        "hidden"
+                                                      ],
+                                                      "additionalProperties": false
+                                                    }
+                                                  ]
+                                                },
+                                                "minItems": 1,
+                                                "maxItems": 50
+                                              }
+                                            },
+                                            "required": [
+                                              "field"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "field": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "lastUpdater"
+                                                ]
+                                              },
+                                              "users": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "id": {
+                                                      "type": "string"
+                                                    },
+                                                    "username": {
+                                                      "type": "string"
+                                                    },
+                                                    "name": {
+                                                      "type": "string"
+                                                    },
+                                                    "deleted": {
+                                                      "type": "boolean",
+                                                      "enum": [
+                                                        true
+                                                      ]
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "id",
+                                                    "username",
+                                                    "name"
+                                                  ]
+                                                },
+                                                "minItems": 1,
+                                                "maxItems": 50
+                                              },
+                                              "viewer": {
+                                                "type": "boolean",
+                                                "enum": [
+                                                  true
+                                                ]
+                                              }
+                                            },
+                                            "required": [
+                                              "field"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "field": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "createdAt",
+                                                  "updatedAt"
+                                                ]
+                                              },
+                                              "after": {
+                                                "anyOf": [
+                                                  {
+                                                    "type": "string",
+                                                    "format": "date-time"
+                                                  },
+                                                  {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "within": {
+                                                        "type": "string",
+                                                        "pattern": "^(?:[1-9][0-9]{0,3})[hdw]$"
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "within"
+                                                    ],
+                                                    "additionalProperties": false
+                                                  }
+                                                ],
+                                                "description": "Lower bound, inclusive: a page whose field equals this instant matches (within includes the exact instant now - duration)."
+                                              },
+                                              "before": {
+                                                "type": "string",
+                                                "format": "date-time",
+                                                "description": "Upper bound, inclusive: a page whose field equals this instant matches."
+                                              }
+                                            },
+                                            "required": [
+                                              "field"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "field": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "type"
+                                                ]
+                                              },
+                                              "in": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "portal",
+                                                    "public",
+                                                    "user"
+                                                  ]
+                                                },
+                                                "minItems": 1,
+                                                "maxItems": 3
+                                              }
+                                            },
+                                            "required": [
+                                              "field",
+                                              "in"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "field": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "text"
+                                                ]
+                                              },
+                                              "query": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 200,
+                                                "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
+                                              }
+                                            },
+                                            "required": [
+                                              "field",
+                                              "query"
+                                            ],
+                                            "additionalProperties": false
+                                          }
+                                        ]
+                                      },
+                                      "minItems": 1
+                                    },
+                                    "exclude": {
+                                      "type": "array",
+                                      "items": {
+                                        "oneOf": [
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "field": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "path"
+                                                ]
+                                              },
+                                              "op": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "prefix",
+                                                  "glob",
+                                                  "exact"
+                                                ]
+                                              },
+                                              "values": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 512,
+                                                  "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
+                                                },
+                                                "minItems": 1,
+                                                "maxItems": 50
+                                              }
+                                            },
+                                            "required": [
+                                              "field",
+                                              "op",
+                                              "values"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "field": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "depth"
+                                                ]
+                                              },
+                                              "min": {
+                                                "type": "integer",
+                                                "minimum": 0,
+                                                "maximum": 32
+                                              },
+                                              "max": {
+                                                "type": "integer",
+                                                "minimum": 0,
+                                                "maximum": 32
+                                              }
+                                            },
+                                            "required": [
+                                              "field"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "field": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "author"
+                                                ]
+                                              },
+                                              "users": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "id": {
+                                                      "type": "string"
+                                                    },
+                                                    "username": {
+                                                      "type": "string"
+                                                    },
+                                                    "name": {
+                                                      "type": "string"
+                                                    },
+                                                    "deleted": {
+                                                      "type": "boolean",
+                                                      "enum": [
+                                                        true
+                                                      ]
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "id",
+                                                    "username",
+                                                    "name"
+                                                  ]
+                                                },
+                                                "minItems": 1,
+                                                "maxItems": 50
+                                              },
+                                              "viewer": {
+                                                "type": "boolean",
+                                                "enum": [
+                                                  true
+                                                ]
+                                              },
+                                              "roles": {
+                                                "type": "array",
+                                                "items": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "object",
+                                                      "properties": {
+                                                        "id": {
+                                                          "type": "string"
+                                                        },
+                                                        "name": {
+                                                          "type": "string"
+                                                        }
+                                                      },
+                                                      "required": [
+                                                        "id",
+                                                        "name"
+                                                      ],
+                                                      "additionalProperties": false
+                                                    },
+                                                    {
+                                                      "type": "object",
+                                                      "properties": {
+                                                        "hidden": {
+                                                          "type": "boolean",
+                                                          "enum": [
+                                                            true
+                                                          ]
+                                                        }
+                                                      },
+                                                      "required": [
+                                                        "hidden"
+                                                      ],
+                                                      "additionalProperties": false
+                                                    }
+                                                  ]
+                                                },
+                                                "minItems": 1,
+                                                "maxItems": 50
+                                              }
+                                            },
+                                            "required": [
+                                              "field"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "field": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "lastUpdater"
+                                                ]
+                                              },
+                                              "users": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "id": {
+                                                      "type": "string"
+                                                    },
+                                                    "username": {
+                                                      "type": "string"
+                                                    },
+                                                    "name": {
+                                                      "type": "string"
+                                                    },
+                                                    "deleted": {
+                                                      "type": "boolean",
+                                                      "enum": [
+                                                        true
+                                                      ]
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "id",
+                                                    "username",
+                                                    "name"
+                                                  ]
+                                                },
+                                                "minItems": 1,
+                                                "maxItems": 50
+                                              },
+                                              "viewer": {
+                                                "type": "boolean",
+                                                "enum": [
+                                                  true
+                                                ]
+                                              }
+                                            },
+                                            "required": [
+                                              "field"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "field": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "createdAt",
+                                                  "updatedAt"
+                                                ]
+                                              },
+                                              "after": {
+                                                "anyOf": [
+                                                  {
+                                                    "type": "string",
+                                                    "format": "date-time"
+                                                  },
+                                                  {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "within": {
+                                                        "type": "string",
+                                                        "pattern": "^(?:[1-9][0-9]{0,3})[hdw]$"
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "within"
+                                                    ],
+                                                    "additionalProperties": false
+                                                  }
+                                                ],
+                                                "description": "Lower bound, inclusive: a page whose field equals this instant matches (within includes the exact instant now - duration)."
+                                              },
+                                              "before": {
+                                                "type": "string",
+                                                "format": "date-time",
+                                                "description": "Upper bound, inclusive: a page whose field equals this instant matches."
+                                              }
+                                            },
+                                            "required": [
+                                              "field"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "field": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "type"
+                                                ]
+                                              },
+                                              "in": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "portal",
+                                                    "public",
+                                                    "user"
+                                                  ]
+                                                },
+                                                "minItems": 1,
+                                                "maxItems": 3
+                                              }
+                                            },
+                                            "required": [
+                                              "field",
+                                              "in"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "field": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "text"
+                                                ]
+                                              },
+                                              "query": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 200,
+                                                "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
+                                              }
+                                            },
+                                            "required": [
+                                              "field",
+                                              "query"
+                                            ],
+                                            "additionalProperties": false
+                                          }
+                                        ]
+                                      },
+                                      "minItems": 1
+                                    },
+                                    "sort": {
+                                      "type": "object",
+                                      "properties": {
+                                        "by": {
+                                          "type": "string",
+                                          "enum": [
+                                            "updatedAt"
+                                          ]
+                                        },
+                                        "dir": {
+                                          "type": "string",
+                                          "enum": [
+                                            "desc"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "by",
+                                        "dir"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "required": [
+                                    "schemaVersion",
+                                    "match",
+                                    "sort"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "degraded": {
+                                  "type": "object",
+                                  "properties": {
+                                    "clauses": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "roleConditionsUnavailable": {
+                                      "type": "boolean",
+                                      "enum": [
+                                        true
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "clauses"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "owner",
+                                "name",
+                                "description",
+                                "visibility",
+                                "createdAt",
+                                "updatedAt",
+                                "version",
+                                "definition"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "feed"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "details"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }

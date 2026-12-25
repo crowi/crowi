@@ -20,6 +20,7 @@ import {
   FeedItemsResponseSchema,
   FeedListResponseSchema,
   FeedPreviewRequestSchema,
+  FeedPreviewResponseSchema,
   FeedRateLimitedErrorSchema,
   FeedReadAllRequestSchema,
   FeedReadAllResponseSchema,
@@ -32,6 +33,7 @@ import {
   FeedServiceUnavailableErrorSchema,
   FeedUnreadCountsResponseSchema,
   FeedValidationErrorSchema,
+  FeedVersionConflictErrorSchema,
   ListFeedsRequestSchema,
   UpdateFeedRequestSchema,
 } from '../schemas/feed';
@@ -112,7 +114,10 @@ export const previewFeedRoute = createRoute({
   summary: 'Evaluate a definition without saving it',
   request: { body: { required: true, content: { 'application/json': { schema: FeedPreviewRequestSchema } } } },
   responses: {
-    200: json('Matching pages the caller may read, evaluated for this reader and the roles they can select', FeedItemsResponseSchema),
+    200: json(
+      'Matching pages the caller may read, evaluated for this reader and the roles they can select. A request without `cursor` also carries `count`, counted up to `limits.maxCount`',
+      FeedPreviewResponseSchema,
+    ),
     400: definitionInvalid,
     401: unauthorized,
     403: forbidden,
@@ -154,6 +159,7 @@ export const updateFeedRoute = createRoute({
     401: unauthorized,
     403: ownerForbidden,
     404: notFound,
+    409: json('The feed has another version than the one sent; nothing changed. `details.feed` is the current feed', FeedVersionConflictErrorSchema),
     500: internal,
     503: writeUnavailable,
   },

@@ -40,7 +40,7 @@ import { createJwtAuth } from '../middleware/auth';
 import { withRateLimit } from '../middleware/rate-limit';
 import { applyScope, insufficientScope } from '../middleware/require-scope';
 import { callerCredentialOf } from './_helpers/caller-credential';
-import { FEED_FORBIDDEN_BODY, FEED_NOT_FOUND_BODY, feedUnavailableBody } from './_helpers/errors';
+import { FEED_FORBIDDEN_BODY, FEED_NOT_FOUND_BODY, feedUnavailableBody, feedVersionConflictBody } from './_helpers/errors';
 
 const debug = Debug('crowi:hono:handlers:feed');
 
@@ -230,6 +230,7 @@ export const registerFeedRoutes = (
         const result = await services.updateFeed({ ...roleActorOf(c), feedId: id, request: c.req.valid('json') });
         debug('updateFeed %s %s', id, result.kind);
         if (result.kind === 'ok') return c.json(result.response, 200);
+        if (result.kind === 'conflict') return c.json(feedVersionConflictBody(result.response.feed), 409);
         if (result.kind === 'forbidden') return c.json(FEED_FORBIDDEN_BODY, 403);
         if (result.kind === 'not-found') return c.json(FEED_NOT_FOUND_BODY, 404);
         if (result.kind === 'unavailable') return c.json(feedUnavailableBody(result.keywordUnavailableCode), 503);

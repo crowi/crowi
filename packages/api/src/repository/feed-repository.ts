@@ -11,6 +11,7 @@ export type FeedRecord = Readonly<{
   description: string | null;
   visibility: FeedVisibility;
   definition: StoredFeedDefinition;
+  version: number;
   createdAt: Date;
   updatedAt: Date;
 }>;
@@ -28,6 +29,11 @@ export type FeedUpdateInput = Readonly<{
   visibility?: FeedVisibility;
   definition?: StoredFeedDefinition;
 }>;
+export type FeedUpdateWriteResult =
+  | Readonly<{ kind: 'updated'; record: FeedRecord }>
+  | Readonly<{ kind: 'not-found' }>
+  /** The stored version is not the expected one; `record` is what is stored. */
+  | Readonly<{ kind: 'conflict'; record: FeedRecord }>;
 export type FeedListReadInput = Readonly<{
   actorId: string;
   scope: 'mine' | 'shared' | 'all';
@@ -40,11 +46,14 @@ export type FeedListReadResult = Readonly<{ rows: readonly FeedSummaryRecord[]; 
 export type FeedRepository = Readonly<{
   create: (input: FeedCreateInput) => Promise<FeedRecord>;
   findById: (id: string) => Promise<FeedRecord | null>;
-  /** Null unless a feed with this id belongs to `ownerId`. */
-  updateByOwner: (id: string, ownerId: string, patch: FeedUpdateInput) => Promise<FeedRecord | null>;
+  /**
+   * `not-found` unless a feed with this id belongs to `ownerId`. Each update raises `version` by one; with
+   * `expectedVersion`, only a feed at that version is updated, decided by the write itself.
+   */
+  updateByOwner: (id: string, ownerId: string, patch: FeedUpdateInput, options?: Readonly<{ expectedVersion?: number }>) => Promise<FeedUpdateWriteResult>;
   deleteByOwner: (id: string, ownerId: string) => Promise<boolean>;
-  /** Deletes only a workspace feed; a private one is left and false is returned. */
-  deleteWorkspaceById: (id: string) => Promise<boolean>;
+  /** Deletes only a workspace feed and returns its owner; a private one is left and null is returned. */
+  deleteWorkspaceById: (id: string) => Promise<Readonly<{ ownerId: string }> | null>;
   countByOwner: (ownerId: string) => Promise<number>;
   /** Up to `limit` feeds `actorId` sees under `scope`, newest `updatedAt` then id first, older than `position`. */
   listVisible: (input: FeedListReadInput) => Promise<FeedListReadResult>;

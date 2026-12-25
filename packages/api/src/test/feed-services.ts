@@ -10,6 +10,7 @@ import { createMongooseRevisionRepository } from 'src/repository/mongoose/revisi
 import { createMongooseSeenRepository } from 'src/repository/mongoose/seen-repository';
 import { createMongooseUserRepository } from 'src/repository/mongoose/user-repository';
 import { createFeedServices } from 'src/service/feed';
+import { createFeedChangeSignal } from 'src/service/feed-change-signal';
 import { requireRevisionReaderSnapshot } from 'src/service/page-access/revision-reachability';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import { resetCutover, withCutoverSnapshot } from 'src/test/cutover-fixtures';
@@ -33,6 +34,7 @@ export const buildFeedServices = (
     reads: createMongoosePageReadRepository(crowi.model('PageRead'), crowi.model('PageReadBaseline')),
     revisions: createMongooseRevisionRepository(crowi.model('Revision'), () => requireRevisionReaderSnapshot(crowi)),
     search: { getDriver, resolveViewer: createFeedSearchViewer() },
+    signal: createFeedChangeSignal(crowi),
   });
 };
 

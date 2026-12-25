@@ -613,6 +613,36 @@ describe('attachNotificationsServer — schema-guarded fan-out (#14)', () => {
       ws.close();
     });
   });
+
+  it('forwards a feed-changed signal to the addressed user only, dropping a malformed one', async () => {
+    const connect = async (userId: string) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${server.port}/notifications/${userId}?token=${validTokenFor(userId)}`);
+      const messages: unknown[] = [];
+      ws.on('message', (data: Buffer | string) => messages.push(JSON.parse(data.toString())));
+      await new Promise<void>((resolve) => ws.on('open', () => resolve()));
+      await waitUntil(() => server.primary!.events.some((e) => e.kind === 'subscribe' && e.channel === channelForUser(userId)));
+      return { ws, messages };
+    };
+    const owner = await connect('user-feed-owner');
+    const other = await connect('user-feed-other');
+    const publish = (userId: string, message: object) => server.primary!.publish(channelForUser(userId), JSON.stringify(message));
+
+    for (const broken of [{ type: 'feed-changed' }, { type: 'feed-changed', feedId: 1 }, { type: 'feed-changed', feedId: 'f', name: 'n' }]) {
+      await publish('user-feed-owner', broken);
+    }
+    await publish('user-feed-owner', { type: 'feed-changed', feedId: 'f1' });
+    await publish('user-feed-other', { type: 'changed' });
+    await waitUntil(() => owner.messages.length >= 1 && other.messages.length >= 1);
+    expect(owner.messages).toEqual([{ type: 'feed-changed', feedId: 'f1' }]);
+    expect(other.messages).toEqual([{ type: 'changed' }]);
+
+    for (const { ws } of [owner, other]) {
+      await new Promise<void>((resolve) => {
+        ws.on('close', () => resolve());
+        ws.close();
+      });
+    }
+  });
 });
 
 describe('attachNotificationsServer — subscribe/unsubscribe race serialisation (#3)', () => {

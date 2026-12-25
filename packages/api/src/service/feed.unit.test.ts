@@ -2,7 +2,7 @@ import type { FeedDefinition } from '@crowi/api-contract';
 import type { SearchDriver, SearchDriverCapabilities, SearchHits } from '@crowi/plugin-api';
 
 import type { FeedRecord, FeedRepository } from 'src/repository/feed-repository';
-import { FeedPageQueryTimeoutError, type PageListRowSource } from 'src/repository/page-repository';
+import { FeedPageQueryTimeoutError, type PageListRowSource, type PageRepository } from 'src/repository/page-repository';
 import type { UserProfileRow } from 'src/repository/user-repository';
 import type { FeedRoleActor, FeedRoleCatalog } from 'src/service/feed-role-reader';
 import type { PageListReadAuthorizer } from 'src/service/page-list-read-authorizer';
@@ -37,6 +37,7 @@ const record = (extra: Partial<FeedRecord> = {}): FeedRecord => ({
   definition: DEFINITION,
   createdAt: DATE,
   updatedAt: DATE,
+  version: 0,
   ...extra,
 });
 
@@ -57,9 +58,12 @@ const setup = (options: SetupOptions = {}) => {
   const feeds = {
     create: jest.fn(async (input) => record({ ...input, id: FEED })),
     findById: jest.fn(async () => (options.found === undefined ? record() : options.found)),
-    updateByOwner: jest.fn(async (_id, _owner, patch) => record({ ...(options.found ?? {}), ...patch })),
+    updateByOwner: jest.fn<ReturnType<FeedRepository['updateByOwner']>, Parameters<FeedRepository['updateByOwner']>>(async (_id, _owner, patch) => ({
+      kind: 'updated',
+      record: record({ ...(options.found ?? {}), ...patch, version: (options.found?.version ?? 0) + 1 }),
+    })),
     deleteByOwner: jest.fn(async () => true),
-    deleteWorkspaceById: jest.fn(async () => true),
+    deleteWorkspaceById: jest.fn<ReturnType<FeedRepository['deleteWorkspaceById']>, [string]>(async () => ({ ownerId: OWNER })),
     countByOwner: jest.fn(async () => options.count ?? 0),
     listVisible: jest.fn(async () => ({ rows: [record()], hasMore: false })),
     listVisibleWithDefinition: jest.fn(async () => ({ rows: [record()], hasMore: false })),
@@ -74,6 +78,11 @@ const setup = (options: SetupOptions = {}) => {
     findReadableFeedPositions: jest.fn(async () => []),
     findFeedPageRevisions: jest.fn(async () => ({ rows: [], hasMore: false })),
     readReadablePageRevisions: jest.fn(async () => []),
+    countFeedPages: jest.fn<ReturnType<PageRepository['countFeedPages']>, Parameters<PageRepository['countFeedPages']>>(async () => ({
+      kind: 'count',
+      value: (options.rows ?? []).length,
+      capped: false,
+    })),
   };
   const reads = {
     findByUserAndPageIds: jest.fn(async () => new Map()),
@@ -112,11 +121,12 @@ const setup = (options: SetupOptions = {}) => {
     readMembers: jest.fn(async (ids: readonly string[]) => new Map(ids.map((roleId) => [roleId, options.members?.[roleId] ?? []]))),
   };
   const revisions = { findRenderSources: jest.fn(async () => []) };
-  const deps: FeedServiceDependencies = { feeds, users: userRepository, pages, reads, revisions, authorizer, access, relations, roleReader, search };
+  const signal = jest.fn<void, Parameters<FeedServiceDependencies['signal']>>();
+  const deps: FeedServiceDependencies = { feeds, users: userRepository, pages, reads, revisions, authorizer, access, relations, roleReader, search, signal };
   const setCatalog = (next: FeedRoleCatalog) => {
     catalog = next;
   };
-  return { services: createFeedServices(deps), reads, feeds, userRepository, pages, access, roleReader, setCatalog, driver, search };
+  return { services: createFeedServices(deps), reads, feeds, userRepository, pages, access, roleReader, setCatalog, driver, search, signal, authorizer };
 };
 
 const request = (extra: Record<string, unknown> = {}) => ({ name: 'f', visibility: 'private' as const, definition: DEFINITION, ...extra });
@@ -237,13 +247,13 @@ describe('get / update / delete', () => {
     expect(noop).toMatchObject({ kind: 'ok', response: { notice: FEED_WORKSPACE_NOTICE } });
 
     const made = await services.updateFeed({ actorId: OWNER, hasRolesReadScope: false, feedId: FEED, request: { description: null, visibility: 'private' } });
-    expect(feeds.updateByOwner).toHaveBeenCalledWith(FEED, OWNER, { description: null, visibility: 'private' });
+    expect(feeds.updateByOwner).toHaveBeenCalledWith(FEED, OWNER, { description: null, visibility: 'private' }, undefined);
     expect((made as { response: { notice?: string } }).response.notice).toBeUndefined();
   });
 
   it('reports not-found when the row vanished between the check and the write', async () => {
     const { services, feeds } = setup();
-    feeds.updateByOwner.mockResolvedValueOnce(null as never);
+    feeds.updateByOwner.mockResolvedValueOnce({ kind: 'not-found' });
     feeds.deleteByOwner.mockResolvedValueOnce(false);
     expect(await services.updateFeed({ actorId: OWNER, hasRolesReadScope: false, feedId: FEED, request: { name: 'n' } })).toEqual({ kind: 'not-found' });
     expect(await services.deleteFeed({ actorId: OWNER, feedId: FEED })).toEqual({ kind: 'not-found' });
@@ -253,9 +263,178 @@ describe('get / update / delete', () => {
     const { services, feeds } = setup();
     expect(await services.deleteWorkspaceFeed({ feedId: 'nope' })).toEqual({ kind: 'not-found' });
     expect(feeds.deleteWorkspaceById).not.toHaveBeenCalled();
-    feeds.deleteWorkspaceById.mockResolvedValueOnce(false);
+    feeds.deleteWorkspaceById.mockResolvedValueOnce(null);
     expect(await services.deleteWorkspaceFeed({ feedId: FEED })).toEqual({ kind: 'not-found' });
     expect(await services.deleteWorkspaceFeed({ feedId: FEED })).toEqual({ kind: 'ok' });
+  });
+});
+
+describe('versions and change signals', () => {
+  const actor = { actorId: OWNER, hasRolesReadScope: false };
+  const update = (s: ReturnType<typeof setup>, body: object) => s.services.updateFeed({ ...actor, feedId: FEED, request: body });
+
+  it('passes the version of the request as the expected one, and answers a conflict with the current feed without a signal', async () => {
+    const s = setup();
+    expect(await update(s, { name: 'n', version: 0 })).toMatchObject({ kind: 'ok', response: { feed: { version: 1 } } });
+    expect(s.feeds.updateByOwner).toHaveBeenLastCalledWith(FEED, OWNER, { name: 'n' }, { expectedVersion: 0 });
+
+    s.signal.mockClear();
+    s.feeds.updateByOwner.mockResolvedValueOnce({ kind: 'conflict', record: record({ name: 'theirs', version: 4 }) });
+    const result = await update(s, { name: 'mine', version: 3 });
+    expect(result).toMatchObject({ kind: 'conflict', response: { feed: { name: 'theirs', version: 4 } } });
+    expect(s.signal).not.toHaveBeenCalled();
+  });
+
+  it('signals the owner once for an update, a deletion and an admin deletion', async () => {
+    const s = setup();
+    await update(s, { name: 'n' });
+    await s.services.deleteFeed({ actorId: OWNER, feedId: FEED });
+    s.feeds.deleteWorkspaceById.mockResolvedValueOnce({ ownerId: OTHER });
+    await s.services.deleteWorkspaceFeed({ feedId: FEED });
+    expect(s.signal.mock.calls).toEqual([[{ ownerId: OWNER, feedId: FEED }], [{ ownerId: OWNER, feedId: FEED }], [{ ownerId: OTHER, feedId: FEED }]]);
+  });
+
+  it('signals nothing for a creation, an empty patch, a refusal or a missed write', async () => {
+    const s = setup();
+    await s.services.createFeed({ ...actor, request: request() });
+    await update(s, {});
+    await update(s, { version: 9 });
+    await update(s, { definition: withUsers(['nobody']) });
+    s.feeds.updateByOwner.mockResolvedValueOnce({ kind: 'not-found' });
+    await update(s, { name: 'n' });
+    s.feeds.deleteByOwner.mockResolvedValueOnce(false);
+    await s.services.deleteFeed({ actorId: OWNER, feedId: FEED });
+    s.feeds.deleteWorkspaceById.mockResolvedValueOnce(null);
+    await s.services.deleteWorkspaceFeed({ feedId: FEED });
+    expect(s.signal).not.toHaveBeenCalled();
+    expect(s.feeds.updateByOwner).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['unknown', null, OWNER, { name: 'n', version: 9 }, 'not-found'],
+    ['another owner', record({ visibility: 'workspace' }), OTHER, { name: 'n', version: 9 }, 'forbidden'],
+    ['an invalid definition', record(), OWNER, { definition: withUsers(['nobody']), version: 9 }, 'validation-error'],
+  ] as const)('refuses %s before the version is looked at', async (_name, found, actorId, body, kind) => {
+    const s = setup({ found });
+    const result = await s.services.updateFeed({ actorId, hasRolesReadScope: false, feedId: FEED, request: body as never });
+    expect(result.kind).toBe(kind);
+    expect(s.feeds.updateByOwner).not.toHaveBeenCalled();
+  });
+
+  it('refuses a keyword definition the search cannot be asked about before the version is looked at', async () => {
+    const s = setup({ capabilities: new Error('down') });
+    const definition: FeedDefinition = { ...DEFINITION, match: [...DEFINITION.match, { field: 'text', query: 'hello' }] };
+    expect(await update(s, { definition, version: 9 })).toEqual({ kind: 'unavailable', keywordUnavailableCode: 'unreachable' });
+    expect(s.feeds.updateByOwner).not.toHaveBeenCalled();
+  });
+});
+
+describe('preview count', () => {
+  const actor = { actorId: OWNER, hasRolesReadScope: false };
+  const TEXT: FeedDefinition = { ...DEFINITION, match: [...DEFINITION.match, { field: 'text', query: 'hello' }] };
+  const row = (n: number) =>
+    ({
+      id: id(1000 + n),
+      path: `/a/${n}`,
+      updatedAt: new Date(DATE.getTime() - n * 1000),
+      createdAt: DATE,
+      creator: null,
+      lastUpdateUser: null,
+      revision: null,
+    }) as unknown as PageListRowSource;
+  const preview = (s: ReturnType<typeof setup>, definition = DEFINITION, cursor?: string) =>
+    s.services.previewFeed({ ...actor, credential, request: { definition, limit: 4, ...(cursor ? { cursor } : {}) }, now: DATE });
+  const countOf = (result: Awaited<ReturnType<typeof preview>>) => (result.kind === 'ok' ? result.response.count : result.kind);
+
+  /** A search engine holding `total` matching pages, all readable. */
+  const searching = (total: number) => {
+    const rows = Array.from({ length: total }, (_, n) => row(n + 1));
+    const s = setup({ rows });
+    s.driver.query.mockImplementation((async ({ after, limit }: { after?: { id: string }; limit: number }) => {
+      const from = after ? rows.findIndex((r) => r.id === after.id) + 1 : 0;
+      const hits = rows.slice(from, from + limit).map((r) => ({ id: r.id, updatedAt: (r.updatedAt as Date).toISOString() }));
+      return { total, hits, ...(hits.length === limit ? { next: hits[hits.length - 1] } : {}) };
+    }) as never);
+    return s;
+  };
+
+  it('counts with the scope and plan the items were read with, on the first request only', async () => {
+    const s = setup({ rows: [row(1)] });
+    expect(countOf(await preview(s))).toEqual({ value: 1, capped: false });
+    const items = (s.pages.findFeedPage.mock.calls[0] as unknown as [{ scope: unknown; plan: unknown }])[0];
+    expect(s.pages.countFeedPages.mock.calls[0][0].scope).toBe(items.scope);
+    expect(s.pages.countFeedPages.mock.calls[0][0].plan).toBe(items.plan);
+    expect(s.authorizer).toHaveBeenCalledTimes(1);
+
+    s.pages.countFeedPages.mockClear();
+    const next = await preview(s, DEFINITION, encodeFeedCursor({ updatedAt: DATE, id: FEED }));
+    expect(next).toMatchObject({ kind: 'ok' });
+    expect(countOf(next)).toBeUndefined();
+    expect(s.pages.countFeedPages).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['is unknown', async () => ({ kind: 'unknown' }) as const],
+    [
+      'rejects',
+      async () => {
+        throw new Error('connection lost');
+      },
+    ],
+  ])('leaves the count out when the count %s, keeping the items', async (_name, failing) => {
+    const s = setup({ rows: [row(1)] });
+    s.pages.countFeedPages.mockImplementationOnce(failing);
+    const result = await preview(s);
+    expect(result).toMatchObject({ kind: 'ok', response: { items: [{ path: '/a/1' }] } });
+    expect(result).not.toHaveProperty('response.count');
+  });
+
+  it('keeps an items timeout unavailable and counts nothing then', async () => {
+    const s = setup();
+    s.pages.findFeedPage.mockRejectedValueOnce(new FeedPageQueryTimeoutError());
+    expect(await preview(s)).toEqual({ kind: 'unavailable' });
+    expect(s.pages.countFeedPages).not.toHaveBeenCalled();
+  });
+
+  it('uses the items of a keyword evaluation that reached the end, with no further walk', async () => {
+    const s = searching(3);
+    expect(countOf(await preview(s, TEXT))).toEqual({ value: 3, capped: false });
+    expect(s.driver.query).toHaveBeenCalledTimes(1);
+    expect(s.pages.countFeedPages).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [60, { value: 60, capped: false }],
+    [100, { value: 100, capped: false }],
+    [101, { value: 100, capped: true }],
+  ])('walks further for a keyword feed of %i pages', async (total, expected) => {
+    expect(countOf(await preview(searching(total), TEXT))).toEqual(expected);
+  });
+
+  it('reports the pages seen as a lower bound when the search calls run out', async () => {
+    const s = searching(0);
+    const stale = (n: number) => ({ id: id(5000 + n), updatedAt: new Date(DATE.getTime() - n * 1000).toISOString() });
+    // Each call returns a full page of which only the first few still exist.
+    const rows = Array.from({ length: 5 }, (_, n) => ({ ...row(n), id: id(5000 + n * 200), updatedAt: new Date(DATE.getTime() - n * 200 * 1000) }));
+    s.driver.query.mockImplementation((async ({ after, limit }: { after?: { id: string }; limit: number }) => {
+      const from = after ? Number(after.id) - 5000 + 1 : 0;
+      const hits = Array.from({ length: limit }, (_, i) => stale(from + i));
+      return { total: 10_000, hits, next: hits[hits.length - 1] };
+    }) as never);
+    s.pages.findFeedCandidates.mockImplementation((async ({ candidates }: { candidates: { id: string }[] }) =>
+      rows.filter((r) => candidates.some((c) => c.id === r.id))) as never);
+    s.pages.findReadableFeedPositions.mockImplementation((async ({ candidates }: { candidates: unknown[] }) => candidates) as never);
+    const result = await preview(s, TEXT);
+    expect(countOf(result)).toEqual({ value: 5, capped: true });
+  });
+
+  it('leaves the count out when the further walk fails', async () => {
+    const s = searching(60);
+    const serve = s.driver.query.getMockImplementation() as (input: never) => Promise<SearchHits>;
+    s.driver.query.mockImplementationOnce(serve as never).mockRejectedValueOnce(new Error('search failed'));
+    const result = await preview(s, TEXT);
+    expect(result).toMatchObject({ kind: 'ok' });
+    expect(result).not.toHaveProperty('response.count');
   });
 });
 
@@ -530,7 +709,7 @@ describe('keyword conditions', () => {
     const s = setup({ found: record({ definition: TEXT }) });
     expect(await create(s)).toMatchObject({ kind: 'ok', response: { feed: { definition: { match: [{}, { field: 'text', query: 'hello' }] } } } });
     expect(await patch(s, { definition: TEXT })).toMatchObject({ kind: 'ok' });
-    expect(await preview(s)).toEqual({ kind: 'ok', response: { items: [] } });
+    expect(await preview(s)).toEqual({ kind: 'ok', response: { items: [], count: { value: 0, capped: false } } });
     expect(await items(s)).toEqual({ kind: 'ok', response: { items: [] } });
     expect(s.driver.capabilities).toHaveBeenCalledTimes(4);
     expect(s.search.getDriver).toHaveBeenCalledTimes(4);

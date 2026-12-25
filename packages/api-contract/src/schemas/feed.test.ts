@@ -13,12 +13,16 @@ import {
   FeedItemsRequestSchema,
   FeedItemsResponseSchema,
   FeedListResponseSchema,
+  FeedPreviewCountSchema,
   FeedPreviewRequestSchema,
+  FeedPreviewResponseSchema,
   FeedRateLimitedErrorSchema,
   FeedResponseDefinitionSchema,
   FeedResponseSchema,
   FeedSchemaConditionDocSchema,
+  FeedSchema,
   FeedSchemaResponseSchema,
+  FeedVersionConflictErrorSchema,
   ListFeedsRequestSchema,
   UpdateFeedRequestSchema,
   feedValidationDetails,
@@ -318,7 +322,7 @@ describe('schemas/feed requests and responses', () => {
   });
 
   it('shapes single, list and item responses; summaries carry no definition', () => {
-    const feed = { ...summary, definition: definition(), degraded: { clauses: ['match.2.roles'] } };
+    const feed = { ...summary, version: 0, definition: definition(), degraded: { clauses: ['match.2.roles'] } };
     assert.equal(FeedResponseSchema.safeParse({ feed, notice: 'n' }).success, true);
     const list = FeedListResponseSchema.parse({ feeds: [feed], nextCursor: 'abc' });
     assert.equal('definition' in list.feeds[0], false);
@@ -386,5 +390,50 @@ describe('feed read state shapes', () => {
   it('reads unread as true only for true and 1', () => {
     const unread = (value: unknown) => FeedItemsRequestSchema.parse({ unread: value }).unread;
     assert.deepEqual([unread('true'), unread('1'), unread(true), unread('false'), unread('0'), unread(undefined)], [true, true, true, false, false, false]);
+  });
+});
+
+describe('feed version and preview count', () => {
+  const feed = {
+    id: 'a'.repeat(24),
+    owner: { id: 'b'.repeat(24), username: 'alice', name: 'Alice' },
+    name: 'Feed',
+    description: null,
+    visibility: 'private',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    version: 0,
+    definition: { schemaVersion: 1, match: [{ field: 'path', op: 'prefix', values: ['/dev'] }], sort: { by: 'updatedAt', dir: 'desc' } },
+  };
+
+  it('takes a version that is a non-negative integer, on a feed and on an update', () => {
+    for (const version of [0, 7]) {
+      assert.equal(UpdateFeedRequestSchema.safeParse({ version }).success, true);
+      assert.equal(FeedSchema.safeParse({ ...feed, version }).success, true);
+    }
+    for (const version of [-1, 1.5, '1', null]) assert.equal(UpdateFeedRequestSchema.safeParse({ version }).success, false);
+    assert.equal(UpdateFeedRequestSchema.safeParse({}).success, true);
+    assert.equal(UpdateFeedRequestSchema.safeParse({ revision: 1 }).success, false);
+    assert.equal(FeedSchema.safeParse({ ...feed, version: undefined }).success, false);
+  });
+
+  it('counts at most maxCount pages, on the preview response only', () => {
+    assert.equal(FEED_LIMITS.maxCount, 100);
+    assert.equal(FeedPreviewCountSchema.safeParse({ value: 0, capped: false }).success, true);
+    assert.equal(FeedPreviewCountSchema.safeParse({ value: FEED_LIMITS.maxCount, capped: true }).success, true);
+    for (const count of [{ value: 101, capped: true }, { value: -1, capped: false }, { value: 1 }, { value: 1, capped: false, total: 1 }]) {
+      assert.equal(FeedPreviewCountSchema.safeParse(count).success, false);
+    }
+    assert.equal(FeedPreviewResponseSchema.safeParse({ items: [] }).success, true);
+    assert.equal(FeedPreviewResponseSchema.safeParse({ items: [], count: { value: 1, capped: false } }).success, true);
+    assert.ok(!('count' in FeedItemsResponseSchema.shape));
+  });
+
+  it('describes a conflict as the current feed and nothing else', () => {
+    const conflict = { error: { code: 'FEED_VERSION_CONFLICT', message: 'm', details: { feed } } };
+    assert.equal(FeedVersionConflictErrorSchema.safeParse(conflict).success, true);
+    assert.equal(FeedVersionConflictErrorSchema.safeParse({ error: { ...conflict.error, code: 'CONFLICT' } }).success, false);
+    assert.equal(FeedVersionConflictErrorSchema.safeParse({ error: { ...conflict.error, details: {} } }).success, false);
+    assert.equal(FeedVersionConflictErrorSchema.safeParse({ error: { ...conflict.error, extra: 1 } }).success, false);
   });
 });

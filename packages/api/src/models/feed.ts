@@ -10,6 +10,8 @@ export interface FeedDocument extends Document {
   description: string | null;
   visibility: FeedVisibility;
   definition: FeedDefinition;
+  /** Goes up by one on each update. Rows written before the field existed lack it and read as 0. */
+  version: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -24,6 +26,7 @@ export const createFeedModel = (_crowi: Crowi): FeedModel => {
       visibility: { type: String, enum: ['private', 'workspace'], required: true },
       // Validated by the service against the contract grammar; stored as one JSON value.
       definition: { type: Schema.Types.Mixed, required: true },
+      version: { type: Number, default: 0 },
     },
     { timestamps: true },
   );

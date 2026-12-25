@@ -230,6 +230,17 @@ describe('definition sources', () => {
 });
 
 describe('create and edit', () => {
+  // The CLI reads neither `version` nor `count`, so it sends no version and works against responses without them.
+  it('previews and edits without a version or a count', async () => {
+    answer = () => jsonResponse(200, items());
+    await run('feed', 'preview', '--path-prefix', '/a');
+    expect(out()).toContain('/team/a');
+    fetchMock.mockClear();
+    answer = () => jsonResponse(200, { feed: feed() });
+    await run('feed', 'edit', 'f1', '--name', 'Renamed');
+    expect(request().body).toEqual({ name: 'Renamed' });
+  });
+
   it('sends description: null for --clear-description and {} when nothing is given', async () => {
     answer = () => jsonResponse(200, { feed: feed() });
     await run('feed', 'edit', 'f1', '--clear-description');

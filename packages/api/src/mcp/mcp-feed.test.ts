@@ -95,6 +95,17 @@ describe('feed tools over /api/mcp', () => {
     expect(read.structuredContent?.items?.map((row) => row.path)).toContain('/mcp-feed/page');
   });
 
+  it('updates without a version, and returns a tool error for a stale one', async () => {
+    const id = await created(ownerToken, { name: 'versioned', definition });
+    expect((await callMcp(ownerToken, 'crowi_update_feed', { feed_id: id, name: 'one' })).isError).toBeFalsy();
+    const stale = await callMcp(ownerToken, 'crowi_update_feed', { feed_id: id, name: 'two', version: 0 });
+    expect(stale.isError).toBe(true);
+    expect(stale.structuredContent).toMatchObject({ status: 409 });
+    const preview = await callMcp(ownerToken, 'crowi_preview_feed', { definition });
+    expect(preview.isError).toBeFalsy();
+    expect(preview.structuredContent?.items?.map((row) => row.path)).toContain('/mcp-feed/page');
+  });
+
   it('fences the strings of an own and of another user workspace feed, with the notice outside', async () => {
     const own = await callMcp(ownerToken, 'crowi_create_feed', { name: 'OWN_SECRET_NAME', visibility: 'workspace', definition });
     const theirs = await callMcp(otherToken, 'crowi_create_feed', { name: 'THEIR_SECRET_NAME', visibility: 'workspace', definition });
