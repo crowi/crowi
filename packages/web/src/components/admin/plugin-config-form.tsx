@@ -23,7 +23,7 @@ import { LinkedIdentitiesExistError, PluginConfigValidationError, useUpdateAdmin
 import { acquireRefreshedToken, apiBaseUrl } from '@/lib/api-client';
 import { getAccessToken } from '@/lib/auth-token';
 import { copyFailureMessage, useCopyFeedback } from '@/lib/use-copy-feedback';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 interface PluginConfigFormProps {
   config: PluginConfigResponse;

@@ -1,5 +1,5 @@
 import type { MovePreview, MoveStrategy } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { HierarchyReviewPanel, type ReviewOperation } from './hierarchy-review-panel';

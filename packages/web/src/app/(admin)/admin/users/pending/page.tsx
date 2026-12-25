@@ -11,7 +11,7 @@ import { UserIdentityCell } from '@/components/admin/user-identity-cell';
 import { UsersPager } from '@/components/admin/users-table';
 import { formatDate } from '@/lib/date-utils';
 import { useAdminUsers, useToggleAdminStatus } from '@/lib/use-admin-users';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 /**
  * User-approval queue. Lists every user awaiting admin approval (status

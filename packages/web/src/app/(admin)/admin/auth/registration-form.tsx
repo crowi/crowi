@@ -1,7 +1,7 @@
 'use client';
 
 import type { RegistrationMode, SecuritySettings, UpdateSecuritySettingsRequest } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { Save } from 'lucide-react';
 import { useState } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';

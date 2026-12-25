@@ -14,7 +14,7 @@ import {
   type SetPageGrantRequest,
   type UpdatePageRequest,
 } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { type QueryClient, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useRef } from 'react';
 import { apiClient } from './api-client';

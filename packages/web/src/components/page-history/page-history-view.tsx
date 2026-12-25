@@ -11,7 +11,7 @@ import { Breadcrumb } from '@/components/breadcrumb';
 import { pagePathToHref } from '@/lib/page-path';
 import { usePage } from '@/lib/use-page';
 import { PageHistory } from './page-history';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 interface PageHistoryViewProps {
   // page を特定するためのオリジナルパス (URL 末尾の '/history' を除いたもの)

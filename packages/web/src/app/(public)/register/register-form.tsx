@@ -12,7 +12,7 @@ import { FormErrorList } from '@/components/ui/form-error-list';
 import { apiClient } from '@/lib/api-client';
 import { errorMessage } from '@/lib/error-message';
 import { useAppInfo } from '@/lib/use-app-info';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
 
 export function RegisterForm() {

@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { describe, expect, it } from 'vitest';
 import { makeNotification, REDACTED_NOTIFICATION_TARGET } from '@/lib/test-utils/factories';
 import { buildNotificationMessage } from './notification-format';

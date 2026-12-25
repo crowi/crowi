@@ -1,4 +1,4 @@
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 /**
  * What a set of OAuth scopes lets a client do, in words an administrator reads

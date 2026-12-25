@@ -8,7 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { ErrorAlert } from '@/components/ui/error-alert';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { useAdminStorage } from '@/lib/use-admin-storage';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 export default function AdminStoragePage() {
   const { data, isLoading, error } = useAdminStorage();

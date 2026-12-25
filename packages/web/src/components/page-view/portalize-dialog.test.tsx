@@ -1,5 +1,5 @@
 import type { MovePagePreviewRequest, MovePreview, PageWithRevision } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RenamePageResult, RenamePageVariables } from '@/lib/use-page-mutations';

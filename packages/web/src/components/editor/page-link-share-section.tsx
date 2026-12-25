@@ -1,6 +1,6 @@
 'use client';
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { useId } from 'react';
 import { PageLinkShareUrl } from '@/components/page-link-share-url';
 import { Button } from '@/components/ui/button';

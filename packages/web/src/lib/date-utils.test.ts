@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { formatDate, formatDateTime, formatDistanceToNow, formatHistoryDate } from './date-utils';

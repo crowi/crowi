@@ -6,7 +6,7 @@ import type { ConfigReadinessIssue } from '@crowi/api-contract';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { cn } from '@/lib/utils';
 import { useAdminPluginReadiness } from '@/lib/use-admin-plugins';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { PLUGIN_WARNING_ALERT_CLASS, PLUGIN_WARNING_ALERT_DESCRIPTION_CLASS } from './plugin-warning-alert-styles';
 
 interface PluginReadinessBannerProps {

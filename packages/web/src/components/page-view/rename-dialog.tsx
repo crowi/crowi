@@ -1,7 +1,7 @@
 'use client';
 
 import type { MovePagePreviewRequest, MovePreview, MoveStrategy, PageWithRevision } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { AlertCircle, ArrowRight, ExternalLink, Loader2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { type RefObject, useId, useMemo, useRef, useState } from 'react';

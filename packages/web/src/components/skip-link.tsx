@@ -1,7 +1,7 @@
 'use client';
 
 import type { MouseEvent, RefObject } from 'react';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 /**
  * Skip-link — visually hidden until keyboard-focused, lets a keyboard user

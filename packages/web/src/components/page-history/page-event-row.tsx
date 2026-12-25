@@ -7,7 +7,7 @@ import type {
   PageHistoryPayloadByKind,
   PrincipalNames,
 } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 import { GrantChip } from '@/components/grant-chip';
 import { PageDisplayUserBadge } from '@/components/page-display-user-badge';

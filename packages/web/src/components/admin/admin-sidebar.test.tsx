@@ -17,7 +17,7 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/lib/use-admin-plugins', () => ({ useAdminPlugins }));
 vi.mock('@/lib/use-admin-users', () => ({ useAdminPendingUsersCount }));
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { AdminSidebar } from './admin-sidebar';
 
 const pluginInfo = (name: string, section: string, label: string) => ({

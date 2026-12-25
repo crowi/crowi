@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ExternalDirectoryUnavailableError, ExternalRolesResponse, ListAuthProvidersResponse, SyncRunResult } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { apiClient, apiFetchWithTimeout } from './api-client';
 import { errorMessage } from './error-message';
 import { adminAccessKeys, adminRoleKeys } from './use-admin-access';

@@ -1,5 +1,5 @@
 import type { PresenceViewer } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { PresenceStatus, UsePresenceResult } from '@/lib/use-presence';

@@ -3,7 +3,7 @@
 import type { PageListRow } from '@crowi/api-contract';
 import { PageStatusEnum } from '@crowi/api-contract';
 import { isLinkOnlyGrant, isPrivateGrant } from '@/lib/page-grant';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { Compass, LayoutFreeform, Link2, Loader2, Lock, MessageSquare, MoreHorizontal, RotateCcw, ThumbsUp, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';

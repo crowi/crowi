@@ -1,7 +1,7 @@
 'use client';
 
 import type { PageHistoryContentRow } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
 import { History as HistoryIcon, Loader2, Terminal } from 'lucide-react';
 import Link from 'next/link';

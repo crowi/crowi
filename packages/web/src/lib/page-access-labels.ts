@@ -1,5 +1,5 @@
 import type { PrincipalNames, Role } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { type ResolvedUser, resolveNamed, userText } from '@/components/user-picker';
 
 const ROLE_LEVELS = ['read', 'comment', 'edit', 'manage'] as const;

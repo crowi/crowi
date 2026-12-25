@@ -42,8 +42,10 @@ node_modules
 **/.env.*
 !**/.env.example
 
-# --- Runtime data dirs from `docker compose up` ----------------------------
+# --- Runtime data dirs (compose volumes, uploads of the local storage driver) -
 data
+packages/*/data
+apps/*/data
 tmp
 logs
 *.log

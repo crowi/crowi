@@ -1,6 +1,6 @@
 import { WikiGuidelinesForm } from '@/components/admin/wiki-guidelines-form';
 import { initRequestLocale } from '@/lib/request-locale';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 /** Static segment: wins over the catch-all `[section]` placeholder for `/admin/wiki-guidelines`. */
 export default async function AdminWikiGuidelinesPage() {

@@ -7,7 +7,7 @@ import { ADMIN_NAV_GROUPS } from '@/components/admin/admin-sidebar';
 import { CryptoStatusCard } from '@/components/admin/crypto-status-card';
 import { SetupChecklist } from '@/components/admin/setup-checklist';
 import { WelcomeDialog } from '@/components/admin/welcome-dialog';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 export default function AdminIndexPage() {
   return (

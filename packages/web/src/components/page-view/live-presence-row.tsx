@@ -8,7 +8,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { hasOtherViewers, type UsePresenceResult } from '@/lib/use-presence';
 import { cn } from '@/lib/utils';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 /**
  * RFC-0005 §"Live presence row" — the avatar strip of the desktop compact
