@@ -15,7 +15,7 @@ const jsonResponse = (status: number, body: unknown): Response =>
 const errBody = (code: string, message: string, details?: unknown) => ({ error: { code, message, ...(details === undefined ? {} : { details }) } });
 
 let fetchMock: jest.Mock<Promise<Response>, [string, RequestInit?]>;
-let answer: () => Response;
+let answer: (url: URL) => Response;
 const originalFetch = global.fetch;
 const ORIGINAL_XDG = process.env.XDG_CONFIG_HOME;
 let tmpRoot: string;
@@ -53,7 +53,7 @@ beforeEach(() => {
   delete process.env.CROWI_URL;
   delete process.env.CROWI_TOKEN;
   answer = () => jsonResponse(200, {});
-  fetchMock = jest.fn(async (url: string) => (url.endsWith('/app/info') ? jsonResponse(200, { version: '2.0.1' }) : answer()));
+  fetchMock = jest.fn(async (url: string) => (url.endsWith('/app/info') ? jsonResponse(200, { version: '2.0.1' }) : answer(new URL(url))));
   global.fetch = fetchMock as unknown as typeof fetch;
   stdout = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
   stderr = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
@@ -98,14 +98,16 @@ const file = (content: string) => {
 const DEFINITION = { schemaVersion: 1, match: [{ field: 'depth', min: 2 }], sort: { by: 'updatedAt', dir: 'desc' } };
 
 describe('registration', () => {
-  it('registers the eight subcommands and their flags', () => {
+  it('registers the ten subcommands and their flags', () => {
     const group = createProgram().commands.find((c) => c.name() === 'feed');
     const flags = Object.fromEntries((group?.commands ?? []).map((c) => [c.name(), c.options.map((o) => o.long)]));
     const source = ['--file', '--stdin', '--path-glob', '--path-prefix', '--author', '--author-role', '--last-updater', '--within', '--text'];
     const format = ['--format', '--template'];
-    expect(Object.keys(flags).sort()).toEqual(['create', 'delete', 'edit', 'list', 'preview', 'read', 'schema', 'show']);
+    expect(Object.keys(flags).sort()).toEqual(['create', 'delete', 'edit', 'list', 'mark-read', 'notify', 'preview', 'read', 'schema', 'show']);
     expect(flags.list).toEqual(expect.arrayContaining(['--scope', '--limit', '--cursor', ...format]));
-    expect(flags.read).toEqual(expect.arrayContaining(['--since', '--cursor', '--limit', ...format]));
+    expect(flags.read).toEqual(expect.arrayContaining(['--since', '--cursor', '--limit', '--unread', '--body', '--changes', ...format]));
+    expect(flags['mark-read']).toEqual(['--all', '--cursor']);
+    expect(flags.notify).toEqual(['--crowi', '--slack', '--channel', '--timing', '--time', '--timezone', '--content', '--page-scope']);
     expect(flags.preview).toEqual(expect.arrayContaining([...source, '--limit', '--cursor', ...format]));
     expect(flags.create).toEqual(expect.arrayContaining([...source, '--name', '--description', '--visibility']));
     expect(flags.edit).toEqual(expect.arrayContaining([...source, '--name', '--description', '--clear-description', '--visibility']));
@@ -505,6 +507,293 @@ describe('role conditions', () => {
 
     expect(out()).toContain('"hidden": true');
     expect(err()).toContain('not evaluated (results are incomplete): match.0.roles');
+  });
+});
+
+/** One `answer` per route, by path under `/api`. */
+const routes = (handlers: Record<string, (url: URL) => Response>) => {
+  answer = (url) => {
+    const handler = handlers[url.pathname.replace(/^\/api/, '')];
+    return handler ? handler(url) : jsonResponse(404, errBody('NOT_FOUND', 'Not found'));
+  };
+};
+const sentTo = () => calls().map(([url, init]) => `${init?.method} ${new URL(url).pathname.replace(/^\/api/, '')}`);
+const sentBody = (path: string) => JSON.parse(String(calls().find(([url]) => new URL(url).pathname === `/api${path}`)?.[1]?.body));
+
+const row = (id: string, read: Record<string, unknown> | undefined = { unread: true, lastReadRevisionId: `old-${id}` }) => ({
+  _id: id,
+  path: `/team/${id}`,
+  updatedAt: '2026-01-02T03:04:05.000Z',
+  lastUpdateUser: { _id: 'u1', username: 'alice', name: 'Alice' },
+  revision: { _id: `rev-${id}` },
+  ...(read ? { read } : {}),
+});
+const page = (body: string, path = '/team/a') => jsonResponse(200, { page: { path, revision: { body } } });
+const pageById = (bodies: Record<string, string>) => (url: URL) => page(bodies[url.searchParams.get('page_id') as string] ?? 'short');
+const added = (value: string) => ({
+  mode: 'changes',
+  reason: null,
+  blocks: [{ kind: 'added', node: { type: 'paragraph', children: [{ type: 'text', value }] } }],
+});
+
+describe('read with unread, body and changes', () => {
+  it('sends unread, and refuses bodies in row formats without a round trip', async () => {
+    answer = () => jsonResponse(200, items({ items: [], nextCursor: 'NEXT' }));
+    await run('feed', 'read', 'f1', '--unread', '--limit', '5');
+    expect(request().url.searchParams.get('unread')).toBe('true');
+    expect(out()).toBe('No unread pages in this batch; more remain.\nContinue: crowi feed read f1 --unread --cursor NEXT\n');
+
+    fetchMock.mockClear();
+    for (const args of [
+      ['--body', '--format', 'table'],
+      ['--changes', '--template', '{{path}}'],
+    ]) {
+      expect((await fail('feed', 'read', 'f1', ...args)).exitCode).toBe(EXIT.INVALID);
+    }
+    expect(calls()).toHaveLength(0);
+  });
+
+  it('attaches bodies within the limits, one request at a time, and says how to read the rest', async () => {
+    const list = Array.from({ length: 12 }, (_, i) => row(`p${i + 1}`));
+    routes({
+      '/feeds/f1/items': () => jsonResponse(200, { items: list, nextCursor: 'NEXT' }),
+      '/pages': pageById({ p1: 'BODY-ONE', p2: 'x'.repeat(30_000) }),
+    });
+    await run('feed', 'read', 'f1', '--body', '--since', 'OLD', '--limit', '12');
+
+    expect(sentTo()).toEqual(['GET /feeds/f1/items', 'GET /pages', 'GET /pages']);
+    expect(out()).toContain('body:\nBODY-ONE\n');
+    expect(out()).not.toContain('xxx');
+    expect(out()).not.toContain('short');
+    expect(out()).toContain('9 page(s) without a body (one response carries at most 30000 characters of bodies): p2, p3,');
+    expect(out()).toContain('2 item(s) after the first 10 have no body or changes: p11, p12.');
+    expect(out()).toContain('Mark as read: crowi feed mark-read f1 p1@rev-p1\nContinue: crowi feed read f1 --since OLD --limit 12 --body --cursor NEXT\n');
+  });
+
+  it('asks for ten items without --limit, and keeps the flag order of the Continue line', async () => {
+    routes({ '/feeds/f1/items': () => jsonResponse(200, { items: [], nextCursor: 'NEXT' }) });
+    await run('feed', 'read', 'f1', '--changes', '--body', '--unread');
+    expect(request().url.searchParams.get('limit')).toBe('10');
+    expect(out()).toContain('Continue: crowi feed read f1 --unread --body --changes --cursor NEXT\n');
+  });
+
+  it('adds changes, bodies and counts to --json, and prints them for humans', async () => {
+    const list = [row('p1'), row('p2', { unread: false, lastReadRevisionId: null })];
+    routes({
+      '/feeds/f1/items': () => jsonResponse(200, { items: list }),
+      '/pages/p1/changes': () => jsonResponse(200, added('NEW-SENTENCE')),
+      '/pages': pageById({ p1: 'ONE', p2: 'TWO\u009b' }),
+    });
+    await run('feed', 'read', 'f1', '--body', '--changes', '--json');
+
+    expect(out()).not.toContain('\u009b');
+    const printed = JSON.parse(out());
+    expect(printed.items[0]).toMatchObject({ body: 'ONE', changes: { mode: 'changes', entries: [{ kind: 'added', text: 'NEW-SENTENCE' }] } });
+    expect(printed.items[1]).toMatchObject({ body: 'TWO\u009b', changes: { mode: 'full', reason: 'no_previous_revision' } });
+    expect(printed.enrichment).toEqual({ enriched: 2, notEnriched: 0, bodiesOmitted: 0, bodiesUnavailable: 0 });
+    expect(out()).not.toContain('paragraph');
+    expect(calls()[1][0]).toContain('base_revision_id=old-p1');
+
+    stdout.mockClear();
+    await run('feed', 'read', 'f1', '--changes');
+    expect(out()).toContain('changes: 1 change(s):\n- added: NEW-SENTENCE\n');
+    expect(out()).toContain('changes: changes unavailable (no_previous_revision)\nbody:\nTWO');
+    expect(out()).not.toContain('ONE');
+    expect(out()).toContain('Mark as read: crowi feed mark-read f1 p1@rev-p1\n');
+  });
+
+  it.each([['--unread'], ['--changes']])('prints nothing for %s on a server without read state', async (flag) => {
+    answer = () => jsonResponse(200, items());
+    const e = await fail('feed', 'read', 'f1', flag);
+    expect(e.exitCode).toBe(EXIT.NOT_FOUND);
+    expect(e.message).toContain(`may not support \`feed read ${flag}\``);
+    expect(out()).toBe('');
+  });
+
+  it('shows bodies only, with one warning, when the server has no changes route', async () => {
+    routes({ '/feeds/f1/items': () => jsonResponse(200, { items: [row('p1'), row('p2')] }), '/pages': pageById({ p1: 'ONE', p2: 'TWO' }) });
+    await run('feed', 'read', 'f1', '--changes');
+    expect(out()).toContain('body:\nONE\n');
+    expect(out()).toContain('body:\nTWO\n');
+    expect(out()).not.toContain('changes:');
+    expect(err().match(/may not support `feed read --changes`/g)).toHaveLength(1);
+    expect(sentTo().filter((call) => call.endsWith('/changes'))).toHaveLength(1);
+  });
+
+  it('keeps asking for changes after a page that became unreadable', async () => {
+    const gone = () => jsonResponse(404, errBody('PAGE_NOT_FOUND', 'Page not found'));
+    routes({
+      '/feeds/f1/items': () => jsonResponse(200, { items: [row('p1'), row('p2')] }),
+      '/pages/p1/changes': gone,
+      '/pages/p2/changes': () => jsonResponse(200, added('STILL')),
+      '/pages': gone,
+    });
+    await run('feed', 'read', 'f1', '--changes');
+    expect(out()).toContain('changes unavailable (request_failed)');
+    expect(out()).toContain('- added: STILL');
+    expect(out()).toContain('1 page(s) whose body could not be read: p1.');
+    expect(out()).toContain('Mark as read: crowi feed mark-read f1 p2@rev-p2\n');
+    expect(err()).toBe('');
+  });
+});
+
+describe('mark-read', () => {
+  it('sends the revisions that were read, and names what was left unmarked', async () => {
+    const results = [
+      { pageId: 'p1', marked: false, updated: true },
+      { pageId: 'p2', marked: true },
+      { pageId: 'p3', marked: false },
+    ];
+    routes({ '/feeds/f1/read': () => jsonResponse(200, { results }), '/pages': () => page('', '/team/updated') });
+    await run('feed', 'mark-read', 'f1', 'p1@r1', 'p2', 'p3');
+    expect(sentBody('/feeds/f1/read')).toEqual({ page_ids: ['p1', 'p2', 'p3'], revision_ids: { p1: 'r1' } });
+    expect(out()).toBe('Marked 1 of 3 page(s) read.\nNot marked (updated since you read them): 1\np1  /team/updated\nNot marked: p3\n');
+  });
+
+  it.each([
+    [{ count: 2, truncated: true, nextCursor: 'NEXT' }, [], 'Continue: crowi feed mark-read f1 --all --cursor NEXT'],
+    [{ count: 0, truncated: true }, [], 'Scan cut short before any page was inspected (query timed out). Retry: crowi feed mark-read f1 --all'],
+    [
+      { count: 0, truncated: true },
+      ['--cursor', 'CUR'],
+      'Scan cut short before any page was inspected (query timed out). Retry: crowi feed mark-read f1 --all --cursor CUR',
+    ],
+  ])('marks everything, answering %j', async (answered, args, line) => {
+    routes({ '/feeds/f1/read-all': () => jsonResponse(200, { changes: [], ...answered }) });
+    await run('feed', 'mark-read', 'f1', '--all', ...args);
+    expect(sentTo()).toEqual(['POST /feeds/f1/read-all']);
+    expect(out()).toBe(`Marked ${answered.count} page(s) read.\n${line}\n`);
+  });
+
+  it.each([[[]], [['p1', '--all']], [['p1', '--cursor', 'c']], [['p1@']], [['@r1']], [['p1', 'p1@r1']]])('refuses %j without a round trip', async (args) => {
+    expect((await fail('feed', 'mark-read', 'f1', ...args)).exitCode).toBe(EXIT.INVALID);
+    expect(calls()).toHaveLength(0);
+  });
+});
+
+describe('notify', () => {
+  const settings =
+    (slack: Record<string, unknown> = {}, slackState?: Record<string, unknown>) =>
+    () =>
+      jsonResponse(200, {
+        feedId: 'f1',
+        owner: { id: 'u1', name: 'Alice' },
+        messageLocale: 'en',
+        canEdit: true,
+        slack: {
+          available: true,
+          enabled: false,
+          channel: null,
+          timing: 'daily',
+          timeOfDay: '09:00',
+          timeZone: 'UTC',
+          content: 'title_only',
+          pageScope: 'everyone',
+          ...slack,
+        },
+        ...(slackState ? { slackState } : {}),
+        crowi: { enabled: true },
+      });
+  const channels =
+    (over: Record<string, unknown> = {}) =>
+    () =>
+      jsonResponse(200, { available: true, reason: null, channels: [{ id: 'C0000001', name: 'general', isMember: false }], truncated: false, ...over });
+
+  it('shows the settings, including a paused digest', async () => {
+    routes({ '/feeds/f1/notify': settings({}, { paused: true, lastFailureCode: 'rejected' }) });
+    await run('feed', 'notify', 'f1');
+    expect(sentTo()).toEqual(['GET /feeds/f1/notify']);
+    expect(out()).toContain('channel: none\n');
+    expect(out()).toContain('Slack sending is paused after repeated failures (rejected). Resume it in the Web notification settings screen.');
+  });
+
+  it('switches the Crowi notification, and refuses it together with a Slack flag', async () => {
+    routes({ '/feeds/f1/notify/crowi': () => jsonResponse(200, { enabled: false }) });
+    await run('feed', 'notify', 'f1', '--crowi', 'off');
+    expect(sentBody('/feeds/f1/notify/crowi')).toEqual({ enabled: false });
+    expect(out()).toBe('crowi notifications: off\n');
+
+    fetchMock.mockClear();
+    for (const args of [
+      ['--crowi', 'on', '--slack', 'on'],
+      ['--timing', 'hourly'],
+      ['--time', '9am'],
+    ]) {
+      expect((await fail('feed', 'notify', 'f1', ...args)).exitCode).toBe(EXIT.INVALID);
+    }
+    expect(calls()).toHaveLength(0);
+  });
+
+  it('maps the hyphenated choices, resolves the channel by name and sends the local zone on a first opt-in', async () => {
+    const zone = jest.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({ timeZone: 'Asia/Tokyo' } as Intl.ResolvedDateTimeFormatOptions);
+    routes({ '/feeds/f1/notify/slack/channels': channels(), '/feeds/f1/notify': settings(), '/feeds/f1/notify/slack': settings({ enabled: true }) });
+    await run(
+      'feed',
+      'notify',
+      'f1',
+      '--slack',
+      'on',
+      '--timing',
+      'on-update',
+      '--content',
+      'title-only',
+      '--page-scope',
+      'owner-readable',
+      '--channel',
+      '#General',
+    );
+    zone.mockRestore();
+
+    expect(sentBody('/feeds/f1/notify/slack')).toEqual({
+      enabled: true,
+      timing: 'on_update',
+      content: 'title_only',
+      pageScope: 'owner_readable',
+      timeZone: 'Asia/Tokyo',
+      channel: { id: 'C0000001', name: 'general' },
+    });
+    expect(out()).toContain('note: the Slack app is not in this channel — add the Crowi app to it in Slack, or sends to it will fail.\n');
+  });
+
+  it.each([
+    [{ available: false, reason: 'not-configured', channels: [] }, EXIT.UNAVAILABLE, 'Ask an administrator to connect Slack.'],
+    [{}, EXIT.INVALID, 'No public Slack channel has that name.'],
+    [{ truncated: true }, EXIT.INVALID, 'The Slack channel list is incomplete'],
+  ])('stops before the change when the channel cannot be resolved (%j)', async (over, exitCode, message) => {
+    routes({ '/feeds/f1/notify/slack/channels': channels(over) });
+    const e = await fail('feed', 'notify', 'f1', '--channel', 'random');
+    expect([e.exitCode, e.message]).toEqual([exitCode, expect.stringContaining(message)]);
+    expect(calls()).toHaveLength(1);
+  });
+});
+
+describe('mark-read and notify refusals', () => {
+  const commands = [
+    ['mark-read', ['feed', 'mark-read', 'f9', 'p1']],
+    ['mark-read', ['feed', 'mark-read', 'f9', '--all']],
+    ['notify', ['feed', 'notify', 'f9']],
+  ] as const;
+
+  it.each(commands)('says both things a 404 of %s can mean', async (name, args) => {
+    answer = () => jsonResponse(404, errBody('NOT_FOUND', 'Feed not found'));
+    const e = await fail(...args);
+    expect(e.exitCode).toBe(EXIT.NOT_FOUND);
+    expect(e.message).toContain('feed not found: f9');
+    expect(e.message).toContain(`may not support \`feed ${name}\``);
+  });
+
+  it.each([
+    [403, 'INSUFFICIENT_SCOPE', EXIT.FORBIDDEN, 'crowi login --scope "pages:read pages:write feeds:read feeds:write"'],
+    [403, 'FORBIDDEN', EXIT.FORBIDDEN, 'Only the feed owner can modify this feed'],
+    [400, 'VALIDATION_ERROR', EXIT.INVALID, 'channel: bad'],
+    [503, 'SERVICE_UNAVAILABLE', EXIT.UNAVAILABLE, 'Only the feed owner'],
+  ])('maps a %i %s of every new call', async (status, code, exitCode, message) => {
+    const details = status === 400 ? { fieldErrors: { channel: ['channel: bad'] } } : undefined;
+    answer = () => jsonResponse(status, errBody(code, 'Only the feed owner can modify this feed', details));
+    for (const [, args] of commands) {
+      const e = await fail(...args);
+      expect([e.exitCode, e.message]).toEqual([exitCode, expect.stringContaining(message)]);
+    }
   });
 });
 
