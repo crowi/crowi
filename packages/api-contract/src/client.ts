@@ -225,6 +225,7 @@ import type {
 import type { PageHistoryResponseSchema } from './schemas/page-history';
 import type { PreviewPageResponseSchema } from './schemas/page-preview';
 import type { LikersResponseSchema, PresenceTokenResponseSchema } from './schemas/presence';
+import type { PageChangeViewResponse } from './schemas/page-change-view';
 import type { GetRevisionResponseSchema, GetRevisionsResponseSchema, ListRevisionsResponseSchema } from './schemas/revision';
 import type { SearchPagesResponseSchema } from './schemas/search';
 import type { ListUsersResponseSchema, UserBookmarksResponseSchema, UserPageResponseSchema, UserPagesResponseSchema } from './schemas/user';
@@ -516,6 +517,16 @@ const stubRevision = {
 };
 const stubGetRevision: GetRevisionResponse = { revision: stubRevision };
 const stubGetRevisions: GetRevisionsResponse = { revisions: [] };
+const stubPageChangeView: PageChangeViewResponse = {
+  page_id: '',
+  current_revision_id: '',
+  base_revision_id: '',
+  renderer_version: '',
+  mode: 'full',
+  reason: 'no_change',
+  blocks: [],
+  changed_blocks: 0,
+};
 const stubListNotifications: ListNotificationsResponse = { notifications: [], pager: stubPager };
 const stubMarkAllAsRead: MarkAllAsReadResponse = { ok: true };
 const stubNotificationStatus: NotificationStatusResponse = { count: 0 };
@@ -818,6 +829,7 @@ const bookmarkBacklinkCommentRevisionChain = new OpenAPIHono()
   // ordering matters.
   .openapi(revisionRoutes.getRevisionsRoute, (c) => c.json(stubGetRevisions, 200))
   .openapi(revisionRoutes.getRevisionRoute, (c) => c.json(stubGetRevision, 200))
+  .openapi(revisionRoutes.getPageChangesRoute, (c) => c.json(stubPageChangeView, 200))
   // RFC-0021 Phase 3 — the merged timeline sits with the revision routes: it is
   // the same page-scoped read, and this is the shallower of the two `/pages/*`
   // chains (the split exists to keep the inferred types under TS2589).

@@ -24519,6 +24519,87 @@
           "link-card"
         ]
       },
+      "PageChangeViewResponse": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string"
+          },
+          "current_revision_id": {
+            "type": "string"
+          },
+          "base_revision_id": {
+            "type": "string"
+          },
+          "renderer_version": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "changes",
+              "full"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "no_change",
+              "base_unavailable",
+              "not_markdown",
+              "ast_unavailable",
+              "too_large",
+              "pair_limit",
+              "timeout",
+              null
+            ]
+          },
+          "blocks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "unchanged",
+                    "added",
+                    "changed",
+                    "deleted"
+                  ]
+                },
+                "node": {},
+                "marked": {},
+                "previous": {},
+                "inline": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "kind",
+                "inline"
+              ]
+            }
+          },
+          "changed_blocks": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "page_id",
+          "current_revision_id",
+          "base_revision_id",
+          "renderer_version",
+          "mode",
+          "reason",
+          "blocks",
+          "changed_blocks"
+        ]
+      },
       "PageHistoryResponse": {
         "type": "object",
         "properties": {
@@ -49484,6 +49565,235 @@
                           "type": "string",
                           "enum": [
                             "Page not found"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/pages/{page_id}/changes": {
+      "get": {
+        "tags": [
+          "revision"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Changes of the current revision since an earlier one, as rendered mdast blocks",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "page_id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "base_revision_id",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current-body blocks with the changes marked (`mode: changes`), or the current body with a fixed `reason` when changes cannot be produced (`mode: full`). No HTML strings are built; `node` / `marked` / `previous` are single mdast block nodes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageChangeViewResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid page id or base_revision_id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTHENTICATION_REQUIRED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Authentication is required"
+                          ]
+                        },
+                        "redirectTo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "INSUFFICIENT_SCOPE (the token lacks pages:read)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INSUFFICIENT_SCOPE"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "properties": {
+                            "requiredScope": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "requiredScope"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Page not found (also covers grant-denied to avoid leaking existence)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "PAGE_NOT_FOUND"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Page not found"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Rendering the current revision failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Internal server error"
                           ]
                         }
                       },

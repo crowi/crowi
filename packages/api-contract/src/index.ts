@@ -60,6 +60,7 @@ export * from './schemas/passkeys';
 export * from './schemas/password-reset';
 export * from './schemas/presence';
 export * from './schemas/rendered-ast';
+export * from './schemas/page-change-view';
 export * from './schemas/revision';
 export * from './schemas/search';
 export * from './schemas/two-factor';

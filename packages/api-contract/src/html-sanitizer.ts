@@ -25,7 +25,9 @@ export {
   prepareAuthoredTree,
   sanitizeAuthoredTree,
   sanitizeWebHast,
+  isWrappableGeneratedHtml,
 } from './html-sanitizer/sanitize';
+export { PHRASING_TAGS } from './html-sanitizer/model';
 export type { HtmlIframeOrigins, HtmlSanitizationPolicy, PreparedParse, SanitizeContext, SanitizeWebHastResult } from './html-sanitizer/sanitize';
 
 /** Demotes raw chunks whose leading tag is unknown to text, in place. */

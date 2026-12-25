@@ -9626,6 +9626,127 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/pages/{page_id}/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Changes of the current revision since an earlier one, as rendered mdast blocks */
+        get: {
+            parameters: {
+                query: {
+                    base_revision_id: string;
+                };
+                header?: never;
+                path: {
+                    page_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Current-body blocks with the changes marked (`mode: changes`), or the current body with a fixed `reason` when changes cannot be produced (`mode: full`). No HTML strings are built; `node` / `marked` / `previous` are single mdast block nodes. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PageChangeViewResponse"];
+                    };
+                };
+                /** @description Invalid page id or base_revision_id */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description INSUFFICIENT_SCOPE (the token lacks pages:read) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Page not found (also covers grant-denied to avoid leaking existence) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_NOT_FOUND";
+                                /** @enum {string} */
+                                message: "Page not found";
+                            };
+                        };
+                    };
+                };
+                /** @description Rendering the current revision failed */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/pages/{pageId}/history": {
         parameters: {
             query?: never;
@@ -53871,6 +53992,25 @@ export interface components {
         };
         /** @enum {string} */
         Capability: "oauth" | "oauth:auth-code" | "oauth:device" | "oauth:pkce" | "pat" | "pages" | "comments" | "bookmarks" | "attachments" | "notifications" | "search" | "collab" | "collab:redis" | "link-card";
+        PageChangeViewResponse: {
+            page_id: string;
+            current_revision_id: string;
+            base_revision_id: string;
+            renderer_version: string;
+            /** @enum {string} */
+            mode: "changes" | "full";
+            /** @enum {string|null} */
+            reason: "no_change" | "base_unavailable" | "not_markdown" | "ast_unavailable" | "too_large" | "pair_limit" | "timeout" | null;
+            blocks: {
+                /** @enum {string} */
+                kind: "unchanged" | "added" | "changed" | "deleted";
+                node?: unknown;
+                marked?: unknown;
+                previous?: unknown;
+                inline: boolean;
+            }[];
+            changed_blocks: number;
+        };
         PageHistoryResponse: {
             entries: components["schemas"]["PageHistoryEntry"][];
             nextCursor: string | null;
