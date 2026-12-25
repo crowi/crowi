@@ -32,6 +32,13 @@ Select “Maximize” above the frame to expand the artifact across the browser 
 - Maximizing or entering full screen does not reload the artifact, so its current state stays in place.
 - While maximized, the notice remains below the artifact and comes into view when you scroll down.
 
+## Updates while you are reading
+
+When the page is updated while an artifact is open, the new content takes its place once it has loaded. A maximized or full-screen view stays as it is, and a maximized one shows who updated the page at the bottom right.
+
+- The scroll position and `location.hash` carry over to the new content. State the artifact holds only in memory, such as what you typed into a field, does not.
+- If the new content cannot be prepared or loaded, the previous content stays on screen with a “Try again” button. If artifact delivery is no longer configured on the server, the previous content is removed too.
+
 ## Embedding in the text of a page
 
 An artifact can also be one part of a Markdown page rather than the whole page. Upload an HTML file as an attachment of the page, write a link to it on a line of its own in the body, and a frame running the HTML appears at that position. Use it to place something like a chart or a calculator between paragraphs.

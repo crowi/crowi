@@ -1,17 +1,26 @@
 'use client';
 
-import type { PageWithRevision } from '@crowi/api-contract';
+import {
+  ARTIFACT_STATE_REQUEST_MESSAGE_TYPE,
+  ARTIFACT_STATE_RESTORE_MESSAGE_TYPE,
+  type ArtifactStateMessage,
+  ArtifactStateMessageSchema,
+  type PageWithRevision,
+} from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { normalizeOrigin } from '@/components/page-view/artifact-frame-bridge';
-import { MaximizableArtifactFrame } from '@/components/page-view/maximizable-artifact-frame';
+import { X } from 'lucide-react';
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
+import { normalizeOrigin, useArtifactFrameBridge } from '@/components/page-view/artifact-frame-bridge';
+import { ArtifactFrameShell, artifactFrameSize, useArtifactMaximize } from '@/components/page-view/maximizable-artifact-frame';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
+import { pageDisplayName } from '@/lib/page-path';
 import { env } from '@/lib/runtime-env';
 import { useAppInfo } from '@/lib/use-app-info';
-import { pageDisplayName } from '@/lib/page-path';
 import { ArtifactUrlUnavailableFailure, useMintArtifactUrl } from '@/lib/use-artifact-url';
+import { cn } from '@/lib/utils';
+import { isHeadNewer, pageUserDisplayName } from './live-sync-reconcile';
 
 interface ArtifactViewProps {
   page: PageWithRevision;
@@ -29,6 +38,38 @@ type ArtifactRunState = 'unknown' | 'disabled' | 'idle' | 'minting' | 'running' 
 type ArtifactPhase = Exclude<ArtifactRunState, 'unknown' | 'disabled'>;
 
 type FailureReason = 'delivery-disabled' | 'origin-mismatch' | 'generic';
+
+/** How long an artifact gets to answer a state message before the swap goes on without it. */
+export const ARTIFACT_STATE_TIMEOUT_MS = 500;
+/** The new frame's answer once loaded; the old content is on screen meanwhile. */
+export const ARTIFACT_HANDSHAKE_TIMEOUT_MS = 2_000;
+export const ARTIFACT_LOAD_TIMEOUT_MS = 30_000;
+
+export const ARTIFACT_UPDATE_NOTICE_MS = 6_000;
+
+/** One minted delivery URL, with what the notice needs to announce it. */
+interface ArtifactContent {
+  url: string;
+  revision: Pick<PageWithRevision['revision'], '_id' | 'createdAt'>;
+  editorName: string;
+}
+
+/** A frame on screen, or loading behind the one on screen. */
+interface ArtifactFrame extends ArtifactContent {
+  src: string;
+  /** Where the reader was in the frame this one replaces. */
+  position: { x: number; y: number } | null;
+  loaded: boolean;
+}
+
+function toFrame(content: ArtifactContent, state: ArtifactStateMessage | null): ArtifactFrame {
+  return {
+    ...content,
+    src: `/_artifact-frame?src=${encodeURIComponent(`${content.url}${state?.hash ?? ''}`)}`,
+    position: state && { x: state.x, y: state.y },
+    loaded: false,
+  };
+}
 
 /**
  * The placeholder's fixed failure copy for a given reason. `canRetry` is
@@ -61,6 +102,220 @@ function FailureAlert({ reason, canRetry, onRetry }: { reason: FailureReason; ca
 }
 
 /**
+ * Posts a state message into the artifact and resolves with its answer, or
+ * with null when none that passes the schema arrives in time (or `signal`
+ * aborts the wait).
+ */
+function askArtifact(frame: HTMLIFrameElement | null, message: object, timeout: number, signal: AbortSignal): Promise<ArtifactStateMessage | null> {
+  const artifactWindow = frame?.contentWindow?.frames[0];
+  if (!artifactWindow) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const settle = (state: ArtifactStateMessage | null) => {
+      clearTimeout(timer);
+      window.removeEventListener('message', onMessage);
+      signal.removeEventListener('abort', onAbort);
+      resolve(state);
+    };
+    const onAbort = () => settle(null);
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== artifactWindow) return;
+      const state = ArtifactStateMessageSchema.safeParse(event.data);
+      if (state.success) settle(state.data);
+    };
+    const timer = setTimeout(onAbort, timeout);
+    window.addEventListener('message', onMessage);
+    signal.addEventListener('abort', onAbort);
+    // The artifact's origin is opaque, so there is no origin to name.
+    artifactWindow.postMessage(message, '*');
+  });
+}
+
+const NOTICE_CLASS =
+  'pointer-events-auto flex w-fit max-w-full items-center gap-2 rounded-md border bg-popover px-3 py-2 text-sm text-popover-foreground shadow-lg transition-[opacity,translate] duration-200 ease-out starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none';
+
+/**
+ * A running artifact page: the outer iframe in the shell it shares with
+ * embedded artifacts.
+ *
+ * A newer `content` loads in a second, hidden frame that takes over once it
+ * has loaded, so this block (and with it the overlay and full screen) stays.
+ * Only the frame on screen is listened to.
+ */
+function RunningArtifact({
+  content,
+  stale,
+  title,
+  pagePath,
+  updateFailed,
+  onFrameFailed,
+  onRetry,
+}: {
+  content: ArtifactContent;
+  /** The page has moved past `content`; the mint for the newer revision is not done. */
+  stale: boolean;
+  title: string;
+  pagePath: string;
+  updateFailed: boolean;
+  /** The frame for `content` never showed a working artifact. */
+  onFrameFailed: () => void;
+  onRetry: () => void;
+}) {
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  const incomingRef = useRef<HTMLIFrameElement>(null);
+  const [shown, setShown] = useState(() => toFrame(content, null));
+  const [incoming, setIncoming] = useState<ArtifactFrame | null>(null);
+  // A superseded frame goes, signed URL and all, in the commit that supersedes it.
+  if (incoming && (stale || incoming.url !== content.url)) setIncoming(null);
+  const bridge = useArtifactFrameBridge(frameRef, pagePath, shown.url, incomingRef);
+  const overlay = useArtifactMaximize('page', frameRef);
+  const { maximized } = overlay;
+  const refocusRef = useRef(false);
+
+  const [notice, setNotice] = useState<{ editorName: string; focused: boolean } | null>(null);
+  const pendingRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (content.url === shown.url) return;
+    const abort = new AbortController();
+    void askArtifact(frameRef.current, { type: ARTIFACT_STATE_REQUEST_MESSAGE_TYPE }, ARTIFACT_STATE_TIMEOUT_MS, abort.signal).then((state) => {
+      if (!abort.signal.aborted) setIncoming(toFrame(content, state));
+    });
+    return () => abort.abort();
+  }, [content, shown.url]);
+
+  const takeOver = useEffectEvent((frame: ArtifactFrame) => {
+    refocusRef.current = document.activeElement === frameRef.current || pendingRef.current?.contains(document.activeElement) === true;
+    if (maximized && isHeadNewer(shown.revision, frame.revision)) {
+      setNotice((previous) => ({ editorName: frame.editorName, focused: previous?.focused ?? false }));
+    }
+    setShown(frame);
+    setIncoming(null);
+  });
+
+  const giveUp = useEffectEvent(() => {
+    setIncoming(null);
+    onFrameFailed();
+  });
+
+  // The hidden frame takes over only once the artifact in it answers: a frame
+  // also fires `load` for an error response, which must not replace a working
+  // artifact. A newer frame (or unmounting) aborts the wait for this one.
+  useEffect(() => {
+    if (!incoming) return;
+    if (!incoming.loaded) {
+      const deadline = setTimeout(giveUp, ARTIFACT_LOAD_TIMEOUT_MS);
+      return () => clearTimeout(deadline);
+    }
+    const abort = new AbortController();
+    const message = incoming.position ? { type: ARTIFACT_STATE_RESTORE_MESSAGE_TYPE, ...incoming.position } : { type: ARTIFACT_STATE_REQUEST_MESSAGE_TYPE };
+    const element = incomingRef.current;
+    void askArtifact(element, message, ARTIFACT_HANDSHAKE_TIMEOUT_MS, abort.signal).then((state) => {
+      // The commit that supersedes a frame removes it, and can be ahead of
+      // this effect's cleanup.
+      if (abort.signal.aborted || !element?.isConnected) return;
+      if (state) takeOver(incoming);
+      else giveUp();
+    });
+    return () => abort.abort();
+  }, [incoming]);
+
+  useLayoutEffect(() => {
+    if (refocusRef.current) frameRef.current?.focus();
+    refocusRef.current = false;
+  }, [shown.url]);
+
+  useEffect(() => {
+    if (!notice || notice.focused) return;
+    const timer = setTimeout(() => setNotice(null), ARTIFACT_UPDATE_NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  const dismissNotice = () => {
+    setNotice(null);
+    frameRef.current?.focus();
+  };
+
+  useEffect(() => {
+    if (maximized) return () => setNotice(null);
+  }, [maximized]);
+
+  const status = (
+    <div
+      role="status"
+      className={cn(
+        maximized ? 'pointer-events-none absolute right-4 bottom-[max(1rem,env(safe-area-inset-bottom))] left-4 flex flex-col items-end gap-2' : 'empty:hidden',
+      )}
+    >
+      {notice && maximized && (
+        <div
+          className={NOTICE_CLASS}
+          onFocus={() => setNotice((current) => current && { ...current, focused: true })}
+          onBlur={() => setNotice((current) => current && { ...current, focused: false })}
+          data-testid="artifact-update-notice"
+        >
+          <span className="min-w-0 break-words">{m['page.live_sync_updated_by']({ name: notice.editorName })}</span>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7 shrink-0"
+            aria-label={m['page.live_sync_dismiss']()}
+            title={m['page.live_sync_dismiss']()}
+            onClick={dismissNotice}
+          >
+            <X className="h-4 w-4" />
+          </Button>
+        </div>
+      )}
+      {updateFailed && (
+        <div className={NOTICE_CLASS}>
+          <span className="min-w-0 break-words">{m['page.artifact.update_failed']()}</span>
+          <Button
+            variant="outline"
+            size="sm"
+            className="shrink-0"
+            onClick={() => {
+              frameRef.current?.focus();
+              onRetry();
+            }}
+          >
+            {m['page.artifact.retry_button']()}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+
+  // Present before it has anything to say, so that it is announced.
+  return (
+    <ArtifactFrameShell overlay={overlay} bridge={bridge} frameRef={frameRef} title={title} status={status} confirmRef={pendingRef}>
+      {/* Keyed by URL so that the frame taking over keeps its DOM node: a
+            moved iframe reloads. */}
+      {[shown, incoming].map((frame) => {
+        if (!frame) return null;
+        const hidden = frame !== shown;
+        // The hidden frame gets the height a freshly opened page has, so
+        // a viewport-sized artifact does not grow with every update.
+        const size = artifactFrameSize('page', maximized, hidden ? null : bridge.height);
+        return (
+          <iframe
+            key={frame.url}
+            ref={hidden ? incomingRef : frameRef}
+            data-frame={hidden ? 'incoming' : 'current'}
+            src={frame.src}
+            title={m['page.artifact.iframe_title']()}
+            aria-hidden={hidden || undefined}
+            tabIndex={hidden ? -1 : undefined}
+            onLoad={hidden ? () => setIncoming((current) => current && { ...current, loaded: true }) : undefined}
+            className={cn(size.className, hidden && 'invisible absolute inset-x-0 top-0')}
+            style={size.style}
+          />
+        );
+      })}
+    </ArtifactFrameShell>
+  );
+}
+
+/**
  * The page-body renderer for an HTML artifact Revision. Mints and runs
  * automatically once artifact delivery is confirmed enabled for the
  * displayed revision (see the auto-run effect below) — `PageView` is the
@@ -79,7 +334,7 @@ export function ArtifactView({ page }: ArtifactViewProps) {
   const appInfoQuery = useAppInfo();
   const mintMutation = useMintArtifactUrl();
 
-  // Bumped on every mint attempt and revision change — a mint
+  // Bumped on every mint attempt and page / revision change — a mint
   // response is only ever applied if the epoch it was issued under is still
   // current. This is strictly stronger than comparing `revisionId`: an A →
   // B → A revision round-trip leaves the revision id unchanged but must
@@ -92,7 +347,7 @@ export function ArtifactView({ page }: ArtifactViewProps) {
   //
   // Known residual ordering gap: the epoch bump below lands in a layout
   // effect, which runs synchronously in the SAME commit as the render-time
-  // `phase`/`runningUrl` reset underneath — but only once React actually
+  // state adjustment underneath — but only once React actually
   // re-renders this component for the new `revisionId` prop. If a stale
   // mint's microtask resolved in a window BEFORE that re-render is
   // scheduled (rather than after, as it always is for this component's
@@ -107,33 +362,22 @@ export function ArtifactView({ page }: ArtifactViewProps) {
   const mintArtifactUrl = mintMutation.mutateAsync;
   useLayoutEffect(() => {
     epochRef.current += 1;
-    // Returning to idle must not leave a minted URL/token reachable from
+    // A URL/token minted for another revision must not stay reachable from
     // TanStack Query's MutationCache. `reset()` detaches this component's
     // observer from the mutation, and paired with `useMintArtifactUrl`'s
     // `gcTime: 0` that makes it eligible for removal from the cache
     // immediately rather than lingering for the default 5-minute gcTime.
     // `resetMint` is `MutationObserver#reset`, bound once in its
     // constructor, so it is referentially stable across renders and this
-    // effect only actually fires on a revision change (or mount, where it
-    // is a harmless no-op).
+    // effect only actually fires on a page or revision change (or mount,
+    // where it is a harmless no-op).
     resetMint();
-  }, [revisionId, resetMint]);
+  }, [page._id, revisionId, resetMint]);
 
   const [phase, setPhase] = useState<ArtifactPhase>('idle');
-  const [runningUrl, setRunningUrl] = useState<string | null>(null);
+  const [content, setContent] = useState<ArtifactContent | null>(null);
   const [failureReason, setFailureReason] = useState<FailureReason>('generic');
-
-  // React's documented "adjust state during render when a prop changes"
-  // pattern: comparing the prop against a STATE mirror (never a ref) is the
-  // one construct the render phase is allowed to both read AND write,
-  // which is what lets this reset land in the SAME commit as the revision
-  // change — no separate effect, no stale iframe visible even for one frame.
-  const [resetForRevisionId, setResetForRevisionId] = useState(revisionId);
-  if (resetForRevisionId !== revisionId) {
-    setResetForRevisionId(revisionId);
-    setPhase('idle');
-    setRunningUrl(null);
-  }
+  const [updateFailed, setUpdateFailed] = useState(false);
 
   const appInfoData = appInfoQuery.data;
   const enabledKnown = !appInfoQuery.isLoading && !appInfoQuery.isError && appInfoData != null;
@@ -154,22 +398,40 @@ export function ArtifactView({ page }: ArtifactViewProps) {
     configuredWebOrigin !== null &&
     normalizeOrigin(deliveryOrigin) !== normalizeOrigin(configuredWebOrigin);
 
+  const runnable = enabledKnown && deliveryEnabled && !configMismatch;
+
+  // React's documented "adjust state during render when a prop changes"
+  // pattern: comparing the prop against a STATE mirror (never a ref) is the
+  // one construct the render phase is allowed to both read AND write,
+  // which is what lets this reset land in the SAME commit as the change. A
+  // running artifact stays on screen across a new revision of the same page;
+  // everything else starts over.
+  const [seen, setSeen] = useState({ pageId: page._id, revisionId });
+  if (seen.pageId !== page._id || seen.revisionId !== revisionId) {
+    setSeen({ pageId: page._id, revisionId });
+    setUpdateFailed(false);
+    if (seen.pageId !== page._id || phase !== 'running' || !runnable) {
+      setPhase('idle');
+      setContent(null);
+    }
+  }
+
   let effectiveState: ArtifactRunState = phase;
   if (!enabledKnown) effectiveState = 'unknown';
   else if (phase === 'idle' && configMismatch) effectiveState = 'failed';
   else if (phase === 'idle' && !deliveryEnabled) effectiveState = 'disabled';
   const effectiveReason: FailureReason = phase === 'failed' ? failureReason : 'origin-mismatch';
 
-  // No `isPending` guard: the synchronous move to `minting` is what stops a
-  // second call (the button that could fire it unmounts), and a pending
-  // mint from the previous revision must not block this one's.
-  const handleRun = useCallback(async () => {
+  const revisedAt = page.revision.createdAt;
+  const editorName = pageUserDisplayName(page.lastUpdateUser);
+
+  /** Mints for the displayed revision. Null when a later change has made the answer moot. */
+  const mint = useCallback(async (): Promise<{ content: ArtifactContent } | { failure: FailureReason } | null> => {
     epochRef.current += 1;
     const epoch = epochRef.current;
-    setPhase('minting');
     try {
       const data = await mintArtifactUrl({ pageId: page._id, revisionId });
-      if (epochRef.current !== epoch) return;
+      if (epochRef.current !== epoch) return null;
       const mintedOrigin = normalizeOrigin(data.url);
       if (mintedOrigin === null || mintedOrigin !== deliveryOrigin) {
         // The mutation still holds this URL/token in TanStack's
@@ -178,21 +440,54 @@ export function ArtifactView({ page }: ArtifactViewProps) {
         // reachable until some later state change happens to reset the
         // mutation.
         resetMint();
-        setFailureReason('origin-mismatch');
-        setPhase('failed');
-        return;
+        return { failure: 'origin-mismatch' };
       }
-      setRunningUrl(data.url);
-      setPhase('running');
+      return { content: { url: data.url, revision: { _id: revisionId, createdAt: revisedAt }, editorName } };
     } catch (error) {
-      if (epochRef.current !== epoch) return;
-      setFailureReason(error instanceof ArtifactUrlUnavailableFailure && error.reason === 'ARTIFACT_DELIVERY_NOT_CONFIGURED' ? 'delivery-disabled' : 'generic');
-      setPhase('failed');
+      if (epochRef.current !== epoch) return null;
+      return {
+        failure: error instanceof ArtifactUrlUnavailableFailure && error.reason === 'ARTIFACT_DELIVERY_NOT_CONFIGURED' ? 'delivery-disabled' : 'generic',
+      };
     }
-  }, [mintArtifactUrl, resetMint, page._id, revisionId, deliveryOrigin]);
+  }, [mintArtifactUrl, resetMint, page._id, revisionId, revisedAt, editorName, deliveryOrigin]);
 
-  // `idle` is left the moment `handleRun` starts, and only a revision switch
-  // returns to it, so this fires once per revision.
+  // No `isPending` guard: the synchronous move to `minting` is what stops a
+  // second call (the button that could fire it unmounts), and a pending
+  // mint from the previous revision must not block this one's.
+  const handleRun = useCallback(async () => {
+    setPhase('minting');
+    const result = await mint();
+    if (!result) return;
+    if ('failure' in result) {
+      setFailureReason(result.failure);
+      setPhase('failed');
+      return;
+    }
+    setContent(result.content);
+    setPhase('running');
+  }, [mint]);
+
+  // A newer revision under a running artifact: the old content stays until
+  // the new URL is here, and stays for good if there is none.
+  const handleUpdate = useCallback(async () => {
+    const result = await mint();
+    if (!result) return;
+    if ('content' in result) {
+      setContent(result.content);
+      return;
+    }
+    resetMint();
+    if (result.failure === 'delivery-disabled') {
+      setContent(null);
+      setFailureReason(result.failure);
+      setPhase('failed');
+    } else {
+      setUpdateFailed(true);
+    }
+  }, [mint, resetMint]);
+
+  // `idle` is left the moment `handleRun` starts, and only a page or revision
+  // switch returns to it, so this fires once per revision.
   const shouldAutoRun = effectiveState === 'idle';
   useEffect(() => {
     if (shouldAutoRun) {
@@ -204,15 +499,30 @@ export function ArtifactView({ page }: ArtifactViewProps) {
     }
   }, [shouldAutoRun, handleRun]);
 
-  if (effectiveState === 'running' && runningUrl) {
+  const stale = content !== null && content.revision._id !== revisionId;
+  const shouldUpdate = effectiveState === 'running' && runnable && stale && !updateFailed;
+  useEffect(() => {
+    // Every `setState` in there follows the await on the mint.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (shouldUpdate) void handleUpdate();
+  }, [shouldUpdate, handleUpdate]);
+
+  if (effectiveState === 'running' && content) {
     return (
-      <MaximizableArtifactFrame
-        key={runningUrl}
-        variant="page"
-        iframeTitle={m['page.artifact.iframe_title']()}
-        src={`/_artifact-frame?src=${encodeURIComponent(runningUrl)}`}
+      <RunningArtifact
+        key={page._id}
+        content={content}
+        stale={stale}
         title={pageDisplayName(page.path) || page.path}
         pagePath={page.path}
+        updateFailed={updateFailed}
+        onFrameFailed={() => setUpdateFailed(true)}
+        onRetry={() => {
+          setUpdateFailed(false);
+          // A failed frame leaves `content` current, so nothing else would
+          // mint the new URL it needs.
+          if (!stale) void handleUpdate();
+        }}
       />
     );
   }

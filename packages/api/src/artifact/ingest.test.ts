@@ -908,14 +908,36 @@ describe('ingestHtmlArtifact', () => {
       expectRejected(fn, 'AI-R17', 'CSS_FUNCTION_FORBIDDEN');
     });
 
-    it('rejects a pseudo-class function used as an ordinary rule selector, outside @supports selector()', async () => {
-      // `a:has(b)` parses (once the leading `:` is stripped off as a `div`)
-      // as an ordinary value-parser `function` node named `has`, so it is
-      // judged by the same closed function-name allowlist as a CSS value —
-      // `@supports selector(:has(a))`'s exemption applies only inside
-      // `selector()`, per AC-AI-7.
-      const result = await ingestValid({ style: 'a:has(b) { color: red; }' });
-      expectRejected(result, 'AI-R17', 'CSS_FUNCTION_FORBIDDEN');
+    it.each([
+      'a:has(b)',
+      'li:not(:last-child)',
+      ':where(.a, .b) > :is(h1, h2)',
+      'tr:nth-child(2n + 1 of .row)',
+      'p:nth-last-of-type(2)',
+      ':lang(ja)',
+      ':host(.dark)',
+      '::view-transition-old(root)',
+      '.space > :not([hidden], [data-state="closed"]) ~ :not([hidden])',
+      '.a\\:b:HAS(> img)',
+    ])('accepts a pseudo-class function in the selector %s', async (selector) => {
+      expectAccepted(await ingestValid({ style: `${selector} { color: red; }` }));
+      expectAccepted(await ingestValid({ style: `@layer base { .x { &${selector.startsWith(':') ? selector : `:is(${selector})`} { color: red; } } }` }));
+    });
+
+    it('accepts a pseudo-class function in the parameters of @scope', async () => {
+      expectAccepted(await ingestValid({ style: '@scope (.card:not(.flat)) to (:is(footer, aside)) { p { color: red; } }' }));
+    });
+
+    it.each(['a:unknown-pseudo(b)', 'a:calc(1)', 'a:not(:unknown-pseudo(b))'])('rejects the unlisted function in the selector %s', async (selector) => {
+      expectRejected(await ingestValid({ style: `${selector} { color: red; }` }), 'AI-R17', 'CSS_FUNCTION_FORBIDDEN');
+    });
+
+    it('rejects an external url() inside a pseudo-class function', async () => {
+      expectRejected(await ingestValid({ style: 'a:not(url(https://example.com/x)) { color: red; }' }), 'AI-R19', 'URL_FORBIDDEN');
+    });
+
+    it.each(['has(b)', 'not(b)', 'where(b)', 'nth-child(2)'])('rejects the pseudo-class function %s used as a property value', async (fn) => {
+      expectRejected(await ingestValid({ style: `a { color: ${fn}; }` }), 'AI-R17', 'CSS_FUNCTION_FORBIDDEN');
     });
 
     it('rejects selector() used outside @supports as an ordinary property value — the pseudo-class inside it is judged normally', async () => {
@@ -1002,6 +1024,45 @@ describe('ingestHtmlArtifact', () => {
       // *parent at-rule*, not its property name alone.
       const result = await ingestValid({ style: 'a { src: url(data:font/woff2;base64,AAAA); }' });
       expectRejected(result, 'AI-R19', 'URL_FORBIDDEN');
+    });
+
+    // Browsers end a string at an unescaped newline and an unquoted url( at its
+    // first `)`, so the CSS hidden behind either one would run uninspected.
+    it.each([
+      ['a newline in a selector string', 'a:is(.x, [title="x\n] ) { color: red } @font-face { src: url(https://example.com/x) } "]) { color: red; }'],
+      ['a newline in a plain selector string', 'a[title="x\n] { color: red } "] { color: red; }'],
+      ['a newline in a value string', 'a { content: "x\n; background: red"; }'],
+    ])('rejects %s', async (_name, style) => {
+      expectRejected(await ingestValid({ style }), 'AI-R15');
+    });
+
+    it('accepts an escaped newline in a string', async () => {
+      expectAccepted(await ingestValid({ style: 'a::before { content: "x\\\ny"; }' }));
+    });
+
+    it.each([
+      ':is(\\75rl(#f"), .x) { color: red } /* ")) { color: red; }',
+      '@scope (:is(\\75rl(#f"), .x) { p { color: red } } /* "))) { p { color: red; } }',
+      'a { background: \\75rl(#f") } b { color: red } /* "); }',
+      'a { background: URL(#f") } b { color: red } /* "); }',
+    ])('rejects a url() that hides CSS behind a quote: %s', async (style) => {
+      expectRejected(await ingestValid({ style }), 'AI-R19', 'URL_FORBIDDEN');
+    });
+
+    it('limits the length of a string in a selector', async () => {
+      const selector = (length: number) => `a:not([title="${'a'.repeat(length)}"]) { color: red; }`;
+      expectAccepted(await ingestValid({ style: selector(1024) }));
+      expectRejected(await ingestValid({ style: selector(1025) }), 'AI-R18', 'CSS_STRING_ARGUMENT_FORBIDDEN');
+    });
+
+    it('accepts a string as a var() fallback, but not one that an unlisted function would load', async () => {
+      expectAccepted(await ingestValid({ style: 'html { font-family: var(--font, system-ui, "Apple Color Emoji", "Segoe UI"); }' }));
+      expectRejected(await ingestValid({ style: `a { content: var(--x, "${'a'.repeat(1025)}"); }` }), 'AI-R18', 'CSS_STRING_ARGUMENT_FORBIDDEN');
+      expectRejected(
+        await ingestValid({ style: 'a { background: image-set(var(--x, "https://example.com/x.png") 1x); }' }),
+        'AI-R17',
+        'CSS_FUNCTION_FORBIDDEN',
+      );
     });
 
     it('quoted url() argument is not treated as a CSS_STRING_ARGUMENT_FORBIDDEN violation', async () => {

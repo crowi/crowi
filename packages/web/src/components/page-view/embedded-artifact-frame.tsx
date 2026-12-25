@@ -9,12 +9,19 @@
 import { m } from '@paraglide/messages.js';
 import { RotateCw } from 'lucide-react';
 import { createContext, isValidElement, type ReactElement, type ReactNode, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { normalizeOrigin } from '@/components/page-view/artifact-frame-bridge';
-import { ArtifactFrameTitle, EmbeddedSandboxNotice, MaximizableArtifactFrame } from '@/components/page-view/maximizable-artifact-frame';
+import { normalizeOrigin, useArtifactFrameBridge } from '@/components/page-view/artifact-frame-bridge';
+import {
+  ArtifactFrameShell,
+  ArtifactFrameTitle,
+  artifactFrameSize,
+  EmbeddedSandboxNotice,
+  useArtifactMaximize,
+} from '@/components/page-view/maximizable-artifact-frame';
 import { Button } from '@/components/ui/button';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { useAppInfo } from '@/lib/use-app-info';
 import { useMintEmbeddedArtifactUrl } from '@/lib/use-artifact-url';
+import { cn } from '@/lib/utils';
 
 /** How many frames one page view starts by itself; the rest wait for the reader. */
 export const EMBEDDED_ARTIFACT_AUTO_MOUNT_LIMIT = 8;
@@ -64,6 +71,47 @@ export function useEmbeddedArtifactParagraph(attachmentId: string, children: Rea
   if (!context) return null;
   const title = textContent(children).trim() || m['page.artifact.embedded_default_title']();
   return <EmbeddedArtifactBlock key={attachmentId} attachmentId={attachmentId} title={title} />;
+}
+
+interface RunningFrameProps {
+  src: string;
+  /** Changes with every document loaded into the frame. */
+  epoch: number;
+  reloading: boolean;
+  title: string;
+  pagePath: string;
+  onReload: () => void;
+}
+
+/** Outlives a reload, which replaces only the iframe: removing the rest would close the overlay and drop the height. */
+function RunningFrame({ src, epoch, reloading, title, pagePath, onReload }: RunningFrameProps) {
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  const bridge = useArtifactFrameBridge(frameRef, pagePath, epoch);
+  const overlay = useArtifactMaximize('embedded', frameRef);
+  const { className, style } = artifactFrameSize('embedded', overlay.maximized, bridge.height);
+  return (
+    <ArtifactFrameShell
+      overlay={overlay}
+      bridge={bridge}
+      frameRef={frameRef}
+      title={title}
+      actions={
+        <Button type="button" variant="ghost" size="sm" disabled={reloading} onClick={onReload} className="text-muted-foreground hover:text-foreground">
+          <RotateCw className="mr-1 h-4 w-4" />
+          {m['page.artifact.reload']()}
+        </Button>
+      }
+    >
+      <iframe
+        key={epoch}
+        ref={frameRef}
+        src={`/_artifact-frame?src=${encodeURIComponent(src)}`}
+        title={title}
+        className={cn('block border-0', className)}
+        style={style}
+      />
+    </ArtifactFrameShell>
+  );
 }
 
 type Phase =
@@ -176,27 +224,7 @@ export function EmbeddedArtifactBlock({ attachmentId, title }: { attachmentId: s
           </a>
         </div>
       ) : phase.kind === 'running' ? (
-        <MaximizableArtifactFrame
-          variant="embedded"
-          src={`/_artifact-frame?src=${encodeURIComponent(phase.url)}`}
-          title={title}
-          iframeTitle={title}
-          pagePath={pagePath}
-          documentKey={phase.epoch}
-          actions={
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={phase.reloading}
-              onClick={() => void run()}
-              className="text-muted-foreground hover:text-foreground"
-            >
-              <RotateCw className="mr-1 h-4 w-4" />
-              {m['page.artifact.reload']()}
-            </Button>
-          }
-        />
+        <RunningFrame src={phase.url} epoch={phase.epoch} reloading={phase.reloading} title={title} pagePath={pagePath} onReload={() => void run()} />
       ) : (
         <>
           <div className="border-b px-3 py-2">

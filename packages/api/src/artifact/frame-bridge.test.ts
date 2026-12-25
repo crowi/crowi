@@ -1,4 +1,14 @@
-import { ARTIFACT_ESCAPE_MESSAGE_TYPE, ARTIFACT_HEIGHT_MESSAGE_TYPE, ARTIFACT_LINK_MAX_LENGTH, ARTIFACT_NAVIGATE_MESSAGE_TYPE } from '@crowi/api-contract';
+import {
+  ARTIFACT_ESCAPE_MESSAGE_TYPE,
+  ARTIFACT_HEIGHT_MESSAGE_TYPE,
+  ARTIFACT_LINK_MAX_LENGTH,
+  ARTIFACT_NAVIGATE_MESSAGE_TYPE,
+  ARTIFACT_STATE_HASH_MAX_LENGTH,
+  ARTIFACT_STATE_MESSAGE_TYPE,
+  ARTIFACT_STATE_REQUEST_MESSAGE_TYPE,
+  ARTIFACT_STATE_RESTORE_MESSAGE_TYPE,
+  ArtifactStateMessageSchema,
+} from '@crowi/api-contract';
 import { sha256Token } from 'src/test/artifact-fixtures';
 
 import { DEFAULT_ARTIFACT_MAX_BYTES } from './constants';
@@ -185,6 +195,9 @@ function runBridge(initial: { content: number; frame: number; scrollbar?: number
   let loadListener: (() => void) | null = null;
   const keydownListeners: ((event: { key: string; defaultPrevented: boolean }) => void)[] = [];
   const timers: (() => void)[] = [];
+  let messageListener: ((event: { source: unknown; data: unknown }) => void) | null = null;
+  const states: unknown[] = [];
+  const scrolls: unknown[] = [];
 
   const contentHeight = () => {
     if (layout.vhScale !== undefined) return Math.ceil(layout.frame * layout.vhScale) + (layout.vhExtra ?? 0);
@@ -200,7 +213,8 @@ function runBridge(initial: { content: number; frame: number; scrollbar?: number
   };
   const target = {
     postMessage: (message: { type: string; height?: number }) => {
-      if (message.type === ARTIFACT_ESCAPE_MESSAGE_TYPE) escapes += 1;
+      if (message.type === ARTIFACT_STATE_MESSAGE_TYPE) states.push(message);
+      else if (message.type === ARTIFACT_ESCAPE_MESSAGE_TYPE) escapes += 1;
       else {
         expect(message.type).toBe(ARTIFACT_HEIGHT_MESSAGE_TYPE);
         posted.push(message.height ?? Number.NaN);
@@ -212,7 +226,16 @@ function runBridge(initial: { content: number; frame: number; scrollbar?: number
     get innerHeight() {
       return layout.frame;
     },
-    addEventListener: (type: string, listener: (event: { key: string; defaultPrevented: boolean }) => void) => {
+    scrollX: 0,
+    scrollY: 0,
+    location: { hash: '' },
+    scrollTo(position: { left: number; top: number; behavior: string }) {
+      scrolls.push(position);
+      this.scrollX = position.left;
+      this.scrollY = position.top;
+    },
+    addEventListener: (type: string, listener: (event: any) => void) => {
+      if (type === 'message') messageListener = listener;
       if (type === 'load') loadListener = () => listener({ key: '', defaultPrevented: false });
       if (type === 'keydown') keydownListeners.push(listener);
     },
@@ -268,7 +291,23 @@ function runBridge(initial: { content: number; frame: number; scrollbar?: number
     layout.frame = posted.at(-1) ?? layout.frame;
     fire();
   };
-  return { layout, posted, escapes: () => escapes, fire, mutate, load, press, runTimers, mutationOptions: () => mutationOptions, applyLastReport };
+  const receive = (data: unknown, source: unknown = target) => messageListener?.({ source, data });
+  return {
+    window,
+    states,
+    scrolls,
+    receive,
+    layout,
+    posted,
+    escapes: () => escapes,
+    fire,
+    mutate,
+    load,
+    press,
+    runTimers,
+    mutationOptions: () => mutationOptions,
+    applyLastReport,
+  };
 }
 
 describe('the frame bridge reporting height from inside the artifact', () => {
@@ -685,5 +724,45 @@ describe('the navigation guard', () => {
   it('swallows a postMessage failure', () => {
     const guard = runGuard({ throwOnPost: true });
     expect(() => guard.dispatch('click', [link()])).not.toThrow();
+  });
+});
+
+describe('the frame bridge carrying the reader across a new revision', () => {
+  const request = { type: ARTIFACT_STATE_REQUEST_MESSAGE_TYPE };
+
+  it('answers the wiki page with the scroll position and the fragment, in the shape the page accepts', () => {
+    const bridge = runBridge({ content: 3000, frame: 630 });
+    bridge.window.scrollY = 420;
+    bridge.window.location.hash = '#tab-2';
+    bridge.receive(request);
+    expect(bridge.states).toEqual([{ type: ARTIFACT_STATE_MESSAGE_TYPE, x: 0, y: 420, hash: '#tab-2' }]);
+    expect(ArtifactStateMessageSchema.safeParse(bridge.states[0]).success).toBe(true);
+  });
+
+  it.each([
+    ['no fragment', ''],
+    ['an overlong fragment', `#${'a'.repeat(ARTIFACT_STATE_HASH_MAX_LENGTH)}`],
+  ])('leaves %s out of the answer', (_label, hash) => {
+    const bridge = runBridge({ content: 3000, frame: 630 });
+    bridge.window.location.hash = hash;
+    bridge.receive(request);
+    expect(bridge.states).toEqual([{ type: ARTIFACT_STATE_MESSAGE_TYPE, x: 0, y: 0 }]);
+  });
+
+  it('scrolls where it is told, instantly, and answers once it has', () => {
+    const bridge = runBridge({ content: 3000, frame: 630 });
+    bridge.receive({ type: ARTIFACT_STATE_RESTORE_MESSAGE_TYPE, x: 3, y: 900 });
+    expect(bridge.scrolls).toEqual([{ left: 3, top: 900, behavior: 'instant' }]);
+    expect(bridge.states).toEqual([{ type: ARTIFACT_STATE_MESSAGE_TYPE, x: 3, y: 900 }]);
+  });
+
+  it('ignores any sender other than the wiki page, and other messages', () => {
+    const bridge = runBridge({ content: 3000, frame: 630 });
+    bridge.receive(request, {});
+    bridge.receive({ type: ARTIFACT_STATE_RESTORE_MESSAGE_TYPE, x: 0, y: 900 }, {});
+    bridge.receive({ type: 'something-else' });
+    bridge.receive(null);
+    expect(bridge.states).toEqual([]);
+    expect(bridge.scrolls).toEqual([]);
   });
 });

@@ -1,19 +1,20 @@
 'use client';
 
 /**
- * A running artifact's frame with its maximize control, shared by the artifact page and by artifacts embedded in a
- * Markdown body: the outer iframe, the held-link confirmation and the sandbox notice.
+ * What surrounds a running artifact's iframe, shared by the artifact page and by artifacts embedded in a Markdown
+ * body: the maximize control and the overlay it opens, the held-link confirmation and the sandbox notice. The iframe
+ * itself is the caller's.
  *
  * Maximizing restyles this same block into a viewport-filling overlay instead of moving the iframe into a dialog:
  * moving an iframe reloads it, which would drop whatever the reader did inside the artifact and, once the one-minute
- * signed URL has expired, fail to load at all. For the same reason the iframe keeps its place in the element tree in
+ * signed URL has expired, fail to load at all. For the same reason `children` keeps its place in the element tree in
  * every state here.
  */
 import { ARTIFACT_ESCAPE_MESSAGE_TYPE } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { Fullscreen, Maximize2, Minimize2 } from 'lucide-react';
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArtifactNavigateConfirm, isFromArtifact, useArtifactFrameBridge } from '@/components/page-view/artifact-frame-bridge';
+import { type ReactNode, type Ref, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ArtifactNavigateConfirm, isFromArtifact, type useArtifactFrameBridge } from '@/components/page-view/artifact-frame-bridge';
 import { usePageContentOverlay } from '@/components/page-view/page-content-boundary';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -28,6 +29,12 @@ function isForwardedEscape(data: unknown): boolean {
   return typeof data === 'object' && data !== null && (data as { type?: unknown }).type === ARTIFACT_ESCAPE_MESSAGE_TYPE;
 }
 
+/**
+ * `page`: the artifact is the page. `embedded`: it sits inside a Markdown body, whose containment traps
+ * `position: fixed`, so its overlay goes to the browser's top layer.
+ */
+type ArtifactFrameVariant = 'page' | 'embedded';
+
 export function ArtifactFrameTitle({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="min-w-0 flex-1">
@@ -39,34 +46,12 @@ export function ArtifactFrameTitle({ title, children }: { title: string; childre
   );
 }
 
-interface MaximizableArtifactFrameProps {
-  /**
-   * `page`: the artifact is the page. `embedded`: it sits inside a Markdown body, whose containment traps
-   * `position: fixed`, so its overlay goes to the browser's top layer.
-   */
-  variant: 'page' | 'embedded';
-  src: string;
-  title: string;
-  iframeTitle: string;
-  pagePath: string;
-  /** Changes with every document loaded into the frame; a change replaces the iframe and nothing around it. */
-  documentKey?: number;
-  /** Controls shown beside the maximize button in every state. */
-  actions?: ReactNode;
-}
-
-/**
- * Inline, the frame is sized to the artifact's content height once the artifact reports it (delivery appends a frame
- * bridge to every served artifact); until then — or if it never does — it keeps a fixed height and the artifact
- * scrolls inside it.
- */
-export function MaximizableArtifactFrame({ variant, src, title, iframeTitle, pagePath, documentKey, actions }: MaximizableArtifactFrameProps) {
+/** Whether, and how, an artifact's frame currently fills the window; `ArtifactFrameShell` draws it. */
+export function useArtifactMaximize(variant: ArtifactFrameVariant, frameRef: RefObject<HTMLIFrameElement | null>) {
   const embedded = variant === 'embedded';
   const placeRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const frameRef = useRef<HTMLIFrameElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
-  const { height, pending, confirmPending, dismissPending } = useArtifactFrameBridge(frameRef, pagePath, documentKey);
   const [maximized, setMaximized] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [heldHeight, setHeldHeight] = useState<number | null>(null);
@@ -122,7 +107,7 @@ export function MaximizableArtifactFrame({ variant, src, title, iframeTitle, pag
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('message', onMessage);
     };
-  }, [maximized]);
+  }, [maximized, frameRef]);
 
   useEffect(() => {
     if (maximized || heldHeight === null) return;
@@ -146,6 +131,49 @@ export function MaximizableArtifactFrame({ variant, src, title, iframeTitle, pag
     else void containerRef.current?.requestFullscreen().catch(() => undefined);
   };
 
+  return {
+    embedded,
+    placeRef,
+    containerRef,
+    toggleRef,
+    maximized,
+    fullscreen,
+    heldHeight,
+    fullscreenAvailable,
+    maximizeAvailable,
+    toggleMaximized,
+    toggleFullscreen,
+  };
+}
+
+/**
+ * The size of the iframe on screen. Inline it follows the content height once the artifact reports it (delivery
+ * appends a frame bridge to every served artifact); until then — or if it never does — it keeps a fixed height and the
+ * artifact scrolls inside it.
+ */
+export function artifactFrameSize(variant: ArtifactFrameVariant, maximized: boolean, height: number | null) {
+  return {
+    className: cn('w-full', maximized ? 'block h-full' : height === null && (variant === 'embedded' ? 'h-80' : 'h-[70vh] min-h-[480px]')),
+    style: maximized || height === null ? undefined : { height },
+  };
+}
+
+interface ArtifactFrameShellProps {
+  overlay: ReturnType<typeof useArtifactMaximize>;
+  bridge: ReturnType<typeof useArtifactFrameBridge>;
+  frameRef: RefObject<HTMLIFrameElement | null>;
+  title: string;
+  /** Controls shown beside the maximize button in every state. */
+  actions?: ReactNode;
+  /** Drawn over the overlay's lower end, inside the only part of the page full screen shows. */
+  status?: ReactNode;
+  confirmRef?: Ref<HTMLDivElement>;
+  children: ReactNode;
+}
+
+export function ArtifactFrameShell({ overlay, bridge, frameRef, title, actions, status, confirmRef, children }: ArtifactFrameShellProps) {
+  const { embedded, placeRef, containerRef, toggleRef, maximized, fullscreen, heldHeight, fullscreenAvailable, maximizeAvailable } = overlay;
+  const { pending, confirmPending, dismissPending } = bridge;
   return (
     <div ref={placeRef} style={heldHeight === null ? undefined : maximized ? { height: heldHeight } : { minHeight: heldHeight }}>
       <div
@@ -191,13 +219,20 @@ export function MaximizableArtifactFrame({ variant, src, title, iframeTitle, pag
           <div className="flex shrink-0 gap-1">
             {actions}
             {maximized && fullscreenAvailable && (
-              <Button type="button" variant="ghost" size="sm" onClick={toggleFullscreen} className="text-muted-foreground hover:text-foreground">
+              <Button type="button" variant="ghost" size="sm" onClick={overlay.toggleFullscreen} className="text-muted-foreground hover:text-foreground">
                 <Fullscreen className="mr-1 h-4 w-4" />
                 {fullscreen ? m['page.artifact.exit_fullscreen']() : m['page.artifact.enter_fullscreen']()}
               </Button>
             )}
             {maximizeAvailable && (
-              <Button ref={toggleRef} type="button" variant="ghost" size="sm" onClick={toggleMaximized} className="text-muted-foreground hover:text-foreground">
+              <Button
+                ref={toggleRef}
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={overlay.toggleMaximized}
+                className="text-muted-foreground hover:text-foreground"
+              >
                 {maximized ? <Minimize2 className="mr-1 h-4 w-4" /> : <Maximize2 className="mr-1 h-4 w-4" />}
                 {maximized ? m['page.artifact.restore']() : m['page.artifact.maximize']()}
               </Button>
@@ -208,21 +243,11 @@ export function MaximizableArtifactFrame({ variant, src, title, iframeTitle, pag
             and the notice follows it inside one scroll region: a footer held at
             the bottom of the screen ate a large share of a phone's height for as
             long as the overlay stayed open. */}
-        <div className={cn(maximized ? 'min-h-0 flex-1 overflow-y-auto' : !embedded && 'space-y-2')}>
-          <iframe
-            key={documentKey}
-            ref={frameRef}
-            src={src}
-            title={iframeTitle}
-            className={cn(
-              'w-full',
-              embedded && 'block border-0',
-              maximized ? 'block h-full' : height === null && (embedded ? 'h-80' : 'h-[70vh] min-h-[480px]'),
-            )}
-            style={maximized || height === null ? undefined : { height }}
-          />
+        <div className={cn('relative', maximized ? 'min-h-0 flex-1 overflow-y-auto' : !embedded && 'space-y-2')}>
+          {children}
           {pending && (
             <ArtifactNavigateConfirm
+              ref={confirmRef}
               pending={pending}
               onConfirm={confirmPending}
               onDismiss={dismissPending}
@@ -236,6 +261,7 @@ export function MaximizableArtifactFrame({ variant, src, title, iframeTitle, pag
             </div>
           )}
         </div>
+        {status}
         {maximized && <span tabIndex={0} data-testid="artifact-focus-end" onFocus={() => toggleRef.current?.focus()} />}
       </div>
     </div>

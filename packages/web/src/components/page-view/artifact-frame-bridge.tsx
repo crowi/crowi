@@ -7,7 +7,7 @@
 import { ARTIFACT_HEIGHT_MESSAGE_TYPE, type ArtifactNavigateMessage, ArtifactNavigateMessageSchema } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { useRouter } from 'next/navigation';
-import { type RefObject, useLayoutEffect, useState } from 'react';
+import { type Ref, type RefObject, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { type ArtifactNavigationTarget, resolveArtifactNavigation } from '@/lib/artifact-navigation';
 import { isParentInputQuiet } from '@/lib/parent-input-clock';
@@ -32,7 +32,7 @@ export const MAX_ARTIFACT_FRAME_HEIGHT = 100_000;
  * the sender is recognised by window identity instead: the one frame inside
  * `/_artifact-frame`, which `frame` loads.
  */
-export function isFromArtifact(frame: HTMLIFrameElement | null, event: MessageEvent): boolean {
+export function isFromArtifact(frame: HTMLIFrameElement | null, event: Pick<MessageEvent, 'source'>): boolean {
   const artifactWindow = frame?.contentWindow?.frames[0];
   if (!artifactWindow) return false;
   return event.source === artifactWindow;
@@ -88,11 +88,20 @@ function followArtifactLink(target: ArtifactNavigationTarget, disposition: Dispo
  * the artifact (see `isParentInputQuiet`), held until the reader confirms it.
  * Links resolve against `pagePath`, the page showing the frame. A caller that replaces the iframe passes a new
  * `documentKey` with it: a link held for the old document is dropped, the height stays until the new one reports.
+ * `incomingRef` names a hidden frame loading behind the one on screen: of what it says, only its height is kept, for
+ * when it is the one in `frameRef`.
  */
-export function useArtifactFrameBridge(frameRef: RefObject<HTMLIFrameElement | null>, pagePath: string, documentKey?: number) {
+export function useArtifactFrameBridge(
+  frameRef: RefObject<HTMLIFrameElement | null>,
+  pagePath: string,
+  documentKey?: number | string,
+  incomingRef?: RefObject<HTMLIFrameElement | null>,
+) {
   const router = useRouter();
   const [height, setHeight] = useState<number | null>(null);
   const [pending, setPending] = useState<PendingNavigation | null>(null);
+  // The bridge reports a height once, so the hidden frame's is kept until that frame is the one on screen.
+  const incomingHeightRef = useRef<{ source: MessageEventSource | null; height: number } | null>(null);
 
   // Registered in a layout effect so that, when the page path changes while the
   // frame stays mounted, the old listener is gone and the new one (reading the
@@ -110,10 +119,13 @@ export function useArtifactFrameBridge(frameRef: RefObject<HTMLIFrameElement | n
       else setPending({ target, disposition: message.data.disposition });
     };
     const onMessage = (event: MessageEvent) => {
-      if (!isFromArtifact(frameRef.current, event)) return;
       const reported = readReportedHeight(event.data);
-      if (reported !== null) setHeight(reported);
-      else navigate(event.data);
+      if (isFromArtifact(frameRef.current, event)) {
+        if (reported !== null) setHeight(reported);
+        else navigate(event.data);
+      } else if (reported !== null && incomingRef && isFromArtifact(incomingRef.current, event)) {
+        incomingHeightRef.current = { source: event.source, height: reported };
+      }
     };
     window.addEventListener('message', onMessage);
     return () => {
@@ -121,7 +133,13 @@ export function useArtifactFrameBridge(frameRef: RefObject<HTMLIFrameElement | n
       // A held link belongs to the document and the path this listener read.
       setPending(null);
     };
-  }, [frameRef, pagePath, router, documentKey]);
+  }, [frameRef, incomingRef, pagePath, router, documentKey]);
+
+  useLayoutEffect(() => {
+    const reported = incomingHeightRef.current;
+    if (reported && isFromArtifact(frameRef.current, reported)) setHeight(reported.height);
+    incomingHeightRef.current = null;
+  }, [frameRef, documentKey]);
 
   const confirmPending = () => {
     if (!pending) return;
@@ -139,14 +157,17 @@ export function ArtifactNavigateConfirm({
   onConfirm,
   onDismiss,
   className,
+  ref,
 }: {
   pending: PendingNavigation;
   onConfirm: () => void;
   onDismiss: () => void;
   className?: string;
+  ref?: Ref<HTMLDivElement>;
 }) {
   return (
     <div
+      ref={ref}
       role="group"
       aria-label={m['page.artifact.navigate_confirm_label']()}
       className={cn('flex flex-wrap items-center gap-2 rounded-md border bg-muted/50 px-3 py-2 text-sm', className)}

@@ -1538,6 +1538,7 @@
   "page.artifact.reload": "再読み込み",
   "page.artifact.restore": "元に戻す",
   "page.artifact.retry_button": "再試行",
+  "page.artifact.update_failed": "このページの更新を読み込めませんでした",
   "page.artifact.sandbox_notice_generated": "sandbox 化された agent 生成コンテンツを実行しています。",
   "page.artifact.sandbox_notice_input_note": "ここに入力した内容が外部に送信されないことは保証されません。",
   "page.artifact_download_failed": "HTML のダウンロードに失敗しました",
