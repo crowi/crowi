@@ -1,6 +1,12 @@
 import CrowiKit
 import SwiftUI
 
+/// A second way out of a failed load, offered under Retry.
+struct LoadFailureAction {
+    let title: LocalizedStringKey
+    let run: @MainActor () -> Void
+}
+
 /// What failed, why, and a way to try again: the body of a screen that has
 /// nothing else to show.
 struct LoadFailureView: View {
@@ -8,6 +14,7 @@ struct LoadFailureView: View {
     let failure: DisplayableFailure
     /// `nil` when trying again cannot help.
     let retry: (@MainActor () async -> Void)?
+    var secondaryAction: LoadFailureAction? = nil
 
     var body: some View {
         ContentUnavailableView {
@@ -18,6 +25,9 @@ struct LoadFailureView: View {
             if let retry {
                 Button("Retry") { Task { await retry() } }
                     .buttonStyle(.bordered)
+            }
+            if let secondaryAction {
+                Button(secondaryAction.title, action: secondaryAction.run)
             }
         }
     }
