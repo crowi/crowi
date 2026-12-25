@@ -17,7 +17,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { Switch } from '@/components/ui/switch';
-import { useAdminAuthProviders, useSetAuthProviderEnabled } from '@/lib/use-admin-auth-providers';
+import { AuthProviderRequestError, useAdminAuthProviders, useSetAuthProviderEnabled } from '@/lib/use-admin-auth-providers';
 import { usePasskeyCapability } from '@/lib/use-passkeys';
 
 /**
@@ -32,6 +32,9 @@ export function LoginMethods() {
   // Kept after closing, so the dialog's close animation still has its text.
   const [confirming, setConfirming] = useState<{ name: string; open: boolean } | null>(null);
   const target = data?.items.find((provider) => provider.name === confirming?.name);
+  const adminsOnly = data?.passwordSignInScope === 'admins-only';
+  // The last usable external account cannot be switched off then, and what gets it unstuck is on this page.
+  const lastWhileAdminsOnly = adminsOnly && setEnabled.error instanceof AuthProviderRequestError && setEnabled.error.code === 'NO_USABLE_PROVIDER';
 
   const toggle = (provider: AuthProvider, enabled: boolean) => {
     setEnabled.reset();
@@ -53,7 +56,7 @@ export function LoginMethods() {
 
       {setEnabled.error && (
         <Alert variant="destructive">
-          <AlertDescription>{setEnabled.error.message}</AlertDescription>
+          <AlertDescription>{lastWhileAdminsOnly ? m['admin.auth.disable_last_while_admins_only']() : setEnabled.error.message}</AlertDescription>
         </Alert>
       )}
 
@@ -106,12 +109,21 @@ export function LoginMethods() {
               {target && target.linkedUsers > 0 && (
                 <span className="mt-2 block">
                   {m['admin.auth.disable_linked']({ count: target.linkedUsers })}
-                  {target.usersWithoutOtherSignIn > 0 && (
-                    <>
-                      {' '}
-                      {m['admin.auth.disable_without_other']({ count: target.usersWithoutOtherSignIn })}{' '}
-                      {data?.canSendPasswordReset ? m['admin.auth.disable_recoverable']() : m['admin.auth.disable_stranded']()}
-                    </>
+                  {adminsOnly ? (
+                    <AdminsOnlyConsequences
+                      target={target}
+                      otherProvider={data.items.some((provider) => provider.name !== target.name && provider.enabled && provider.configured)}
+                      passkeyAvailable={data.passkeyAvailable}
+                      canSendPasswordReset={data.canSendPasswordReset}
+                    />
+                  ) : (
+                    target.usersWithoutOtherSignIn > 0 && (
+                      <>
+                        {' '}
+                        {m['admin.auth.disable_without_other']({ count: target.usersWithoutOtherSignIn })}{' '}
+                        {data?.canSendPasswordReset ? m['admin.auth.disable_recoverable']() : m['admin.auth.disable_stranded']()}
+                      </>
+                    )
                   )}
                 </span>
               )}
@@ -126,5 +138,32 @@ export function LoginMethods() {
         </AlertDialogContent>
       </AlertDialog>
     </section>
+  );
+}
+
+/** What switching a provider off does while only administrators may use a password. */
+function AdminsOnlyConsequences({
+  target,
+  otherProvider,
+  passkeyAvailable,
+  canSendPasswordReset,
+}: {
+  target: AuthProvider;
+  otherProvider: boolean;
+  passkeyAvailable: boolean;
+  canSendPasswordReset: boolean;
+}) {
+  const recoverable = canSendPasswordReset && (passkeyAvailable || otherProvider);
+  return (
+    <>
+      {target.usersWithoutOtherSignIn > 0 && (
+        <span className="mt-2 block">
+          {m['admin.auth.disable_no_way_in']({ count: target.usersWithoutOtherSignIn })}
+          {otherProvider && <> {m['admin.auth.disable_no_way_in_other_provider']()}</>}
+          <span className="block">{recoverable ? m['admin.auth.disable_recoverable_setup']() : m['admin.auth.disable_stranded']()}</span>
+        </span>
+      )}
+      {target.usersNeedingSetup > 0 && <span className="mt-2 block">{m['admin.auth.disable_needs_setup']({ count: target.usersNeedingSetup })}</span>}
+    </>
   );
 }

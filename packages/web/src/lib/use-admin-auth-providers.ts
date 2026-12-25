@@ -1,8 +1,9 @@
 'use client';
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { AuthProvider, ExternalDirectoryUnavailableError, ExternalRolesResponse, ListAuthProvidersResponse, SyncRunResult } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { adminSecurityKeys } from './admin-security-keys';
 import { apiClient, apiFetchWithTimeout } from './api-client';
 import { errorMessage } from './error-message';
 import { adminAccessKeys, adminRoleKeys } from './use-admin-access';
@@ -39,7 +40,11 @@ type WireError = { error?: { code?: string; message?: string; details?: { reason
 export class AuthProviderRequestError extends Error {
   /** Why the provider's members could not be looked up, on a 409. */
   readonly reason?: ExternalDirectoryReason;
-  constructor(message: string, reason?: ExternalDirectoryReason) {
+  constructor(
+    message: string,
+    reason?: ExternalDirectoryReason,
+    readonly code?: string,
+  ) {
     super(message);
     this.name = 'AuthProviderRequestError';
     this.reason = reason;
@@ -48,7 +53,7 @@ export class AuthProviderRequestError extends Error {
 
 export async function requestError(response: { json: () => Promise<unknown> }): Promise<AuthProviderRequestError> {
   const body = (await response.json().catch(() => null)) as WireError | null;
-  return new AuthProviderRequestError(errorMessage(body?.error?.code, body?.error?.message), body?.error?.details?.reason);
+  return new AuthProviderRequestError(errorMessage(body?.error?.code, body?.error?.message), body?.error?.details?.reason, body?.error?.code);
 }
 
 export function useAdminAuthProviders() {
@@ -64,7 +69,7 @@ export function useAdminAuthProviders() {
   });
 }
 
-/** Switches a provider on or off. The public list and `/app/info` follow from it. */
+/** Switches a provider on or off. The public list, `/app/info` and the password sign-in conditions follow from it. */
 export function useSetAuthProviderEnabled() {
   const queryClient = useQueryClient();
   return useMutation<AuthProvider, Error, { name: string; enabled: boolean }>({
@@ -77,6 +82,7 @@ export function useSetAuthProviderEnabled() {
       void queryClient.invalidateQueries({ queryKey: adminAuthProviderKeys.list() });
       void queryClient.invalidateQueries({ queryKey: authProviderKeys.list() });
       void queryClient.invalidateQueries({ queryKey: appInfoKeys.all });
+      void queryClient.invalidateQueries({ queryKey: adminSecurityKeys.passwordSignIn });
     },
   });
 }

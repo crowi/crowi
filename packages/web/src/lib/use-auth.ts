@@ -24,6 +24,7 @@ interface User {
 
 interface MeResponse {
   user: User;
+  signInSetupRequired?: true;
 }
 
 /**
@@ -181,6 +182,8 @@ export function useAuth() {
     // redirect guard doesn't fire before token presence resolves.
     isLoading: !hydrated || query.isLoading,
     isAuthenticated: hasToken,
+    /** The session may only set up a sign-in method until it has one. */
+    signInSetupRequired: hasToken && query.data?.signInSetupRequired === true,
     /** `/auth/me` is in flight / has failed: what an editor needs to know before it pins the account. */
     isVerifying: query.isFetching,
     isVerificationError: query.isError,

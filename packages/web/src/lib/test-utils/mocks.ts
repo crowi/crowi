@@ -205,7 +205,7 @@ export function makeApiResponse<T>(status: number, body: T): { ok: boolean; stat
  */
 export const mkAccessToken = (userId: string, iat = 1): string => mkToken(userId, 'access', iat);
 
-export function mkToken(userId: string, type: 'access' | 'refresh' = 'access', iat = 1): string {
+export function mkToken(userId: string, type: 'access' | 'refresh' = 'access', iat = 1, claims: Record<string, unknown> = {}): string {
   const b64url = (o: unknown) => btoa(JSON.stringify(o)).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
-  return `${b64url({ alg: 'HS256', typ: 'JWT' })}.${b64url({ userId, type, iat })}.sig`;
+  return `${b64url({ alg: 'HS256', typ: 'JWT' })}.${b64url({ userId, type, iat, ...claims })}.sig`;
 }

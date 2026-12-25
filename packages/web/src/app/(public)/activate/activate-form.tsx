@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, Loader2 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { SignInMethodRequiredNotice } from '@/components/auth/sign-in-method-required-notice';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { TwoFactorCodeForm } from '@/components/two-factor/two-factor-code-form';
 import { TwoFactorExpiredNotice } from '@/components/two-factor/two-factor-expired-notice';
@@ -12,10 +13,10 @@ import { apiClient } from '@/lib/api-client';
 import type { TwoFactorChallenge } from '@/lib/auth-login';
 import { storeTokens } from '@/lib/auth-token';
 import { errorMessage } from '@/lib/error-message';
-import { defaultLandingPath } from '@/lib/login-redirect';
+import { issuedSessionPath } from '@/lib/login-redirect';
 import { m } from '@paraglide/messages.js';
 
-type Phase = 'activating' | 'two_factor' | 'expired' | 'error';
+type Phase = 'activating' | 'two_factor' | 'expired' | 'method_required' | 'error';
 
 export function ActivateForm() {
   const router = useRouter();
@@ -41,10 +42,10 @@ export function ActivateForm() {
         const body = await res.json();
         // No session is issued to an account that signs in with an external account or a passkey.
         if (!('accessToken' in body)) {
-          router.push('/login');
+          setPhase('method_required');
         } else {
           storeTokens(body, body.expiresIn);
-          router.push(defaultLandingPath(body.user.username));
+          router.push(issuedSessionPath(body.user.username, body.signInSetupRequired));
         }
       } else if (res.status === 202) {
         const { methods, challengeToken, expiresIn } = await res.json();
@@ -60,6 +61,10 @@ export function ActivateForm() {
     })().catch(() => setPhase('error'));
   }, [token, router]);
 
+  if (phase === 'method_required') {
+    return <SignInMethodRequiredNotice />;
+  }
+
   // The account is already active once the second factor is asked for, so
   // there is nothing to activate again.
   if (challenge && (phase === 'two_factor' || phase === 'expired')) {
@@ -74,7 +79,8 @@ export function ActivateForm() {
               methods={challenge.methods}
               expiresIn={challenge.expiresIn}
               restart="signin"
-              onVerified={(username) => router.push(defaultLandingPath(username))}
+              onVerified={(username, signInSetupRequired) => router.push(issuedSessionPath(username, signInSetupRequired))}
+              onSignInMethodRequired={() => setPhase('method_required')}
               onRestart={() => setPhase('expired')}
             />
           )}

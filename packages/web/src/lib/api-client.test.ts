@@ -735,6 +735,18 @@ describe('apiFetch — two-step verification setup notice', () => {
     localStorage.clear();
   });
 
+  it('announces a session that may only set up a sign-in method, keeping the tokens', async () => {
+    const listener = vi.fn();
+    window.addEventListener('auth:sign-in-method-setup-required', listener);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(refusal('SIGN_IN_METHOD_SETUP_REQUIRED')));
+
+    await apiFetch('/api/pages/list');
+
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem('accessToken')).toBe(mkAccessToken('user-a'));
+    window.removeEventListener('auth:sign-in-method-setup-required', listener);
+  });
+
   it.each([
     ['a 403 with the setup code', refusal('TWO_FACTOR_SETUP_REQUIRED'), 1],
     ['another 403', refusal('ADMIN_REQUIRED'), 0],

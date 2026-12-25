@@ -17,7 +17,10 @@ export interface TwoFactorCodeFormProps {
   expiresIn: number;
   /** `'signin'`: there is no password step left to go back to, so offer the sign-in page instead. */
   restart?: 'password' | 'signin';
-  onVerified: (username: string) => void;
+  /** `signInSetupRequired` is passed only when the session may just set up a sign-in method. */
+  onVerified: (username: string, signInSetupRequired?: true) => void;
+  /** The operation went through but issued no session: the account signs in with an external account or a passkey. */
+  onSignInMethodRequired?: () => void;
   onRestart: (reason: 'user' | 'expired') => void;
   /** When given, only this user may complete the step (`null`: unknown, so nobody can). */
   expectedUserId?: string | null;
@@ -35,6 +38,7 @@ export function TwoFactorCodeForm({
   expiresIn,
   restart = 'password',
   onVerified,
+  onSignInMethodRequired,
   onRestart,
   expectedUserId,
   onAccountMismatch,
@@ -83,7 +87,13 @@ export function TwoFactorCodeForm({
     }
     if (result.kind === 'authenticated') {
       clearTimeout(expiryRef.current);
-      onVerified(result.username);
+      if (result.signInSetupRequired) onVerified(result.username, true);
+      else onVerified(result.username);
+      return;
+    }
+    if (result.kind === 'sign_in_method_required') {
+      clearTimeout(expiryRef.current);
+      onSignInMethodRequired?.();
       return;
     }
     setErrors([result.message]);
