@@ -72,6 +72,7 @@ export * from './schemas/user-public';
 export * from './schemas/username';
 export * from './util/artifact-link';
 export * from './util/artifact-navigation';
+export * from './util/change-summary';
 export * from './util/control-chars';
 export * from './util/embedded-artifact';
 export * from './util/generated-html';
