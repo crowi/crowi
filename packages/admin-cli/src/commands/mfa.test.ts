@@ -5,8 +5,11 @@ import {
   type MfaDisableOptions,
   type MfaPurgeApi,
   type MfaPurgeDeps,
+  type MfaRequireOffApi,
+  type MfaRequireOffDeps,
   runMfaDisable,
   runMfaPurgePasskeys,
+  runMfaRequireOff,
 } from './mfa';
 
 const USER_ID = '0123456789abcdef01234567';
@@ -314,5 +317,59 @@ describe('crowi-admin mfa purge-passkeys', () => {
     const { api, purge } = purgeApi({ affectedAccounts: 0, remainingPasskeys: 0, remainingChallenges: 0 });
     expect((await runMfaPurgePasskeys({}, depsFor(api, 'no-tty'))).exitCode).toBe(1);
     expect(purge).not.toHaveBeenCalled();
+  });
+});
+
+describe('crowi-admin mfa require-off', () => {
+  const FAILED = { exitCode: 1, lines: ['crowi-admin: mfa require-off failed.'] };
+
+  function fakeRequireOff({ init, write }: { init?: Error; write?: Error } = {}) {
+    const initForCli = jest.fn(async (_options?: { withoutConfig?: boolean }) => {
+      if (init) throw init;
+    });
+    const teardown = jest.fn(async () => undefined);
+    const turnOff = jest.fn(async (_crowi: unknown) => {
+      if (write) throw write;
+    });
+    const api: MfaRequireOffApi = {
+      Crowi: class {
+        initForCli = initForCli;
+        teardownForCli = teardown;
+      },
+      turnOffTwoFactorRequirement: turnOff,
+    };
+    const deps: MfaRequireOffDeps = { loadApi: () => api, cwd: () => '/runner', env: {} };
+    return { deps, initForCli, teardown, turnOff };
+  }
+
+  it('is registered', () => {
+    const mfa = createProgram().commands.find((command) => command.name() === 'mfa');
+    expect(mfa?.commands.map((command) => command.name())).toContain('require-off');
+  });
+
+  it('turns the requirement off without reading the config, and says to restart', async () => {
+    const { deps, initForCli, teardown, turnOff } = fakeRequireOff();
+
+    expect(await runMfaRequireOff(deps)).toEqual({
+      exitCode: 0,
+      lines: ['crowi-admin: mfa require-off: two-step verification is no longer required.', 'Restart every api process so that it takes effect.'],
+    });
+    expect(initForCli).toHaveBeenCalledWith({ withoutConfig: true });
+    expect(turnOff).toHaveBeenCalledTimes(1);
+    expect(teardown).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['init', { init: new Error(DRIVER_MESSAGE) }],
+    ['write', { write: new Error(DRIVER_MESSAGE) }],
+  ])('fails without printing the exception when %s fails', async (_step, failure) => {
+    const { deps, teardown } = fakeRequireOff(failure);
+
+    expect(await runMfaRequireOff(deps)).toEqual(FAILED);
+    expect(teardown).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails when the api cannot be located', async () => {
+    expect(await runMfaRequireOff({ loadApi: () => null, cwd: () => '/runner', env: {} })).toEqual(FAILED);
   });
 });
