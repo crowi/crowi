@@ -36,6 +36,7 @@ export * from './schemas/federated-auth';
 export * from './schemas/federated-registration';
 export * from './schemas/feed';
 export * from './schemas/feed-notification';
+export * from './schemas/feed-slack';
 export * from './schemas/installer';
 export * from './schemas/invite-accept';
 export * from './schemas/mail-token';

@@ -35270,6 +35270,12 @@ export interface paths {
                                 visibility: "private" | "workspace";
                                 createdAt: string;
                                 updatedAt: string;
+                                slack?: {
+                                    channelName: string | null;
+                                    /** @enum {string} */
+                                    timing: "daily" | "weekly" | "on_update";
+                                    timeOfDay: string;
+                                } | null;
                             }[];
                             /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
                             nextCursor?: string;
@@ -35506,6 +35512,12 @@ export interface paths {
                                 visibility: "private" | "workspace";
                                 createdAt: string;
                                 updatedAt: string;
+                                slack?: {
+                                    channelName: string | null;
+                                    /** @enum {string} */
+                                    timing: "daily" | "weekly" | "on_update";
+                                    timeOfDay: string;
+                                } | null;
                                 /** @description Counts the updates of the feed. Send it back on an update to be refused when the feed has changed since. */
                                 version: number;
                                 definition: {
@@ -36470,6 +36482,12 @@ export interface paths {
                                 visibility: "private" | "workspace";
                                 createdAt: string;
                                 updatedAt: string;
+                                slack?: {
+                                    channelName: string | null;
+                                    /** @enum {string} */
+                                    timing: "daily" | "weekly" | "on_update";
+                                    timeOfDay: string;
+                                } | null;
                                 /** @description Counts the updates of the feed. Send it back on an update to be refused when the feed has changed since. */
                                 version: number;
                                 definition: {
@@ -36951,6 +36969,12 @@ export interface paths {
                                 visibility: "private" | "workspace";
                                 createdAt: string;
                                 updatedAt: string;
+                                slack?: {
+                                    channelName: string | null;
+                                    /** @enum {string} */
+                                    timing: "daily" | "weekly" | "on_update";
+                                    timeOfDay: string;
+                                } | null;
                                 /** @description Counts the updates of the feed. Send it back on an update to be refused when the feed has changed since. */
                                 version: number;
                                 definition: {
@@ -37212,6 +37236,12 @@ export interface paths {
                                         visibility: "private" | "workspace";
                                         createdAt: string;
                                         updatedAt: string;
+                                        slack?: {
+                                            channelName: string | null;
+                                            /** @enum {string} */
+                                            timing: "daily" | "weekly" | "on_update";
+                                            timeOfDay: string;
+                                        } | null;
                                         /** @description Counts the updates of the feed. Send it back on an update to be refused when the feed has changed since. */
                                         version: number;
                                         definition: {
@@ -38981,6 +39011,132 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/feeds/{id}/notify/slack/channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the Slack public channels the installed app can post to */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The channels, or why there is no list (owner only) */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            available: boolean;
+                            /** @enum {string|null} */
+                            reason: "not-configured" | "unsupported" | "rate-limited" | "transient" | "rejected" | null;
+                            channels: {
+                                id: string;
+                                name: string;
+                                isMember: boolean;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Insufficient scope, not the owner or inactive user */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "FORBIDDEN";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Feed not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "NOT_FOUND";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -55401,6 +55557,12 @@ export interface components {
             visibility: "private" | "workspace";
             createdAt: string;
             updatedAt: string;
+            slack?: {
+                channelName: string | null;
+                /** @enum {string} */
+                timing: "daily" | "weekly" | "on_update";
+                timeOfDay: string;
+            } | null;
             /** @description Counts the updates of the feed. Send it back on an update to be refused when the feed has changed since. */
             version: number;
             definition: {
@@ -55560,6 +55722,12 @@ export interface components {
             visibility: "private" | "workspace";
             createdAt: string;
             updatedAt: string;
+            slack?: {
+                channelName: string | null;
+                /** @enum {string} */
+                timing: "daily" | "weekly" | "on_update";
+                timeOfDay: string;
+            } | null;
         };
         FeedUserRef: {
             id: string;
@@ -55847,6 +56015,12 @@ export interface components {
                 visibility: "private" | "workspace";
                 createdAt: string;
                 updatedAt: string;
+                slack?: {
+                    channelName: string | null;
+                    /** @enum {string} */
+                    timing: "daily" | "weekly" | "on_update";
+                    timeOfDay: string;
+                } | null;
                 /** @description Counts the updates of the feed. Send it back on an update to be refused when the feed has changed since. */
                 version: number;
                 definition: {
@@ -56009,6 +56183,12 @@ export interface components {
                 visibility: "private" | "workspace";
                 createdAt: string;
                 updatedAt: string;
+                slack?: {
+                    channelName: string | null;
+                    /** @enum {string} */
+                    timing: "daily" | "weekly" | "on_update";
+                    timeOfDay: string;
+                } | null;
             }[];
             /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
             nextCursor?: string;
