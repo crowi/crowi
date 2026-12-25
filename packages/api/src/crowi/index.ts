@@ -15,6 +15,8 @@ import { registerRenderCacheInvalidation } from 'src/events/render-cache';
 import { buildHonoApp } from 'src/hono';
 import { dispatchToHonoApp } from 'src/hono/path-rewrite';
 import models from 'src/models';
+import type { AttachedFeedDelivery } from 'src/feed-delivery/attach';
+import type { FeedDeliveryServices } from 'src/service/feed-delivery';
 import { type AttachedNotifications, attachNotificationsServer } from 'src/notifications/attach';
 import { PluginManager, type PluginRegistries } from 'src/plugin';
 import { reportPasskeyCapabilityAtBoot } from 'src/service/passkey-capability';
@@ -220,6 +222,11 @@ class Crowi {
    * server.
    */
   notificationsAttachment: AttachedNotifications | null = null;
+
+  feedDeliveryAttachment: AttachedFeedDelivery | null = null;
+
+  /** Composed by `buildHonoApp`; the feed delivery scheduler reads it at each tick. */
+  feedDeliveryServices: FeedDeliveryServices | null = null;
 
   /**
    * Docker-style boot progress reporter (feature-boot-progress-ui). Spans

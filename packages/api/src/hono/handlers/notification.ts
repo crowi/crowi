@@ -23,8 +23,10 @@
  *    exists, is serialized as the redacted `{ _id: '', path: '', status: null }`
  *    — an id alone would still let the caller probe for the page. The
  *    notification row itself (actors, action, time) is returned as is.
+ *  - A feed notification is judged the same way against the feed's visibility, and redacted to `{ _id: '', name: '' }`.
  */
 import {
+  type FeedRef,
   getNotificationsTokenRoute,
   getUnreadCountRoute,
   listNotificationsRoute,
@@ -40,6 +42,7 @@ import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import type { NotificationDocument } from 'src/models/notification';
 import type { PageDocument } from 'src/models/page';
+import { canViewFeed } from 'src/service/feed';
 import { authorizePagesRead } from 'src/service/page-authorization-read';
 import { createNotificationsTokenUtil } from 'src/util/notifications-token';
 import { pagerFromHasNext } from 'src/util/pagination';
@@ -91,7 +94,20 @@ interface NotificationLike {
   activities?: (PopulatedActivityLike | Types.ObjectId | string)[];
   actionUsers?: (PopulatedUserRef | Types.ObjectId | string)[];
   createdAt?: Date;
+  itemCount?: number | null;
+  truncated?: boolean | null;
 }
+
+interface PopulatedFeedLike {
+  _id: Types.ObjectId | string;
+  name: string;
+  visibility: string;
+  ownerId: Types.ObjectId | string;
+}
+
+const isPopulatedFeed = (value: unknown): value is PopulatedFeedLike => {
+  return !!value && typeof value === 'object' && '_id' in value && 'ownerId' in value && 'name' in value;
+};
 
 const isPopulatedUserLike = (value: unknown): value is PopulatedUserRef => {
   if (!isPopulatedUserRef(value)) return false;
@@ -113,6 +129,12 @@ const toPageRef = (page: PopulatedPageLike): PageRef => ({
 });
 
 const REDACTED_PAGE_REF: PageRef = { _id: '', path: '', status: null };
+const REDACTED_FEED_REF: FeedRef = { _id: '', name: '' };
+
+const toFeedRef = (target: unknown, recipientId: string): FeedRef =>
+  isPopulatedFeed(target) && canViewFeed({ visibility: target.visibility, ownerId: toStringId(target.ownerId) }, recipientId)
+    ? { _id: toStringId(target._id), name: target.name }
+    : REDACTED_FEED_REF;
 
 /**
  * The ids of the populated target Pages the recipient may read. Everything else — unreadable, deleted, or
@@ -120,7 +142,10 @@ const REDACTED_PAGE_REF: PageRef = { _id: '', path: '', status: null };
  * answers (with every target redacted) rather than failing for a reason the recipient cannot act on.
  */
 const readableTargetIds = async (crowi: Crowi, docs: readonly NotificationDocument[], actorId: Types.ObjectId): Promise<ReadonlySet<string>> => {
-  const pages = docs.map((doc) => doc.target as unknown).filter((target): target is PageDocument => isPopulatedPage(target));
+  const pages = docs
+    .filter((doc) => doc.targetModel === 'Page')
+    .map((doc) => doc.target as unknown)
+    .filter((target): target is PageDocument => isPopulatedPage(target));
   if (pages.length === 0) return new Set();
   try {
     const decisions = await authorizePagesRead(crowi, pages, actorId);
@@ -169,18 +194,27 @@ const notificationToResponse = (doc: NotificationDocument, readableTargets: Read
 
   const userId = isPopulatedUserLike(obj.user) ? toStringId(obj.user._id) : toStringId(obj.user as Types.ObjectId | string);
 
-  const target = isPopulatedPage(obj.target) && readableTargets.has(toStringId(obj.target._id)) ? toPageRef(obj.target) : REDACTED_PAGE_REF;
-
-  return {
+  const base = {
     _id: toStringId(obj._id),
     user: userId,
-    targetModel: obj.targetModel as 'Page',
-    target,
-    action: obj.action as 'COMMENT' | 'LIKE' | 'MENTION',
     status: obj.status as 'UNREAD' | 'UNOPENED' | 'OPENED',
     actionUsers: buildActionUsers(obj),
     createdAt: toISOStringOrNull(obj.createdAt) ?? new Date(0).toISOString(),
   };
+
+  if (obj.targetModel === 'Feed') {
+    return {
+      ...base,
+      targetModel: 'Feed',
+      target: toFeedRef(obj.target, userId),
+      action: obj.action as 'FEED' | 'FEED_PAUSED',
+      itemCount: obj.itemCount ?? null,
+      truncated: obj.truncated ?? null,
+    };
+  }
+
+  const target = isPopulatedPage(obj.target) && readableTargets.has(toStringId(obj.target._id)) ? toPageRef(obj.target) : REDACTED_PAGE_REF;
+  return { ...base, targetModel: 'Page', target, action: obj.action as 'COMMENT' | 'LIKE' | 'MENTION' | 'UPDATE' };
 };
 
 export const registerNotificationRoutes = (app: CrowiRouteApp, crowi: Crowi) => {

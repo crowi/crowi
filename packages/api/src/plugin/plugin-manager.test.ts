@@ -1419,3 +1419,13 @@ describe('PluginManager.isMailReady', () => {
     expect(manager.isMailReady()).toBe(expected);
   });
 });
+
+describe('PluginManager.activateAll — registerFeedDigest', () => {
+  it('hands the hook a scope that registers under the target name', async () => {
+    const digestDriver = { sendDigest: async () => ({ ok: true as const }) };
+    const manager = new PluginManager(makeFakeCrowi());
+    await activateAll(manager, [stubPlugin({ name: '@crowi/plugin-digest', registerFeedDigest: (scope) => scope.register('slack', digestDriver) })]);
+    // biome-ignore lint/suspicious/noExplicitAny: test access to private fields
+    expect((manager as any).feedDigest.get('slack')).toBe(digestDriver);
+  });
+});

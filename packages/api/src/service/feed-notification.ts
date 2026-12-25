@@ -1,0 +1,246 @@
+/** RFC-0027 — the notification settings of a saved feed: who may see and change them, and the owner's test send. */
+import { FEED_NOTIFICATION_LIMITS, type FeedNotificationSettingsResponse, type UpdateFeedSlackNotificationRequest } from '@crowi/api-contract';
+import type { FeedDigestDriver, FeedDigestFailureCode } from '@crowi/plugin-api';
+
+import type { FeedDeliveryRepository } from 'src/repository/feed-delivery-repository';
+import type { FeedNotificationPrefRepository } from 'src/repository/feed-notification-pref-repository';
+import type { FeedNotificationRecord, FeedNotificationRepository, FeedNotificationSettingsWrite } from 'src/repository/feed-notification-repository';
+import type { FeedRecord, FeedRepository } from 'src/repository/feed-repository';
+import { canViewFeed, type FeedValidationDetails } from 'src/service/feed';
+import { composeFeedDigest, type FeedDeliveryEvaluator, type FeedDigestContentDependencies, sendDigestWithDeadline } from 'src/service/feed-delivery';
+import { FEED_DELIVERY_MAX_SCAN_ROWS } from 'src/service/feed-delivery-constants';
+import { digestLocaleOf } from 'src/service/feed-delivery-digest';
+import { isValidObjectId } from 'src/util/object-id';
+import { isDeletedUserStatus } from 'src/util/response-fields';
+
+export type FeedNotificationDependencies = FeedDigestContentDependencies &
+  Readonly<{
+    feeds: Pick<FeedRepository, 'findById'>;
+    settings: FeedNotificationRepository;
+    prefs: FeedNotificationPrefRepository;
+    deliveries: Pick<FeedDeliveryRepository, 'removeByFeed'>;
+    evaluate: FeedDeliveryEvaluator;
+    isReadableByEveryone: (pageId: string) => Promise<boolean>;
+    getSlackDriver: () => FeedDigestDriver | null;
+  }>;
+
+export type FeedNotificationGetResult = Readonly<{ kind: 'ok'; response: FeedNotificationSettingsResponse }> | Readonly<{ kind: 'not-found' }>;
+export type FeedNotificationUpdateResult =
+  | Readonly<{ kind: 'ok'; response: FeedNotificationSettingsResponse }>
+  | Readonly<{ kind: 'not-found' }>
+  | Readonly<{ kind: 'forbidden' }>
+  | Readonly<{ kind: 'validation-error'; details: FeedValidationDetails }>;
+export type FeedNotificationCrowiResult = Readonly<{ kind: 'ok'; response: { enabled: boolean } }> | Readonly<{ kind: 'not-found' }>;
+export type FeedNotificationTestSendResult =
+  | Readonly<{ kind: 'ok' }>
+  | Readonly<{ kind: 'not-found' }>
+  | Readonly<{ kind: 'forbidden' }>
+  | Readonly<{ kind: 'validation-error'; details: FeedValidationDetails }>
+  | Readonly<{ kind: 'rate-limited'; retryAfterSeconds: number }>
+  | Readonly<{ kind: 'unavailable' }>
+  | Readonly<{ kind: 'send-failed'; reason: FeedDigestFailureCode; retryable: boolean }>;
+
+export type FeedNotificationServices = Readonly<{
+  getSettings: (input: { actorId: string; feedId: string }) => Promise<FeedNotificationGetResult>;
+  updateSlackSettings: (input: {
+    actorId: string;
+    feedId: string;
+    request: UpdateFeedSlackNotificationRequest;
+    now: Date;
+  }) => Promise<FeedNotificationUpdateResult>;
+  resumeSlack: (input: { actorId: string; feedId: string; now: Date }) => Promise<FeedNotificationUpdateResult>;
+  updateCrowiPreference: (input: { actorId: string; feedId: string; enabled: boolean; now: Date }) => Promise<FeedNotificationCrowiResult>;
+  testSend: (input: { actorId: string; feedId: string; now: Date }) => Promise<FeedNotificationTestSendResult>;
+  removeByFeed: (feedId: string) => Promise<void>;
+  /** True only when `actorId` owns the feed and its Slack notification is on. */
+  hasEnabledSlackNotification: (input: { actorId: string; feedId: string }) => Promise<boolean>;
+}>;
+
+const DEFAULT_SETTINGS = {
+  enabled: false,
+  channel: null,
+  timing: 'daily',
+  timeOfDay: '09:00',
+  timeZone: 'UTC',
+  content: 'title_and_excerpt',
+  pageScope: 'everyone',
+} as const;
+
+/** The settings write of a request against the current row (D-2, D-3, D-7). */
+const writeOf = (
+  current: Pick<FeedNotificationRecord, 'enabled' | 'channel' | 'timing' | 'timeOfDay' | 'timeZone'>,
+  request: UpdateFeedSlackNotificationRequest,
+  now: Date,
+): FeedNotificationSettingsWrite => {
+  const set: Record<string, unknown> = { ...request };
+  const reset = {
+    cursor: null,
+    paused: null,
+    consecutiveFailures: 0,
+    consecutivePermanentFailures: 0,
+    lastFailure: null,
+    retryNotBefore: null,
+  };
+  const changed = (field: 'timing' | 'timeOfDay' | 'timeZone') => request[field] !== undefined && request[field] !== current[field];
+  const scheduleChanged = changed('timing') || changed('timeOfDay') || changed('timeZone');
+  const channelChanged = request.channel !== undefined && request.channel?.id !== current.channel?.id;
+  if (scheduleChanged) set.scheduleChangedAt = now;
+  if (scheduleChanged || channelChanged) set.retryNotBefore = null;
+  if (channelChanged) set.consecutivePermanentFailures = 0;
+  if (request.enabled === true && !current.enabled) Object.assign(set, reset, { enabledAt: now });
+  if (request.enabled === false && current.enabled) Object.assign(set, reset, { enabledAt: null, scheduleChangedAt: null });
+  return set as FeedNotificationSettingsWrite;
+};
+
+export const createFeedNotificationServices = (deps: FeedNotificationDependencies): FeedNotificationServices => {
+  /** Same visibility as the feed itself: a private feed of someone else reads as missing. */
+  const findVisible = async (actorId: string, feedId: string): Promise<FeedRecord | null> => {
+    if (!isValidObjectId(feedId)) return null;
+    const record = await deps.feeds.findById(feedId);
+    if (record === null || !canViewFeed(record, actorId)) return null;
+    return record;
+  };
+
+  const findOwned = async (
+    actorId: string,
+    feedId: string,
+  ): Promise<Readonly<{ kind: 'ok'; feed: FeedRecord }> | Readonly<{ kind: 'not-found' }> | Readonly<{ kind: 'forbidden' }>> => {
+    const feed = await findVisible(actorId, feedId);
+    if (!feed) return { kind: 'not-found' };
+    return feed.ownerId === actorId ? { kind: 'ok', feed } : { kind: 'forbidden' };
+  };
+
+  const respond = async (actorId: string, feed: FeedRecord): Promise<FeedNotificationSettingsResponse> => {
+    const [settings, pref, [owner], lang] = await Promise.all([
+      deps.settings.findByFeed(feed.id),
+      deps.prefs.findByUserAndFeed(actorId, feed.id),
+      deps.users.findByIds([feed.ownerId]),
+      deps.readUserLang(feed.ownerId),
+    ]);
+    const canEdit = feed.ownerId === actorId;
+    const slack = settings ?? DEFAULT_SETTINGS;
+    return {
+      feedId: feed.id,
+      owner: { id: feed.ownerId, name: owner && !isDeletedUserStatus(owner.status) ? owner.name || owner.username || '' : '' },
+      messageLocale: digestLocaleOf(lang),
+      canEdit,
+      slack: {
+        available: deps.getSlackDriver() !== null,
+        enabled: slack.enabled,
+        channel: slack.channel,
+        timing: slack.timing,
+        timeOfDay: slack.timeOfDay,
+        timeZone: slack.timeZone,
+        content: slack.content,
+        pageScope: slack.pageScope,
+      },
+      ...(canEdit
+        ? {
+            slackState: {
+              paused: Boolean(settings?.paused),
+              pausedAt: settings?.paused ? new Date(settings.paused.at).toISOString() : null,
+              pauseReason: settings?.paused?.reason ?? null,
+              consecutiveFailures: settings?.consecutiveFailures ?? 0,
+              lastFailureAt: settings?.lastFailure ? new Date(settings.lastFailure.at).toISOString() : null,
+              lastFailureCode: settings?.lastFailure?.code ?? null,
+              lastSentAt: settings?.lastSentAt?.toISOString() ?? null,
+            },
+          }
+        : {}),
+      crowi: { enabled: pref?.enabled ?? false },
+    };
+  };
+
+  const ok = async (actorId: string, feed: FeedRecord) => ({ kind: 'ok' as const, response: await respond(actorId, feed) });
+
+  return {
+    getSettings: async ({ actorId, feedId }) => {
+      const feed = await findVisible(actorId, feedId);
+      return feed ? ok(actorId, feed) : { kind: 'not-found' };
+    },
+
+    updateSlackSettings: async ({ actorId, feedId, request, now }) => {
+      const owned = await findOwned(actorId, feedId);
+      if (owned.kind !== 'ok') return owned;
+      // A concurrent write that flips `enabled` makes the transition stale; it is worked out again once.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const current = (await deps.settings.findByFeed(feedId)) ?? DEFAULT_SETTINGS;
+        const enabled = request.enabled ?? current.enabled;
+        const channel = request.channel === undefined ? current.channel : request.channel;
+        if (enabled && !channel) {
+          return {
+            kind: 'validation-error',
+            details: { fieldErrors: { channel: ['A channel is required to turn Slack notifications on.'] }, formErrors: [] },
+          };
+        }
+        const set = writeOf(current, request, now);
+        if (Object.keys(set).length === 0) break;
+        if (await deps.settings.saveSettings({ feedId, expectedEnabled: current.enabled, set })) break;
+      }
+      return ok(actorId, owned.feed);
+    },
+
+    resumeSlack: async ({ actorId, feedId, now }) => {
+      const owned = await findOwned(actorId, feedId);
+      if (owned.kind !== 'ok') return owned;
+      await deps.settings.resume({ feedId, now });
+      return ok(actorId, owned.feed);
+    },
+
+    updateCrowiPreference: async ({ actorId, feedId, enabled, now }) => {
+      if (!(await findVisible(actorId, feedId))) return { kind: 'not-found' };
+      await deps.prefs.setEnabled({ userId: actorId, feedId, enabled, now });
+      return { kind: 'ok', response: { enabled } };
+    },
+
+    testSend: async ({ actorId, feedId, now }) => {
+      const owned = await findOwned(actorId, feedId);
+      if (owned.kind !== 'ok') return owned;
+      const { feed } = owned;
+      const settings = await deps.settings.findByFeed(feedId);
+      if (!settings?.channel) {
+        return { kind: 'validation-error', details: { fieldErrors: { channel: ['A channel is required to send a test message.'] }, formErrors: [] } };
+      }
+      const cooldownMs = FEED_NOTIFICATION_LIMITS.testSendCooldownSeconds * 1000;
+      if (!(await deps.settings.claimTestSend({ feedId, now, cooldownMs }))) {
+        const last = (await deps.settings.findByFeed(feedId))?.lastTestAt?.getTime() ?? now.getTime();
+        return { kind: 'rate-limited', retryAfterSeconds: Math.max(1, Math.ceil((last + cooldownMs - now.getTime()) / 1000)) };
+      }
+      const driver = deps.getSlackDriver();
+      if (!driver) return { kind: 'unavailable' };
+      // No `since`, and nothing is recorded: the test must not move where the real delivery stands.
+      const evaluation = await deps.evaluate({
+        feed,
+        actorId: feed.ownerId,
+        limit: FEED_NOTIFICATION_LIMITS.maxItemsPerDigest,
+        maxScanRows: FEED_DELIVERY_MAX_SCAN_ROWS,
+        now,
+        ...(settings.pageScope === 'everyone' ? { accept: deps.isReadableByEveryone } : {}),
+      });
+      if (evaluation.kind === 'validation-error') return evaluation;
+      if (evaluation.kind !== 'ok') return { kind: 'unavailable' };
+      const digest = await composeFeedDigest(deps, {
+        feed,
+        destination: settings.channel,
+        content: settings.content,
+        candidates: evaluation.candidates,
+        totalItems: evaluation.totalItems,
+        truncated: evaluation.truncated,
+        slotKey: 'test',
+        now,
+        test: true,
+      });
+      const result = await sendDigestWithDeadline(driver, digest);
+      return result.ok ? { kind: 'ok' } : { kind: 'send-failed', reason: result.code, retryable: result.retryable };
+    },
+
+    removeByFeed: async (feedId) => {
+      await Promise.all([deps.settings.removeByFeed(feedId), deps.prefs.removeByFeed(feedId), deps.deliveries.removeByFeed(feedId)]);
+    },
+
+    hasEnabledSlackNotification: async ({ actorId, feedId }) => {
+      const owned = await findOwned(actorId, feedId);
+      return owned.kind === 'ok' && Boolean((await deps.settings.findByFeed(feedId))?.enabled);
+    },
+  };
+};

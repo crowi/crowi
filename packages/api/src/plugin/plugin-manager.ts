@@ -4,6 +4,7 @@ import type {
   AuthDriver,
   CrowiPlugin,
   MailSender,
+  FeedDigestDriver,
   NotifierDriver,
   PluginConfigVerificationOptions,
   PluginConfigVerificationResult,
@@ -27,7 +28,7 @@ import { atomicConfigGroupKey } from 'src/models/config';
 import { formatPluginConfigKey, formatPluginNamespace, parsePluginNamespace, pluginConfigKeyPrefix, readCrowiConfigNamespace } from './plugin-namespace';
 import { createStateCell } from './plugin-state-cell';
 import { makeRendererScope } from 'src/renderer';
-import { DriverRegistry, makeAuthScope, makeMailScope, makeNotifierScope, makeSearchScope, makeStorageScope } from './registries';
+import { DriverRegistry, makeAuthScope, makeFeedDigestScope, makeMailScope, makeNotifierScope, makeSearchScope, makeStorageScope } from './registries';
 import { inspectConfigFieldMetadata } from './schema-serializer';
 import { topoSortPlugins } from './topo-sort';
 
@@ -51,6 +52,7 @@ export interface PluginRegistries {
   search: DriverRegistry<SearchDriver>;
   auth: DriverRegistry<AuthDriver>;
   notifier: DriverRegistry<NotifierDriver>;
+  feedDigest: DriverRegistry<FeedDigestDriver>;
   mail: DriverRegistry<MailSender>;
   /** Active driver for each registry, resolved from `crowi.config.json`. */
   active: {
@@ -259,6 +261,7 @@ export class PluginManager {
   private auth = new DriverRegistry<AuthDriver>('auth');
   private notifier = new DriverRegistry<NotifierDriver>('notifier');
   private mail = new DriverRegistry<MailSender>('mail');
+  private feedDigest = new DriverRegistry<FeedDigestDriver>('feed digest');
   private loadedPlugins: CrowiPlugin[] = [];
   /**
    * Plugins whose `activate()` threw during the last `bootstrap()` run,
@@ -355,6 +358,7 @@ export class PluginManager {
       search: this.search,
       auth: this.auth,
       notifier: this.notifier,
+      feedDigest: this.feedDigest,
       mail: this.mail,
       active: this.resolveActiveDrivers(config),
     };
@@ -1019,6 +1023,7 @@ export class PluginManager {
     if (plugin.registerSearch) plugin.registerSearch(makeSearchScope(this.search, plugin.name), ctx);
     if (plugin.registerAuth) plugin.registerAuth(makeAuthScope(this.auth, plugin.name), ctx);
     if (plugin.registerNotifier) plugin.registerNotifier(makeNotifierScope(this.notifier, plugin.name), ctx);
+    if (plugin.registerFeedDigest) plugin.registerFeedDigest(makeFeedDigestScope(this.feedDigest, plugin.name), ctx);
     if (plugin.registerMailSender) plugin.registerMailSender(makeMailScope(this.mail, plugin.name), ctx);
     if (plugin.registerRenderer) {
       // Renderer is registered against `crowi.renderer.registry`; it

@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { getPageAuthorizationService } from 'src/service/page-authorization';
+import ActivityDefine from 'src/util/activity-define';
 import { crowi, Fixture } from 'src/test/setup';
 import { channelForUser } from 'src/notifications/channel';
 import { resolveRedisKeyspace } from 'src/util/redis-keyspace';
@@ -457,6 +458,46 @@ describe('Notification', function () {
       await crowi.drainSideEffects();
 
       expect(await crowi.model('Activity').countDocuments({ target })).toBe(0);
+    });
+  });
+
+  describe('feed notifications', function () {
+    const published = async (run: () => Promise<unknown>) => {
+      const event = crowi.event('Notification');
+      const users: string[] = [];
+      const listen = (user: unknown) => users.push(String(user));
+      event.on('update', listen);
+      try {
+        await run();
+      } finally {
+        event.off('update', listen);
+      }
+      return users;
+    };
+
+    it('writes an unread row for a feed digest and a pause, with an update event each', async () => {
+      const user = new ObjectId();
+      const feedId = String(new ObjectId());
+      const events = await published(async () => {
+        await Notification.createFeedDigest({ user, feedId, itemCount: 50, truncated: true, createdAt: new Date() });
+        await Notification.createFeedPaused({ user, feedId, createdAt: new Date() });
+      });
+      expect(events).toEqual([String(user), String(user)]);
+      const rows = await Notification.find({ user }).sort({ _id: 1 }).lean();
+      expect(rows).toMatchObject([
+        { targetModel: 'Feed', action: 'FEED', status: 'UNREAD', itemCount: 50, truncated: true, activities: [] },
+        { targetModel: 'Feed', action: 'FEED_PAUSED', status: 'UNREAD', itemCount: null, truncated: null },
+      ]);
+      expect(String(rows[0].target)).toBe(feedId);
+      expect(await Notification.getUnreadCountByUser(user)).toBe(2);
+      expect(await published(() => Notification.removeFeedDigest({ id: rows[0]._id, user }))).toEqual([String(user)]);
+      expect(await Notification.getUnreadCountByUser(user)).toBe(1);
+    });
+
+    it('widens only the Notification enums', () => {
+      expect(ActivityDefine.getSupportTargetModelNames()).not.toContain('Feed');
+      expect(ActivityDefine.getSupportActionNames()).not.toEqual(expect.arrayContaining(['FEED']));
+      expect(ActivityDefine.getSupportActionNames()).not.toEqual(expect.arrayContaining(['FEED_PAUSED']));
     });
   });
 });

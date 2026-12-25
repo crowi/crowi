@@ -1,8 +1,8 @@
-import type { AuthDriver } from '@crowi/plugin-api';
+import type { AuthDriver, FeedDigestDriver } from '@crowi/plugin-api';
 
 import { EXTERNAL_KEY_PROVIDER } from 'src/service/page-access/admin-operations';
 
-import { DriverRegistry, makeAuthScope } from './registries';
+import { DriverRegistry, makeAuthScope, makeFeedDigestScope } from './registries';
 
 const driver: AuthDriver = {
   kind: 'oauth2',
@@ -41,5 +41,16 @@ describe('makeAuthScope — role-syncing driver names', () => {
     const { registry, scope } = setup();
     scope.register(name, driver);
     expect(registry.get(name)).toBe(driver);
+  });
+});
+
+describe('makeFeedDigestScope', () => {
+  const digestDriver: FeedDigestDriver = { sendDigest: async () => ({ ok: true }) };
+
+  it('registers by target name and refuses a second driver for it', () => {
+    const registry = new DriverRegistry<FeedDigestDriver>('feed digest');
+    makeFeedDigestScope(registry, 'first').register('slack', digestDriver);
+    expect(registry.get('slack')).toBe(digestDriver);
+    expect(() => makeFeedDigestScope(registry, 'second').register('slack', digestDriver)).toThrow("'first' already did");
   });
 });

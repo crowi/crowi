@@ -28,6 +28,14 @@ export const FEED_FORBIDDEN_BODY = {
   error: { code: 'FORBIDDEN' as const, message: 'Only the feed owner can modify this feed' as const },
 };
 
+export const FEED_NOTIFICATION_UNAVAILABLE_BODY = {
+  error: {
+    code: 'SERVICE_UNAVAILABLE' as const,
+    feature: 'feed-notification' as const,
+    message: 'Feed notifications cannot be sent right now.' as const,
+  },
+};
+
 export const FEED_UNAVAILABLE_BODY = {
   error: {
     code: 'SERVICE_UNAVAILABLE' as const,
