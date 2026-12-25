@@ -227,6 +227,38 @@ describe('FeedNotifySettings', () => {
     expect(api.slack).toHaveBeenCalledWith({ param: { id: 'feed-1' }, json: { channel: { id: 'C0000002', name: 'random' } } });
   });
 
+  const truncatedList = (channels: typeof CHANNELS) => makeApiResponse(200, { available: true, reason: null, channels, truncated: true });
+
+  it.each([0, CHANNELS.length])('says only part of the channels is listed, with %i to choose from', async (count) => {
+    api.channels.mockResolvedValue(truncatedList(CHANNELS.slice(0, count)));
+    await renderScreen();
+
+    expect(await screen.findByText(m['feeds.notify.channel_truncated']())).toBeInTheDocument();
+  });
+
+  it('keeps a stored channel the partial list lacks, and saves another setting', async () => {
+    serve({ slack: { ...configured, channel: { id: 'C9', name: 'unlisted' } } });
+    api.channels.mockResolvedValue(truncatedList(CHANNELS));
+    api.slack.mockResolvedValue(makeApiResponse(200, makeSettings()));
+    await renderScreen();
+
+    await waitFor(() => expect(channelInput()).toBeEnabled());
+    expect(channelInput()).toHaveValue('#unlisted');
+    await pick(m['feeds.notify.content'](), m['feeds.notify.content_title']());
+    await save();
+
+    expect(api.slack).toHaveBeenCalledWith({ param: { id: 'feed-1' }, json: { content: 'title_only' } });
+  });
+
+  it('puts the advice to add the app before the note about a partial list', async () => {
+    api.channels.mockResolvedValue(truncatedList(CHANNELS));
+    await renderScreen();
+    await pickChannel('#random');
+
+    expect(screen.getByText(m['feeds.notify.channel_not_member']({ channel: '#random' }))).toBeInTheDocument();
+    expect(screen.queryByText(m['feeds.notify.channel_truncated']())).not.toBeInTheDocument();
+  });
+
   it('warns about restricted pages only for the wider scope, and sends the value as is', async () => {
     api.slack.mockResolvedValue(makeApiResponse(200, makeSettings({ slack: { pageScope: 'owner_readable' } })));
     await renderScreen();

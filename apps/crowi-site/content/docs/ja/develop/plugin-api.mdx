@@ -54,7 +54,7 @@ description: CrowiPlugin / PluginContext / 拡張ポイント / スキーママ�
 - `retryable` は同じ配信をすぐ後にやり直すかを決めます。`not-configured` / `channel-unavailable` / `rejected` / `unsupported` が続くと、コアはそのフィードの通知を停止します。
 - コアは 60 秒で打ち切ります。配信は少なくとも 1 回なので、まれに同じ内容が 2 回届きます。
 
-`registerFeedChannelDirectory` で登録する `FeedChannelDirectory.listChannels()` は、送り先の一覧を返します。例外を投げず、`{ ok: true, channels: [{ id, name, isMember }] }` か `{ ok: false, code }` を返します。一覧を読めるのはフィードを作った人だけで、認可はコアが行います。
+`registerFeedChannelDirectory` で登録する `FeedChannelDirectory.listChannels()` は、送り先の一覧を返します。例外を投げず、`{ ok: true, channels: [{ id, name, isMember }], truncated }` か `{ ok: false, code }` を返します。`truncated` は、返した件数より多くのチャンネルがあるときに `true` にします。一覧を読めるのはフィードを作った人だけで、認可はコアが行います。
 
 ### ストレージの条件付き取得と部分取得 (`openRead`)
 

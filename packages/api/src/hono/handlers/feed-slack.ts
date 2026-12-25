@@ -42,10 +42,10 @@ export const registerFeedSlackRoutes = (app: CrowiRouteApp, crowi: Crowi, { feed
     if (!result.ok) {
       // A list has no destination, so a driver has no business reporting one as unavailable.
       const reason = result.code === 'channel-unavailable' ? ('rejected' as const) : result.code;
-      return c.json({ available: false, reason, channels: [] }, 200);
+      return c.json({ available: false, reason, channels: [], truncated: false }, 200);
     }
     // Only the three fields: a directory may hand over more than the response carries.
     const channels = result.channels.map(({ id, name, isMember }) => ({ id, name, isMember }));
-    return c.json({ available: true, reason: null, channels }, 200);
+    return c.json({ available: true, reason: null, channels, truncated: result.truncated }, 200);
   });
 };

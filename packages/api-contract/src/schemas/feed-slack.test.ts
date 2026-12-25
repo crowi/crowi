@@ -5,17 +5,19 @@ import { FeedSummarySchema } from './feed';
 import { SlackChannelListReasonSchema, SlackChannelListResponseSchema } from './feed-slack';
 
 describe('SlackChannelListResponseSchema', () => {
-  const list = { available: true, reason: null, channels: [{ id: 'C0000001', name: 'general', isMember: true }] };
+  const list = { available: true, reason: null, channels: [{ id: 'C0000001', name: 'general', isMember: true }], truncated: false };
 
   it('accepts a list and a refusal', () => {
     assert.equal(SlackChannelListResponseSchema.safeParse(list).success, true);
-    assert.equal(SlackChannelListResponseSchema.safeParse({ available: false, reason: 'unsupported', channels: [] }).success, true);
+    assert.equal(SlackChannelListResponseSchema.safeParse({ available: false, reason: 'unsupported', channels: [], truncated: false }).success, true);
+    assert.equal(SlackChannelListResponseSchema.safeParse({ ...list, truncated: true }).success, true);
   });
 
   it('refuses reasons outside the list and unknown keys', () => {
     assert.deepEqual(SlackChannelListReasonSchema.options, ['not-configured', 'unsupported', 'rate-limited', 'transient', 'rejected']);
     assert.equal(SlackChannelListResponseSchema.safeParse({ ...list, reason: 'channel-unavailable' }).success, false);
     assert.equal(SlackChannelListResponseSchema.safeParse({ ...list, extra: 1 }).success, false);
+    assert.equal(SlackChannelListResponseSchema.safeParse({ ...list, truncated: undefined }).success, false);
     assert.equal(SlackChannelListResponseSchema.safeParse({ ...list, channels: [{ ...list.channels[0], topic: 'x' }] }).success, false);
   });
 });

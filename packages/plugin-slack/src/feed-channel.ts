@@ -12,7 +12,7 @@ export function createSlackFeedChannelDirectory({ log }: { log: PluginLogger }):
   return {
     listChannels: async () => {
       try {
-        return { ok: true, channels: await listPublicChannels() };
+        return { ok: true, ...(await listPublicChannels()) };
       } catch (error) {
         const code = mapSlackListError(error);
         log.warn('slack channel list failed', { code });

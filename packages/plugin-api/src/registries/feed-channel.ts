@@ -8,7 +8,9 @@ export interface FeedChannel {
   readonly isMember: boolean;
 }
 
-export type FeedChannelListResult = Readonly<{ ok: true; channels: readonly FeedChannel[] }> | Readonly<{ ok: false; code: FeedDigestFailureCode }>;
+export type FeedChannelListResult =
+  /** `truncated`: the directory holds more channels than it returned. */
+  Readonly<{ ok: true; channels: readonly FeedChannel[]; truncated: boolean }> | Readonly<{ ok: false; code: FeedDigestFailureCode }>;
 
 export interface FeedChannelDirectory {
   /** The channels a digest can be addressed to. Return the outcome instead of throwing. */

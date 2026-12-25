@@ -159017,12 +159017,16 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "truncated": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
                     "available",
                     "reason",
-                    "channels"
+                    "channels",
+                    "truncated"
                   ],
                   "additionalProperties": false
                 }

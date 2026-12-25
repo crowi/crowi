@@ -1671,6 +1671,7 @@
   "feeds.notify.channel_narrow": "絞り込んでください",
   "feeds.notify.channel_unavailable": "チャンネルの一覧を取得できません。Slack アプリの更新を管理者に頼んでください。",
   "feeds.notify.channel_not_member": "{channel} に Crowi のアプリが入っていません。Slack で {channel} に追加してください。",
+  "feeds.notify.channel_truncated": "チャンネルが多いため、一部だけを表示しています。",
   "feeds.notify.channel_required": "チャンネルを選んでください。",
   "feeds.notify.timing": "通知タイミング",
   "feeds.notify.timing_daily": "毎日まとめて",

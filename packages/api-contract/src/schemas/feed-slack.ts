@@ -13,6 +13,7 @@ export const SlackChannelListResponseSchema = z
     available: z.boolean(),
     reason: SlackChannelListReasonSchema.nullable(),
     channels: z.array(SlackChannelSchema),
+    truncated: z.boolean(),
   })
   .strict();
 export type SlackChannelListResponse = z.infer<typeof SlackChannelListResponseSchema>;

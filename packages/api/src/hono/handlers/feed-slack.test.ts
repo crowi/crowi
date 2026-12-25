@@ -40,7 +40,7 @@ describe('Routes /api/feeds/{id}/notify/slack/channels', () => {
   });
 
   beforeEach(() => {
-    reply = { ok: true, channels };
+    reply = { ok: true, channels, truncated: false };
     listChannels.mockClear();
     installDirectory({ listChannels });
   });
@@ -54,27 +54,27 @@ describe('Routes /api/feeds/{id}/notify/slack/channels', () => {
 
     expect(res.status).toBe(200);
     expect(res.headers['cache-control']).toBe('private, no-store');
-    expect(res.body).toEqual({ available: true, reason: null, channels });
+    expect(res.body).toEqual({ available: true, reason: null, channels, truncated: false });
     expect(SlackChannelListResponseSchema.safeParse(res.body).success).toBe(true);
   });
 
   it('passes on nothing but id, name and membership', async () => {
-    reply = { ok: true, channels: [{ ...channels[0], topic: 'secret' } as (typeof channels)[number]] };
+    reply = { ok: true, channels: [{ ...channels[0], topic: 'secret' } as (typeof channels)[number]], truncated: true };
 
-    expect((await get(shared, owner.accessToken)).body.channels).toEqual(channels);
+    expect((await get(shared, owner.accessToken)).body).toEqual({ available: true, reason: null, channels, truncated: true });
   });
 
   it('answers 200 with the reason when there is no list', async () => {
     reply = { ok: false, code: 'unsupported' };
     const refused = await get(shared, owner.accessToken);
-    expect([refused.status, refused.body]).toEqual([200, { available: false, reason: 'unsupported', channels: [] }]);
+    expect([refused.status, refused.body]).toEqual([200, { available: false, reason: 'unsupported', channels: [], truncated: false }]);
 
     installDirectory({ listChannels: async () => Promise.reject(new Error('broken plugin')) });
-    expect((await get(shared, owner.accessToken)).body).toEqual({ available: false, reason: 'transient', channels: [] });
+    expect((await get(shared, owner.accessToken)).body).toEqual({ available: false, reason: 'transient', channels: [], truncated: false });
 
     installDirectory(null);
     const missing = await get(shared, owner.accessToken);
-    expect([missing.status, missing.body]).toEqual([200, { available: false, reason: 'not-configured', channels: [] }]);
+    expect([missing.status, missing.body]).toEqual([200, { available: false, reason: 'not-configured', channels: [], truncated: false }]);
   });
 
   it('refuses a non-owner with 403 and hides an invisible feed with 404, without asking Slack', async () => {

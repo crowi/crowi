@@ -194,7 +194,9 @@ function Form({ feed, settings }: { feed: Feed; settings: FeedNotificationSettin
     ? m['feeds.notify.channel_unavailable']()
     : outside
       ? m['feeds.notify.channel_not_member']({ channel: slackChannelLabel(outside.name) })
-      : null;
+      : listed && channelList.data?.truncated
+        ? m['feeds.notify.channel_truncated']()
+        : null;
 
   const slackDirty = canEdit && isSlackDirty(initial, form);
   const dirty = slackDirty || form.crowiEnabled !== initial.crowiEnabled;

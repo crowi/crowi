@@ -1,5 +1,5 @@
 import type { FeedChannel } from '@crowi/plugin-api';
-import { WebClient } from '@slack/web-api';
+import { WebAPIRateLimitedError, WebClient } from '@slack/web-api';
 import type { SlackUnfurls } from './unfurl';
 
 /**
@@ -26,10 +26,10 @@ const state: SlackClientState = {
 };
 
 export const SLACK_REQUEST_TIMEOUT_MS = 15_000;
-export const SLACK_CHANNEL_PAGE_SIZE = 200;
-export const SLACK_CHANNEL_LIST_MAX_CHANNELS = 2_000;
+export const SLACK_CHANNEL_PAGE_SIZE = 999;
+export const SLACK_CHANNEL_LIST_MAX_CHANNELS = 5_000;
 /** Slack filters archived channels after filling a page, so pages can be short; this bounds the calls too. */
-const SLACK_CHANNEL_LIST_MAX_PAGES = SLACK_CHANNEL_LIST_MAX_CHANNELS / SLACK_CHANNEL_PAGE_SIZE;
+export const SLACK_CHANNEL_LIST_MAX_PAGES = 10;
 
 export class SlackNotConfiguredError extends Error {
   constructor() {
@@ -72,20 +72,29 @@ export async function postMessage(args: { channel: string; text: string }): Prom
   return { ts: result.ts ?? null };
 }
 
-/** Public channels only, up to `SLACK_CHANNEL_LIST_MAX_CHANNELS`. A failed page fails the whole list. */
-export async function listPublicChannels(): Promise<FeedChannel[]> {
+/** Public channels only; `truncated` says a limit (ours or Slack's rate limit) left some out. Any other failure fails the whole list. */
+export async function listPublicChannels(): Promise<{ channels: FeedChannel[]; truncated: boolean }> {
   const client = requireFeedClient();
   const channels: FeedChannel[] = [];
   let cursor: string | undefined;
   for (let page = 0; page < SLACK_CHANNEL_LIST_MAX_PAGES; page++) {
-    const result = await client.conversations.list({ types: 'public_channel', exclude_archived: true, limit: SLACK_CHANNEL_PAGE_SIZE, cursor });
+    let result: Awaited<ReturnType<typeof client.conversations.list>>;
+    try {
+      result = await client.conversations.list({ types: 'public_channel', exclude_archived: true, limit: SLACK_CHANNEL_PAGE_SIZE, cursor });
+    } catch (error) {
+      // A rate limit leaves the cursor set, so the pages already read come back marked truncated.
+      if (cursor && error instanceof WebAPIRateLimitedError) break;
+      throw error;
+    }
     for (const { id, name, is_member } of result.channels ?? []) {
       if (id && name) channels.push({ id, name: name.replace(/^#/, ''), isMember: is_member === true });
     }
     cursor = result.response_metadata?.next_cursor || undefined;
     if (!cursor || channels.length >= SLACK_CHANNEL_LIST_MAX_CHANNELS) break;
   }
-  return channels.slice(0, SLACK_CHANNEL_LIST_MAX_CHANNELS);
+  // A cursor left over means the loop stopped at a limit, not at the end of the list.
+  const truncated = cursor !== undefined || channels.length > SLACK_CHANNEL_LIST_MAX_CHANNELS;
+  return { channels: channels.slice(0, SLACK_CHANNEL_LIST_MAX_CHANNELS), truncated };
 }
 
 /** `fetch failed` says nothing by itself; the reason (`ENOTFOUND`, a TLS code) is on a nested error. */

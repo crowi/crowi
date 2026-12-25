@@ -108368,10 +108368,13 @@ paths:
                         - name
                         - isMember
                       additionalProperties: false
+                  truncated:
+                    type: boolean
                 required:
                   - available
                   - reason
                   - channels
+                  - truncated
                 additionalProperties: false
         '401':
           description: Authentication required

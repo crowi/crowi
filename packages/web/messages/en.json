@@ -1671,6 +1671,7 @@
   "feeds.notify.channel_narrow": "Type more to narrow the list",
   "feeds.notify.channel_unavailable": "The channel list is not available. Ask an administrator to update the Slack app.",
   "feeds.notify.channel_not_member": "The Crowi app is not in {channel}. Add it to {channel} in Slack.",
+  "feeds.notify.channel_truncated": "Some channels are not listed because there are too many.",
   "feeds.notify.channel_required": "Choose a channel.",
   "feeds.notify.timing": "When to notify",
   "feeds.notify.timing_daily": "Daily digest",

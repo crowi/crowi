@@ -54,7 +54,7 @@ Both are registered under a target name (such as `'slack'`). Only one plugin can
 - `retryable` decides whether the same delivery is tried again shortly. When `not-configured`, `channel-unavailable`, `rejected` or `unsupported` repeats, core pauses the feed's notification.
 - Core gives up after 60 seconds. Delivery is at least once, so the same content occasionally arrives twice.
 
-`FeedChannelDirectory.listChannels()`, registered with `registerFeedChannelDirectory`, returns the destinations. Do not throw; return `{ ok: true, channels: [{ id, name, isMember }] }` or `{ ok: false, code }`. Only the person who created a feed can read the list, and core does the authorization.
+`FeedChannelDirectory.listChannels()`, registered with `registerFeedChannelDirectory`, returns the destinations. Do not throw; return `{ ok: true, channels: [{ id, name, isMember }], truncated }` or `{ ok: false, code }`. Set `truncated` to `true` when there are more channels than you returned. Only the person who created a feed can read the list, and core does the authorization.
 
 ### Conditional and partial storage reads (`openRead`)
 

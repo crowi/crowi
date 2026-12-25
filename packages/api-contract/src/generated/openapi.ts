@@ -39051,6 +39051,7 @@ export interface paths {
                                 name: string;
                                 isMember: boolean;
                             }[];
+                            truncated: boolean;
                         };
                     };
                 };
