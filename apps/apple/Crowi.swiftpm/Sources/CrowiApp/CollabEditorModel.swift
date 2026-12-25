@@ -88,6 +88,8 @@ final class CollabEditorModel: NSObject {
     /// Drops the document and its connection, so a discarded editor doesn't keep holding an editor slot.
     func tearDown() {
         isStarted = false
+        // A read still waiting must not write a draft for an editor that is gone.
+        rereadGeneration += 1
         webView.configuration.userContentController.removeAllUserScripts()
         webView.configuration.userContentController.removeAllScriptMessageHandlers()
         webView.loadHTMLString("", baseURL: nil)
@@ -209,7 +211,9 @@ final class CollabEditorModel: NSObject {
 
     private func fetchToken() async -> (Any?, String?) {
         do {
-            let token = try await CollabTokenLenient.fetch(pageId: pageId, using: session.apiClient)
+            let token = try await CollabPageLookup.confirmingAbsence {
+                try await CollabTokenLenient.fetch(pageId: pageId, using: session.apiClient)
+            }
             state.tokenReplied(readonly: token.readonly)
             return (["wsToken": token.wsToken, "readonly": token.readonly] as [String: Any], nil)
         } catch CollabTokenDecodeError.notFound {
@@ -252,7 +256,9 @@ final class CollabEditorModel: NSObject {
         rereadGeneration += 1
         let generation = rereadGeneration
         do {
-            let detail = try await GetPageResponseLenient.fetch(pageId: pageId, using: session.apiClient)
+            let detail = try await CollabPageLookup.confirmingAbsence {
+                try await GetPageResponseLenient.fetch(pageId: pageId, using: session.apiClient)
+            }
             guard generation == rereadGeneration else { return }
             title = detail.page.path
         } catch PageLenientDecodeError.httpError(status: 404), PageLenientDecodeError.notGranted {
