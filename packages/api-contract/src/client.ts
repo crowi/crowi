@@ -145,7 +145,7 @@ import type {
 } from './schemas/admin/plugins';
 import type { GetSearchStatusResponseSchema } from './schemas/admin/search';
 import type { AdminSearchMissQueryList, AdminSearchMissSettings, DeleteAdminSearchMissQueriesResponse } from './schemas/admin/search-misses';
-import type { GetSecuritySettingsResponseSchema, UpdateSecuritySettingsResponseSchema } from './schemas/admin/security';
+import type { GetSecuritySettingsResponseSchema, TwoFactorRequirementResponseSchema, UpdateSecuritySettingsResponseSchema } from './schemas/admin/security';
 import type { GetStorageStatusResponseSchema } from './schemas/admin/storage';
 import type {
   AdminUserMutationResponseSchema,
@@ -304,6 +304,7 @@ type PutAttachmentUploadResponse = z.infer<typeof PutAttachmentUploadResponseSch
 type GetAppSettingsResponse = z.infer<typeof GetAppSettingsResponseSchema>;
 type UpdateAppSettingsResponse = z.infer<typeof UpdateAppSettingsResponseSchema>;
 type GetSecuritySettingsResponse = z.infer<typeof GetSecuritySettingsResponseSchema>;
+type TwoFactorRequirementResponse = z.infer<typeof TwoFactorRequirementResponseSchema>;
 type GetArtifactSettingsResponse = z.infer<typeof GetArtifactSettingsResponseSchema>;
 type UpdateSecuritySettingsResponse = z.infer<typeof UpdateSecuritySettingsResponseSchema>;
 type GetMailSettingsResponse = z.infer<typeof GetMailSettingsResponseSchema>;
@@ -677,6 +678,11 @@ const stubSecuritySettings: GetSecuritySettingsResponse = {
   htmlSanitizationEnabled: true,
   registrationMethods: 'all',
 };
+const stubTwoFactorRequirement: TwoFactorRequirementResponse = {
+  required: false,
+  conditions: { encryption: false, twoFactor: false, backupCodes: false, recentSignIn: false },
+  usersToBeAsked: 0,
+};
 const stubArtifactSettings: GetArtifactSettingsResponse = {
   deliveryMode: 'disabled',
   artifactOrigin: null,
@@ -979,6 +985,8 @@ const adminSettingsContractApp = new OpenAPIHono()
   .openapi(adminAppRoutes.updateAppSettingsRoute, (c) => c.json(stubUpdateAppSettings, 200))
   .openapi(adminSecurityRoutes.getSecuritySettingsRoute, (c) => c.json(stubSecuritySettings, 200))
   .openapi(adminSecurityRoutes.updateSecuritySettingsRoute, (c) => c.json(stubSecuritySettings, 200))
+  .openapi(adminSecurityRoutes.getTwoFactorRequirementRoute, (c) => c.json(stubTwoFactorRequirement, 200))
+  .openapi(adminSecurityRoutes.updateTwoFactorRequirementRoute, (c) => c.json(stubTwoFactorRequirement, 200))
   .openapi(adminWikiGuidelinesRoutes.updateWikiGuidelinesRoute, (c) => c.json(stubWikiGuidelines, 200))
   .openapi(adminArtifactRoutes.getArtifactSettingsRoute, (c) => c.json(stubArtifactSettings, 200))
   .openapi(adminArtifactRoutes.updateArtifactSettingsRoute, (c) => c.json(stubArtifactSettings, 200))
@@ -1384,7 +1392,19 @@ const twoFactorContractApp = new OpenAPIHono().openapi(twoFactorRoutes.twoFactor
 /** `/me/two-factor*`, on its own chain (same TS2589 mitigation). */
 const meTwoFactorContractApp = new OpenAPIHono()
   .openapi(meTwoFactorRoutes.getTwoFactorStatusRoute, (c) =>
-    c.json({ enabled: false, enabledAt: null, backupCodesRemaining: 0, backupCodesConfirmed: false, hasPassword: true, encryptionAvailable: true }, 200),
+    c.json(
+      {
+        enabled: false,
+        enabledAt: null,
+        backupCodesRemaining: 0,
+        backupCodesConfirmed: false,
+        hasPassword: true,
+        encryptionAvailable: true,
+        required: false,
+        setupRequired: false,
+      },
+      200,
+    ),
   )
   .openapi(meTwoFactorRoutes.startTwoFactorSetupRoute, (c) => c.json({ otpauthUri: '', manualEntrySecret: '', expiresAt: '' }, 200))
   .openapi(meTwoFactorRoutes.confirmTwoFactorSetupRoute, (c) => c.json({ ...stubTokens, backupCodes: [], backupCodesGeneratedAt: '' }, 200))
