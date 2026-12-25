@@ -45,7 +45,7 @@ When you don't have your authenticator app, choose **Use a backup code** on the 
 
 ### If you lost your device
 
-If you have **at least two** backup codes left, sign in with one, turn two-step verification off with another, and set it up again on the new device. The code you signed in with is used up, so turning it off takes a second one. With only one code left you can still sign in, but you can neither turn two-step verification off nor make new codes. In that case, or with no codes at all, ask your administrator: they can [remove it from your account](/docs/en/reference/admin-cli).
+If you have **at least two** backup codes left, sign in with one, turn two-step verification off with another, and set it up again on the new device. The code you signed in with is used up, so turning it off takes a second one. With only one code left you can still sign in, but you can neither turn two-step verification off nor make new codes. In that case, or with no codes at all, ask your administrator: they can [remove it from your account in the admin panel](/docs/en/operations/admin#users). That removes your passkeys too. A removed passkey stays on your device or in your password manager and may still be suggested by the email field's autofill, but it no longer works, so delete it there.
 
 The server needs HTTPS in production and an encryption key. If the screen says two-step verification can't be turned on, pass the message on to your administrator.
 
@@ -76,6 +76,7 @@ For [Using Crowi from AI tools (MCP)](./mcp), tools on your computer such as Cla
 - The token itself (`crowi_pat_…`) is shown **once, at creation**. The server stores only a hash, so it can never be shown again — copy it before closing the dialog.
 - The list shows each token's scopes, expiry and last use, so you can spot one nothing uses and revoke it. Revoking one token does not affect the others.
 - Admin-only scopes cannot be attached to a token.
+- An account with two-step verification or a passkey needs a sign-in within the last 5 minutes to create a token; otherwise you sign in again inside the dialog. Nothing changes for accounts that use neither.
 
 <Callout type="warn">
   A token is as powerful as your password. If one might have leaked, revoke it and issue a new one. **Changing your password does not revoke tokens** (resetting it through the emailed link does) — and revoking a token does not touch your login sessions.
