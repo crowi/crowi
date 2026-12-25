@@ -45,8 +45,10 @@ function hasClientConfig(driver: FederatedAuthDriver): boolean {
   }
 }
 
+export type RegisteredAuthProvider = Omit<AuthProvider, 'enabled' | 'linkedUsers' | 'usersWithoutOtherSignIn'>;
+
 /** Every registered redirect sign-in provider, in name order. Reaches no external service. */
-export function listFederatedAuthProviders(crowi: Crowi): AuthProvider[] {
+export function listFederatedAuthProviders(crowi: Crowi): RegisteredAuthProvider[] {
   const { auth } = crowi.getPlugins();
   return auth
     .list()
