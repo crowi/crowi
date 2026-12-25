@@ -1,5 +1,15 @@
 # @crowi/api
 
+## 2.0.4
+
+### Patch Changes
+
+- 5da0186: An HTML artifact page can now use the CSS that Tailwind CSS and most current tools generate: `:not()`, `:has()`, `:is()`, `:where()`, `:nth-child()` and similar functions in selectors, and font names in quotes as a `var()` fallback. Such a page used to be refused when it was saved.
+- 49034f6: Style attributes now work in HTML artifact pages. A chart or table whose script writes `style="height: 40px"` into the page was saved without an error but shown without that style; writing the attribute directly in the HTML was refused. A style attribute is checked for external references when the page is saved, like the rest of the CSS. Existing pages need no change.
+- 4712959: An open HTML artifact no longer starts over when its page is updated: the new content swaps in once it has loaded, a maximized or full-screen view stays as it is and shows who updated the page, and the scroll position and `location.hash` carry over.
+- @crowi/api-contract@2.0.4
+  - @crowi/plugin-api@2.0.4
+
 ## 2.0.3
 
 ### Patch Changes
