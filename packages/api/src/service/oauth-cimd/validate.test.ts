@@ -1,5 +1,7 @@
 import chatgpt from './__fixtures__/chatgpt-client-metadata.json';
 import claudeAi from './__fixtures__/claude-ai-client-metadata.json';
+import grok from './__fixtures__/grok-client-metadata.json';
+import perplexity from './__fixtures__/perplexity-client-metadata.json';
 import { type CimdClientId, parseCimdClientId } from './client-id';
 import { type CimdRule, validateClientMetadataDocument } from './validate';
 
@@ -71,6 +73,27 @@ describe('validateClientMetadataDocument', () => {
     for (const [reason, label, patch] of refused) {
       expect([label, validate(patch)]).toEqual([label, { ok: false, reason }]);
     }
+  });
+
+  it('keeps only the redirects on the document host and drops the rest', () => {
+    const kept = (document: { client_id: string }) => {
+      const result = validateClientMetadataDocument(target(document.client_id), document);
+      return result.ok ? result.metadata.redirectUris : result.reason;
+    };
+    expect(kept(perplexity)).toEqual(['https://www.perplexity.ai/rest/connections/oauth_callback']);
+    expect(kept(grok)).toEqual(['https://grok.com/connectors-oauth-exchange-code/']);
+
+    const unusable = [
+      'http://127.0.0.1/cb',
+      'https://evil.example.com/cb',
+      'https://a:b@claude.ai/cb',
+      'https://claude.ai/cb#',
+      'claude://claude.ai/cb',
+      '/cb',
+    ];
+    expect(kept({ ...claudeAi, redirect_uris: [...unusable, redirect('cb')] } as typeof claudeAi)).toEqual([redirect('cb')]);
+    expect(kept({ ...claudeAi, redirect_uris: unusable } as typeof claudeAi)).toBe('V-3');
+    expect(validate({ redirect_uris: [redirect('cb'), 1] })).toEqual({ ok: false, reason: 'V-3' });
   });
 
   it('adding files comes with writing pages, whatever the document declares', () => {

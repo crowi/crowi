@@ -1,9 +1,10 @@
 'use client';
 
 import { useId, useState } from 'react';
-import { ShieldCheck, TriangleAlert } from 'lucide-react';
-import type { AuthorizeContextResponse } from '@crowi/api-contract';
+import { TriangleAlert } from 'lucide-react';
+import { type AuthorizeContextResponse, CROWI_MCP_CLIENT_ID } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
+import { ConnectedAppIcon } from '@/components/connected-app-icon';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -67,7 +68,7 @@ export function ExternalConsentCard({
           {metadataHost === null ? m['oauth.consent.local_badge']() : m['oauth.consent.external_badge']()}
         </span>
         <div className="flex items-center gap-2">
-          <ShieldCheck className="size-5 shrink-0 text-[var(--crowi-primary)]" />
+          <ConnectedAppIcon clientId={CROWI_MCP_CLIENT_ID} host={metadataHost} className="size-6" />
           <CardTitle className="break-words [overflow-wrap:anywhere]">{m['oauth.consent.external_title']({ name: clientName })}</CardTitle>
         </div>
         {metadataHost !== null && <CardDescription className="break-all">{metadataHost}</CardDescription>}
