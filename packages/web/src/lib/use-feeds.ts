@@ -20,6 +20,7 @@ export const FEED_LIST_PAGE_SIZE = 50;
 export const FEED_VIEW_PAGE_SIZE = 20;
 export const FEED_PREVIEW_PAGE_SIZE = 4;
 export const FEED_OWN_COUNT_LIMIT = 100;
+export const FEED_SIDEBAR_LIMIT = 8;
 
 const FEED_STALE_MS = 30_000;
 const PREVIEW_AUTO_INTERVAL_MS = 2000;
@@ -47,6 +48,7 @@ export const feedKeys = {
   schema: (actorId: string, isAdmin: boolean) => ['feeds', 'schema', actorId, isAdmin] as const,
   own: () => ['feeds', 'own'] as const,
   list: (scope: FeedScope) => ['feeds', 'list', scope] as const,
+  sidebar: (actorId: string) => ['feeds', 'sidebar', actorId] as const,
   // Role names and hidden entries depend on the reader, so what is cached per feed is cached per account.
   detailOf: (id: string) => ['feeds', 'detail', id] as const,
   detail: (id: string, actorId: string) => [...feedKeys.detailOf(id), actorId] as const,
@@ -171,6 +173,23 @@ export function useFeedsInfinite(scope: FeedScope, limit: number = FEED_LIST_PAG
     getNextPageParam: (lastPage) => lastPage.nextCursor,
     enabled: options?.enabled ?? true,
     ...freshness,
+  });
+}
+
+/** The first feeds in the order the unread counts use, for the links under the sidebar's feeds entry. */
+export function useSidebarFeeds() {
+  const actorId = useAuth().user?.id ?? '';
+  return useQuery({
+    queryKey: feedKeys.sidebar(actorId),
+    queryFn: async () => {
+      const response = await apiClient.feeds.$get({ query: { scope: 'all', limit: String(FEED_SIDEBAR_LIMIT) } });
+      if (!response.ok) throw await toFeedApiError(response);
+      return response.json();
+    },
+    enabled: !!actorId,
+    ...freshness,
+    // The sidebar is on most screens, so a list it cannot read only leaves its links out.
+    meta: { handlesInline: () => true },
   });
 }
 

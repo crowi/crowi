@@ -46,6 +46,7 @@ import {
   useFeedSchema,
   useFeedsInfinite,
   useOwnFeedCount,
+  useSidebarFeeds,
   useUpdateFeed,
 } from './use-feeds';
 
@@ -413,5 +414,24 @@ describe('the unread listing', () => {
     await waitFor(() => expect(all.result.current.isSuccess).toBe(true));
     expect(api.items).toHaveBeenLastCalledWith({ param: { id: 'feed-1' }, query: { limit: '20' } });
     expect(client.getQueryCache().findAll({ queryKey: feedKeys.itemsOf('feed-1') })).toHaveLength(2);
+  });
+});
+
+describe('useSidebarFeeds', () => {
+  it('reads the first 8 feeds once the user is known, and keeps a failure off the global screens', async () => {
+    api.list.mockReset().mockResolvedValue(makeApiResponse(500, {}));
+    auth.user = undefined as unknown as typeof auth.user;
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client }, children);
+    const { result, rerender } = renderHook(() => useSidebarFeeds(), { wrapper });
+    expect(api.list).not.toHaveBeenCalled();
+
+    auth.user = { id: 'u1', admin: false };
+    rerender();
+    await waitFor(() => expect(result.current.isError).toBe(true));
+
+    expect(api.list).toHaveBeenCalledWith({ query: { scope: 'all', limit: '8' } });
+    const query = client.getQueryCache().find({ queryKey: feedKeys.sidebar('u1') });
+    expect((query?.meta?.handlesInline as (error: unknown) => boolean)(result.current.error)).toBe(true);
   });
 });
