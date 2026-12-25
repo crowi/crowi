@@ -1,5 +1,14 @@
 # @crowi/cli
 
+## 2.0.3
+
+### Patch Changes
+
+- 685302b: `crowi rm` and `crowi mv` now say to run the command with `--preview` first when the wiki requires a review and no `--preview-token` was given, instead of reporting that the preview is stale.
+- Updated dependencies [a316de1]
+- Updated dependencies [4d230f5]
+  - @crowi/api-contract@2.0.3
+
 ## 2.0.2
 
 ### Patch Changes

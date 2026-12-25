@@ -1,6 +1,6 @@
 {
   "name": "@crowi/cli",
-  "version": "2.0.2",
+  "version": "2.0.3",
   "description": "End-user CLI (`crowi`) for Crowi 2.0. Talks to a Crowi server over HTTP using OAuth (RFC-0010 / RFC-0012); read + write + search + edit your wiki from the terminal.",
   "repository": {
     "type": "git",
