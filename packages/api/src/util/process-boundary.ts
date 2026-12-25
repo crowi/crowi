@@ -10,13 +10,22 @@ import { normalizeProcessFailureReason } from './process-failure-reason';
  * not be swallowed by a reporter-teardown guard — see
  * `createShutdownHandler`'s doc comment).
  */
-export type ShutdownCrowi = Pick<Crowi, 'authorizationInvalidation' | 'collabAttachment' | 'presenceAttachment' | 'notificationsAttachment'>;
+export type ShutdownCrowi = Pick<
+  Crowi,
+  'authorizationInvalidation' | 'collabAttachment' | 'presenceAttachment' | 'notificationsAttachment' | 'feedDeliveryAttachment'
+>;
 
 type AttachmentName = keyof ShutdownCrowi;
 
 /** Snapshot order for `createShutdownHandler`, which is also its attempt order. */
 // The invalidation runtime goes first: it stops delivering re-checks before the attachments it re-checks drain.
-const ATTACHMENT_ORDER: readonly AttachmentName[] = ['authorizationInvalidation', 'collabAttachment', 'presenceAttachment', 'notificationsAttachment'];
+const ATTACHMENT_ORDER: readonly AttachmentName[] = [
+  'authorizationInvalidation',
+  'collabAttachment',
+  'presenceAttachment',
+  'notificationsAttachment',
+  'feedDeliveryAttachment',
+];
 
 /** Fixed epoch for every reduced record — never `new Date()`, since deriving it must not touch a timestamp formatter that may itself be the fault. */
 const REDUCED_TIMESTAMP = '1970-01-01T00:00:00.000Z';

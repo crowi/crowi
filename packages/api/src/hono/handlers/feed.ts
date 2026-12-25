@@ -27,6 +27,7 @@ import {
 import Debug from 'debug';
 import type { Context, TypedResponse } from 'hono';
 import type Crowi from 'src/crowi';
+import type { FeedNotificationServices } from 'src/service/feed-notification';
 import { FEED_ROLES_UNAVAILABLE_REASON, FEED_WORKSPACE_NOTICE, type FeedServices } from 'src/service/feed';
 import type { FeedRoleActor, FeedRoleCatalog } from 'src/service/feed-role-reader';
 import { type FeedKeywordAvailability, feedKeywordUnavailableMessage } from 'src/service/feed-search';
@@ -37,7 +38,7 @@ import type { ZodError } from 'zod';
 import type { CrowiHonoBindings, CrowiRouteApp } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { withRateLimit } from '../middleware/rate-limit';
-import { applyScope } from '../middleware/require-scope';
+import { applyScope, insufficientScope } from '../middleware/require-scope';
 import { callerCredentialOf } from './_helpers/caller-credential';
 import { FEED_FORBIDDEN_BODY, FEED_NOT_FOUND_BODY, feedUnavailableBody } from './_helpers/errors';
 
@@ -111,7 +112,12 @@ export const buildFeedSchemaResponse = (catalog: FeedRoleCatalog, availability: 
     'It is a filter only, never a sort key or a cursor key.',
 });
 
-export const registerFeedRoutes = (app: CrowiRouteApp, crowi: Crowi, services: FeedServices) => {
+export const registerFeedRoutes = (
+  app: CrowiRouteApp,
+  crowi: Crowi,
+  services: FeedServices,
+  notifications: Pick<FeedNotificationServices, 'hasEnabledSlackNotification' | 'removeByFeed'>,
+) => {
   // `/feeds/*` also matches the bare `/feeds`, so a second apply there would authenticate twice.
   app.use('/feeds/*', createJwtAuth(crowi));
 
@@ -214,6 +220,13 @@ export const registerFeedRoutes = (app: CrowiRouteApp, crowi: Crowi, services: F
       async (c) => {
         const { id } = c.req.valid('param');
         noStore(c);
+        // A definition change widens what the owner's digest sends, so it needs `pages:read` while Slack is on.
+        if (
+          !scopeSatisfies('pages:read', callerCredentialOf(c).scopes) &&
+          (await notifications.hasEnabledSlackNotification({ actorId: actorIdOf(c), feedId: id }))
+        ) {
+          return insufficientScope(c, 'pages:read');
+        }
         const result = await services.updateFeed({ ...roleActorOf(c), feedId: id, request: c.req.valid('json') });
         debug('updateFeed %s %s', id, result.kind);
         if (result.kind === 'ok') return c.json(result.response, 200);
@@ -228,7 +241,14 @@ export const registerFeedRoutes = (app: CrowiRouteApp, crowi: Crowi, services: F
       const { id } = c.req.valid('param');
       const result = await services.deleteFeed({ actorId: actorIdOf(c), feedId: id });
       debug('deleteFeed %s %s', id, result.kind);
-      if (result.kind === 'ok') return c.json({ ok: true as const }, 200);
+      if (result.kind === 'ok') {
+        crowi.trackSideEffect(
+          Promise.resolve()
+            .then(() => notifications.removeByFeed(id))
+            .catch(() => debug('notification cleanup failed %s', id)),
+        );
+        return c.json({ ok: true as const }, 200);
+      }
       return result.kind === 'forbidden' ? c.json(FEED_FORBIDDEN_BODY, 403) : c.json(FEED_NOT_FOUND_BODY, 404);
     })
     .openapi(

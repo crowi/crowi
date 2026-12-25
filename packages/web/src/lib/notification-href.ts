@@ -1,4 +1,4 @@
-import type { Notification } from '@crowi/api-contract';
+import type { FeedNotification, Notification, PageNotification } from '@crowi/api-contract';
 import { NotificationActionEnum } from '@crowi/api-contract';
 import { pagePathToHref } from './page-path';
 import { SCROLL_TARGETS } from './scroll-to-section';
@@ -19,14 +19,21 @@ export function isRedactedNotificationTarget(target: Pick<Notification['target']
  * other actions land on the page top as before. The hash uses the same
  * `SCROLL_TARGETS.COMMENTS` id the comments heading renders with, so
  * page-body's hash-watching MutationObserver picks it up once the
- * AST has rendered.
+ * AST has rendered. A feed notification opens the feed's reading screen,
+ * or its notification settings when the delivery was paused.
  *
  * Returns `null` for a redacted target (`_id === ''`, see `isRedactedNotificationTarget`):
- * the page is not one the reader may open, and an empty path must not be
+ * the page or feed is not one the reader may open, and an empty path must not be
  * turned into a link to the root page.
  */
-export function resolveNotificationHref(notification: Pick<Notification, 'action' | 'target'>): string | null {
+export function resolveNotificationHref(
+  notification: Pick<PageNotification, 'targetModel' | 'action' | 'target'> | Pick<FeedNotification, 'targetModel' | 'action' | 'target'>,
+): string | null {
   if (isRedactedNotificationTarget(notification.target)) return null;
+  if (notification.targetModel === 'Feed') {
+    const href = `/_feeds/${encodeURIComponent(notification.target._id)}`;
+    return notification.action === NotificationActionEnum.FEED_PAUSED ? `${href}/notify` : href;
+  }
   const href = pagePathToHref(notification.target.path);
   if (notification.action === NotificationActionEnum.COMMENT) {
     return `${href}#${SCROLL_TARGETS.COMMENTS}`;

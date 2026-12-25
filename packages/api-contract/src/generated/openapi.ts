@@ -37956,6 +37956,842 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/feeds/{id}/notify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the notification settings of a feed */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Settings. Delivery state is returned to the owner only */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            feedId: string;
+                            owner: {
+                                id: string;
+                                name: string;
+                            };
+                            /** @enum {string} */
+                            messageLocale: "en" | "ja";
+                            canEdit: boolean;
+                            slack: {
+                                available: boolean;
+                                enabled: boolean;
+                                channel: {
+                                    id: string;
+                                    name: string;
+                                } | null;
+                                /** @enum {string} */
+                                timing: "daily" | "weekly" | "on_update";
+                                timeOfDay: string;
+                                timeZone: string;
+                                /** @enum {string} */
+                                content: "title_and_excerpt" | "title_only";
+                                /** @enum {string} */
+                                pageScope: "everyone" | "owner_readable";
+                            };
+                            slackState?: {
+                                paused: boolean;
+                                pausedAt: string | null;
+                                /** @enum {string|null} */
+                                pauseReason: "failed" | null;
+                                consecutiveFailures: number;
+                                lastFailureAt: string | null;
+                                /** @enum {string|null} */
+                                lastFailureCode: "not-configured" | "channel-unavailable" | "rate-limited" | "transient" | "rejected" | "unsupported" | "attempts-exhausted" | "evaluation-unavailable" | "definition-invalid" | null;
+                                lastSentAt: string | null;
+                            };
+                            crowi: {
+                                enabled: boolean;
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Insufficient scope or inactive user */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Feed not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "NOT_FOUND";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/feeds/{id}/notify/slack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change the Slack digest settings of a feed (owner only) */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        enabled?: boolean;
+                        channel?: {
+                            id: string;
+                            name: string;
+                        } | null;
+                        /** @enum {string} */
+                        timing?: "daily" | "weekly" | "on_update";
+                        timeOfDay?: string;
+                        timeZone?: string;
+                        /** @enum {string} */
+                        content?: "title_and_excerpt" | "title_only";
+                        /** @enum {string} */
+                        pageScope?: "everyone" | "owner_readable";
+                    };
+                };
+            };
+            responses: {
+                /** @description Updated settings */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            feedId: string;
+                            owner: {
+                                id: string;
+                                name: string;
+                            };
+                            /** @enum {string} */
+                            messageLocale: "en" | "ja";
+                            canEdit: boolean;
+                            slack: {
+                                available: boolean;
+                                enabled: boolean;
+                                channel: {
+                                    id: string;
+                                    name: string;
+                                } | null;
+                                /** @enum {string} */
+                                timing: "daily" | "weekly" | "on_update";
+                                timeOfDay: string;
+                                timeZone: string;
+                                /** @enum {string} */
+                                content: "title_and_excerpt" | "title_only";
+                                /** @enum {string} */
+                                pageScope: "everyone" | "owner_readable";
+                            };
+                            slackState?: {
+                                paused: boolean;
+                                pausedAt: string | null;
+                                /** @enum {string|null} */
+                                pauseReason: "failed" | null;
+                                consecutiveFailures: number;
+                                lastFailureAt: string | null;
+                                /** @enum {string|null} */
+                                lastFailureCode: "not-configured" | "channel-unavailable" | "rate-limited" | "transient" | "rejected" | "unsupported" | "attempts-exhausted" | "evaluation-unavailable" | "definition-invalid" | null;
+                                lastSentAt: string | null;
+                            };
+                            crowi: {
+                                enabled: boolean;
+                            };
+                        };
+                    };
+                };
+                /** @description Validation error */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Insufficient scope, not the owner or inactive user */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "FORBIDDEN";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Feed not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "NOT_FOUND";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/feeds/{id}/notify/crowi": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Turn the caller's own Crowi notification of a feed on or off */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        enabled: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description The new setting */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            enabled: boolean;
+                        };
+                    };
+                };
+                /** @description Validation error */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Insufficient scope or inactive user */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Feed not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "NOT_FOUND";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/feeds/{id}/notify/slack/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send one test digest now (owner only) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Sent */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {boolean} */
+                            ok: true;
+                        };
+                    };
+                };
+                /** @description Validation error */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Insufficient scope, not the owner or inactive user */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "FORBIDDEN";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Feed not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "NOT_FOUND";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description A test message was sent recently */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "RATE_LIMITED";
+                                message: string;
+                                details: {
+                                    retryAfterSeconds: number;
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+                /** @description The destination refused or failed the message */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "FEED_DIGEST_SEND_FAILED";
+                                message: string;
+                                details: {
+                                    /** @enum {string} */
+                                    reason: "not-configured" | "channel-unavailable" | "rate-limited" | "transient" | "rejected" | "unsupported";
+                                    retryable: boolean;
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description No plugin can post digests, or the feed cannot be evaluated */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "SERVICE_UNAVAILABLE";
+                                feature: string;
+                                message: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/feeds/{id}/notify/slack/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resume a paused Slack digest from the next scheduled time (owner only) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Settings after resuming */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            feedId: string;
+                            owner: {
+                                id: string;
+                                name: string;
+                            };
+                            /** @enum {string} */
+                            messageLocale: "en" | "ja";
+                            canEdit: boolean;
+                            slack: {
+                                available: boolean;
+                                enabled: boolean;
+                                channel: {
+                                    id: string;
+                                    name: string;
+                                } | null;
+                                /** @enum {string} */
+                                timing: "daily" | "weekly" | "on_update";
+                                timeOfDay: string;
+                                timeZone: string;
+                                /** @enum {string} */
+                                content: "title_and_excerpt" | "title_only";
+                                /** @enum {string} */
+                                pageScope: "everyone" | "owner_readable";
+                            };
+                            slackState?: {
+                                paused: boolean;
+                                pausedAt: string | null;
+                                /** @enum {string|null} */
+                                pauseReason: "failed" | null;
+                                consecutiveFailures: number;
+                                lastFailureAt: string | null;
+                                /** @enum {string|null} */
+                                lastFailureCode: "not-configured" | "channel-unavailable" | "rate-limited" | "transient" | "rejected" | "unsupported" | "attempts-exhausted" | "evaluation-unavailable" | "definition-invalid" | null;
+                                lastSentAt: string | null;
+                            };
+                            crowi: {
+                                enabled: boolean;
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Insufficient scope, not the owner or inactive user */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "FORBIDDEN";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Feed not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "NOT_FOUND";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/crypto/status": {
         parameters: {
             query?: never;
@@ -49573,19 +50409,9 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
-                            notifications: {
+                            notifications: ({
                                 _id: string;
                                 user: string;
-                                /** @enum {string} */
-                                targetModel: "Page";
-                                target: {
-                                    _id: string;
-                                    path: string;
-                                    /** @enum {string|null} */
-                                    status?: "wip" | "published" | "deleted" | "deprecated" | "draft" | null;
-                                };
-                                /** @enum {string} */
-                                action: "COMMENT" | "LIKE" | "MENTION" | "UPDATE";
                                 /** @enum {string} */
                                 status: "UNREAD" | "UNOPENED" | "OPENED";
                                 actionUsers: {
@@ -49604,7 +50430,48 @@ export interface paths {
                                     deleted?: true;
                                 }[];
                                 createdAt: string;
-                            }[];
+                                /** @enum {string} */
+                                targetModel: "Page";
+                                target: {
+                                    _id: string;
+                                    path: string;
+                                    /** @enum {string|null} */
+                                    status?: "wip" | "published" | "deleted" | "deprecated" | "draft" | null;
+                                };
+                                /** @enum {string} */
+                                action: "COMMENT" | "LIKE" | "MENTION" | "UPDATE";
+                            } | {
+                                _id: string;
+                                user: string;
+                                /** @enum {string} */
+                                status: "UNREAD" | "UNOPENED" | "OPENED";
+                                actionUsers: {
+                                    _id: string;
+                                    id?: string;
+                                    username: string;
+                                    name: string;
+                                    email: string | "";
+                                    image?: string | null;
+                                    introduction?: string;
+                                    createdAt: string;
+                                    admin?: boolean;
+                                    /** @enum {integer} */
+                                    status?: 1 | 2 | 3 | 4 | 5;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
+                                }[];
+                                createdAt: string;
+                                /** @enum {string} */
+                                targetModel: "Feed";
+                                target: {
+                                    _id: string;
+                                    name: string;
+                                };
+                                /** @enum {string} */
+                                action: "FEED" | "FEED_PAUSED";
+                                itemCount: number | null;
+                                truncated: boolean | null;
+                            })[];
                             pager: {
                                 prev: number | null;
                                 next: number | null;
@@ -49904,6 +50771,24 @@ export interface paths {
                                 _id: string;
                                 user: string;
                                 /** @enum {string} */
+                                status: "UNREAD" | "UNOPENED" | "OPENED";
+                                actionUsers: {
+                                    _id: string;
+                                    id?: string;
+                                    username: string;
+                                    name: string;
+                                    email: string | "";
+                                    image?: string | null;
+                                    introduction?: string;
+                                    createdAt: string;
+                                    admin?: boolean;
+                                    /** @enum {integer} */
+                                    status?: 1 | 2 | 3 | 4 | 5;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
+                                }[];
+                                createdAt: string;
+                                /** @enum {string} */
                                 targetModel: "Page";
                                 target: {
                                     _id: string;
@@ -49913,6 +50798,9 @@ export interface paths {
                                 };
                                 /** @enum {string} */
                                 action: "COMMENT" | "LIKE" | "MENTION" | "UPDATE";
+                            } | {
+                                _id: string;
+                                user: string;
                                 /** @enum {string} */
                                 status: "UNREAD" | "UNOPENED" | "OPENED";
                                 actionUsers: {
@@ -49931,6 +50819,16 @@ export interface paths {
                                     deleted?: true;
                                 }[];
                                 createdAt: string;
+                                /** @enum {string} */
+                                targetModel: "Feed";
+                                target: {
+                                    _id: string;
+                                    name: string;
+                                };
+                                /** @enum {string} */
+                                action: "FEED" | "FEED_PAUSED";
+                                itemCount: number | null;
+                                truncated: boolean | null;
                             };
                         };
                     };

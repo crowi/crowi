@@ -106038,6 +106038,1421 @@ paths:
                       - message
                 required:
                   - error
+  /feeds/{id}/notify:
+    get:
+      tags:
+        - feed
+      security:
+        - bearerAuth: []
+      summary: Get the notification settings of a feed
+      parameters:
+        - schema:
+            type: string
+          required: true
+          name: id
+          in: path
+      responses:
+        '200':
+          description: Settings. Delivery state is returned to the owner only
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  feedId:
+                    type: string
+                  owner:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      name:
+                        type: string
+                    required:
+                      - id
+                      - name
+                  messageLocale:
+                    type: string
+                    enum:
+                      - en
+                      - ja
+                  canEdit:
+                    type: boolean
+                  slack:
+                    type: object
+                    properties:
+                      available:
+                        type: boolean
+                      enabled:
+                        type: boolean
+                      channel:
+                        type:
+                          - object
+                          - 'null'
+                        properties:
+                          id:
+                            type: string
+                          name:
+                            type: string
+                        required:
+                          - id
+                          - name
+                      timing:
+                        type: string
+                        enum:
+                          - daily
+                          - weekly
+                          - on_update
+                      timeOfDay:
+                        type: string
+                      timeZone:
+                        type: string
+                      content:
+                        type: string
+                        enum:
+                          - title_and_excerpt
+                          - title_only
+                      pageScope:
+                        type: string
+                        enum:
+                          - everyone
+                          - owner_readable
+                    required:
+                      - available
+                      - enabled
+                      - channel
+                      - timing
+                      - timeOfDay
+                      - timeZone
+                      - content
+                      - pageScope
+                  slackState:
+                    type: object
+                    properties:
+                      paused:
+                        type: boolean
+                      pausedAt:
+                        type:
+                          - string
+                          - 'null'
+                      pauseReason:
+                        type:
+                          - string
+                          - 'null'
+                        enum:
+                          - failed
+                      consecutiveFailures:
+                        type: integer
+                        minimum: 0
+                      lastFailureAt:
+                        type:
+                          - string
+                          - 'null'
+                      lastFailureCode:
+                        type:
+                          - string
+                          - 'null'
+                        enum:
+                          - not-configured
+                          - channel-unavailable
+                          - rate-limited
+                          - transient
+                          - rejected
+                          - unsupported
+                          - attempts-exhausted
+                          - evaluation-unavailable
+                          - definition-invalid
+                          - null
+                      lastSentAt:
+                        type:
+                          - string
+                          - 'null'
+                    required:
+                      - paused
+                      - pausedAt
+                      - pauseReason
+                      - consecutiveFailures
+                      - lastFailureAt
+                      - lastFailureCode
+                      - lastSentAt
+                  crowi:
+                    type: object
+                    properties:
+                      enabled:
+                        type: boolean
+                    required:
+                      - enabled
+                required:
+                  - feedId
+                  - owner
+                  - messageLocale
+                  - canEdit
+                  - slack
+                  - crowi
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: Insufficient scope or inactive user
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - INSUFFICIENT_SCOPE
+                          message:
+                            type: string
+                          details:
+                            type: object
+                            properties:
+                              requiredScope:
+                                type: string
+                            required:
+                              - requiredScope
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - USER_REGISTERED
+                              - USER_SUSPENDED
+                              - USER_INVITED
+                          message:
+                            type: string
+                          redirectTo:
+                            type: string
+                        required:
+                          - code
+                          - message
+                          - redirectTo
+                    required:
+                      - error
+        '404':
+          description: Feed not found
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - NOT_FOUND
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+  /feeds/{id}/notify/slack:
+    patch:
+      tags:
+        - feed
+      security:
+        - bearerAuth: []
+      summary: Change the Slack digest settings of a feed (owner only)
+      parameters:
+        - schema:
+            type: string
+          required: true
+          name: id
+          in: path
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                channel:
+                  type:
+                    - object
+                    - 'null'
+                  properties:
+                    id:
+                      type: string
+                      maxLength: 64
+                      pattern: ^[CG][A-Z0-9]{6,}$
+                    name:
+                      type: string
+                      minLength: 1
+                      maxLength: 80
+                      pattern: ^[^\u0000-\u001f\u007f-\u009f]+$
+                  required:
+                    - id
+                    - name
+                  additionalProperties: false
+                timing:
+                  type: string
+                  enum:
+                    - daily
+                    - weekly
+                    - on_update
+                timeOfDay:
+                  type: string
+                  pattern: ^([01]\d|2[0-3]):[0-5]\d$
+                timeZone:
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+                content:
+                  type: string
+                  enum:
+                    - title_and_excerpt
+                    - title_only
+                pageScope:
+                  type: string
+                  enum:
+                    - everyone
+                    - owner_readable
+              additionalProperties: false
+      responses:
+        '200':
+          description: Updated settings
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  feedId:
+                    type: string
+                  owner:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      name:
+                        type: string
+                    required:
+                      - id
+                      - name
+                  messageLocale:
+                    type: string
+                    enum:
+                      - en
+                      - ja
+                  canEdit:
+                    type: boolean
+                  slack:
+                    type: object
+                    properties:
+                      available:
+                        type: boolean
+                      enabled:
+                        type: boolean
+                      channel:
+                        type:
+                          - object
+                          - 'null'
+                        properties:
+                          id:
+                            type: string
+                          name:
+                            type: string
+                        required:
+                          - id
+                          - name
+                      timing:
+                        type: string
+                        enum:
+                          - daily
+                          - weekly
+                          - on_update
+                      timeOfDay:
+                        type: string
+                      timeZone:
+                        type: string
+                      content:
+                        type: string
+                        enum:
+                          - title_and_excerpt
+                          - title_only
+                      pageScope:
+                        type: string
+                        enum:
+                          - everyone
+                          - owner_readable
+                    required:
+                      - available
+                      - enabled
+                      - channel
+                      - timing
+                      - timeOfDay
+                      - timeZone
+                      - content
+                      - pageScope
+                  slackState:
+                    type: object
+                    properties:
+                      paused:
+                        type: boolean
+                      pausedAt:
+                        type:
+                          - string
+                          - 'null'
+                      pauseReason:
+                        type:
+                          - string
+                          - 'null'
+                        enum:
+                          - failed
+                      consecutiveFailures:
+                        type: integer
+                        minimum: 0
+                      lastFailureAt:
+                        type:
+                          - string
+                          - 'null'
+                      lastFailureCode:
+                        type:
+                          - string
+                          - 'null'
+                        enum:
+                          - not-configured
+                          - channel-unavailable
+                          - rate-limited
+                          - transient
+                          - rejected
+                          - unsupported
+                          - attempts-exhausted
+                          - evaluation-unavailable
+                          - definition-invalid
+                          - null
+                      lastSentAt:
+                        type:
+                          - string
+                          - 'null'
+                    required:
+                      - paused
+                      - pausedAt
+                      - pauseReason
+                      - consecutiveFailures
+                      - lastFailureAt
+                      - lastFailureCode
+                      - lastSentAt
+                  crowi:
+                    type: object
+                    properties:
+                      enabled:
+                        type: boolean
+                    required:
+                      - enabled
+                required:
+                  - feedId
+                  - owner
+                  - messageLocale
+                  - canEdit
+                  - slack
+                  - crowi
+        '400':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - VALIDATION_ERROR
+                      message:
+                        type: string
+                      details:
+                        type: object
+                        properties:
+                          fieldErrors:
+                            type: object
+                            additionalProperties:
+                              type: array
+                              items:
+                                type: string
+                          formErrors:
+                            type: array
+                            items:
+                              type: string
+                        required:
+                          - fieldErrors
+                          - formErrors
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: Insufficient scope, not the owner or inactive user
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - INSUFFICIENT_SCOPE
+                          message:
+                            type: string
+                          details:
+                            type: object
+                            properties:
+                              requiredScope:
+                                type: string
+                            required:
+                              - requiredScope
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - FORBIDDEN
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - USER_REGISTERED
+                              - USER_SUSPENDED
+                              - USER_INVITED
+                          message:
+                            type: string
+                          redirectTo:
+                            type: string
+                        required:
+                          - code
+                          - message
+                          - redirectTo
+                    required:
+                      - error
+        '404':
+          description: Feed not found
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - NOT_FOUND
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+  /feeds/{id}/notify/crowi:
+    patch:
+      tags:
+        - feed
+      security:
+        - bearerAuth: []
+      summary: Turn the caller's own Crowi notification of a feed on or off
+      parameters:
+        - schema:
+            type: string
+          required: true
+          name: id
+          in: path
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+              required:
+                - enabled
+              additionalProperties: false
+      responses:
+        '200':
+          description: The new setting
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled:
+                    type: boolean
+                required:
+                  - enabled
+        '400':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - VALIDATION_ERROR
+                      message:
+                        type: string
+                      details:
+                        type: object
+                        properties:
+                          fieldErrors:
+                            type: object
+                            additionalProperties:
+                              type: array
+                              items:
+                                type: string
+                          formErrors:
+                            type: array
+                            items:
+                              type: string
+                        required:
+                          - fieldErrors
+                          - formErrors
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: Insufficient scope or inactive user
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - INSUFFICIENT_SCOPE
+                          message:
+                            type: string
+                          details:
+                            type: object
+                            properties:
+                              requiredScope:
+                                type: string
+                            required:
+                              - requiredScope
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - USER_REGISTERED
+                              - USER_SUSPENDED
+                              - USER_INVITED
+                          message:
+                            type: string
+                          redirectTo:
+                            type: string
+                        required:
+                          - code
+                          - message
+                          - redirectTo
+                    required:
+                      - error
+        '404':
+          description: Feed not found
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - NOT_FOUND
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+  /feeds/{id}/notify/slack/test:
+    post:
+      tags:
+        - feed
+      security:
+        - bearerAuth: []
+      summary: Send one test digest now (owner only)
+      parameters:
+        - schema:
+            type: string
+          required: true
+          name: id
+          in: path
+      responses:
+        '200':
+          description: Sent
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    enum:
+                      - true
+                required:
+                  - ok
+        '400':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - VALIDATION_ERROR
+                      message:
+                        type: string
+                      details:
+                        type: object
+                        properties:
+                          fieldErrors:
+                            type: object
+                            additionalProperties:
+                              type: array
+                              items:
+                                type: string
+                          formErrors:
+                            type: array
+                            items:
+                              type: string
+                        required:
+                          - fieldErrors
+                          - formErrors
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: Insufficient scope, not the owner or inactive user
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - INSUFFICIENT_SCOPE
+                          message:
+                            type: string
+                          details:
+                            type: object
+                            properties:
+                              requiredScope:
+                                type: string
+                            required:
+                              - requiredScope
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - FORBIDDEN
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - USER_REGISTERED
+                              - USER_SUSPENDED
+                              - USER_INVITED
+                          message:
+                            type: string
+                          redirectTo:
+                            type: string
+                        required:
+                          - code
+                          - message
+                          - redirectTo
+                    required:
+                      - error
+        '404':
+          description: Feed not found
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - NOT_FOUND
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '429':
+          description: A test message was sent recently
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - RATE_LIMITED
+                      message:
+                        type: string
+                      details:
+                        type: object
+                        properties:
+                          retryAfterSeconds:
+                            type: integer
+                            exclusiveMinimum: 0
+                        required:
+                          - retryAfterSeconds
+                    required:
+                      - code
+                      - message
+                      - details
+                required:
+                  - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '502':
+          description: The destination refused or failed the message
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - FEED_DIGEST_SEND_FAILED
+                      message:
+                        type: string
+                      details:
+                        type: object
+                        properties:
+                          reason:
+                            type: string
+                            enum:
+                              - not-configured
+                              - channel-unavailable
+                              - rate-limited
+                              - transient
+                              - rejected
+                              - unsupported
+                          retryable:
+                            type: boolean
+                        required:
+                          - reason
+                          - retryable
+                    required:
+                      - code
+                      - message
+                      - details
+                required:
+                  - error
+        '503':
+          description: No plugin can post digests, or the feed cannot be evaluated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - SERVICE_UNAVAILABLE
+                      feature:
+                        type: string
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - feature
+                      - message
+                required:
+                  - error
+  /feeds/{id}/notify/slack/resume:
+    post:
+      tags:
+        - feed
+      security:
+        - bearerAuth: []
+      summary: Resume a paused Slack digest from the next scheduled time (owner only)
+      parameters:
+        - schema:
+            type: string
+          required: true
+          name: id
+          in: path
+      responses:
+        '200':
+          description: Settings after resuming
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  feedId:
+                    type: string
+                  owner:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      name:
+                        type: string
+                    required:
+                      - id
+                      - name
+                  messageLocale:
+                    type: string
+                    enum:
+                      - en
+                      - ja
+                  canEdit:
+                    type: boolean
+                  slack:
+                    type: object
+                    properties:
+                      available:
+                        type: boolean
+                      enabled:
+                        type: boolean
+                      channel:
+                        type:
+                          - object
+                          - 'null'
+                        properties:
+                          id:
+                            type: string
+                          name:
+                            type: string
+                        required:
+                          - id
+                          - name
+                      timing:
+                        type: string
+                        enum:
+                          - daily
+                          - weekly
+                          - on_update
+                      timeOfDay:
+                        type: string
+                      timeZone:
+                        type: string
+                      content:
+                        type: string
+                        enum:
+                          - title_and_excerpt
+                          - title_only
+                      pageScope:
+                        type: string
+                        enum:
+                          - everyone
+                          - owner_readable
+                    required:
+                      - available
+                      - enabled
+                      - channel
+                      - timing
+                      - timeOfDay
+                      - timeZone
+                      - content
+                      - pageScope
+                  slackState:
+                    type: object
+                    properties:
+                      paused:
+                        type: boolean
+                      pausedAt:
+                        type:
+                          - string
+                          - 'null'
+                      pauseReason:
+                        type:
+                          - string
+                          - 'null'
+                        enum:
+                          - failed
+                      consecutiveFailures:
+                        type: integer
+                        minimum: 0
+                      lastFailureAt:
+                        type:
+                          - string
+                          - 'null'
+                      lastFailureCode:
+                        type:
+                          - string
+                          - 'null'
+                        enum:
+                          - not-configured
+                          - channel-unavailable
+                          - rate-limited
+                          - transient
+                          - rejected
+                          - unsupported
+                          - attempts-exhausted
+                          - evaluation-unavailable
+                          - definition-invalid
+                          - null
+                      lastSentAt:
+                        type:
+                          - string
+                          - 'null'
+                    required:
+                      - paused
+                      - pausedAt
+                      - pauseReason
+                      - consecutiveFailures
+                      - lastFailureAt
+                      - lastFailureCode
+                      - lastSentAt
+                  crowi:
+                    type: object
+                    properties:
+                      enabled:
+                        type: boolean
+                    required:
+                      - enabled
+                required:
+                  - feedId
+                  - owner
+                  - messageLocale
+                  - canEdit
+                  - slack
+                  - crowi
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: Insufficient scope, not the owner or inactive user
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - INSUFFICIENT_SCOPE
+                          message:
+                            type: string
+                          details:
+                            type: object
+                            properties:
+                              requiredScope:
+                                type: string
+                            required:
+                              - requiredScope
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - FORBIDDEN
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - USER_REGISTERED
+                              - USER_SUSPENDED
+                              - USER_INVITED
+                          message:
+                            type: string
+                          redirectTo:
+                            type: string
+                        required:
+                          - code
+                          - message
+                          - redirectTo
+                    required:
+                      - error
+        '404':
+          description: Feed not found
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - NOT_FOUND
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
   /admin/crypto/status:
     get:
       tags:
@@ -126244,109 +127659,211 @@ paths:
                   notifications:
                     type: array
                     items:
-                      type: object
-                      properties:
-                        _id:
-                          type: string
-                        user:
-                          type: string
-                        targetModel:
-                          type: string
-                          enum:
-                            - Page
-                        target:
-                          type: object
+                      oneOf:
+                        - type: object
                           properties:
                             _id:
                               type: string
-                            path:
+                            user:
                               type: string
                             status:
-                              type:
-                                - string
-                                - 'null'
+                              type: string
                               enum:
-                                - wip
-                                - published
-                                - deleted
-                                - deprecated
-                                - draft
-                                - null
+                                - UNREAD
+                                - UNOPENED
+                                - OPENED
+                            actionUsers:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  _id:
+                                    type: string
+                                  id:
+                                    type: string
+                                  username:
+                                    type: string
+                                  name:
+                                    type: string
+                                  email:
+                                    anyOf:
+                                      - type: string
+                                        format: email
+                                      - type: string
+                                        enum:
+                                          - ''
+                                  image:
+                                    type:
+                                      - string
+                                      - 'null'
+                                  introduction:
+                                    type: string
+                                  createdAt:
+                                    type: string
+                                  admin:
+                                    type: boolean
+                                  status:
+                                    type: integer
+                                    enum:
+                                      - 1
+                                      - 2
+                                      - 3
+                                      - 4
+                                      - 5
+                                  deleted:
+                                    type: boolean
+                                    enum:
+                                      - true
+                                required:
+                                  - _id
+                                  - username
+                                  - name
+                                  - email
+                                  - createdAt
+                            createdAt:
+                              type: string
+                            targetModel:
+                              type: string
+                              enum:
+                                - Page
+                            target:
+                              type: object
+                              properties:
+                                _id:
+                                  type: string
+                                path:
+                                  type: string
+                                status:
+                                  type:
+                                    - string
+                                    - 'null'
+                                  enum:
+                                    - wip
+                                    - published
+                                    - deleted
+                                    - deprecated
+                                    - draft
+                                    - null
+                              required:
+                                - _id
+                                - path
+                            action:
+                              type: string
+                              enum:
+                                - COMMENT
+                                - LIKE
+                                - MENTION
+                                - UPDATE
                           required:
                             - _id
-                            - path
-                        action:
-                          type: string
-                          enum:
-                            - COMMENT
-                            - LIKE
-                            - MENTION
-                            - UPDATE
-                        status:
-                          type: string
-                          enum:
-                            - UNREAD
-                            - UNOPENED
-                            - OPENED
-                        actionUsers:
-                          type: array
-                          items:
-                            type: object
-                            properties:
-                              _id:
-                                type: string
-                              id:
-                                type: string
-                              username:
-                                type: string
-                              name:
-                                type: string
-                              email:
-                                anyOf:
-                                  - type: string
-                                    format: email
-                                  - type: string
+                            - user
+                            - status
+                            - actionUsers
+                            - createdAt
+                            - targetModel
+                            - target
+                            - action
+                        - type: object
+                          properties:
+                            _id:
+                              type: string
+                            user:
+                              type: string
+                            status:
+                              type: string
+                              enum:
+                                - UNREAD
+                                - UNOPENED
+                                - OPENED
+                            actionUsers:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  _id:
+                                    type: string
+                                  id:
+                                    type: string
+                                  username:
+                                    type: string
+                                  name:
+                                    type: string
+                                  email:
+                                    anyOf:
+                                      - type: string
+                                        format: email
+                                      - type: string
+                                        enum:
+                                          - ''
+                                  image:
+                                    type:
+                                      - string
+                                      - 'null'
+                                  introduction:
+                                    type: string
+                                  createdAt:
+                                    type: string
+                                  admin:
+                                    type: boolean
+                                  status:
+                                    type: integer
                                     enum:
-                                      - ''
-                              image:
-                                type:
-                                  - string
-                                  - 'null'
-                              introduction:
-                                type: string
-                              createdAt:
-                                type: string
-                              admin:
-                                type: boolean
-                              status:
-                                type: integer
-                                enum:
-                                  - 1
-                                  - 2
-                                  - 3
-                                  - 4
-                                  - 5
-                              deleted:
-                                type: boolean
-                                enum:
-                                  - true
-                            required:
-                              - _id
-                              - username
-                              - name
-                              - email
-                              - createdAt
-                        createdAt:
-                          type: string
-                      required:
-                        - _id
-                        - user
-                        - targetModel
-                        - target
-                        - action
-                        - status
-                        - actionUsers
-                        - createdAt
+                                      - 1
+                                      - 2
+                                      - 3
+                                      - 4
+                                      - 5
+                                  deleted:
+                                    type: boolean
+                                    enum:
+                                      - true
+                                required:
+                                  - _id
+                                  - username
+                                  - name
+                                  - email
+                                  - createdAt
+                            createdAt:
+                              type: string
+                            targetModel:
+                              type: string
+                              enum:
+                                - Feed
+                            target:
+                              type: object
+                              properties:
+                                _id:
+                                  type: string
+                                name:
+                                  type: string
+                              required:
+                                - _id
+                                - name
+                              additionalProperties: false
+                            action:
+                              type: string
+                              enum:
+                                - FEED
+                                - FEED_PAUSED
+                            itemCount:
+                              type:
+                                - integer
+                                - 'null'
+                            truncated:
+                              type:
+                                - boolean
+                                - 'null'
+                          required:
+                            - _id
+                            - user
+                            - status
+                            - actionUsers
+                            - createdAt
+                            - targetModel
+                            - target
+                            - action
+                            - itemCount
+                            - truncated
                   pager:
                     type: object
                     properties:
@@ -126648,109 +128165,211 @@ paths:
                 type: object
                 properties:
                   notification:
-                    type: object
-                    properties:
-                      _id:
-                        type: string
-                      user:
-                        type: string
-                      targetModel:
-                        type: string
-                        enum:
-                          - Page
-                      target:
-                        type: object
+                    oneOf:
+                      - type: object
                         properties:
                           _id:
                             type: string
-                          path:
+                          user:
                             type: string
                           status:
-                            type:
-                              - string
-                              - 'null'
+                            type: string
                             enum:
-                              - wip
-                              - published
-                              - deleted
-                              - deprecated
-                              - draft
-                              - null
+                              - UNREAD
+                              - UNOPENED
+                              - OPENED
+                          actionUsers:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                _id:
+                                  type: string
+                                id:
+                                  type: string
+                                username:
+                                  type: string
+                                name:
+                                  type: string
+                                email:
+                                  anyOf:
+                                    - type: string
+                                      format: email
+                                    - type: string
+                                      enum:
+                                        - ''
+                                image:
+                                  type:
+                                    - string
+                                    - 'null'
+                                introduction:
+                                  type: string
+                                createdAt:
+                                  type: string
+                                admin:
+                                  type: boolean
+                                status:
+                                  type: integer
+                                  enum:
+                                    - 1
+                                    - 2
+                                    - 3
+                                    - 4
+                                    - 5
+                                deleted:
+                                  type: boolean
+                                  enum:
+                                    - true
+                              required:
+                                - _id
+                                - username
+                                - name
+                                - email
+                                - createdAt
+                          createdAt:
+                            type: string
+                          targetModel:
+                            type: string
+                            enum:
+                              - Page
+                          target:
+                            type: object
+                            properties:
+                              _id:
+                                type: string
+                              path:
+                                type: string
+                              status:
+                                type:
+                                  - string
+                                  - 'null'
+                                enum:
+                                  - wip
+                                  - published
+                                  - deleted
+                                  - deprecated
+                                  - draft
+                                  - null
+                            required:
+                              - _id
+                              - path
+                          action:
+                            type: string
+                            enum:
+                              - COMMENT
+                              - LIKE
+                              - MENTION
+                              - UPDATE
                         required:
                           - _id
-                          - path
-                      action:
-                        type: string
-                        enum:
-                          - COMMENT
-                          - LIKE
-                          - MENTION
-                          - UPDATE
-                      status:
-                        type: string
-                        enum:
-                          - UNREAD
-                          - UNOPENED
-                          - OPENED
-                      actionUsers:
-                        type: array
-                        items:
-                          type: object
-                          properties:
-                            _id:
-                              type: string
-                            id:
-                              type: string
-                            username:
-                              type: string
-                            name:
-                              type: string
-                            email:
-                              anyOf:
-                                - type: string
-                                  format: email
-                                - type: string
+                          - user
+                          - status
+                          - actionUsers
+                          - createdAt
+                          - targetModel
+                          - target
+                          - action
+                      - type: object
+                        properties:
+                          _id:
+                            type: string
+                          user:
+                            type: string
+                          status:
+                            type: string
+                            enum:
+                              - UNREAD
+                              - UNOPENED
+                              - OPENED
+                          actionUsers:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                _id:
+                                  type: string
+                                id:
+                                  type: string
+                                username:
+                                  type: string
+                                name:
+                                  type: string
+                                email:
+                                  anyOf:
+                                    - type: string
+                                      format: email
+                                    - type: string
+                                      enum:
+                                        - ''
+                                image:
+                                  type:
+                                    - string
+                                    - 'null'
+                                introduction:
+                                  type: string
+                                createdAt:
+                                  type: string
+                                admin:
+                                  type: boolean
+                                status:
+                                  type: integer
                                   enum:
-                                    - ''
-                            image:
-                              type:
-                                - string
-                                - 'null'
-                            introduction:
-                              type: string
-                            createdAt:
-                              type: string
-                            admin:
-                              type: boolean
-                            status:
-                              type: integer
-                              enum:
-                                - 1
-                                - 2
-                                - 3
-                                - 4
-                                - 5
-                            deleted:
-                              type: boolean
-                              enum:
-                                - true
-                          required:
-                            - _id
-                            - username
-                            - name
-                            - email
-                            - createdAt
-                      createdAt:
-                        type: string
-                    required:
-                      - _id
-                      - user
-                      - targetModel
-                      - target
-                      - action
-                      - status
-                      - actionUsers
-                      - createdAt
+                                    - 1
+                                    - 2
+                                    - 3
+                                    - 4
+                                    - 5
+                                deleted:
+                                  type: boolean
+                                  enum:
+                                    - true
+                              required:
+                                - _id
+                                - username
+                                - name
+                                - email
+                                - createdAt
+                          createdAt:
+                            type: string
+                          targetModel:
+                            type: string
+                            enum:
+                              - Feed
+                          target:
+                            type: object
+                            properties:
+                              _id:
+                                type: string
+                              name:
+                                type: string
+                            required:
+                              - _id
+                              - name
+                            additionalProperties: false
+                          action:
+                            type: string
+                            enum:
+                              - FEED
+                              - FEED_PAUSED
+                          itemCount:
+                            type:
+                              - integer
+                              - 'null'
+                          truncated:
+                            type:
+                              - boolean
+                              - 'null'
+                        required:
+                          - _id
+                          - user
+                          - status
+                          - actionUsers
+                          - createdAt
+                          - targetModel
+                          - target
+                          - action
+                          - itemCount
+                          - truncated
                 required:
                   - notification
         '400':

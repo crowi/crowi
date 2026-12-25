@@ -107,6 +107,7 @@ import { emailChangeRoutes } from './contracts/email-change';
 import { federatedAuthRoutes } from './contracts/federated-auth';
 import { federatedRegistrationRoutes } from './contracts/federated-registration';
 import { feedRoutes } from './contracts/feed';
+import { feedNotificationRoutes } from './contracts/feed-notification';
 import { installerRoutes } from './contracts/installer';
 import { inviteAcceptRoutes } from './contracts/invite-accept';
 import { meRoutes } from './contracts/me';
@@ -1417,6 +1418,32 @@ const stubFeedSchema = {
   createdAtMeaning: '',
 };
 
+const stubFeedNotification = {
+  feedId: '',
+  owner: { id: '', name: '' },
+  messageLocale: 'en' as const,
+  canEdit: false,
+  slack: {
+    available: false,
+    enabled: false,
+    channel: null,
+    timing: 'daily' as const,
+    timeOfDay: '09:00',
+    timeZone: 'UTC',
+    content: 'title_and_excerpt' as const,
+    pageScope: 'everyone' as const,
+  },
+  crowi: { enabled: false },
+};
+
+/** The feed notification routes, on their own chain (TS2589 mitigation, see the file header). */
+const feedNotificationContractApp = new OpenAPIHono()
+  .openapi(feedNotificationRoutes.getFeedNotificationRoute, (c) => c.json(stubFeedNotification, 200))
+  .openapi(feedNotificationRoutes.updateFeedSlackNotificationRoute, (c) => c.json(stubFeedNotification, 200))
+  .openapi(feedNotificationRoutes.updateFeedCrowiNotificationRoute, (c) => c.json({ enabled: false }, 200))
+  .openapi(feedNotificationRoutes.testFeedSlackNotificationRoute, (c) => c.json({ ok: true as const }, 200))
+  .openapi(feedNotificationRoutes.resumeFeedSlackNotificationRoute, (c) => c.json(stubFeedNotification, 200));
+
 /** `/feeds` and the admin feed deletion, on their own chain (TS2589 mitigation, see the file header). */
 const feedContractApp = new OpenAPIHono()
   .openapi(feedRoutes.listFeedsRoute, (c) => c.json({ feeds: [] }, 200))
@@ -1588,6 +1615,7 @@ export type AccessChangeRestoreContractApp = typeof accessChangeRestoreContractA
 export type AccessRolesContractApp = typeof accessRolesContractApp;
 export type SelfAccessContractApp = typeof selfAccessContractApp;
 export type FeedContractApp = typeof feedContractApp;
+export type FeedNotificationContractApp = typeof feedNotificationContractApp;
 export type PageReadContractApp = typeof pageReadContractApp;
 export type AdminAuthorizationContractApp = typeof adminAuthorizationContractApp;
 export type OAuthContractApp = typeof oauthContractApp;
@@ -1644,6 +1672,7 @@ export type CrowiApiClient = ReturnType<typeof hc<AppAuthMeUserChain>> &
   ReturnType<typeof hc<AccessRolesContractApp>> &
   ReturnType<typeof hc<SelfAccessContractApp>> &
   ReturnType<typeof hc<FeedContractApp>> &
+  ReturnType<typeof hc<FeedNotificationContractApp>> &
   ReturnType<typeof hc<PageReadContractApp>> &
   ReturnType<typeof hc<AdminAuthorizationContractApp>> &
   ReturnType<typeof hc<OAuthContractApp>> &

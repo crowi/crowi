@@ -1,4 +1,5 @@
 import type Crowi from 'src/crowi';
+import { attachFeedDelivery } from 'src/feed-delivery/attach';
 import { runBootMigrations } from 'src/migration/run-boot-migrations';
 import { setPageWriteBoundaryMode } from 'src/models/page-write-boundary';
 import { getActivationSnapshot, loadActivationSnapshot } from 'src/service/page-access/activation-arm';
@@ -221,6 +222,16 @@ export const ALL_BOOT_STEPS: BootStep[] = [
     run: (crowi) => crowi.setupMailer(),
   },
   {
+    name: 'feedDelivery',
+    layer: 'services',
+    debugLabel: 'feedDelivery',
+    // Evaluation reads the authorization state the process booted with, and the send goes through a plugin.
+    after: ['models', 'activationState', 'cutoverState', 'plugins'],
+    run: async (crowi) => {
+      crowi.feedDeliveryAttachment = await attachFeedDelivery(crowi);
+    },
+  },
+  {
     name: 'lru',
     layer: 'services',
     debugLabel: 'setupLRU',
@@ -250,6 +261,8 @@ export const CLI_SKIP_STEPS: ReadonlySet<string> = new Set([
   'accessPolicyBootstrap',
   'seedOAuthClients',
   'mailer',
+  // The CLI never sends digests.
+  'feedDelivery',
   'lru',
 ]);
 

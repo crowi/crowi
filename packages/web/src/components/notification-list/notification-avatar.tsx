@@ -2,13 +2,13 @@
 
 import type { Notification } from '@crowi/api-contract';
 import type { LucideIcon } from 'lucide-react';
-import { AtSign, MessageSquare, Pencil, ThumbsUp } from 'lucide-react';
+import { AtSign, CirclePause, MessageSquare, Pencil, Rss, ThumbsUp } from 'lucide-react';
 import { UserAvatar } from '@/components/user-avatar';
 import { cn } from '@/lib/utils';
 
 /**
  * The action verb behind a notification, expressed as a small glyph: a
- * comment bubble, thumbs-up, @-mention, or edit pencil. Rendered as a badge
+ * comment bubble, thumbs-up, @-mention, edit pencil, feed or pause. Rendered as a badge
  * over the action user's avatar so the row is scannable by event type at a
  * glance (the avatar says *who*, the badge says *what*).
  */
@@ -17,6 +17,8 @@ const ACTION_ICONS: Record<Notification['action'], LucideIcon> = {
   LIKE: ThumbsUp,
   MENTION: AtSign,
   UPDATE: Pencil,
+  FEED: Rss,
+  FEED_PAUSED: CirclePause,
 };
 
 interface NotificationAvatarProps {

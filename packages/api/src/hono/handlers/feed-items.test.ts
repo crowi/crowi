@@ -102,7 +102,7 @@ describe('feed items and preview', () => {
       previewFeed: async () => ({ kind: 'unavailable' }),
     } as unknown as FeedServices;
     const hono = createHonoApp();
-    registerFeedRoutes(hono, crowi, services);
+    registerFeedRoutes(hono, crowi, services, { hasEnabledSlackNotification: async () => false, removeByFeed: async () => {} });
 
     const responses = [
       await hono.request(`/feeds/${feedId}/items`, { headers: authHeaders(token) }),

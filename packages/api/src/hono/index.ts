@@ -14,6 +14,7 @@
  * runtime shape without `@crowi/api` having to be built before
  * `@crowi/api-contract`.
  */
+import { randomUUID } from 'node:crypto';
 import type { Context, Next } from 'hono';
 import { requestId } from 'hono/request-id';
 import { Types } from 'mongoose';
@@ -43,6 +44,12 @@ import { createPageAutocompleteService } from '../service/page-autocomplete';
 import { createPageChildrenService } from '../service/page-children';
 import { createFederatedHandoffStore } from '../service/federated-handoff';
 import { createFeedServices } from '../service/feed';
+import { createFeedNotificationServices } from '../service/feed-notification';
+import { createFeedDeliveryServices } from '../service/feed-delivery';
+import { isPageReadableByEveryone } from '../plugin/plugin-context';
+import { createMongooseFeedDeliveryRepository } from '../repository/mongoose/feed-delivery-repository';
+import { createMongooseFeedNotificationPrefRepository } from '../repository/mongoose/feed-notification-pref-repository';
+import { createMongooseFeedNotificationRepository } from '../repository/mongoose/feed-notification-repository';
 import { createPageReadServices } from '../service/page-read';
 import { createMongoosePageReadRepository } from '../repository/mongoose/page-read-repository';
 import { registerPageReadRoutes } from './handlers/page-read';
@@ -107,6 +114,7 @@ import { registerEmailChangeRoutes } from './handlers/email-change';
 import { registerFederatedAuthRoutes } from './handlers/federated-auth';
 import { registerFederatedRegistrationRoutes } from './handlers/federated-registration';
 import { registerFeedRoutes } from './handlers/feed';
+import { registerFeedNotificationRoutes } from './handlers/feed-notification';
 import { registerHealthRoutes } from './handlers/health';
 import { registerInstallerRoutes } from './handlers/installer';
 import { registerInviteAcceptRoutes } from './handlers/invite-accept';
@@ -560,8 +568,9 @@ export const buildHonoApp = (crowi: Crowi) => {
   // `/users/autocomplete`. No rate limit.
   const withSearch = registerSearchRoutes(withEmbeddedArtifact, crowi);
   // RFC-0027 — customized feeds. Shares the Page repository instance: caller access finds each row's evidence in it.
+  const feedRepository = createMongooseFeedRepository(crowi.model('Feed'));
   const feedServices = createFeedServices({
-    feeds: createMongooseFeedRepository(crowi.model('Feed')),
+    feeds: feedRepository,
     pages: pageRepository,
     users: userRepository,
     authorizer: pageListReadAuthorizer,
@@ -572,12 +581,46 @@ export const buildHonoApp = (crowi: Crowi) => {
     roleReader: createFeedRoleReader(crowi),
     search: { getDriver: () => crowi.getSearcher(), resolveViewer: createFeedSearchViewer() },
   });
-  const withFeed = registerFeedRoutes(withSearch, crowi, feedServices);
+  const feedDeliveryShared = {
+    feeds: feedRepository,
+    settings: createMongooseFeedNotificationRepository(crowi.model('FeedNotification')),
+    users: userRepository,
+    revisions: revisionRepository,
+    readUserLang: async (userId: string): Promise<string | null> =>
+      (await crowi.model('User').findById(userId).select('lang').lean<{ lang?: string | null }>().exec())?.lang ?? null,
+    evaluate: feedServices.evaluateFeedForDelivery,
+    isReadableByEveryone: (pageId: string) => isPageReadableByEveryone(crowi, pageId),
+    getSlackDriver: () => crowi.pluginRegistries?.feedDigest?.get('slack') ?? null,
+    baseUrl: () => crowi.getBaseUrl(),
+  };
+  const feedDeliveryRepository = createMongooseFeedDeliveryRepository(crowi.model('FeedDelivery'));
+  const feedNotificationPrefRepository = createMongooseFeedNotificationPrefRepository(crowi.model('FeedNotificationPref'));
+  const feedNotificationServices = createFeedNotificationServices({
+    ...feedDeliveryShared,
+    prefs: feedNotificationPrefRepository,
+    deliveries: feedDeliveryRepository,
+  });
+  crowi.feedDeliveryServices = createFeedDeliveryServices({
+    ...feedDeliveryShared,
+    deliveries: feedDeliveryRepository,
+    prefs: feedNotificationPrefRepository,
+    notifications: {
+      createFeedDigest: async ({ userId, ...input }) => String((await crowi.model('Notification').createFeedDigest({ ...input, user: userId }))._id),
+      removeFeedDigest: ({ id, userId }) => crowi.model('Notification').removeFeedDigest({ id, user: userId }),
+      createFeedPaused: async ({ userId, ...input }) => {
+        await crowi.model('Notification').createFeedPaused({ ...input, user: userId });
+      },
+    },
+    now: () => new Date(),
+    leaseOwner: randomUUID(),
+  });
+  const withFeedRoutes = registerFeedRoutes(withSearch, crowi, feedServices, feedNotificationServices);
+  const withFeed = registerFeedNotificationRoutes(withFeedRoutes, feedNotificationServices);
   // Batch 8 — adminCrypto. Two literal paths under `/admin/crypto/*`,
   // admin-only (first time `createJwtAdminRequired` lands on Hono).
   const withAdminCrypto = registerAdminCryptoRoutes(withFeed, crowi);
   const withPageDeletion = registerPageDeletionRoutes(withAdminCrypto, crowi);
-  const withAdminFeedDeletion = registerAdminFeedDeletionRoutes(withPageDeletion, crowi, feedServices);
+  const withAdminFeedDeletion = registerAdminFeedDeletionRoutes(withPageDeletion, crowi, feedServices, feedNotificationServices);
   // Batch 9 — the 8 admin sub-contracts (app / auth / security / mail /
   // storage / search / users / plugins). Each handler installs
   // `createJwtAdminRequired(crowi)` broadly on its `/admin/<sub>/*`

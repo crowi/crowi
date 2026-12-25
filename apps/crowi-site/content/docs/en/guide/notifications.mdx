@@ -9,7 +9,7 @@ the subjects of notifications.
 
 ## How notifications are generated
 
-Three things create a notification.
+Three things that happen to a page create a notification. A saved feed can also notify you of new pages; see [Feed notifications](#feed-notifications).
 
 | What happened | Who is notified |
 | ------------- | --------------- |
@@ -20,7 +20,23 @@ Three things create a notification.
   single notification within the last week, and when several people perform
   the same action they are aggregated as "action users".
 
-Saved feeds ([Search](./search#saved-feeds)) do not create notifications. A feed is evaluated when it is read, so to find what is new, poll it with `since`.
+## Feed notifications
+
+A saved feed ([Search](./search#saved-feeds)) can tell you that it has new pages. The settings belong to each feed and come in two kinds.
+
+| Notification | Who sets it | How it arrives |
+| ------------ | ----------- | -------------- |
+| Crowi notification (bell) | Anyone who can read the feed turns it on or off for themselves | The number of new pages, as one notification per five-minute round. Opening it opens the feed |
+| Slack notification | Only the person who created the feed | One message listing the new pages, daily or weekly at a set time, or on every update (in five-minute rounds) |
+
+Sending to Slack needs a plugin that can post to Slack. Without one, nothing is sent.
+
+- Only pages updated after the notification was turned on count. Updates made before that, or while it was off, are not delivered.
+- Read access is checked again at the time of sending: a Crowi notification uses the recipient's access, Slack uses the access of the person who created the feed. By default Slack only gets pages that everyone on the wiki can read.
+- A Crowi notification does not count pages whose last update was yours.
+- **A message sent to Slack cannot be taken back.** It stays in Slack even if the page's permissions change later.
+- Rarely, for example when the server stops right after sending, the same content arrives a second time.
+- A temporary failure (Slack being busy or unavailable, for instance) never stops the notification; what piled up is sent together once sending works again. When a failure that will not go away repeats, the Slack notification is paused and the creator of the feed is told in the bell.
 
 ## Notification states
 

@@ -9,6 +9,7 @@ export * from './passkeys';
 export * from './federated-auth';
 export * from './federated-registration';
 export * from './feed';
+export * from './feed-notification';
 export * from './invite-accept';
 export * from './password-reset';
 export * from './activation';
