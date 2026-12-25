@@ -49,9 +49,21 @@ export const AdminUserHomeStateSchema = z.object({
 });
 export type AdminUserHomeState = z.infer<typeof AdminUserHomeStateSchema>;
 
+/**
+ * The second factors of an account, as the list shows them. Counts and flags only: no secret, hash or key name.
+ * `backupCodesSaved` is `null` while two-factor authentication is off.
+ */
+export const AdminUserTwoFactorSchema = z.object({
+  enabled: z.boolean(),
+  passkeyCount: z.number().int().nonnegative(),
+  backupCodesSaved: z.boolean().nullable(),
+});
+export type AdminUserTwoFactor = z.infer<typeof AdminUserTwoFactorSchema>;
+
 export const AdminUserListItemSchema = UserPublicSchema.extend({
   linkedProviders: z.array(z.string()),
   home: AdminUserHomeStateSchema,
+  twoFactor: AdminUserTwoFactorSchema,
 });
 export type AdminUserListItem = z.infer<typeof AdminUserListItemSchema>;
 
@@ -220,6 +232,28 @@ export const CannotResetSelfErrorSchema = z.object({
   }),
 });
 export type CannotResetSelfError = z.infer<typeof CannotResetSelfErrorSchema>;
+
+/** Request body for POST /admin/users/:id/reset-two-factor. The reason is kept in the security record only. */
+export const ResetTwoFactorRequestSchema = z.object({
+  reason: z.string().trim().min(1).max(500),
+});
+export type ResetTwoFactorRequest = z.infer<typeof ResetTwoFactorRequestSchema>;
+
+/**
+ * Response body for POST /admin/users/:id/reset-two-factor. `removed: false` means there was nothing to remove.
+ * `auditRecorded` is false when the reason could not be saved; `linkedProviders` still sign in and is `null` when it
+ * could not be read.
+ */
+export const ResetTwoFactorResponseSchema = z.union([
+  z.object({
+    removed: z.literal(true),
+    auditRecorded: z.boolean(),
+    mail: z.enum(['sent', 'failed']),
+    linkedProviders: z.array(z.string()).nullable(),
+  }),
+  z.object({ removed: z.literal(false) }),
+]);
+export type ResetTwoFactorResponse = z.infer<typeof ResetTwoFactorResponseSchema>;
 
 /**
  * 502 of POST /admin/users/:id/reset-password: the user was signed out, their

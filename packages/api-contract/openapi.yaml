@@ -5946,6 +5946,22 @@ components:
                 required:
                   - state
                   - code
+              twoFactor:
+                type: object
+                properties:
+                  enabled:
+                    type: boolean
+                  passkeyCount:
+                    type: integer
+                    minimum: 0
+                  backupCodesSaved:
+                    type:
+                      - boolean
+                      - 'null'
+                required:
+                  - enabled
+                  - passkeyCount
+                  - backupCodesSaved
             required:
               - _id
               - username
@@ -5954,6 +5970,7 @@ components:
               - createdAt
               - linkedProviders
               - home
+              - twoFactor
         pager:
           type: object
           properties:
@@ -18450,6 +18467,34 @@ paths:
                           - FORBIDDEN
                       message:
                         type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '409':
+          description: >-
+            The account uses two-factor authentication or a passkey and has not
+            signed in within the last five minutes
+            (PASSKEY_RECENT_AUTH_REQUIRED)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        anyOf:
+                          - $ref: '#/components/schemas/ErrorCode'
+                          - type: string
+                            enum:
+                              - FORBIDDEN
+                              - PAYLOAD_TOO_LARGE
+                      message:
+                        type: string
+                      details: {}
                     required:
                       - code
                       - message
@@ -99717,6 +99762,22 @@ paths:
                           required:
                             - state
                             - code
+                        twoFactor:
+                          type: object
+                          properties:
+                            enabled:
+                              type: boolean
+                            passkeyCount:
+                              type: integer
+                              minimum: 0
+                            backupCodesSaved:
+                              type:
+                                - boolean
+                                - 'null'
+                          required:
+                            - enabled
+                            - passkeyCount
+                            - backupCodesSaved
                       required:
                         - _id
                         - username
@@ -99725,6 +99786,7 @@ paths:
                         - createdAt
                         - linkedProviders
                         - home
+                        - twoFactor
                   pager:
                     type: object
                     properties:
@@ -101874,6 +101936,252 @@ paths:
                           - MAIL_DELIVERY_FAILED
                       message:
                         type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+  /admin/users/{id}/reset-two-factor:
+    post:
+      tags:
+        - admin.users
+      security:
+        - bearerAuth: []
+      summary: Remove a user's two-factor authentication and passkeys
+      description: >-
+        Needs a sign-in of the administrator within the last five minutes. The
+        user is signed out everywhere, their personal access tokens and
+        authorized apps stop working, and they are mailed a notice. The password
+        and the account status stay as they are.
+      parameters:
+        - schema:
+            type: string
+          required: true
+          name: id
+          in: path
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+                  minLength: 1
+                  maxLength: 500
+              required:
+                - reason
+      responses:
+        '200':
+          description: 'Removed, or nothing to remove (`removed: false`)'
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      removed:
+                        type: boolean
+                        enum:
+                          - true
+                      auditRecorded:
+                        type: boolean
+                      mail:
+                        type: string
+                        enum:
+                          - sent
+                          - failed
+                      linkedProviders:
+                        type:
+                          - array
+                          - 'null'
+                        items:
+                          type: string
+                    required:
+                      - removed
+                      - auditRecorded
+                      - mail
+                      - linkedProviders
+                  - type: object
+                    properties:
+                      removed:
+                        type: boolean
+                        enum:
+                          - false
+                    required:
+                      - removed
+        '400':
+          description: Invalid id or reason
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - VALIDATION_ERROR
+                      message:
+                        type: string
+                      details:
+                        type: object
+                        properties:
+                          fieldErrors:
+                            type: object
+                            additionalProperties:
+                              type: array
+                              items:
+                                type: string
+                          formErrors:
+                            type: array
+                            items:
+                              type: string
+                        required:
+                          - fieldErrors
+                          - formErrors
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: Admin permission required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - ADMIN_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Admin permission required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '404':
+          description: User not found
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - NOT_FOUND
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '409':
+          description: >-
+            Refused: the target is the operating admin themself
+            (CANNOT_RESET_SELF), or the admin has to sign in again
+            (PASSKEY_RECENT_AUTH_REQUIRED)
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - CANNOT_RESET_SELF
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            anyOf:
+                              - $ref: '#/components/schemas/ErrorCode'
+                              - type: string
+                                enum:
+                                  - FORBIDDEN
+                                  - PAYLOAD_TOO_LARGE
+                          message:
+                            type: string
+                          details: {}
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
                     required:
                       - code
                       - message

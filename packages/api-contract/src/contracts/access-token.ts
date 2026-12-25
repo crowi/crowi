@@ -22,6 +22,7 @@ import {
   ListAccessTokensResponseSchema,
 } from '../schemas/access-token';
 import { AuthenticationRequiredErrorSchema, ForbiddenErrorSchema, InternalServerErrorSchema, NotFoundErrorSchema } from '../schemas/common';
+import { PasskeyErrorSchema } from '../schemas/passkeys';
 
 export const listAccessTokensRoute = createRoute({
   method: 'get',
@@ -76,6 +77,10 @@ export const createAccessTokenRoute = createRoute({
     403: {
       description: 'Personal access tokens can only be managed from a web session',
       content: { 'application/json': { schema: ForbiddenErrorSchema } },
+    },
+    409: {
+      description: 'The account uses two-factor authentication or a passkey and has not signed in within the last five minutes (PASSKEY_RECENT_AUTH_REQUIRED)',
+      content: { 'application/json': { schema: PasskeyErrorSchema } },
     },
     500: {
       description: 'Internal server error',
