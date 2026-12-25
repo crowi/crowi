@@ -246,7 +246,7 @@ export const previewComponents = {
   a: ({ href: rawHref, children, className, ...props }: { href?: string; children?: React.ReactNode; className?: unknown }) => {
     // Canonicalize a persisted legacy `/api/v2/attachments/...` href before
     // it reaches the DOM (spec §5.3, view/preview parity with
-    // `page-content.tsx`'s `a:` override) — a no-op for every other href.
+    // `page-body.tsx`'s `a:` override) — a no-op for every other href.
     const href = canonicalizeLegacyAttachmentUrl(rawHref);
     if (href === undefined) {
       return (
@@ -329,7 +329,7 @@ export const previewComponents = {
       {children}
     </td>
   ),
-  // See `page-content.tsx` — `className` is merged (not spread) so the
+  // See `page-body.tsx` — `className` is merged (not spread) so the
   // GFM task-list markers survive into the Tailwind `[&.…]` variants.
   ul: ({ children, className, ...props }: ChildrenProps & { className?: unknown }) => (
     <ul className={mergeListClassName(UL_CLASSNAME, className)} {...props}>
@@ -347,7 +347,7 @@ export const previewComponents = {
     </li>
   ),
   // GFM task-list checkbox — controlled + non-interactive, see
-  // `page-content.tsx` for the React warning this resolves.
+  // `page-body.tsx` for the React warning this resolves.
   input: ({ type, checked, ...props }: { type?: string; checked?: unknown; [key: string]: unknown }) =>
     type === 'checkbox' ? <input type="checkbox" checked={Boolean(checked)} readOnly {...props} /> : null,
   img: ({
@@ -366,7 +366,7 @@ export const previewComponents = {
     const rawSrcString = typeof src === 'string' ? src : undefined;
     // Canonicalize a persisted legacy `/api/v2/attachments/...` src before it
     // reaches the DOM (spec §5.3, view/preview parity with
-    // `page-content.tsx`'s `img:` override) — a no-op for every other src.
+    // `page-body.tsx`'s `img:` override) — a no-op for every other src.
     const srcString = canonicalizeLegacyAttachmentUrl(rawSrcString);
     // Server-rendered "ready diagram" presentation (an optional renderer
     // plugin's PNG-fallback or `<img>`-success output — the generic
@@ -376,7 +376,7 @@ export const previewComponents = {
     if (isDiagramPresentationReady(className, rest)) {
       // Forward a renderer-declared intrinsic `width`/`height` (never
       // dropped by the destructure above — it lands in `rest`) — mirrors
-      // `page-content.tsx`'s `img:` override so the editor preview and
+      // `page-body.tsx`'s `img:` override so the editor preview and
       // the saved page don't diverge on the same 0×0-collapse fix.
       const width = typeof rest.width === 'string' || typeof rest.width === 'number' ? rest.width : undefined;
       const height = typeof rest.height === 'string' || typeof rest.height === 'number' ? rest.height : undefined;
@@ -388,7 +388,7 @@ export const previewComponents = {
       );
     }
     // RFC-0015 image display attributes — same img-layer helper as the
-    // show page (`page-content.tsx`), so preview↔page-view parity
+    // show page (`page-body.tsx`), so preview↔page-view parity
     // holds for the same input (AC-B6). An unrelated raw `<img>`'s own
     // `class`/`style` is MERGED (never replaced) with the base utility
     // classes / re-validated display style (AC-B3) — same
@@ -402,7 +402,7 @@ export const previewComponents = {
       <img src={srcString} alt={alt || ''} className={imgClassName} loading="lazy" style={mergedStyle} {...restProps} referrerPolicy="no-referrer" />
     );
   },
-  // RFC-0015 image display attributes — see `page-content.tsx`'s
+  // RFC-0015 image display attributes — see `page-body.tsx`'s
   // `figure` override for the forged-marker-safe rationale (identical
   // logic here for preview↔page-view parity, AC-B6). The marker-less
   // branch passes every prop (including `style`) through ordinarily —
@@ -415,7 +415,7 @@ export const previewComponents = {
         </figure>
       );
     }
-    // Marker-bearing branch: same composition as `page-content.tsx`.
+    // Marker-bearing branch: same composition as `page-body.tsx`.
     const restRaw = { ...(props as Record<string, unknown>) };
     const layoutClass = getFigureLayoutClassName(restRaw);
     const restProps = stripImageDisplayTransportProps(restRaw);

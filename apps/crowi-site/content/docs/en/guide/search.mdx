@@ -69,6 +69,39 @@ A feed is a saved set of conditions on page metadata (path, depth, author, last 
 
 You can use feeds on the Feeds screen of the web app, from AI clients ([Using Crowi from AI tools (MCP)](./mcp)) and from the command line with `crowi feed` ([CLI](./cli#saved-feeds-crowi-feed)).
 
+### Reading a feed
+
+Opening a feed in the web app shows its pages in a list next to the page you are reading. Select a row and the page appears on the right, so you can read on without leaving the feed. A row shows the title, the author, how long ago it was updated and the start of the text. A narrow screen shows either the list or the page, and the browser's Back returns from the page to the list. The open page and the filter are part of the URL, so reloading brings you back to the same place.
+
+The page is rendered as it is on its own screen. Below it you can like and unlike the page, and the comment count opens the page's comments in a new tab. "Open page" opens the page screen in a new tab.
+
+#### Unread and read
+
+Above the list you switch between "Unread" and "All". A page is unread when it has an update you have not read in its current form, or when you marked it unread. Only updates made after the point 7 days before you first saw a feed list or an unread count are included.
+
+- A page is marked as read once its text is shown. The same happens when you open the current version on the normal page screen. Arriving through a share link, past revisions, and pages in the trash, drafts, wip and deprecated pages are not marked.
+- What you save on the web counts as read for you (saves from the CLI or AI clients do not).
+- Read state belongs to you and the page, and is the same in every feed. It does not change what other people have read.
+- A page updated since the version you read is marked "Updated".
+- "Mark as unread" makes the open page unread again.
+- "Mark all as read" marks everything unread in the feed. The "Undo" in the notice that follows reverses that action. When there is too much to finish at once, "Continue" goes on.
+- The unread list and count cover the 500 newest pages that meet the conditions. Read older pages under "All".
+
+Unread counts also appear on each row of the feed list and next to the feed links in the sidebar (the first 8). Counts of 100 or more show as `99+`. When not everything could be counted, you see a lower bound such as `N+`, or "Not counted".
+
+#### Keyboard
+
+The keys work while the reading screen has focus. They do nothing in text fields, dialogs and menus, or while Ctrl, Command or Alt is held.
+
+| Key | Action |
+| --- | ------ |
+| `n` | Open the next unread page |
+| `j` / `k` | Open the next or previous page |
+| `Space` | Scroll the page, then go to the next unread |
+| `m` | Mark the open page as unread |
+| `v` | Open the open page in a new tab |
+| `Esc` | Close the page |
+
 ### Narrowing by keyword
 
 A feed takes one keyword condition (not among the exclusions). Combined with other conditions, a page has to meet all of them. The order stays newest update first, not the relevance order of search results.

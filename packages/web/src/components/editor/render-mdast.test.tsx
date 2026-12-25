@@ -131,7 +131,7 @@ describe('renderMdastToReactNode', () => {
   // feature-renderer-plugin-boundary Phase 1, AC "raw HTML の data attribute
   // が stripUnknownElements と JSX conversion を通過する test" — the new
   // `data-crowi-renderer-presentation`/`data-crowi-renderer-state` contract
-  // (spec §3.1) is only useful to `page-content.tsx` / `markdown-preview.tsx`
+  // (spec §3.1) is only useful to `page-body.tsx` / `markdown-preview.tsx`
   // if it survives the real `toHast → raw() → stripUnknownElements →
   // toJsxRuntime` pipeline unchanged, on both a `<div>` root (a diagram
   // renderer's inline SVG shape) and an `<img>` root (a diagram renderer's
@@ -289,7 +289,7 @@ describe('html("<br>") vs break render parity (feature-renderer-break-normalizat
  * live import (web never depends on api-side renderer code at
  * runtime) — so this test can still run the REAL `toHast -> raw ->
  * stripUnknownElements -> toJsxRuntime` pipeline (the same one
- * `page-content.tsx` and `MarkdownPreview.tsx` both call through via
+ * `page-body.tsx` and `MarkdownPreview.tsx` both call through via
  * `renderMdastToReactNode`) against it while keeping that boundary.
  * `FULL_CARD_HTML` is the current `renderCard()` success shape
  * (`packages/api/src/renderer/core/link-card/render-card.ts`);

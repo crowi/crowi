@@ -1,58 +1,98 @@
 'use client';
 
-import type { FeedSummary } from '@crowi/api-contract';
+import type { FeedLatestPage, FeedSummary } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
-import { MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
+import { ChevronRight, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
 import Link from 'next/link';
-import { useRef } from 'react';
+import { useId, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { formatDistanceToNow } from '@/lib/date-utils';
 import { canDeleteFeedAsAdmin, canDeleteFeedAsOwner, canEditFeed, type FeedActor } from '@/lib/feed-permissions';
+import { type FeedCount, feedEntryHref } from '@/lib/feed-unread';
 import { displayUserName } from '@/lib/page-display-user';
+import { pageTitleContext } from '@/lib/page-path';
 import type { FeedDeleteMode } from './feed-delete-dialog';
+import { UnreadCountBadge } from './unread-count-badge';
 
 export interface FeedListItemProps {
   feed: FeedSummary;
   actor: FeedActor | null;
+  /** `null` while the count is unknown. */
+  count: FeedCount | null;
+  /** `null` when no page matches, `undefined` when that is unknown. */
+  latest: FeedLatestPage | null | undefined;
   onDelete: (feed: FeedSummary, mode: FeedDeleteMode, trigger: HTMLElement | null) => void;
 }
 
-const badgeClass = 'inline-flex shrink-0 items-center rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground';
+const badgeClass = 'inline-flex shrink-0 items-center rounded-full bg-muted px-2 py-px text-xs font-medium text-muted-foreground';
 
-export function FeedListItem({ feed, actor, onDelete }: FeedListItemProps) {
+function latestText(latest: FeedLatestPage | null): string {
+  if (!latest) return m['feeds.list.latest_none']();
+  const context = pageTitleContext(latest.path);
+  const title = context ? `${latest.title} ${context}` : latest.title;
+  const time = formatDistanceToNow(latest.updatedAt);
+  return latest.updatedBy
+    ? m['feeds.list.latest']({ title, user: displayUserName(latest.updatedBy, latest.updatedBy.username), time })
+    : m['feeds.list.latest_no_user']({ title, time });
+}
+
+export function FeedListItem({ feed, actor, count, latest, onDelete }: FeedListItemProps) {
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const id = useId();
+  const nameId = `${id}name`;
+  const detailIds = [`${id}count`, `${id}badge`, `${id}latest`, `${id}meta`].join(' ');
   const isSelf = actor?.id === feed.owner.id;
   // A deleted owner cannot be the signed-in user, but the edit entry still never appears for one.
   const canEdit = !!actor && !feed.owner.deleted && canEditFeed(actor, feed);
   const canDelete = !!actor && canDeleteFeedAsOwner(actor, feed);
   const canAdminDelete = !!actor && canDeleteFeedAsAdmin(actor, feed);
+  const hasMenu = canEdit || canDelete || canAdminDelete;
 
   return (
-    <div className="flex items-start gap-3 px-3 py-2.5 transition-colors hover:bg-accent/50">
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Link
-            href={`/_feeds/${feed.id}`}
-            className="line-clamp-2 min-w-0 text-[15px] font-semibold leading-snug [overflow-wrap:anywhere] hover:text-primary focus-visible:underline focus-visible:outline-none"
-          >
-            {feed.name}
-          </Link>
-          <span className={badgeClass}>{feed.visibility === 'workspace' ? m['feeds.list.badge_shared']() : m['feeds.list.badge_private']()}</span>
-          {isSelf && feed.visibility === 'workspace' && <span className={badgeClass}>{m['feeds.list.badge_self']()}</span>}
-        </div>
-        {feed.description && <p className="mt-0.5 line-clamp-2 text-sm text-muted-foreground [overflow-wrap:anywhere]">{feed.description}</p>}
-        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-          <span className="min-w-0 [overflow-wrap:anywhere]">{displayUserName(feed.owner, feed.owner.username)}</span>
-          <span aria-hidden>·</span>
-          <time dateTime={feed.updatedAt}>{formatDistanceToNow(feed.updatedAt)}</time>
-        </div>
-      </div>
+    <div className="relative transition-colors hover:bg-accent/50">
+      <Link
+        href={feedEntryHref(feed.id, count ?? undefined)}
+        aria-labelledby={nameId}
+        aria-describedby={detailIds}
+        className="flex items-center gap-3.5 px-3.5 py-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+      >
+        <span id={`${id}count`} className="w-11 shrink-0 text-center text-xl leading-tight">
+          <UnreadCountBadge value={count} labelClassName="block text-[11px] font-medium text-muted-foreground" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="flex flex-wrap items-center gap-1.5">
+            <span id={nameId} className="min-w-0 text-[15px] font-semibold [overflow-wrap:anywhere]">
+              {feed.name}
+            </span>
+            <span id={`${id}badge`} className={badgeClass}>
+              {feed.visibility === 'workspace' ? m['feeds.list.badge_shared']() : m['feeds.list.badge_private']()}
+            </span>
+          </span>
+          {latest !== undefined && (
+            <span id={`${id}latest`} className="block truncate text-sm leading-normal text-muted-foreground" title={latest?.title}>
+              {latestText(latest)}
+            </span>
+          )}
+          <span id={`${id}meta`} className="mt-1 block text-xs leading-normal text-muted-foreground [overflow-wrap:anywhere]">
+            {isSelf ? m['feeds.list.created_by_self']() : m['feeds.list.created_by']({ name: displayUserName(feed.owner, feed.owner.username) })}
+          </span>
+        </span>
+        {/* Room for the menu button, which sits over the link rather than inside it. */}
+        {hasMenu && <span className="size-8 shrink-0" />}
+        <ChevronRight className="size-4 shrink-0" aria-hidden />
+      </Link>
 
-      {(canEdit || canDelete || canAdminDelete) && (
+      {hasMenu && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button ref={triggerRef} variant="ghost" size="icon-sm" className="shrink-0" aria-label={m['feeds.list.menu_aria']({ name: feed.name })}>
+            <Button
+              ref={triggerRef}
+              variant="ghost"
+              size="icon-sm"
+              className="absolute top-1/2 right-11 -translate-y-1/2"
+              aria-label={m['feeds.list.menu_aria']({ name: feed.name })}
+            >
               <MoreHorizontal className="h-4 w-4" />
             </Button>
           </DropdownMenuTrigger>

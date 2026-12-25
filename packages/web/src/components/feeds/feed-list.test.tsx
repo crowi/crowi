@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeFeedSchemaResponse, makeFeedSummary } from '@/lib/test-utils/feed-factories';
 import { makeApiResponse, nextLinkMockModule, nextNavigationMockModule } from '@/lib/test-utils/mocks';
 
-const { list, schema, remove, adminRemove, useAuth, replace, searchParamsGet } = vi.hoisted(() => ({
+const { list, schema, remove, adminRemove, useAuth, useFeedUnreadCounts, replace, searchParamsGet } = vi.hoisted(() => ({
+  useFeedUnreadCounts: vi.fn(),
   list: vi.fn(),
   schema: vi.fn(),
   remove: vi.fn(),
@@ -17,6 +18,7 @@ vi.mock('@/lib/api-client', () => ({
   apiClient: { feeds: { $get: list, schema: { $get: schema }, ':id': { $delete: remove } }, admin: { feeds: { ':id': { $delete: adminRemove } } } },
 }));
 vi.mock('@/lib/use-auth', () => ({ useAuth }));
+vi.mock('@/lib/use-feed-read', () => ({ useFeedUnreadCounts }));
 vi.mock('@/lib/use-app-info', () => ({ useAppInfo: () => ({ data: undefined }) }));
 vi.mock('next/link', () => nextLinkMockModule());
 vi.mock('next/navigation', () => nextNavigationMockModule({ push: vi.fn(), replace, searchParamsGet }));
@@ -47,8 +49,16 @@ const menu = (name: string) => screen.queryByRole('button', { name: m['feeds.lis
 const openMenu = (name: string) => fireEvent.keyDown(menu(name) as HTMLElement, { key: 'Enter' });
 const itemNames = () => screen.queryAllByRole('menuitem').map((item) => item.textContent);
 
+type Count = { feedId: string; count: number; truncated?: boolean; latest?: ReturnType<typeof latestPage> | null };
+const serveCounts = (counts: Count[] | undefined, truncated = false) =>
+  useFeedUnreadCounts.mockReturnValue({ data: counts && { counts: counts.map((entry) => ({ truncated: false, ...entry })), truncated } });
+const latestPage = (path: string, title: string, updatedBy: typeof other | null = other) => ({ path, title, updatedBy, updatedAt: new Date().toISOString() });
+/** The row's link, whose name is the feed's. */
+const row = (name: string) => screen.getByRole('link', { name });
+
 beforeEach(() => {
   signIn();
+  serveCounts(undefined);
   schema.mockReset().mockResolvedValue(makeApiResponse(200, makeFeedSchemaResponse()));
   list.mockReset();
   remove.mockReset();
@@ -67,23 +77,24 @@ describe('FeedList', () => {
 
     expect(await screen.findByRole('link', { name: 'Daily' })).toHaveAttribute('href', '/_feeds/feed-1');
     expect(list).toHaveBeenCalledWith({ query: { scope: 'all', limit: '50' } });
-    expect(screen.getByText('About the day')).toBeInTheDocument();
-    expect(screen.getByText('Alice')).toBeInTheDocument();
-    expect(screen.getByText(m['users.deleted_user']())).toBeInTheDocument();
+    expect(screen.queryByText('About the day')).not.toBeInTheDocument();
+    expect(row('Daily')).toHaveTextContent(m['feeds.list.created_by_self']());
+    expect(row('Old')).toHaveTextContent(m['feeds.list.created_by']({ name: m['users.deleted_user']() }));
     expect(screen.getByText(m['feeds.list.badge_shared'](), { selector: 'span' })).toBeInTheDocument();
     expect(screen.getByText(m['feeds.list.badge_private']())).toBeInTheDocument();
-    expect(document.querySelectorAll('time[dateTime]')).toHaveLength(2);
+    expect(row('Daily')).toHaveAccessibleDescription(expect.stringContaining(m['feeds.list.badge_shared']()));
+    expect(row('Old')).toHaveAccessibleDescription(expect.stringContaining(m['feeds.list.badge_private']()));
     expect(screen.queryByText('/projects')).not.toBeInTheDocument();
     expect(screen.queryByText(m['feeds.list.loaded']({ count: 2 }))).not.toBeInTheDocument();
   });
 
-  it("keeps the caller's own workspace feed in the shared scope and marks it", async () => {
+  it("keeps the caller's own workspace feed in the shared scope", async () => {
     serve([makeFeedSummary({ visibility: 'workspace' })]);
     renderList('shared');
 
     await screen.findByRole('link', { name: 'Daily reports' });
     expect(list).toHaveBeenCalledWith({ query: { scope: 'shared', limit: '50' } });
-    expect(screen.getAllByText(m['feeds.list.badge_self']()).some((el) => el.tagName === 'SPAN')).toBe(true);
+    expect(row('Daily reports')).toHaveTextContent(m['feeds.list.created_by_self']());
   });
 
   it('writes the chosen scope to the URL, leaving out the default, and reads an unknown one as all', async () => {
@@ -214,5 +225,77 @@ describe('FeedList', () => {
     const pulsing = document.querySelectorAll('.animate-pulse');
     expect(pulsing.length).toBeGreaterThan(0);
     for (const element of pulsing) expect(element).toHaveClass('motion-reduce:animate-none');
+  });
+
+  it('shows the unread count of each row, and links a feed with nothing unread to all its pages', async () => {
+    const names = ['some', 'bound', 'zero', 'partial', 'left-out'];
+    serve(names.map((id) => makeFeedSummary({ id, name: id })));
+    serveCounts(
+      [
+        { feedId: 'some', count: 3 },
+        { feedId: 'bound', count: 100, truncated: true },
+        { feedId: 'zero', count: 0 },
+        { feedId: 'partial', count: 0, truncated: true },
+      ],
+      true,
+    );
+    renderList();
+    await screen.findByRole('link', { name: 'some' });
+
+    expect(row('some')).toHaveTextContent(`3${m['feeds.unread.label']()}`);
+    expect(row('bound')).toHaveTextContent(`99+${m['feeds.unread.label']()}`);
+    expect(row('zero')).toHaveTextContent(m['feeds.unread.none']());
+    expect(row('partial')).toHaveTextContent(m['feeds.unread.partial']());
+    expect(row('left-out')).toHaveTextContent(m['feeds.unread.partial']());
+    expect(row('zero')).toHaveAttribute('href', '/_feeds/zero?filter=all');
+    for (const id of ['some', 'bound', 'partial', 'left-out']) expect(row(id)).toHaveAttribute('href', `/_feeds/${id}`);
+  });
+
+  it('draws the rows without counts or a newest page while they are unknown', async () => {
+    serve([makeFeedSummary({ name: 'Daily' })]);
+    renderList();
+
+    const link = await screen.findByRole('link', { name: 'Daily' });
+    expect(link).toHaveAttribute('href', '/_feeds/feed-1');
+    for (const text of [m['feeds.unread.none'](), m['feeds.unread.partial'](), m['feeds.list.latest_none']()]) expect(link).not.toHaveTextContent(text);
+  });
+
+  it('shows the newest page of a feed, that there is none, or nothing when it is unknown', async () => {
+    const names = ['named', 'nobody', 'empty', 'unknown', 'missing'];
+    serve(names.map((id) => makeFeedSummary({ id, name: id })));
+    serveCounts([
+      { feedId: 'named', count: 1, latest: latestPage('/docs/guide', 'guide') },
+      { feedId: 'nobody', count: 1, latest: latestPage('/docs/notes', 'notes', null) },
+      { feedId: 'empty', count: 0, latest: null },
+      { feedId: 'unknown', count: 0 },
+    ]);
+    renderList();
+    await screen.findByRole('link', { name: 'named' });
+    const time = m['notifications.relative_seconds']();
+
+    const named = screen.getByTitle('guide');
+    expect(named).toHaveTextContent(m['feeds.list.latest']({ title: 'guide', user: 'Bob', time }));
+    expect(named).toHaveClass('truncate');
+    expect(row('named')).toContainElement(named);
+    expect(screen.getByTitle('notes')).toHaveTextContent(m['feeds.list.latest_no_user']({ title: 'notes', time }));
+    expect(row('empty')).toHaveTextContent(m['feeds.list.latest_none']());
+    for (const id of ['unknown', 'missing']) {
+      expect(row(id)).not.toHaveTextContent(m['feeds.list.latest_none']());
+      expect(row(id).querySelector('.truncate')).toBeNull();
+    }
+  });
+
+  it('follows a newest page titled with numbers only with where it is', async () => {
+    serve([makeFeedSummary({ id: 'dated', name: 'dated' }), makeFeedSummary({ id: 'worded', name: 'worded' })]);
+    serveCounts([
+      { feedId: 'dated', count: 1, latest: latestPage('/user/bob/memo/2026/12/24', '2026/12/24', null) },
+      { feedId: 'worded', count: 1, latest: latestPage('/docs/guide', 'guide', null) },
+    ]);
+    renderList();
+    await screen.findByRole('link', { name: 'dated' });
+    const time = m['notifications.relative_seconds']();
+
+    expect(row('dated')).toHaveTextContent(m['feeds.list.latest_no_user']({ title: '2026/12/24 /user/bob/memo/', time }));
+    expect(row('worded')).not.toHaveTextContent('/docs/');
   });
 });

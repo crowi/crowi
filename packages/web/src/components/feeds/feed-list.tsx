@@ -2,28 +2,24 @@
 
 import { FEED_LIMITS, type FeedSummary } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
-import { ListFilter } from 'lucide-react';
+import { ListFilter, Plus } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useId, useRef, useState } from 'react';
-import { PageListEmptyCard, PageListSectionHeader, PageRowsSkeleton } from '@/components/page-list/page-list-shared';
+import { PageListEmptyCard, PageRowsSkeleton } from '@/components/page-list/page-list-shared';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { ErrorAlert } from '@/components/ui/error-alert';
 import type { FeedScope } from '@/lib/feed-definition';
+import { feedCountOf } from '@/lib/feed-unread';
 import { useAuth } from '@/lib/use-auth';
+import { useFeedUnreadCounts } from '@/lib/use-feed-read';
 import { FEED_LIST_PAGE_SIZE, FeedNotFoundError, useFeedsInfinite, useOwnFeedCount } from '@/lib/use-feeds';
 import { usePageTitle } from '@/lib/use-page-title';
 import { FeedDeleteDialog, type FeedDeleteMode } from './feed-delete-dialog';
 import { FeedListItem } from './feed-list-item';
 import { FeedLoadMore } from './feed-load-more';
 import { buildFeedsUrl, FeedScopeFilter, parseFeedScope } from './feed-scope-filter';
-
-const SECTION_LABELS: Record<FeedScope, () => string> = {
-  all: m['feeds.list.section.all'],
-  mine: m['feeds.list.section.mine'],
-  shared: m['feeds.list.section.shared'],
-};
 
 const EMPTY_MESSAGES: Record<FeedScope, () => string> = {
   all: m['feeds.list.empty_all'],
@@ -49,6 +45,8 @@ export function FeedList({ scope, onScopeChange }: FeedListProps) {
   const { user } = useAuth();
   const list = useFeedsInfinite(scope, FEED_LIST_PAGE_SIZE);
   const ownCount = useOwnFeedCount();
+  // The rows are drawn without waiting for these; until they arrive no count and no newest page is shown.
+  const counts = useFeedUnreadCounts();
   const capId = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [target, setTarget] = useState<DeleteTarget | null>(null);
@@ -61,23 +59,27 @@ export function FeedList({ scope, onScopeChange }: FeedListProps) {
   const atCap = !!ownCount.data && (ownCount.data.count >= max || ownCount.data.hasMore);
   const feeds = list.data?.pages.flatMap((page) => page.feeds) ?? [];
 
-  const createButton = (label: string) =>
+  const createButton = (label: string, icon?: React.ReactNode) =>
     atCap ? (
       <Button disabled aria-describedby={capId}>
+        {icon}
         {label}
       </Button>
     ) : (
       <Button asChild>
-        <Link href="/_feeds/new">{label}</Link>
+        <Link href="/_feeds/new">
+          {icon}
+          {label}
+        </Link>
       </Button>
     );
 
   const header = (
-    <div>
-      <h1 ref={headingRef} tabIndex={-1} className="text-2xl font-semibold">
+    <div className="min-w-0">
+      <h1 ref={headingRef} tabIndex={-1} className="text-2xl leading-[1.3] font-semibold">
         {m['feeds.title']()}
       </h1>
-      <p className="mt-1 text-sm text-muted-foreground">{m['feeds.lead']()}</p>
+      <p className="text-sm text-muted-foreground">{m['feeds.lead']()}</p>
     </div>
   );
 
@@ -92,19 +94,16 @@ export function FeedList({ scope, onScopeChange }: FeedListProps) {
 
   return (
     <div className="space-y-4">
-      {header}
-
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <FeedScopeFilter value={scope} onChange={onScopeChange} />
-        {createButton(m['feeds.list.create']())}
+      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+        {header}
+        {createButton(m['feeds.list.create'](), <Plus className="size-4" aria-hidden />)}
       </div>
+      <FeedScopeFilter value={scope} onChange={onScopeChange} />
       {atCap && (
         <p id={capId} className="text-sm text-muted-foreground">
           {m['feeds.list.cap']({ max })}
         </p>
       )}
-
-      <PageListSectionHeader icon={ListFilter} label={SECTION_LABELS[scope]()} />
 
       {list.isLoading && <PageRowsSkeleton rows={5} />}
 
@@ -113,12 +112,14 @@ export function FeedList({ scope, onScopeChange }: FeedListProps) {
       {list.data && (
         <>
           {feeds.length > 0 ? (
-            <Card className="gap-0 divide-y overflow-hidden py-0">
+            <Card className="gap-0 divide-y overflow-hidden rounded-[8px] py-0 shadow-none">
               {feeds.map((feed) => (
                 <FeedListItem
                   key={feed.id}
                   feed={feed}
                   actor={user}
+                  count={feedCountOf(counts.data, feed.id)}
+                  latest={counts.data?.counts.find((entry) => entry.feedId === feed.id)?.latest}
                   onDelete={(deleting, mode, trigger) => {
                     setTarget({ feed: deleting, mode, trigger });
                     setDialogOpen(true);

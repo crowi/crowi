@@ -9,7 +9,7 @@ afterEach(() => {
 
 /**
  * feature-renderer-plugin-boundary spec §3.1/§3.3 — `isDiagramPresentationReady`
- * is the shared predicate `page-content.tsx` / `MarkdownPreview.tsx` use to
+ * is the shared predicate `page-body.tsx` / `MarkdownPreview.tsx` use to
  * decide whether a server-rendered `<img>` / `<div>` gets the
  * click-to-enlarge / dark-mode-neutral-face treatment.
  *

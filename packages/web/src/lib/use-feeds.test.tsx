@@ -46,6 +46,7 @@ import {
   useFeedSchema,
   useFeedsInfinite,
   useOwnFeedCount,
+  useSidebarFeeds,
   useUpdateFeed,
 } from './use-feeds';
 
@@ -104,7 +105,7 @@ describe('feed queries', () => {
     });
     await waitFor(() => expect(result.current.list.isSuccess && result.current.items.isSuccess).toBe(true));
 
-    for (const queryKey of [feedKeys.list('all'), feedKeys.detail('feed-1', 'u1'), feedKeys.items('feed-1', makeFeed().updatedAt, 'u1')]) {
+    for (const queryKey of [feedKeys.list('all'), feedKeys.detail('feed-1', 'u1'), feedKeys.items('feed-1', makeFeed().updatedAt, 'u1', false)]) {
       const query = client.getQueryCache().find({ queryKey });
       expect(query?.observers[0].options).toMatchObject({ staleTime: 30_000, refetchOnWindowFocus: true, refetchOnReconnect: true });
     }
@@ -135,7 +136,7 @@ describe('feed queries', () => {
     await waitFor(() => expect(result.current.items.isSuccess).toBe(true));
 
     expect(api.items).toHaveBeenCalledWith({ param: { id: 'feed-1' }, query: { limit: '20' } });
-    expect(client.getQueryCache().find({ queryKey: feedKeys.items('feed-1', '2026-05-01T00:00:00.000Z', 'u1') })).toBeDefined();
+    expect(client.getQueryCache().find({ queryKey: feedKeys.items('feed-1', '2026-05-01T00:00:00.000Z', 'u1', false) })).toBeDefined();
   });
 
   it.each([
@@ -206,7 +207,7 @@ describe('feed queries', () => {
     expect(api.get.mock.calls.map(([{ param }]) => param.id).sort()).toEqual(['feed-1', 'feed-2', 'feed-2']);
     expect(api.items).toHaveBeenCalledTimes(1);
     expect(client.getQueryState(feedKeys.detail('feed-1', 'u1'))?.isInvalidated).toBe(true);
-    expect(client.getQueryState(feedKeys.items('feed-1', '2026-05-01T00:00:00.000Z', 'u1'))?.isInvalidated).toBe(true);
+    expect(client.getQueryState(feedKeys.items('feed-1', '2026-05-01T00:00:00.000Z', 'u1', false))?.isInvalidated).toBe(true);
   });
 });
 
@@ -390,5 +391,47 @@ describe('keyword failure codes', () => {
 
     expect(result.current.preview.state.error?.keywordUnavailableCode).toBe('unreachable');
     await waitFor(() => expect(result.current.items.error).toMatchObject({ keywordUnavailableCode: 'unreachable' }));
+  });
+});
+
+describe('the unread listing', () => {
+  it('sends unread to the query, caches it apart, and reads again on every mount when asked to', async () => {
+    api.items.mockResolvedValue(makeApiResponse(200, makeFeedPage(1)));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client }, children);
+    const read = (unread: boolean) => renderHook(() => useFeedItems('feed-1', '2026-05-01T00:00:00.000Z', { unread, refetchOnMount: 'always' }), { wrapper });
+
+    const first = read(true);
+    await waitFor(() => expect(first.result.current.isSuccess).toBe(true));
+    expect(api.items).toHaveBeenLastCalledWith({ param: { id: 'feed-1' }, query: { limit: '20', unread: 'true' } });
+    first.unmount();
+
+    const second = read(true);
+    await waitFor(() => expect(api.items).toHaveBeenCalledTimes(2));
+    second.unmount();
+
+    const all = read(false);
+    await waitFor(() => expect(all.result.current.isSuccess).toBe(true));
+    expect(api.items).toHaveBeenLastCalledWith({ param: { id: 'feed-1' }, query: { limit: '20' } });
+    expect(client.getQueryCache().findAll({ queryKey: feedKeys.itemsOf('feed-1') })).toHaveLength(2);
+  });
+});
+
+describe('useSidebarFeeds', () => {
+  it('reads the first 8 feeds once the user is known, and keeps a failure off the global screens', async () => {
+    api.list.mockReset().mockResolvedValue(makeApiResponse(500, {}));
+    auth.user = undefined as unknown as typeof auth.user;
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client }, children);
+    const { result, rerender } = renderHook(() => useSidebarFeeds(), { wrapper });
+    expect(api.list).not.toHaveBeenCalled();
+
+    auth.user = { id: 'u1', admin: false };
+    rerender();
+    await waitFor(() => expect(result.current.isError).toBe(true));
+
+    expect(api.list).toHaveBeenCalledWith({ query: { scope: 'all', limit: '8' } });
+    const query = client.getQueryCache().find({ queryKey: feedKeys.sidebar('u1') });
+    expect((query?.meta?.handlesInline as (error: unknown) => boolean)(result.current.error)).toBe(true);
   });
 });

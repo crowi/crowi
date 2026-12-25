@@ -18,7 +18,7 @@ export function isRedactedNotificationTarget(target: Pick<Notification['target']
  * scrolls straight to the discussion that triggered the notification;
  * other actions land on the page top as before. The hash uses the same
  * `SCROLL_TARGETS.COMMENTS` id the comments heading renders with, so
- * page-content's hash-watching MutationObserver picks it up once the
+ * page-body's hash-watching MutationObserver picks it up once the
  * AST has rendered. A feed notification opens the feed's reading screen,
  * or its notification settings when the delivery was paused.
  *

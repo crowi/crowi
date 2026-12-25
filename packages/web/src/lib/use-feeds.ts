@@ -13,22 +13,30 @@ import type {
 import { partialMatchKey, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiClient } from './api-client';
+import { type ErrorResponse, FeedApiError, FeedRateLimitError, FeedValidationError, feedKeys, freshness, queryMeta, toFeedApiError } from './feed-api';
 import { type FeedScope, type FeedValidationIssue, parseFeedValidationDetails, serializeFeedDefinition } from './feed-definition';
 import { useAuth } from './use-auth';
+
+export {
+  FEED_SIDEBAR_LIMIT,
+  FeedApiError,
+  FeedForbiddenError,
+  FeedNotFoundError,
+  FeedRateLimitError,
+  FeedUnavailableError,
+  FeedValidationError,
+  feedKeys,
+  toFeedApiError,
+  useSidebarFeeds,
+} from './feed-api';
 
 export const FEED_LIST_PAGE_SIZE = 50;
 export const FEED_VIEW_PAGE_SIZE = 20;
 export const FEED_PREVIEW_PAGE_SIZE = 4;
 export const FEED_OWN_COUNT_LIMIT = 100;
 
-const FEED_STALE_MS = 30_000;
 const PREVIEW_AUTO_INTERVAL_MS = 2000;
 const DEFAULT_RETRY_AFTER_SECONDS = 60;
-
-// A broad feed hitting the query timeout is an ordinary outcome its screen shows inline, not a server outage.
-const queryMeta = { handlesInline: (error: unknown) => error instanceof FeedUnavailableError && error.fromApi };
-
-const freshness = { staleTime: FEED_STALE_MS, refetchOnWindowFocus: true, refetchOnReconnect: true, meta: queryMeta } as const;
 
 export type FeedPreviewState = {
   items: PageListRowWithCallerAccess[];
@@ -41,92 +49,6 @@ export type FeedPreviewState = {
   validation?: readonly FeedValidationIssue[]; // issues of a preview 400, localized by FeedBuilder
   rateLimitedUntil?: number;
 };
-
-export const feedKeys = {
-  all: ['feeds'] as const,
-  schema: (actorId: string, isAdmin: boolean) => ['feeds', 'schema', actorId, isAdmin] as const,
-  own: () => ['feeds', 'own'] as const,
-  list: (scope: FeedScope) => ['feeds', 'list', scope] as const,
-  // Role names and hidden entries depend on the reader, so what is cached per feed is cached per account.
-  detailOf: (id: string) => ['feeds', 'detail', id] as const,
-  detail: (id: string, actorId: string) => [...feedKeys.detailOf(id), actorId] as const,
-  itemsOf: (id: string) => ['feeds', 'items', id] as const,
-  items: (id: string, updatedAt: string, actorId: string) => [...feedKeys.itemsOf(id), updatedAt, actorId] as const,
-};
-
-type FeedApiErrorInit = {
-  status: number;
-  code?: string;
-  fieldErrors?: Record<string, string[]>;
-  formErrors?: string[];
-  retryAfterSeconds?: number;
-  keywordUnavailableCode?: string;
-};
-
-/** The message is for logs only; screens choose their own copy by class. */
-export class FeedApiError extends Error {
-  readonly status: number;
-  readonly code?: string;
-  readonly fieldErrors?: Record<string, string[]>;
-  readonly formErrors?: string[];
-  readonly retryAfterSeconds?: number;
-  readonly keywordUnavailableCode?: string;
-
-  constructor(init: FeedApiErrorInit) {
-    super(`Feed request failed (${init.status})`);
-    this.name = new.target.name;
-    this.status = init.status;
-    this.code = init.code;
-    this.fieldErrors = init.fieldErrors;
-    this.formErrors = init.formErrors;
-    this.retryAfterSeconds = init.retryAfterSeconds;
-    this.keywordUnavailableCode = init.keywordUnavailableCode;
-  }
-}
-export class FeedValidationError extends FeedApiError {}
-export class FeedForbiddenError extends FeedApiError {}
-export class FeedNotFoundError extends FeedApiError {}
-export class FeedRateLimitError extends FeedApiError {}
-export class FeedUnavailableError extends FeedApiError {
-  /** Whether the API itself gave up on the query, which sending the same one again at once does not help; a proxy's 503 has no code. */
-  get fromApi(): boolean {
-    return this.code === 'SERVICE_UNAVAILABLE';
-  }
-  get autoRetry(): boolean {
-    return !this.fromApi;
-  }
-}
-
-const ERROR_CLASSES: Record<number, typeof FeedApiError> = {
-  400: FeedValidationError,
-  403: FeedForbiddenError,
-  404: FeedNotFoundError,
-  429: FeedRateLimitError,
-  503: FeedUnavailableError,
-};
-
-type ErrorResponse = { status: number; headers?: Headers; json: () => Promise<unknown> };
-
-async function toFeedApiError(response: ErrorResponse): Promise<FeedApiError> {
-  const body = (await response.json().catch(() => null)) as {
-    error?: {
-      code?: string;
-      keywordUnavailableCode?: string;
-      details?: { fieldErrors?: Record<string, string[]>; formErrors?: string[]; retryAfterSeconds?: number };
-    };
-  } | null;
-  const details = body?.error?.details;
-  const header = Number(response.headers?.get('Retry-After') ?? Number.NaN);
-  const ErrorClass = ERROR_CLASSES[response.status] ?? FeedApiError;
-  return new ErrorClass({
-    status: response.status,
-    code: body?.error?.code,
-    keywordUnavailableCode: body?.error?.keywordUnavailableCode,
-    fieldErrors: details?.fieldErrors,
-    formErrors: details?.formErrors,
-    retryAfterSeconds: details?.retryAfterSeconds ?? (Number.isFinite(header) && header > 0 ? header : undefined),
-  });
-}
 
 /** The roles listed depend on who asks and change outside this screen, so it is read again whenever one is opened. */
 export function useFeedSchema(options?: { enabled?: boolean }) {
@@ -159,7 +81,7 @@ export function useOwnFeedCount() {
   });
 }
 
-export function useFeedsInfinite(scope: FeedScope, limit: number = FEED_LIST_PAGE_SIZE) {
+export function useFeedsInfinite(scope: FeedScope, limit: number = FEED_LIST_PAGE_SIZE, options?: { enabled?: boolean }) {
   return useInfiniteQuery({
     queryKey: feedKeys.list(scope),
     queryFn: async ({ pageParam }) => {
@@ -169,6 +91,7 @@ export function useFeedsInfinite(scope: FeedScope, limit: number = FEED_LIST_PAG
     },
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage) => lastPage.nextCursor,
+    enabled: options?.enabled ?? true,
     ...freshness,
   });
 }
@@ -190,16 +113,21 @@ export function useFeed(id: string | null, options?: { refetchOnMount?: 'always'
   });
 }
 
-export function useFeedItems(id: string | null, updatedAt: string | null, options?: { enabled?: boolean; limit?: number }) {
+export function useFeedItems(
+  id: string | null,
+  updatedAt: string | null,
+  options?: { enabled?: boolean; limit?: number; unread?: boolean; refetchOnMount?: 'always' },
+) {
   const limit = options?.limit ?? FEED_VIEW_PAGE_SIZE;
+  const unread = options?.unread ?? false;
   const queryClient = useQueryClient();
   const actorId = useAuth().user?.id ?? '';
   return useInfiniteQuery({
-    queryKey: feedKeys.items(id ?? '', updatedAt ?? '', actorId),
+    queryKey: feedKeys.items(id ?? '', updatedAt ?? '', actorId, unread),
     queryFn: async ({ pageParam }): Promise<FeedItemsResponse> => {
       const response = await apiClient.feeds[':id'].items.$get({
         param: { id: id ?? '' },
-        query: { limit: String(limit), ...(pageParam ? { cursor: pageParam } : {}) },
+        query: { limit: String(limit), ...(pageParam ? { cursor: pageParam } : {}), ...(unread ? { unread: 'true' as const } : {}) },
       });
       if (!response.ok) throw await toFeedApiError(response);
       const page = await response.json();
@@ -214,6 +142,7 @@ export function useFeedItems(id: string | null, updatedAt: string | null, option
     getNextPageParam: (lastPage) => lastPage.nextCursor,
     enabled: !!id && !!updatedAt && !!actorId && (options?.enabled ?? true),
     ...freshness,
+    ...(options?.refetchOnMount ? { refetchOnMount: options.refetchOnMount } : {}),
   });
 }
 

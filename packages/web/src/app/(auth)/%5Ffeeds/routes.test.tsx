@@ -23,7 +23,7 @@ vi.mock('@/lib/use-feeds', () => ({
     return { data: { id, owner: { id: detail.owner } }, isFetchedAfterMount: detail.fetched };
   },
 }));
-vi.mock('@/components/feeds/feed-view', () => ({ FeedView: ({ id }: { id: string }) => <div>view {id}</div> }));
+vi.mock('@/components/feeds/feed-reader', () => ({ FeedReader: ({ id }: { id: string }) => <div>reader {id}</div> }));
 // The list route only has to hand the URL's scope to the list itself.
 vi.mock('@/components/feeds/feed-list', async () => {
   const { useSearchParams } = await import('next/navigation');
@@ -44,7 +44,7 @@ describe('feed routes', () => {
     expect(screen.getByText('list mine')).toBeInTheDocument();
   });
 
-  it('renders the view for the id in the path', async () => {
+  it('renders the reading screen for the id in the path', async () => {
     await act(async () => {
       render(
         <Suspense fallback={null}>
@@ -53,7 +53,7 @@ describe('feed routes', () => {
       );
     });
 
-    expect(screen.getByText('view feed-9')).toBeInTheDocument();
+    expect(screen.getByText('reader feed-9')).toBeInTheDocument();
   });
 
   it('renders the builder for a new feed', () => {
