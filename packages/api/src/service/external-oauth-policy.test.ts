@@ -71,7 +71,7 @@ describe('external OAuth policy', () => {
     }
     expect(await readExternalOAuthPolicy(crowi)).toEqual(saved);
 
-    expect(permittedExternalScopes({ ...base, scopeCap: 'read_write' })).toEqual(['pages:read', 'pages:write']);
+    expect(permittedExternalScopes({ ...base, scopeCap: 'read_write' })).toEqual(['pages:read', 'pages:write', 'attachments:write']);
     expect(permittedExternalScopes({ ...base, scopeCap: 'read' })).toEqual(['pages:read']);
   });
 });

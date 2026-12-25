@@ -246,6 +246,8 @@ describe('Routes /api/admin/ai-integrations (Hono)', () => {
       createdAt: '2026-01-01T00:00:00.000Z',
     });
     expect(byId.get(pending)).toMatchObject({ status: 'pending', displayName: null, redirectUris: [] });
+    // The row holds the page scopes only; the list shows what a consent can grant now.
+    expect(byId.get(pending)).toMatchObject({ allowedScopes: ['pages:read', 'pages:write', 'attachments:write'] });
     expect(byId.get(revoked)).toMatchObject({
       status: 'revoked',
       displayName: 'Gone',

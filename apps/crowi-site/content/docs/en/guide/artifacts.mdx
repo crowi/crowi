@@ -36,7 +36,7 @@ Select “Maximize” above the frame to expand the artifact across the browser 
 
 An artifact can also be one part of a Markdown page rather than the whole page. Upload an HTML file as an attachment of the page, write a link to it on a line of its own in the body, and a frame running the HTML appears at that position. Use it to place something like a chart or a calculator between paragraphs.
 
-1. Upload the HTML file as an embeddable attachment: `crowi attach add --artifact` in the [CLI](./cli), or `artifact: true` on `crowi_begin_attachment_upload` in [MCP](./mcp). Attaching from the browser does not make a file embeddable.
+1. Upload the HTML file as an embeddable attachment: `crowi attach add --artifact` in the [CLI](./cli), or `crowi_embed_html` in [MCP](./mcp), which takes the HTML directly. Attaching from the browser does not make a file embeddable.
 2. Paste the returned `markdown` into the body as its own paragraph. It looks like this.
 
 ```md

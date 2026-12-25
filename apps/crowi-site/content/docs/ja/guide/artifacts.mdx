@@ -36,7 +36,7 @@ artifact の中に入力した内容が外部に送信されないことは保�
 
 artifact は、ページ全体ではなく Markdown のページの一部としても置けます。HTML のファイルをそのページの添付ファイルとして上げ、本文の中にその添付へのリンクを 1 行で書くと、その位置に枠が出て HTML が実行されます。文章の途中にグラフや計算機のような部品を挟むときに使います。
 
-1. HTML のファイルを、埋め込み用の添付として上げます。[CLI](./cli) では `crowi attach add --artifact`、[MCP](./mcp) では `crowi_begin_attachment_upload` に `artifact: true` を指定します。ブラウザからの添付は、埋め込み用にはなりません。
+1. HTML のファイルを、埋め込み用の添付として上げます。[CLI](./cli) では `crowi attach add --artifact`、[MCP](./mcp) では `crowi_embed_html` に HTML を渡します。ブラウザからの添付は、埋め込み用にはなりません。
 2. 返ってくる `markdown` を、本文の独立した段落として貼ります。形は次のとおりです。
 
 ```md

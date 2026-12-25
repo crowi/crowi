@@ -893,6 +893,7 @@ const lateContractApp = new OpenAPIHono()
   .openapi(attachmentRoutes.getUploadPolicyRoute, (c) => c.json(stubUploadPolicy, 200))
   .openapi(attachmentRoutes.beginAttachmentUploadRoute, (c) => c.json(stubBeginAttachmentUpload, 200))
   .openapi(attachmentRoutes.putAttachmentUploadRoute, (c) => c.json(stubPutAttachmentUpload, 201))
+  .openapi(attachmentRoutes.embedHtmlRoute, (c) => c.json(stubPutAttachmentUpload, 201))
   // Batch 7 — search. Singleton literal path `/search`, installs jwtAuth
   // on the path itself (no other handler owns `/search`). Registered
   // before notification to mirror the buildHonoApp chain.

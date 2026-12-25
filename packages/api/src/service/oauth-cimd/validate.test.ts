@@ -19,7 +19,7 @@ describe('validateClientMetadataDocument', () => {
         name: 'ChatGPT',
         redirectUris: chatgpt.redirect_uris,
         grantTypes: ['authorization_code', 'refresh_token'],
-        allowedScopes: ['pages:read', 'pages:write'],
+        allowedScopes: ['pages:read', 'pages:write', 'attachments:write'],
       },
     });
     expect(validate({})).toMatchObject({ ok: true, metadata: { grantTypes: ['authorization_code', 'refresh_token'] } });
@@ -65,10 +65,20 @@ describe('validateClientMetadataDocument', () => {
       ['V-6', 'neither field', { token_endpoint_auth_method: undefined }],
       ['V-6', 'wrong type', { token_endpoint_auth_methods_supported: 'none' }],
       ['V-7', 'no MCP scope', { scope: 'openid profile' }],
+      ['V-7', 'files without pages', { scope: 'attachments:write' }],
       ['V-7', 'not a string', { scope: ['pages:read'] }],
     ];
     for (const [reason, label, patch] of refused) {
       expect([label, validate(patch)]).toEqual([label, { ok: false, reason }]);
     }
+  });
+
+  it('adding files comes with writing pages, whatever the document declares', () => {
+    const scopes = (scope: string) => {
+      const result = validate({ scope });
+      return result.ok ? result.metadata.allowedScopes : result.reason;
+    };
+    expect(scopes('pages:read pages:write')).toEqual(['pages:read', 'pages:write', 'attachments:write']);
+    expect(scopes('pages:read attachments:write')).toEqual(['pages:read']);
   });
 });

@@ -20,10 +20,10 @@ describe('summarizeOAuthScopes', () => {
   });
 
   it('summarizes the first-party apps by their current scopes', () => {
-    // crowi-cli: every issuable scope; crowi-ios: the same without the explicit permission scopes; crowi-mcp: pages only.
+    // crowi-cli: every issuable scope; crowi-ios: the same without the explicit permission scopes; crowi-mcp: pages and files.
     expect(summarizeOAuthScopes(ISSUABLE_SCOPES)).toEqual(['Wiki 全体の読み書き', '権限の変更の提案']);
     expect(summarizeOAuthScopes(ISSUABLE_SCOPES.filter((scope) => !isExplicitPermissionScope(scope)))).toEqual(['Wiki 全体の読み書き']);
-    expect(summarizeOAuthScopes(['pages:read', 'pages:write'])).toEqual(['ページの読み書き']);
+    expect(summarizeOAuthScopes(['pages:read', 'pages:write', 'attachments:write'])).toEqual(['ページの読み書き', 'ファイルの追加']);
   });
 
   it('shows scope names when no phrase applies', () => {
