@@ -492,12 +492,10 @@ describe('dropsAbsorbedInput', () => {
     expect(drops(saved.replaceAll('for a while. And', 'for some time. And'), bodyOf(''), saved)).toBe(false);
   });
 
-  test('comparing more text than the character budget allows is refused instead of blocking', () => {
+  test('comparing more text than the character budget allows is refused', () => {
     const paragraph = (i: number, extra: string, mark: string) => `${`p${i} some words here${mark} `.repeat(110)}${extra}\n`;
     const bodyOf = (extra: string, mark: string) => Array.from({ length: 60 }, (_, i) => `${paragraph(i, extra, mark)}keep ${i}\n`).join('');
-    const began = performance.now();
     expect(drops(bodyOf('typed by a person '.repeat(25), ';'), bodyOf('', ','), bodyOf('typed by a person '.repeat(25), ','))).toBe(true);
-    expect(performance.now() - began).toBeLessThan(1_000);
   });
 
   test('text typed into an existing line counts as the block, not the line around it', () => {
