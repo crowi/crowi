@@ -32,6 +32,14 @@ const PAGE_ACCESS_SUMMARY_READERS = [
   "**/*.test.{ts,tsx}",
 ];
 
+// `import { m }` pulls every message of the app into each screen that imports it; a namespace import lets the bundler keep
+// only the ones the screen uses. `no-restricted-imports` cannot express this: restricting the name `m` also reports
+// `import * as`.
+const MESSAGES_NAMED_IMPORT_RESTRICTION = {
+  selector: "ImportDeclaration[source.value=/paraglide\\u002Fmessages(\\.js)?$/] > ImportSpecifier[imported.name='m']",
+  message: "Use `import * as m from '@paraglide/messages.js'`, so a screen downloads only the messages it uses.",
+};
+
 const eslintConfig = defineConfig([
   {
     files: SOURCE_FILES,
@@ -81,6 +89,12 @@ const eslintConfig = defineConfig([
     // API so a future edit that narrows or removes it fails a test.
     rules: {
       "no-restricted-imports": ["error", { patterns: [RADIX_IMPORT_PATTERN, PAGE_ACCESS_SUMMARY_PATTERN] }],
+    },
+  },
+  {
+    files: SOURCE_FILES,
+    rules: {
+      "no-restricted-syntax": ["error", MESSAGES_NAMED_IMPORT_RESTRICTION],
     },
   },
   {

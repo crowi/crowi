@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { AlertTriangle } from 'lucide-react';
 import type { ListPluginsResponse, PluginConfigResponse, PluginField } from '@crowi/api-contract';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { PLUGIN_WARNING_ALERT_CLASS, PLUGIN_WARNING_ALERT_DESCRIPTION_CLASS } from './plugin-warning-alert-styles';
 
 interface PluginDepsBannerProps {

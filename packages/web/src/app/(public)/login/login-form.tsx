@@ -16,7 +16,7 @@ import { useAuth } from '@/lib/use-auth';
 import { useAppInfo } from '@/lib/use-app-info';
 import { type AuthProviderSummary, useAuthProviders } from '@/lib/use-auth-providers';
 import { BRAND_MARK_BY_PROVIDER } from '@/components/brand-icons';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 /**
  * The federated failures worth naming. Everything else the callback can

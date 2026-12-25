@@ -1,7 +1,7 @@
 'use client';
 
 import type { AccessChangeAcknowledgement, AccessChangeBlocker, AccessChangePlan, AccessChangePlanDetails, PrincipalNames } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { type ReactNode, useState } from 'react';
 import {
   AlertDialog,

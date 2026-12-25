@@ -12,7 +12,7 @@ import type {
   UnlinkUserIdentityResponse,
   UpdateAdminUserEmailRequest,
 } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { usePathname } from 'next/navigation';
 import { useEffect } from 'react';

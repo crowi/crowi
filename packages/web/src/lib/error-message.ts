@@ -1,5 +1,5 @@
 import type { ErrorCode } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 /**
  * Localize a server-returned error `code` for display.

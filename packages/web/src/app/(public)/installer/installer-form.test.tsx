@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { InstallerForm } from './installer-form';
 
 const createAdmin = vi.hoisted(() => vi.fn());

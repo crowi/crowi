@@ -31,7 +31,7 @@ import {
 import { useMailSettings } from '@/lib/use-admin-mail-settings';
 import { notify } from '@/lib/notify';
 import { useAuth } from '@/lib/use-auth';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 const SEARCH_DEBOUNCE_MS = 300;
 

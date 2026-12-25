@@ -1,4 +1,4 @@
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { describe, expect, it } from 'vitest';
 import { levelLabel, levelsFor, NO_PRINCIPAL_NAMES, principalLabel, principalTypeLabel } from './page-access-labels';
 

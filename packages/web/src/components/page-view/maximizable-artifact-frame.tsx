@@ -11,7 +11,7 @@
  * every state here.
  */
 import { ARTIFACT_ESCAPE_MESSAGE_TYPE } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { Fullscreen, Maximize2, Minimize2, TriangleAlert } from 'lucide-react';
 import { type ReactNode, type Ref, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArtifactNavigateConfirm, isFromArtifact, type useArtifactFrameBridge } from '@/components/page-view/artifact-frame-bridge';

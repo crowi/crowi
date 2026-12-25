@@ -1,4 +1,4 @@
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 /**
  * The warning shown before a permission change that takes link access away. `count` is how many people who joined

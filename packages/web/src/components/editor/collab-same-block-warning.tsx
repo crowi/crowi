@@ -5,7 +5,7 @@ import * as Y from 'yjs';
 import type { AwarenessState } from '@/lib/use-awareness-states';
 import { useAwarenessStates } from '@/lib/use-awareness-states';
 import type { CollabAwareness } from '@/lib/use-collab-document';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 interface CollabSameBlockWarningProps {
   awareness: CollabAwareness | null;

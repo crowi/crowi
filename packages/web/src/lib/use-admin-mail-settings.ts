@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from './api-client';
 import type { GetMailSettingsResponse, SendTestMailResponse, UpdateMailSettingsRequest, UpdateMailSettingsResponse } from '@crowi/api-contract';
 import { adminPluginsKeys } from './use-admin-plugins';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 export const adminMailSettingsKeys = {
   settings: ['admin-mail-settings'] as const,

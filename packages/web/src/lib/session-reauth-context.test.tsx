@@ -33,7 +33,7 @@ const { loginWithPassword, clearTokens } = vi.hoisted(() => ({
 vi.mock('@/lib/auth-login', () => ({ loginWithPassword }));
 vi.mock('@/lib/auth-token', () => ({ clearTokens }));
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { SessionReauthProvider, useReauthSuppressed, isReauthSuppressed } from './session-reauth-context';
 import { SessionReauthModal } from '@/components/editor/session-reauth-modal';
 

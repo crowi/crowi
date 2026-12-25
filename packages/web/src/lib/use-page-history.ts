@@ -1,7 +1,7 @@
 'use client';
 
 import type { PageHistoryEntry, PageHistoryTracking, PrincipalNames } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 

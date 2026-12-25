@@ -3,7 +3,7 @@
 import { apiClient } from './api-client';
 import { storeTokens } from './auth-token';
 import { errorMessage } from './error-message';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 /**
  * Shared email/password login. Posts to `/auth/login`, and on success
