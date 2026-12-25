@@ -51,7 +51,6 @@ import { openRecoveryMaintenance, resumeMaintenanceRecoveryRepair, runMaintenanc
 const operations = () => collectionOf('authorizationoperations');
 const pages = () => collectionOf('pages');
 const audits = () => collectionOf('authorizationauditevents');
-const gates = () => collectionOf('pointeroperationgates' as never);
 
 let keySeq = 0;
 const nextKey = () => `maint-${Date.now()}-${keySeq++}`;
@@ -135,14 +134,22 @@ beforeEach(async () => {
   admin = await makeAdmin();
 });
 
+const CLEARED = [
+  'pages',
+  'authorizationoperations',
+  'authorizationauditevents',
+  'userauthorizationstates',
+  'rolememberships',
+  'roleexternalkeywritestates' as never,
+  'pagesearchworks' as never,
+  'pointeroperationgates' as never,
+] as const;
+
 afterEach(async () => {
   jest.restoreAllMocks();
   setRequestAuthorityForTests(crowi, null);
   await resetArmsForTest();
-  await clearCollections('pages', 'authorizationoperations', 'authorizationauditevents', 'userauthorizationstates', 'rolememberships');
-  await collectionOf('roleexternalkeywritestates' as never).deleteMany({});
-  await collectionOf('pagesearchworks' as never).deleteMany({});
-  await gates().deleteMany({});
+  await clearCollections(...CLEARED);
   await resetNonRootPolicies();
 });
 
@@ -474,6 +481,7 @@ describe('maintenance recovery repair', () => {
 describe('closing a stopped batch move where its Pages are (AC-19 / AC-20 / AC-23)', () => {
   let owner: { _id: Types.ObjectId };
   let tag: string;
+  const BATCH_CLEARED = ['pagehistoryoperations', 'batch_move_pages' as never, 'batch_move_entries' as never, 'pagehistoryevents' as never] as const;
 
   beforeAll(async () => {
     await batchModel.ensureBatchMoveIndexes(crowi);
@@ -486,8 +494,7 @@ describe('closing a stopped batch move where its Pages are (AC-19 / AC-20 / AC-2
   });
 
   afterEach(async () => {
-    await clearCollections('pagehistoryoperations');
-    for (const name of ['batch_move_pages', 'batch_move_entries', 'pagehistoryevents']) await collectionOf(name as never).deleteMany({});
+    await clearCollections(...BATCH_CLEARED);
   });
 
   const under = (path: string) => `${tag}${path}`;
@@ -505,8 +512,10 @@ describe('closing a stopped batch move where its Pages are (AC-19 / AC-20 / AC-2
     return [...(await authorizePagesRead(crowi, snapshots, actorId, 'read', { lifecycle: 'any' })).values()];
   };
 
+  type StopPoint = { module: object; name: string; call: number; when: 'before' | 'after' };
+
   /** Run a batch that dies at the `call`th call of `name`, then flag it for a person as a stopped one is. */
-  async function stopped(moves: BatchMoveEntry[], point: { module: object; name: string; call: number; when: 'before' | 'after' }) {
+  async function stopped(moves: BatchMoveEntry[], point: StopPoint) {
     const actor = await loadUser(owner._id);
     const planned = await planBatchMove(crowi, { actor, moves });
     if (!planned.ok || !planned.plan.previewToken) throw new Error(JSON.stringify(planned));
@@ -544,6 +553,40 @@ describe('closing a stopped batch move where its Pages are (AC-19 / AC-20 / AC-2
     return { ids: [a._id, d._id, f._id, h._id], moves, firstStub, secondStub, finals: [under('/b'), under('/e'), under('/g'), under('/i')] };
   }
 
+  /** Written by a move but never cleared here: a later case must not start from what an earlier repair made of them. */
+  const MOVE_EFFECTS = ['revisions' as never, 'watchers' as never, 'backlinks' as never] as const;
+
+  type Stopped = { s: Awaited<ReturnType<typeof standard>>; target: Types.ObjectId };
+  const kept = new Map<string, Stopped & { tag: string; rows: (() => Promise<unknown>)[] }>();
+
+  /**
+   * The standard batch, stopped at `point`. The run happens once per point: later cases get a copy of the rows it left,
+   * under the tag it was made with.
+   */
+  async function standardStopped(point: StopPoint): Promise<Stopped> {
+    const key = `${point.name}/${point.call}/${point.when}`;
+    const before = kept.get(key);
+    if (before) {
+      tag = before.tag;
+      await Promise.all(before.rows.map((putBack) => putBack()));
+      return before;
+    }
+    const s = await standard();
+    const target = await stopped(s.moves, point);
+    const rows = await Promise.all(
+      [...CLEARED, ...BATCH_CLEARED, ...MOVE_EFFECTS].map(async (name) => {
+        const docs = await collectionOf(name).find({}).toArray();
+        return async () => {
+          if (docs.length === 0) return;
+          await collectionOf(name).deleteMany({ _id: { $in: docs.map((doc) => doc._id) } });
+          await collectionOf(name).insertMany(docs);
+        };
+      }),
+    );
+    kept.set(key, { s, target, tag, rows });
+    return { s, target };
+  }
+
   const froms = () => [under('/a'), under('/d'), under('/f'), under('/h')];
 
   async function expectClosedWhereTheyAre(target: Types.ObjectId, s: Awaited<ReturnType<typeof standard>>) {
@@ -574,8 +617,7 @@ describe('closing a stopped batch move where its Pages are (AC-19 / AC-20 / AC-2
     ['while releasing', { module: transitionModule, name: 'exitJointTransition', call: 1, when: 'after' as const }],
     ['between the removal of a stub and its record', { module: deletionModule, name: 'deletePageWithMode', call: 0, when: 'after' as const }],
   ])('closes a batch stopped %s in one repair, with every Page readable', async (_label, point) => {
-    const s = await standard();
-    const target = await stopped(s.moves, point);
+    const { s, target } = await standardStopped(point);
 
     const closed = await closeOf(target);
 
@@ -597,8 +639,7 @@ describe('closing a stopped batch move where its Pages are (AC-19 / AC-20 / AC-2
     ['a redirect stub is about to be unmarked', { module: hierarchyModule, name: 'unmarkRedirectStub', when: 'before' as const }],
     ['a redirect stub has just been unmarked', { module: hierarchyModule, name: 'unmarkRedirectStub', when: 'after' as const }],
   ])('finishes by continuing the same repair after a stop while %s', async (_label, point) => {
-    const s = await standard();
-    const target = await stopped(s.moves, { module: transitionModule, name: 'enterJointTransition', call: 2, when: 'after' });
+    const { s, target } = await standardStopped({ module: transitionModule, name: 'enterJointTransition', call: 2, when: 'after' });
     const module = point.module as unknown as Record<string, (...args: unknown[]) => unknown>;
     const original = module[point.name];
     let thrown = false;
@@ -626,8 +667,7 @@ describe('closing a stopped batch move where its Pages are (AC-19 / AC-20 / AC-2
   });
 
   it('unseals a stub whose generation moved on while nothing that decides who reads it did (AC-19)', async () => {
-    const s = await standard();
-    const target = await stopped(s.moves, { module: transitionModule, name: 'enterJointTransition', call: 0, when: 'before' });
+    const { s, target } = await standardStopped({ module: transitionModule, name: 'enterJointTransition', call: 0, when: 'before' });
     expect((await rowOf(s.secondStub)).accessPolicyTransition).toBeTruthy();
     await pages().updateOne({ _id: s.secondStub }, { $inc: { accessGeneration: 5 } });
 
@@ -640,8 +680,7 @@ describe('closing a stopped batch move where its Pages are (AC-19 / AC-20 / AC-2
     ['with its generation moved on', { $inc: { accessGeneration: 5 }, $set: { grant: 4 } }],
     ['at the generation it was sealed with', { $set: { grant: 4 } }],
   ])('keeps a stub sealed when what decides who reads it was rewritten, %s (AC-19)', async (_label, rewrite) => {
-    const s = await standard();
-    const target = await stopped(s.moves, { module: transitionModule, name: 'enterJointTransition', call: 0, when: 'before' });
+    const { s, target } = await standardStopped({ module: transitionModule, name: 'enterJointTransition', call: 0, when: 'before' });
     await pages().updateOne({ _id: s.secondStub }, rewrite);
 
     expect(await closeOf(target)).toMatchObject({ outcome: 'failed' });
@@ -650,8 +689,7 @@ describe('closing a stopped batch move where its Pages are (AC-19 / AC-20 / AC-2
   });
 
   it('leaves only a Page rewritten outside Crowi sealed, and closes once it is put back', async () => {
-    const s = await standard();
-    const target = await stopped(s.moves, { module: transitionModule, name: 'enterJointTransition', call: 2, when: 'after' });
+    const { s, target } = await standardStopped({ module: transitionModule, name: 'enterJointTransition', call: 2, when: 'after' });
     await pages().updateOne({ _id: s.ids[3] }, { $set: { grant: 4 } });
 
     const first = await closeOf(target);

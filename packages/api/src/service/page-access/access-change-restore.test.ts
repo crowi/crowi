@@ -58,27 +58,81 @@ import * as logSink from 'src/util/logger-sink';
 import * as restoreModule from './access-change-restore';
 
 /**
- * Restoring a page-policy change a plan completed, against the real plan execution: each case first lets a real plan
- * run so the operation carries the receipt the execution wrote, then changes the world and asks to restore.
+ * Restoring a page-policy change a plan completed, against the real plan execution: each case starts from the rows a real
+ * plan run left, so the operation carries the receipt the execution wrote, then changes the world and asks to restore.
+ * The run for each kind of change happens once per file; every case gets its own copy of the rows.
  */
 
 let seq = 0;
 
 describe('restore of a plan-completed page-policy change (service)', () => {
-  beforeEach(async () => {
+  const switchOn = async () => {
     setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
     await enableArmsForTest('page-marker-producers');
     resetRestoreSourceCheckForTests();
     registerPolicyRestoreSourceCheck();
+  };
+
+  const CLEARED = ['accesschangeplans', 'authorizationoperations', 'userauthorizationstates', 'rolememberships', 'pages', 'pagesearchworks' as never] as const;
+
+  const clearRows = async () => {
+    await clearCollections(...CLEARED);
+    await collectionOf('roles').deleteMany({ normalizedName: { $ne: 'everyone' } });
+    await resetNonRootPolicies();
+  };
+
+  const switchOff = async () => {
+    setRequestAuthorityForTests(crowi, null);
+    await resetArmsForTest();
+    await clearRows();
+  };
+
+  type Prepared<T> = () => Promise<T & { source: RestoreSource }>;
+
+  /** Run `make` on a clean database and keep the rows it left; the result puts a copy of them back and reads the source again. */
+  async function prepare<T extends { operationId: string }>(make: () => Promise<T>): Promise<Prepared<T>> {
+    const made = await make();
+    const rootId = (await rootHead())._id;
+    const rows = new Map<Parameters<typeof collectionOf>[0], Record<string, unknown>[]>();
+    for (const name of CLEARED) rows.set(name, await collectionOf(name).find({}).toArray());
+    rows.set(
+      'pageaccesspolicies',
+      await collectionOf('pageaccesspolicies')
+        .find({ _id: { $ne: rootId } })
+        .toArray(),
+    );
+    for (const name of ['pageaccesssnapshotmanifests', 'pageaccessgrants'] as const) {
+      rows.set(
+        name,
+        await collectionOf(name)
+          .find({ policyId: { $ne: rootId } })
+          .toArray(),
+      );
+    }
+    await clearRows();
+    return async () => {
+      await Promise.all([...rows].filter(([, docs]) => docs.length > 0).map(([name, docs]) => collectionOf(name).insertMany(docs)));
+      return { ...made, source: await sourceOf(made.operationId) };
+    };
+  }
+
+  let installed: Prepared<Awaited<ReturnType<typeof runInstall>>>;
+  let replaced: Prepared<Awaited<ReturnType<typeof runReplace>>>;
+  let inherited: Prepared<Awaited<ReturnType<typeof runInherit>>>;
+
+  beforeAll(async () => {
+    await switchOn();
+    installed = await prepare(runInstall);
+    replaced = await prepare(runReplace);
+    inherited = await prepare(runInherit);
+    await switchOff();
   });
+
+  beforeEach(switchOn);
 
   afterEach(async () => {
     jest.restoreAllMocks();
-    setRequestAuthorityForTests(crowi, null);
-    await resetArmsForTest();
-    await clearCollections('accesschangeplans', 'authorizationoperations', 'userauthorizationstates', 'rolememberships', 'pages');
-    await collectionOf('roles').deleteMany({ normalizedName: { $ne: 'everyone' } });
-    await resetNonRootPolicies();
+    await switchOff();
   });
 
   const rootHead = async () => (await readPolicyByScope(crowi, { kind: 'root' })) as PolicySnapshotHead;
@@ -102,7 +156,7 @@ describe('restore of a plan-completed page-policy change (service)', () => {
   };
 
   /** An install on /x/a (inherited) with children /x/a/b and /x/a/c. */
-  async function installed() {
+  async function runInstall() {
     const admin = await adminUser();
     const who = principal(admin._id, { admin: true });
     const base = `/authz-restore-${seq++}`;
@@ -111,11 +165,11 @@ describe('restore of a plan-completed page-policy change (service)', () => {
     const b = await pageUnder(root, { path: `${base}/a/b` });
     const c = await pageUnder(root, { path: `${base}/a/c` });
     const operationId = await run(who, { kind: 'page-policy.replace', pageId: hexOf(anchor), bindings: [binding('user', admin._id, 'manage')] as never });
-    return { admin, who, base, root, anchor, b, c, operationId, source: await sourceOf(operationId) };
+    return { admin, who, base, root, anchor, b, c, operationId };
   }
 
   /** A page-policy replace on an anchored page. */
-  async function replaced() {
+  async function runReplace() {
     const alice = await makeUser(crowi);
     const bob = await makeUser(crowi);
     const anchor = newId();
@@ -123,11 +177,11 @@ describe('restore of a plan-completed page-policy change (service)', () => {
     await pageUnder(head, { _id: anchor, path: `/authz-restore-${seq++}` });
     const who = principal(alice._id);
     const operationId = await run(who, { kind: 'page-policy.replace', pageId: hexOf(anchor), bindings: [binding('user', alice._id, 'manage')] as never });
-    return { alice, bob, who, anchor, head, operationId, source: await sourceOf(operationId) };
+    return { alice, bob, who, anchor, head, operationId };
   }
 
   /** An inherit of an anchored child under an anchored parent. */
-  async function inherited() {
+  async function runInherit() {
     const alice = await makeUser(crowi);
     const carol = await makeUser(crowi);
     const base = `/authz-restore-${seq++}`;
@@ -142,7 +196,7 @@ describe('restore of a plan-completed page-policy change (service)', () => {
     await pageUnder(childHead, { _id: childId, path: `${base}/child` });
     const who = principal(alice._id);
     const operationId = await run(who, { kind: 'page-policy.inherit', pageId: hexOf(childId) });
-    return { alice, carol, who, base, parentId, parentHead, childId, childHead, operationId, source: await sourceOf(operationId) };
+    return { alice, carol, who, base, parentId, parentHead, childId, childHead, operationId };
   }
 
   const restorePlans = () => collectionOf('accesschangeplans').countDocuments({ restoreOfOperationId: { $ne: null } });
