@@ -3246,6 +3246,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description The account uses two-factor authentication or a passkey and has not signed in within the last five minutes (PASSKEY_RECENT_AUTH_REQUIRED) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: components["schemas"]["ErrorCode"] | ("FORBIDDEN" | "PAYLOAD_TOO_LARGE");
+                                message: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
                 /** @description Internal server error */
                 500: {
                     headers: {
@@ -38327,6 +38342,11 @@ export interface paths {
                                     state: "none" | "pending" | "done" | "blocked";
                                     code: string | null;
                                 };
+                                twoFactor: {
+                                    enabled: boolean;
+                                    passkeyCount: number;
+                                    backupCodesSaved: boolean | null;
+                                };
                             }[];
                             pager: {
                                 page: number;
@@ -39800,6 +39820,170 @@ export interface paths {
                                 /** @enum {string} */
                                 code: "MAIL_DELIVERY_FAILED";
                                 message: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/users/{id}/reset-two-factor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove a user's two-factor authentication and passkeys
+         * @description Needs a sign-in of the administrator within the last five minutes. The user is signed out everywhere, their personal access tokens and authorized apps stop working, and they are mailed a notice. The password and the account status stay as they are.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        reason: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Removed, or nothing to remove (`removed: false`) */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {boolean} */
+                            removed: true;
+                            auditRecorded: boolean;
+                            /** @enum {string} */
+                            mail: "sent" | "failed";
+                            linkedProviders: string[] | null;
+                        } | {
+                            /** @enum {boolean} */
+                            removed: false;
+                        };
+                    };
+                };
+                /** @description Invalid id or reason */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Admin permission required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ADMIN_REQUIRED";
+                                /** @enum {string} */
+                                message: "Admin permission required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description User not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "NOT_FOUND";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Refused: the target is the operating admin themself (CANNOT_RESET_SELF), or the admin has to sign in again (PASSKEY_RECENT_AUTH_REQUIRED) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "CANNOT_RESET_SELF";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                code: components["schemas"]["ErrorCode"] | ("FORBIDDEN" | "PAYLOAD_TOO_LARGE");
+                                message: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
                             };
                         };
                     };
@@ -48509,6 +48693,11 @@ export interface components {
                     /** @enum {string} */
                     state: "none" | "pending" | "done" | "blocked";
                     code: string | null;
+                };
+                twoFactor: {
+                    enabled: boolean;
+                    passkeyCount: number;
+                    backupCodesSaved: boolean | null;
                 };
             }[];
             pager: {

@@ -154,6 +154,7 @@ import type {
   ListAdminUsersResponseSchema,
   PendingUsersCountResponseSchema,
   ResetPasswordResponseSchema,
+  ResetTwoFactorResponseSchema,
   SearchAdminUsersByEmailResponseSchema,
   UnlinkUserIdentityResponseSchema,
 } from './schemas/admin/users';
@@ -315,6 +316,7 @@ type SearchAdminUsersByEmailResponse = z.infer<typeof SearchAdminUsersByEmailRes
 type InviteUsersResponse = z.infer<typeof InviteUsersResponseSchema>;
 type AdminUserMutationResponse = z.infer<typeof AdminUserMutationResponseSchema>;
 type ResetPasswordResponse = z.infer<typeof ResetPasswordResponseSchema>;
+type ResetTwoFactorResponse = z.infer<typeof ResetTwoFactorResponseSchema>;
 type UnlinkUserIdentityResponse = z.infer<typeof UnlinkUserIdentityResponseSchema>;
 type DeleteAdminUserResponse = z.infer<typeof DeleteAdminUserResponseSchema>;
 type PendingUsersCountResponse = z.infer<typeof PendingUsersCountResponseSchema>;
@@ -711,6 +713,7 @@ const stubSearchAdminUsersByEmail: SearchAdminUsersByEmailResponse = { users: []
 const stubInviteUsers: InviteUsersResponse = { results: [] };
 const stubAdminUserMutation: AdminUserMutationResponse = { user: stubUserPublic };
 const stubResetPassword: ResetPasswordResponse = { user: stubUserPublic };
+const stubResetTwoFactor: ResetTwoFactorResponse = { removed: false };
 const stubUnlinkUserIdentity: UnlinkUserIdentityResponse = { user: stubUserPublic, passwordSetup: null };
 const stubDeleteAdminUser: DeleteAdminUserResponse = { deletedId: '' };
 const stubPendingUsersCount: PendingUsersCountResponse = { count: 0 };
@@ -990,7 +993,7 @@ const adminSettingsContractApp = new OpenAPIHono()
   .openapi(adminSearchMissRoutes.deleteSearchMissQueriesRoute, (c) => c.json(stubDeleteSearchMissQueries, 200));
 
 const adminUsersPluginsContractApp = new OpenAPIHono()
-  // admin.users — 14 endpoints. Literal `/admin/users/search` and
+  // admin.users — 15 endpoints. Literal `/admin/users/search` and
   // `/admin/users/pending-count` register before `/admin/users/{id}`
   // paths so they do not collide with the id-template routes (Hono
   // matches first-defined).
@@ -1005,6 +1008,7 @@ const adminUsersPluginsContractApp = new OpenAPIHono()
   .openapi(adminUsersRoutes.activateUserRoute, (c) => c.json(stubAdminUserMutation, 200))
   .openapi(adminUsersRoutes.suspendUserRoute, (c) => c.json(stubAdminUserMutation, 200))
   .openapi(adminUsersRoutes.resetPasswordRoute, (c) => c.json(stubResetPassword, 200))
+  .openapi(adminUsersRoutes.resetTwoFactorRoute, (c) => c.json(stubResetTwoFactor, 200))
   .openapi(adminUsersRoutes.resendInviteRoute, (c) => c.json(stubAdminUserMutation, 200))
   .openapi(adminUsersRoutes.updateUserEmailRoute, (c) => c.json(stubAdminUserMutation, 200))
   .openapi(adminUsersRoutes.unlinkUserIdentityRoute, (c) => c.json(stubUnlinkUserIdentity, 200))

@@ -21,6 +21,7 @@ import {
   UpdateEmailDialog,
   userLabel,
 } from '@/components/admin/user-action-dialogs';
+import { TwoFactorResetDialog } from '@/components/admin/two-factor-reset-dialog';
 import {
   useAdminUsers,
   useDeleteAdminUser,
@@ -57,6 +58,7 @@ type DialogState =
   | { kind: 'update-email'; user: AdminUserListItem }
   | { kind: 'reset-confirm'; user: AdminUserListItem }
   | { kind: 'reset'; user: AdminUserListItem }
+  | { kind: 'reset-two-factor'; user: AdminUserListItem }
   | { kind: 'unlink-identity'; user: AdminUserListItem; provider: string; providerLabel: string }
   | { kind: 'confirm'; action: ConfirmKind; user: AdminUserListItem; error?: string };
 
@@ -150,6 +152,9 @@ export default function AdminUsersPage() {
         return;
       case 'reset-password':
         setDialog({ kind: 'reset-confirm', user: action.user });
+        return;
+      case 'reset-two-factor':
+        setDialog({ kind: 'reset-two-factor', user: action.user });
         return;
       case 'unlink-identity':
         if (!action.provider) return;
@@ -289,6 +294,8 @@ export default function AdminUsersPage() {
         target={dialog.kind === 'unlink-identity' ? { user: dialog.user, provider: dialog.provider, providerLabel: dialog.providerLabel } : null}
         onOpenChange={(open) => !open && setDialog(CLOSED)}
       />
+
+      <TwoFactorResetDialog user={dialog.kind === 'reset-two-factor' ? dialog.user : null} onOpenChange={(open) => !open && setDialog(CLOSED)} />
 
       <ResetPasswordConfirmDialog
         user={dialog.kind === 'reset-confirm' ? dialog.user : null}

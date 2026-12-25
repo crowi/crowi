@@ -62,7 +62,9 @@ import {
   PASSKEY_UNAVAILABLE_BODY,
   PAYLOAD_TOO_LARGE_BODY,
   passkeyErrorBody,
+  RECENT_AUTH_BODY,
   rateLimitedBody,
+  sessionClaims,
 } from './_helpers/passkey-http';
 import { readPreauthBinding, requestOriginOf, setPreauthBindingCookie } from './_helpers/two-factor-challenge';
 import { AUTH_REQUEST_REJECTED_BODY } from './_helpers/two-factor-errors';
@@ -72,14 +74,7 @@ const debug = Debug('crowi:hono:handlers:mePasskeys');
 
 const ROOT_PATH = '/me/passkeys';
 const WEB_SESSION_ONLY_BODY = passkeyErrorBody('FORBIDDEN', 'Passkeys can only be managed from a web session.');
-const RECENT_AUTH_BODY = passkeyErrorBody('PASSKEY_RECENT_AUTH_REQUIRED', 'Sign in again to continue');
 const REGISTRATION_ACTIVE_BODY = passkeyErrorBody('PASSKEY_REGISTRATION_ACTIVE', 'Another passkey operation is in progress');
-
-/** The assurance claims of the web session; a PAT or OAuth caller never gets this far. */
-const sessionClaims = (c: Context<CrowiHonoBindings>) => {
-  const auth = c.get('authContext');
-  return auth.kind === 'web' ? { amr: auth.amr ?? [], authTime: auth.authTime } : { amr: [], authTime: undefined };
-};
 
 const bindingHashOf = (c: Context<CrowiHonoBindings>) => sha256hex(getCookie(c, PREAUTH_BINDING_COOKIE) ?? '');
 

@@ -141,6 +141,20 @@ describe('service/mfa-operator-recovery', () => {
     expect(await events(user._id)).toHaveLength(1);
   });
 
+  it.each([
+    ['admin', String(new Types.ObjectId())],
+    ['operator', undefined],
+  ] as const)('records a removed passkey as done by the %s', async (source, actorId) => {
+    const user = await enrolled(`recover-source-${source}`);
+    await User().collection.updateOne({ _id: user._id }, { $set: { 'mfa.passkeys': [{ id: 'k', credentialId: `source-${source}` }] } });
+
+    expect(await disableTwoFactorByOperator(crowi, { userId: String(user._id), reason: 'lost device', actorId })).toMatchObject({ passkeysRemoved: 1 });
+
+    const recovery = (await events(user._id)).find((event) => event.kind === 'passkey.recovery');
+    expect(recovery?.metadata).toMatchObject({ source });
+    expect(String(recovery?.actorId ?? null)).toBe(String(actorId ?? null));
+  });
+
   it('succeeds when the stored secret cannot be decrypted', async () => {
     const user = await enrolled('recover-broken-secret');
     await User().collection.updateOne({ _id: user._id }, { $set: { 'mfa.totp.secretEncrypted': 'enc:v1:broken' } });

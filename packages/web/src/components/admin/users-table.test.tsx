@@ -28,6 +28,7 @@ function makeUser(overrides: Partial<AdminUserListItem> = {}): AdminUserListItem
     admin: false,
     linkedProviders: [],
     home: { state: 'done', code: null },
+    twoFactor: { enabled: false, passkeyCount: 0, backupCodesSaved: null },
     ...overrides,
   };
 }
@@ -232,5 +233,57 @@ describe('UsersTable — without a configured mail sender', () => {
     expect(item).toHaveAttribute('aria-describedby', 'mail-notice');
     fireEvent.click(item);
     expect(onAction).not.toHaveBeenCalled();
+  });
+});
+
+describe('UsersTable — second factors', () => {
+  const cell = () => screen.getByTestId('user-two-factor');
+  const show = (overrides: Partial<AdminUserListItem> = {}) => render(<UsersTable users={[makeUser(overrides)]} pager={PAGER} onPageChange={vi.fn()} />);
+  const openMenu = (overrides: Partial<AdminUserListItem>, props: { currentUserId?: string; mailUnavailable?: boolean } = {}) => {
+    render(<UsersTable users={[makeUser(overrides)]} pager={PAGER} onPageChange={vi.fn()} onAction={onAction} {...props} />);
+    openRowMenu();
+  };
+  const onAction = vi.fn();
+  const item = () => screen.queryByRole('menuitem', { name: '2 段階認証を解除' });
+
+  it.each([
+    [{ enabled: true, passkeyCount: 2, backupCodesSaved: true }, ['2 段階認証: オン', '予備のコード: 保存済み', 'パスキー: 2 個']],
+    [{ enabled: true, passkeyCount: 0, backupCodesSaved: false }, ['2 段階認証: オン', '予備のコード: 未保存', 'パスキー: 0 個']],
+    [{ enabled: false, passkeyCount: 1, backupCodesSaved: null }, ['2 段階認証: オフ', 'パスキー: 1 個']],
+  ])('shows %o under the status', (twoFactor, lines) => {
+    show({ status: UserStatusEnum.ACTIVE, twoFactor });
+
+    expect([...cell().querySelectorAll('p')].map((line) => line.textContent)).toEqual(lines);
+  });
+
+  it.each([UserStatusEnum.INVITED, UserStatusEnum.DELETED])('shows nothing on a row with status %s', (status) => {
+    show({ status });
+
+    expect(screen.queryByTestId('user-two-factor')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { enabled: true, passkeyCount: 0, backupCodesSaved: false },
+    { enabled: false, passkeyCount: 1, backupCodesSaved: null },
+  ])('offers the removal for %o, even while mail is unavailable', (twoFactor) => {
+    openMenu({ status: UserStatusEnum.ACTIVE, twoFactor }, { mailUnavailable: true });
+
+    const offered = item();
+    expect(offered).not.toHaveAttribute('data-disabled');
+    fireEvent.click(offered!);
+    expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ kind: 'reset-two-factor' }));
+  });
+
+  it('offers nothing for an account without a second factor', () => {
+    openMenu({ status: UserStatusEnum.ACTIVE });
+
+    expect(item()).not.toBeInTheDocument();
+  });
+
+  it("disables the removal on the administrator's own row", () => {
+    openMenu({ status: UserStatusEnum.ACTIVE, twoFactor: { enabled: true, passkeyCount: 0, backupCodesSaved: true } }, { currentUserId: 'u1' });
+
+    expect(item()).toHaveAttribute('data-disabled');
+    expect(item()).toHaveAttribute('title', m['admin.users.action.self_disabled_hint']());
   });
 });
