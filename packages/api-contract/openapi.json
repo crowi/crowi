@@ -22426,6 +22426,10 @@
                     "lastReadRevisionId",
                     "readAt"
                   ]
+                },
+                "excerpt": {
+                  "type": "string",
+                  "description": "A short plain-text opening of the page. Absent when none can be made."
                 }
               },
               "required": [
@@ -149381,6 +149385,10 @@
                               "lastReadRevisionId",
                               "readAt"
                             ]
+                          },
+                          "excerpt": {
+                            "type": "string",
+                            "description": "A short plain-text opening of the page. Absent when none can be made."
                           }
                         },
                         "required": [
@@ -149788,6 +149796,58 @@
                           "truncated": {
                             "type": "boolean",
                             "description": "The count is a lower bound."
+                          },
+                          "latest": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "path": {
+                                "type": "string"
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "updatedBy": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "properties": {
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "username": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "deleted": {
+                                    "type": "boolean",
+                                    "enum": [
+                                      true
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "username",
+                                  "name"
+                                ]
+                              },
+                              "updatedAt": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "title",
+                              "updatedBy",
+                              "updatedAt"
+                            ],
+                            "description": "The newest page of the feed the caller can read. Null when no page matches, absent when it could not be determined."
                           }
                         },
                         "required": [
@@ -153503,6 +153563,10 @@
                               "lastReadRevisionId",
                               "readAt"
                             ]
+                          },
+                          "excerpt": {
+                            "type": "string",
+                            "description": "A short plain-text opening of the page. Absent when none can be made."
                           }
                         },
                         "required": [

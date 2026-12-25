@@ -599,8 +599,10 @@ export default defineConfig([
     ['src/service/feed.ts'],
     [
       '@crowi/api-contract',
+      'debug',
       'zod',
       'src/repository/page-repository',
+      'src/repository/revision-repository',
       'src/service/feed-cursor',
       'src/service/feed-query-plan',
       'src/service/feed-search',
@@ -609,6 +611,7 @@ export default defineConfig([
       'src/service/page-read',
       'src/service/user-profile-status',
       'src/util/object-id',
+      'src/util/page-excerpt',
       'src/util/page-list-response',
       'src/util/response-fields',
     ],

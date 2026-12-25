@@ -111,7 +111,13 @@ export type FeedPageReadInput = Readonly<{
 export type FeedPageReadResult = Readonly<{ rows: readonly PageListRowSource[]; hasMore: boolean }>;
 
 /** A Page a scan looks at, without populating anything. */
-export type FeedRevisionPageRow = Readonly<{ id: string; revisionId: string | null; updatedAt: Date | null }>;
+export type FeedRevisionPageRow = Readonly<{
+  id: string;
+  revisionId: string | null;
+  updatedAt: Date | null;
+  path: string;
+  lastUpdateUserId: string | null;
+}>;
 export type FeedRevisionScanInput = Readonly<{ scope: PageListReadScope; plan: FeedQueryPlan; cursor?: FeedPosition; limit: number }>;
 export type FeedRevisionScanResult = Readonly<{ rows: readonly FeedRevisionPageRow[]; hasMore: boolean }>;
 export type ReadablePageRevision = Readonly<{ pageId: string; revisionId: string | null }>;

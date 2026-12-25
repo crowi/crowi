@@ -11,6 +11,8 @@ import { escapeRegExp } from 'src/util/regex';
 import { positionBoundFilter } from './position-bound';
 
 export const FEED_QUERY_MAX_TIME_MS = 2000;
+/** The server error code of a query that ran past `maxTimeMS`. */
+export const MAX_TIME_MS_EXPIRED = 50;
 export const FEED_PAGE_SORT = { updatedAt: -1, _id: -1 } as const;
 
 type Filter = Record<string, unknown>;

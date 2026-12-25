@@ -1,6 +1,14 @@
-import { decodeRouteParamSegment } from '@crowi/api-contract';
+import { decodeRouteParamSegment, isNumericSegment, trailingNumericRunStart } from '@crowi/api-contract';
 
-export { decodePagePathFromUrl, decodeRouteParamSegment, isReservedPagePath, pageDirname, pagePathToHref } from '@crowi/api-contract';
+export {
+  decodePagePathFromUrl,
+  decodeRouteParamSegment,
+  isNumericSegment,
+  isReservedPagePath,
+  pageDirname,
+  pageDisplayName,
+  pagePathToHref,
+} from '@crowi/api-contract';
 
 /**
  * The last non-empty segment of a wiki path — the page's short name, used
@@ -24,56 +32,6 @@ export function pageBasename(path: string): string {
  */
 export function isUserHomePath(path: string): boolean {
   return /^\/user\/[^/]+\/?$/.test(path);
-}
-
-/**
- * An all-digit path segment — the atom of Crowi's date-hierarchy idiom
- * (`/日報/2026/05/23`). Exported so the page sidebar's month detection
- * (`dateMonthPath`) shares this notion of "a date segment" with the
- * display-name / default-title rules below, instead of matching its own
- * `YYYY`/`MM` shapes and disagreeing with them at the edges.
- */
-export function isNumericSegment(segment: string): boolean {
-  return segment.length > 0 && /^\d+$/.test(segment);
-}
-
-/**
- * Find the index at which the trailing numeric run starts. A "numeric run" is
- * one or more consecutive all-digit path segments at the end of the path —
- * the date-hierarchy idiom Crowi leans on (`/日報/2026/05/23`).
- *
- * Returns `segments.length` when the path has no segments, or when the last
- * segment is not numeric (no run to collapse).
- */
-function trailingNumericRunStart(segments: string[]): number {
-  if (segments.length === 0) return 0;
-  if (!isNumericSegment(segments[segments.length - 1])) return segments.length - 1;
-  let start = segments.length - 1;
-  while (start > 0 && isNumericSegment(segments[start - 1])) {
-    start--;
-  }
-  return start;
-}
-
-/**
- * The display name of a page — like `pageBasename`, but when the last
- * segments form a date hierarchy (consecutive all-digit segments) it
- * returns the whole run joined by `/` instead of just the leaf. This is
- * the path-based-page-name affordance Crowi is built around: a daily
- * note at `/user/foo/日報/2026/05/23` is "2026/05/23", not "23".
- *
- *   /user/foo/日報/2026/05/23 → '2026/05/23'
- *   /user/foo/日報/2026/05/   → '2026/05'
- *   /user/foo/日報/2026/      → '2026'
- *   /crowi/rfc/0001-plugin    → '0001-plugin'
- *   /foo/                     → 'foo'
- *   /                         → ''
- */
-export function pageDisplayName(path: string): string {
-  const segments = path.split('/').filter(Boolean);
-  if (segments.length === 0) return '';
-  const start = trailingNumericRunStart(segments);
-  return segments.slice(start).join('/');
 }
 
 /**

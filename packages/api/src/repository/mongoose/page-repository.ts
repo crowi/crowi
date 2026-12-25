@@ -30,6 +30,7 @@ import {
   buildFeedPageOptions,
   buildReadableFeedPositionsFilter,
   FEED_QUERY_MAX_TIME_MS,
+  MAX_TIME_MS_EXPIRED,
 } from './feed-query-filter';
 
 /** What one view authorization decided, kept for the reads that follow it: the Page row and Revision it allowed, who for, and the access snapshot it was decided under. */
@@ -85,8 +86,6 @@ export type MongoosePageMutationStorage = Readonly<{
   remember: (scope: PageMutationReadEvidence, page: PageDocument) => void;
   get: (scope: PageMutationReadEvidence) => PageDocument;
 }>;
-
-const MAX_TIME_MS_EXPIRED = 50;
 
 /** `crowi` is needed by `findFeedPage` only. */
 export const createMongoosePageRepository = (
@@ -206,15 +205,17 @@ export const createMongoosePageRepository = (
           .find(buildFeedPageFilter(selection))
           .sort(sort)
           .limit(fetchLimit)
-          .select('_id revision updatedAt')
+          .select('_id revision updatedAt path lastUpdateUser')
           .maxTimeMS(maxTimeMS)
-          .lean<{ _id: Types.ObjectId; revision?: Types.ObjectId | null; updatedAt?: Date | null }[]>()
+          .lean<{ _id: Types.ObjectId; revision?: Types.ObjectId | null; updatedAt?: Date | null; path: string; lastUpdateUser?: Types.ObjectId | null }[]>()
           .exec();
         return {
           rows: found.slice(0, limit).map((doc) => ({
             id: toStringId(doc._id),
             revisionId: doc.revision ? toStringId(doc.revision) : null,
             updatedAt: doc.updatedAt ?? null,
+            path: doc.path,
+            lastUpdateUserId: doc.lastUpdateUser ? toStringId(doc.lastUpdateUser) : null,
           })),
           hasMore: found.length > limit,
         };

@@ -111,7 +111,8 @@ const setup = (options: SetupOptions = {}) => {
     readCatalog: jest.fn(async (_actor: FeedRoleActor) => catalog),
     readMembers: jest.fn(async (ids: readonly string[]) => new Map(ids.map((roleId) => [roleId, options.members?.[roleId] ?? []]))),
   };
-  const deps: FeedServiceDependencies = { feeds, users: userRepository, pages, reads, authorizer, access, relations, roleReader, search };
+  const revisions = { findRenderSources: jest.fn(async () => []) };
+  const deps: FeedServiceDependencies = { feeds, users: userRepository, pages, reads, revisions, authorizer, access, relations, roleReader, search };
   const setCatalog = (next: FeedRoleCatalog) => {
     catalog = next;
   };

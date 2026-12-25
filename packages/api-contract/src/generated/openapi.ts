@@ -35937,6 +35937,8 @@ export interface paths {
                                     /** Format: date-time */
                                     readAt: string | null;
                                 };
+                                /** @description A short plain-text opening of the page. Absent when none can be made. */
+                                excerpt?: string;
                             }[];
                             /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
                             nextCursor?: string;
@@ -36104,6 +36106,19 @@ export interface paths {
                                 count: number;
                                 /** @description The count is a lower bound. */
                                 truncated: boolean;
+                                /** @description The newest page of the feed the caller can read. Null when no page matches, absent when it could not be determined. */
+                                latest?: {
+                                    path: string;
+                                    title: string;
+                                    updatedBy: {
+                                        id: string;
+                                        username: string;
+                                        name: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
+                                    } | null;
+                                    updatedAt: string;
+                                } | null;
                             }[];
                             /** @description Some feeds are missing from `counts`. */
                             truncated: boolean;
@@ -37120,6 +37135,8 @@ export interface paths {
                                     /** Format: date-time */
                                     readAt: string | null;
                                 };
+                                /** @description A short plain-text opening of the page. Absent when none can be made. */
+                                excerpt?: string;
                             }[];
                             /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
                             nextCursor?: string;
@@ -54408,6 +54425,8 @@ export interface components {
                     /** Format: date-time */
                     readAt: string | null;
                 };
+                /** @description A short plain-text opening of the page. Absent when none can be made. */
+                excerpt?: string;
             }[];
             /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
             nextCursor?: string;

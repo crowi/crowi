@@ -50,6 +50,16 @@ export type RevisionDetailRow = Readonly<{
   rendererVersion?: string;
 }>;
 
+/** What an excerpt is built from. The body is never part of it. */
+export type RevisionRenderSource = Readonly<{
+  id: string;
+  contentType?: string | null;
+  rendererVersion?: string;
+  renderedAst?: unknown;
+}>;
+
+export class RevisionQueryTimeoutError extends Error {}
+
 export type RevisionRepository = Readonly<{
   listReachable: (scope: RevisionReadScope, window: RevisionListWindow) => Promise<RevisionListPage>;
   /** The one Page every id names, or null when an id is missing, owners differ, or `ids` is empty. */
@@ -57,4 +67,9 @@ export type RevisionRepository = Readonly<{
   findReachable: (scope: RevisionReadScope, id: string) => Promise<RevisionDetailRow | null>;
   /** Every unique id newest first, or null when any is missing or unreachable. */
   findManyReachable: (scope: RevisionReadScope, ids: readonly string[]) => Promise<readonly RevisionDetailRow[] | null>;
+  /**
+   * The render sources of `ids`, leaving out a revision whose stored AST is larger than the excerpt limit. The caller
+   * has already authorized the pages the ids come from.
+   */
+  findRenderSources: (ids: readonly string[]) => Promise<readonly RevisionRenderSource[]>;
 }>;

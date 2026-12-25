@@ -8,6 +8,7 @@ import {
   type FeedItemsRequest,
   type FeedItemsResponse,
   type FeedKeywordUnavailableCode,
+  type FeedLatestPage,
   type FeedListResponse,
   type FeedPreviewRequest,
   FEED_READ_LIMITS,
@@ -26,14 +27,17 @@ import {
   type FeedUserRef,
   feedValidationDetails,
   type ListFeedsRequest,
+  pageDisplayName,
   type UpdateFeedRequest,
 } from '@crowi/api-contract';
 import type { SearchDriver } from '@crowi/plugin-api';
+import Debug from 'debug';
 import { z } from 'zod';
 
 import type { FeedRecord, FeedRepository, FeedSummaryRecord, FeedUpdateInput } from 'src/repository/feed-repository';
 import { FeedPageQueryTimeoutError, type PageListRowSource, type PageRepository } from 'src/repository/page-repository';
 import type { PageReadRepository, PageReadRow } from 'src/repository/page-read-repository';
+import { RevisionQueryTimeoutError, type RevisionRepository } from 'src/repository/revision-repository';
 import type { UserProfileRow, UserRepository } from 'src/repository/user-repository';
 import { decodeFeedCursor, encodeFeedCursor, FeedCursorDecodeError, type FeedPosition, positionOfPageRow } from 'src/service/feed-cursor';
 import { compileFeedQueryPlan, FeedPlanValidationError, type FeedQueryPlan, type StoredFeedDefinition } from 'src/service/feed-query-plan';
@@ -54,8 +58,11 @@ import { type PageListRelationDependencies, readPageRelationCounts } from 'src/s
 import { ensureReadBaseline, isListedPageUnread, isPageUnread, readStateForPages } from 'src/service/page-read';
 import { isViewableUserStatus } from 'src/service/user-profile-status';
 import { isValidObjectId } from 'src/util/object-id';
+import { buildRevisionExcerpt } from 'src/util/page-excerpt';
 import { toPageListRowResponse } from 'src/util/page-list-response';
 import { isDeletedUserStatus } from 'src/util/response-fields';
+
+const debug = Debug('crowi:service:feed');
 
 export const FEED_READ_COUNT_CAP = FEED_READ_LIMITS.maxCount;
 export const FEED_READ_SCAN_LIMIT = FEED_READ_LIMITS.scanLimit;
@@ -113,6 +120,7 @@ export type FeedServiceDependencies = Readonly<{
   /** The same repository instance `access` was built from: caller access finds each row's evidence in it. */
   pages: Pick<PageRepository, 'findFeedPage' | 'findFeedCandidates' | 'findReadableFeedPositions' | 'findFeedPageRevisions' | 'readReadablePageRevisions'>;
   reads: PageReadRepository;
+  revisions: Pick<RevisionRepository, 'findRenderSources'>;
   users: Pick<UserRepository, 'findByUsernames' | 'findByIds'>;
   authorizer: PageListReadAuthorizer;
   access: Pick<PageListAccessAuthorizer, 'projectCallerAccess'>;
@@ -206,9 +214,17 @@ type UnreadPage = Readonly<{ pageId: string; revisionId: string; row: PageReadRo
  * examined, so the unread count within it is exact. `'cut'`: the count cap, the deadline or a query timeout ended the
  * scan first. `next` is where to continue, when it looked at anything.
  */
-type UnreadScan = Readonly<{ unread: readonly UnreadPage[]; stoppedBy?: 'window' | 'cut'; next?: FeedPosition }>;
+type UnreadScan = Readonly<{
+  unread: readonly UnreadPage[];
+  stoppedBy?: 'window' | 'cut';
+  next?: FeedPosition;
+  /** The newest page of the feed: null when the feed has none, absent when the scan could not tell. */
+  first?: FeedScanFirstPage | null;
+}>;
 
-type ScanCandidate = Readonly<{ id: string; revisionId: string | null; updatedAt: unknown; position: FeedPosition }>;
+type FeedScanFirstPage = Readonly<{ pageId: string; path: string; updatedAt: Date; updaterId: string | null }>;
+
+type ScanCandidate = Readonly<{ id: string; revisionId: string | null; updatedAt: unknown; position: FeedPosition; path: string; updaterId: string | null }>;
 
 const TIMED_OUT = Symbol('timed out');
 
@@ -435,6 +451,7 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
     search?: KeywordSearch;
     /** Present when the items report read state; `unreadOnly` also narrows them to the unread ones. */
     read?: Readonly<{ baselineAt: Date; unreadOnly: boolean }>;
+    withExcerpt?: boolean;
   }>;
 
   const selectByMetadata = async (scope: PageListReadScope, input: EvaluationInput): Promise<KeywordFeedEvaluationResult> => {
@@ -516,13 +533,38 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
     }
   };
 
+  /** The excerpts of the rows' revisions by revision id. An excerpt is optional: a slow read drops all of them. */
+  const readExcerpts = async (rows: readonly PageListRowSource[]): Promise<ReadonlyMap<string, string>> => {
+    const excerpts = new Map<string, string>();
+    const ids = [...new Set(rows.flatMap((row) => (row.revision?.id ? [row.revision.id] : [])))];
+    if (ids.length === 0) return excerpts;
+    let sources: Awaited<ReturnType<FeedServiceDependencies['revisions']['findRenderSources']>>;
+    try {
+      sources = await deps.revisions.findRenderSources(ids);
+    } catch (err) {
+      if (!(err instanceof RevisionQueryTimeoutError)) throw err;
+      debug('feed excerpts skipped: timeout %d', rows.length);
+      return excerpts;
+    }
+    for (const source of sources) {
+      try {
+        const excerpt = buildRevisionExcerpt(source);
+        if (excerpt) excerpts.set(source.id, excerpt);
+      } catch {
+        // One broken revision must not fail the list.
+        debug('feed excerpt failed: revision %s', source.id);
+      }
+    }
+    return excerpts;
+  };
+
   const toItemsResponse = async (
     scope: PageListReadScope,
     rows: readonly PageListRowSource[],
-    { actorId, credential, degraded, read }: EvaluationInput,
+    { actorId, credential, degraded, read, withExcerpt }: EvaluationInput,
     positions: Pick<KeywordFeedEvaluationResult, 'next' | 'newest'>,
   ): Promise<FeedItemsResponse> => {
-    const [readOf, relationsOf, accessMaps] = await Promise.all([
+    const [readOf, relationsOf, accessMaps, excerpts] = await Promise.all([
       read ? readStateForPages(deps.reads, { userId: actorId, rows, baselineAt: read.baselineAt }) : undefined,
       readPageRelationCounts(
         deps.relations,
@@ -530,14 +572,19 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
         actorId,
       ),
       rows.length === 0 ? Promise.resolve([]) : deps.access.projectCallerAccess([{ scope, rows }], credential),
+      withExcerpt ? readExcerpts(rows) : undefined,
     ]);
     const access = accessMaps[0];
     return {
-      items: rows.map((row) => ({
-        ...toPageListRowResponse({ ...row, ...relationsOf(row.id) }),
-        access: access?.get(row.id) ?? null,
-        ...(readOf ? { read: readOf(row) } : {}),
-      })),
+      items: rows.map((row) => {
+        const excerpt = row.revision?.id ? excerpts?.get(row.revision.id) : undefined;
+        return {
+          ...toPageListRowResponse({ ...row, ...relationsOf(row.id) }),
+          access: access?.get(row.id) ?? null,
+          ...(readOf ? { read: readOf(row) } : {}),
+          ...(excerpt ? { excerpt } : {}),
+        };
+      }),
       ...(positions.next ? { nextCursor: encodeFeedCursor(positions.next) } : {}),
       ...(positions.newest ? { newestCursor: encodeFeedCursor(positions.newest) } : {}),
       ...(degraded.length > 0 ? { degraded: { clauses: degraded } } : {}),
@@ -601,7 +648,11 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
 
   const readMetadataBatch = async ({ scope, plan }: ScanInput, cursor: FeedPosition | undefined, limit: number): Promise<ScanBatch> => {
     const { rows, hasMore } = await deps.pages.findFeedPageRevisions({ scope, plan, limit, ...(cursor ? { cursor } : {}) });
-    const candidates = rows.map((row) => ({ ...row, position: { updatedAt: row.updatedAt instanceof Date ? row.updatedAt : null, id: row.id } }));
+    const candidates = rows.map(({ lastUpdateUserId, ...row }) => ({
+      ...row,
+      updaterId: lastUpdateUserId,
+      position: { updatedAt: row.updatedAt instanceof Date ? row.updatedAt : null, id: row.id },
+    }));
     const last = candidates.at(-1);
     return { candidates, more: hasMore, ...(hasMore && last ? { next: last.position } : {}) };
   };
@@ -636,6 +687,8 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
       revisionId: row.canonicalRevisionId ?? null,
       updatedAt: row.updatedAt,
       position: positionOfPageRow(row),
+      path: row.path,
+      updaterId: row.lastUpdateUser?.id ?? null,
     }));
     return { candidates, more: result.next !== undefined, ...(result.next ? { next: result.next } : {}) };
   };
@@ -652,7 +705,7 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
     if (keyword) {
       const viewer = await searchViewerOf(scope, actorId);
       if (viewer === null) return null;
-      if (viewer === 'refused') return { unread: [] };
+      if (viewer === 'refused') return { unread: [], first: null };
       readBatch = (from, limit) => readKeywordBatch(input, keyword, viewer, from, limit);
       batchSize = FEED_READ_COUNT_CAP;
     }
@@ -661,10 +714,22 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
     let cursor = input.cursor;
     let looked: FeedPosition | undefined;
     let examined = 0;
-    const stopped = (stoppedBy: 'window' | 'cut'): UnreadScan => ({ unread, stoppedBy, ...(looked ? { next: looked } : {}) });
+    let newest: ScanCandidate | undefined;
+    const firstPage = (): FeedScanFirstPage | undefined =>
+      newest && newest.updatedAt instanceof Date
+        ? { pageId: newest.id, path: newest.path, updatedAt: newest.updatedAt, updaterId: newest.updaterId }
+        : undefined;
+    const stopped = (stoppedBy: 'window' | 'cut'): UnreadScan => {
+      const first = firstPage();
+      return { unread, stoppedBy, ...(looked ? { next: looked } : {}), ...(first ? { first } : {}) };
+    };
+    const ended = (): UnreadScan => {
+      const first = newest ? firstPage() : null;
+      return { unread, ...(first !== undefined ? { first } : {}) };
+    };
 
-    for (let first = true; ; first = false) {
-      if (!first && Date.now() >= deadline) return stopped('cut');
+    for (let initial = true; ; initial = false) {
+      if (!initial && Date.now() >= deadline) return stopped('cut');
       let batch: ScanBatch;
       try {
         batch = await readBatch(cursor, Math.min(batchSize, FEED_READ_SCAN_LIMIT - examined));
@@ -673,6 +738,7 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
         return stopped('cut');
       }
       if (batch === null) return stopped('cut');
+      newest ??= batch.candidates[0];
 
       const states = await deps.reads.findByUserAndPageIds(
         actorId,
@@ -686,10 +752,10 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
         unread.push({ pageId: candidate.id, revisionId: candidate.revisionId as string, row });
         if (unread.length === FEED_READ_COUNT_CAP) {
           const more = index < batch.candidates.length - 1 || batch.more;
-          return more ? stopped('cut') : { unread };
+          return more ? stopped('cut') : ended();
         }
       }
-      if (!batch.more) return { unread };
+      if (!batch.more) return ended();
       // A keyword evaluation can continue past rows it did not return; its own continuation is where the scan stands.
       cursor = batch.next;
       looked = batch.next ?? looked;
@@ -730,6 +796,25 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
     }
   };
 
+  /** Adds each feed's newest page, resolving every updater in one lookup. */
+  const withLatest = async (
+    counts: FeedUnreadCountsResponse['counts'],
+    firstPages: ReadonlyMap<string, FeedScanFirstPage | null>,
+  ): Promise<FeedUnreadCountsResponse['counts']> => {
+    const updaterIds = [...firstPages.values()].flatMap((page) => (page?.updaterId ? [page.updaterId] : []));
+    const userRef = updaterIds.length > 0 ? await userRefs(updaterIds) : undefined;
+    const latestOf = (page: FeedScanFirstPage): FeedLatestPage => ({
+      path: page.path,
+      title: pageDisplayName(page.path) || page.path,
+      updatedBy: page.updaterId && userRef ? userRef(page.updaterId) : null,
+      updatedAt: page.updatedAt.toISOString(),
+    });
+    return counts.map((count) => {
+      const page = firstPages.get(count.feedId);
+      return page === undefined ? count : { ...count, latest: page === null ? null : latestOf(page) };
+    });
+  };
+
   return {
     countUnreadForVisibleFeeds: async ({ actorId, hasRolesReadScope, now }) => {
       const actor = { actorId, hasRolesReadScope };
@@ -742,6 +827,7 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
       const search = () => (keywordSearch ??= readKeywordSearch());
       const counts: FeedUnreadCountsResponse['counts'] = [];
       let truncated = hasMore;
+      const firstPages = new Map<string, FeedScanFirstPage | null>();
       for (const record of rows) {
         if (Date.now() >= deadline) {
           truncated = true;
@@ -755,10 +841,11 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
           truncated = true;
           continue;
         }
+        if (result.scan.first !== undefined) firstPages.set(record.id, result.scan.first);
         // An examined window is not truncation: a feed with more matches than the window would never stop reporting it.
         counts.push({ feedId: record.id, count: result.scan.unread.length, truncated: result.scan.stoppedBy === 'cut' });
       }
-      return { counts, truncated };
+      return { counts: await withLatest(counts, firstPages), truncated };
     },
 
     markFeedRead: async ({ actorId, feedId, request, now }) => {
@@ -953,7 +1040,7 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
         }
         search = found.value;
       }
-      return evaluate({ actorId, credential, ...planned.value, limit: query.limit, ...positions.value, now, search, read });
+      return evaluate({ actorId, credential, ...planned.value, limit: query.limit, ...positions.value, now, search, read, withExcerpt: true });
     },
   };
 };
