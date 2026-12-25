@@ -46,6 +46,12 @@ public enum WorkspaceModelContainerFactory {
         storeDirectory(workspaceId: workspaceId, baseDirectory: baseDirectory).appendingPathComponent("images", isDirectory: true)
     }
 
+    /// Drafts of text that never reached the server (`CollabUnsentTextStore`). Outside `storeDirectory`, so clearing
+    /// the cache keeps them; sign-out deletes them.
+    public static func unsentTextDirectory(workspaceId: String, baseDirectory: URL = defaultBaseDirectory()) -> URL {
+        baseDirectory.appendingPathComponent("unsent-text", isDirectory: true).appendingPathComponent(workspaceId, isDirectory: true)
+    }
+
     /// Build (or re-open) `workspaceId`'s `ModelContainer`.
     ///
     /// - Parameters:
@@ -108,6 +114,10 @@ public enum WorkspaceModelContainerFactory {
     /// (or an already-absent one) is a no-op, never an error.
     public static func deleteImagesCacheDirectory(workspaceId: String, baseDirectory: URL = defaultBaseDirectory(), fileManager: FileManager = .default) {
         try? fileManager.removeItem(at: imagesCacheDirectory(workspaceId: workspaceId, baseDirectory: baseDirectory))
+    }
+
+    public static func deleteUnsentTextDirectory(workspaceId: String, baseDirectory: URL = defaultBaseDirectory(), fileManager: FileManager = .default) {
+        try? fileManager.removeItem(at: unsentTextDirectory(workspaceId: workspaceId, baseDirectory: baseDirectory))
     }
 
     private static func deleteStoreFiles(at storeURL: URL, fileManager: FileManager) {

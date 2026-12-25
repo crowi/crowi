@@ -16,11 +16,14 @@ final class CollabEditorModel: NSObject {
     private(set) var state = CollabEditorState()
     /// The page's current path: a rename while editing changes it.
     var title: String
+    /// Text just written to a draft, which this person has to copy or discard.
+    private(set) var draftAwaitingChoice: String?
 
     @ObservationIgnored private let session: WorkspaceSession
     @ObservationIgnored private let user: ProfileLenient
     @ObservationIgnored private var isStarted = false
     @ObservationIgnored private var rereadGeneration = 0
+    @ObservationIgnored private var draftPolicy = CollabDraftPolicy()
     @ObservationIgnored private(set) lazy var webView: WKWebView = makeWebView()
 
     init(session: WorkspaceSession, pageId: String, title: String, user: ProfileLenient) {
@@ -131,6 +134,67 @@ final class CollabEditorModel: NSObject {
         state.dismissNotice()
     }
 
+    /// Keeps a copy of what the server may not have, for when the app or the editor goes away. A stopped editor has
+    /// already dealt with its text.
+    func keepUnsentText() {
+        guard !state.isStopped, state.hasUnsentText, let text = state.unsentText, !text.isEmpty, draftPolicy.canWriteDraft
+        else { return }
+        writeDraft(text)
+        draftPolicy.noteDraftWritten()
+    }
+
+    /// Waits a moment for the last keystrokes to arrive, and keeps them if they don't. `false` when editing was
+    /// interrupted meanwhile, so the editor stays up.
+    func settleBeforeClosing() async -> Bool {
+        let wasStopped = state.isStopped
+        let start = ContinuousClock.now
+        while true {
+            if draftAwaitingChoice != nil || state.isStopped != wasStopped { return false }
+            if wasStopped { return true }
+            switch CollabDraftPolicy.closeStep(
+                hasUnsentText: state.hasUnsentText, connection: state.connection, waited: start.duration(to: .now))
+            {
+            case .wait:
+                try? await Task.sleep(for: .milliseconds(100))
+            case .close:
+                return true
+            case .writeDraftThenClose:
+                keepUnsentText()
+                return true
+            }
+        }
+    }
+
+    /// Copied or discarded: either way the draft is done with.
+    func resolveDraft() {
+        removeDraft()
+        draftPolicy.noteDialogResolved()
+        draftAwaitingChoice = nil
+        state.dismissNotice()
+    }
+
+    private func keepForChoice(_ text: String) {
+        guard !text.isEmpty, draftPolicy.canWriteDraft else { return }
+        writeDraft(text)
+        draftPolicy.noteDialogPresented()
+        draftAwaitingChoice = text
+    }
+
+    private func writeDraft(_ text: String) {
+        let written = CollabUnsentTextStore.save(
+            text, workspaceId: session.context.id, pageId: pageId, confidential: session.confidential != nil)
+        if !written { log.error("couldn't write the unsent text") }
+    }
+
+    private func removeDraft() {
+        CollabUnsentTextStore.remove(workspaceId: session.context.id, pageId: pageId)
+    }
+
+    private func announcePageGone() {
+        state.announcePageGone()
+        if state.hasUnsentText, let text = state.unsentText { keepForChoice(text) }
+    }
+
     /// The same save the web editor makes: the server writes a revision from the shared document.
     func save() async -> CollabSaveOutcome {
         do {
@@ -162,6 +226,7 @@ final class CollabEditorModel: NSObject {
     }
 
     private func handle(_ message: CollabEditorMessage) {
+        if draftPolicy.note(message) { removeDraft() }
         state.apply(message)
         switch message {
         case .loaded:
@@ -170,10 +235,12 @@ final class CollabEditorModel: NSObject {
         case .pageChanged(let reason):
             log.info("page changed: \(reason, privacy: .public)")
             Task { await rereadPage() }
-        case .diverged:
+        case .diverged(let text):
+            keepForChoice(text)
             Task { await rereadPage() }
-        case .stopped(let reason, _, _):
+        case .stopped(let reason, let text, let keep):
             log.info("editing stopped: \(reason.rawValue, privacy: .public)")
+            if keep { keepForChoice(text) }
         case .error(let message):
             log.error("editor error: \(message)")
         default:
@@ -192,8 +259,8 @@ final class CollabEditorModel: NSObject {
             guard generation == rereadGeneration else { return }
             state.markPageGone()
             // A restarted web view that wasn't started again has no session to answer.
-            guard isStarted else { return state.announcePageGone() }
-            run("window.crowiEditor.stopEditing()") { [weak self] in self?.state.announcePageGone() }
+            guard isStarted else { return announcePageGone() }
+            run("window.crowiEditor.stopEditing()") { [weak self] in self?.announcePageGone() }
         } catch {
             log.error("couldn't re-read the page")
         }
@@ -231,6 +298,7 @@ extension CollabEditorModel: WKNavigationDelegate {
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         log.error("the editor's web content process terminated")
         isStarted = false
+        if !state.isStopped, state.hasUnsentText, let text = state.unsentText { keepForChoice(text) }
         state.noteRestart()
         load(webView)
     }

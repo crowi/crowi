@@ -17,6 +17,19 @@ struct CollabPageEditorView: View {
         var offersPlainEditor = true
     }
 
+    private struct EditTarget {
+        let pageId: String
+        let title: String
+        let user: ProfileLenient
+    }
+
+    /// A draft left from before, and the editor to open once it is copied or discarded.
+    private struct LeftoverDraft {
+        let text: String
+        let target: EditTarget
+    }
+
+    @EnvironmentObject private var workspaceStore: WorkspaceStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -26,6 +39,7 @@ struct CollabPageEditorView: View {
     /// than starting over after every attempt.
     @State private var isRecovering = false
     @State private var isPreparing = false
+    @State private var leftoverDraft: LeftoverDraft?
     @State private var usesPlainEditor = false
     /// The path the discarded editor last saw: after a rename `pagePath` no longer points at this page.
     @State private var renamedPath: String?
@@ -46,6 +60,23 @@ struct CollabPageEditorView: View {
                 .toolbar { closeWhileNotEditing }
         }
         .interactiveDismissDisabled()
+        .alert(
+            "Unsent text", isPresented: Binding(get: { leftoverDraft != nil }, set: { _ in }), presenting: leftoverDraft
+        ) { draft in
+            // No button has a role: a destructive one would bring a Cancel with it, and the choice has to be made.
+            Button("Copy Text") {
+                UIPasteboard.general.string = draft.text
+                resolve(draft)
+            }
+            Button("Discard") { resolve(draft) }
+        } message: { _ in
+            Text(CollabEditorNotice.unsentOnClose.message)
+        }
+        // Signing in again or switching workspace takes the editor away without Close. Signing out from another window
+        // does too, after the kept texts were deleted, so nothing may be written back then.
+        .onDisappear {
+            if workspaceStore.workspaces.contains(where: { $0.id == session.context.id }) { model?.keepUnsentText() }
+        }
         .task { await prepare() }
         .retryingFailedLoad(isRecovering) { await prepare() }
         .onChange(of: model?.state.isReady) { _, isReady in
@@ -57,6 +88,7 @@ struct CollabPageEditorView: View {
             if let failure { credentialRefused(failure) }
         }
         .onChange(of: scenePhase) { previous, phase in
+            if phase == .background { model?.keepUnsentText() }
             if phase == .active, previous != .active { model?.reconnect() }
         }
         .onChange(of: dynamicTypeSize) { model?.updateFontSize() }
@@ -108,7 +140,7 @@ struct CollabPageEditorView: View {
     }
 
     private func prepare() async {
-        guard model == nil, !isPreparing, !usesPlainEditor else { return }
+        guard model == nil, leftoverDraft == nil, !isPreparing, !usesPlainEditor else { return }
         isPreparing = true
         defer { isPreparing = false }
         guard CollabEditorState.supportsCollab(capabilities: await session.confirmedCapabilities()) else {
@@ -119,12 +151,28 @@ struct CollabPageEditorView: View {
             let detail = try await GetPageResponseLenient.fetch(path: pagePath, using: session.apiClient)
             let me = try await ProfileLenient.fetchMe(using: session.apiClient)
             guard model == nil else { return }
-            model = CollabEditorModel(session: session, pageId: detail.page.id, title: detail.page.path, user: me)
+            let target = EditTarget(pageId: detail.page.id, title: detail.page.path, user: me)
+            if let text = CollabUnsentTextStore.load(workspaceId: session.context.id, pageId: target.pageId) {
+                openFailure = nil
+                leftoverDraft = LeftoverDraft(text: text, target: target)
+            } else {
+                openEditor(target)
+            }
         } catch {
             guard let failure = DisplayableFailure.loadFailure(error) else { return }
             openFailure = OpenFailure(failure: failure)
             isRecovering = true
         }
+    }
+
+    private func openEditor(_ target: EditTarget) {
+        model = CollabEditorModel(session: session, pageId: target.pageId, title: target.title, user: target.user)
+    }
+
+    private func resolve(_ draft: LeftoverDraft) {
+        CollabUnsentTextStore.remove(workspaceId: session.context.id, pageId: draft.target.pageId)
+        leftoverDraft = nil
+        openEditor(draft.target)
     }
 
     private func retry() async {
@@ -179,6 +227,7 @@ private struct CollabEditorScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var isSaving = false
+    @State private var isClosing = false
     @State private var saveError: String?
     @State private var isOfflineTooLong = false
     @State private var confirmsPlainEditor = false
@@ -204,11 +253,12 @@ private struct CollabEditorScreen: View {
             .toolbar {
                 if !isObscured {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Close") { dismiss() }
+                        Button("Close") { Task { await close() } }
+                            .disabled(isClosing)
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Save") { Task { await save() } }
-                            .disabled(!state.canSave || isSaving)
+                            .disabled(!state.canSave || isSaving || isClosing)
                     }
                 }
             }
@@ -225,14 +275,25 @@ private struct CollabEditorScreen: View {
             }
             .alert(
                 "Editing interrupted",
-                isPresented: Binding(get: { state.notice != nil }, set: { if !$0 { model.dismissNotice() } })
+                isPresented: Binding(
+                    get: { state.notice != nil || model.draftAwaitingChoice != nil },
+                    // A draft is only done with through its own buttons.
+                    set: { if !$0 && model.draftAwaitingChoice == nil { model.dismissNotice() } })
             ) {
-                if let text = state.copyableText {
-                    Button("Copy Text") { UIPasteboard.general.string = text }
+                if let draft = model.draftAwaitingChoice {
+                    Button("Copy Text") {
+                        UIPasteboard.general.string = draft
+                        model.resolveDraft()
+                    }
+                    Button("Discard") { model.resolveDraft() }
+                } else {
+                    if let text = state.copyableText {
+                        Button("Copy Text") { UIPasteboard.general.string = text }
+                    }
+                    Button("OK", role: .cancel) {}
                 }
-                Button("OK", role: .cancel) {}
             } message: {
-                Text(state.notice?.message ?? "")
+                Text((state.notice ?? .unsentOnClose).message)
             }
             .alert("Some text hasn't reached the server", isPresented: $confirmsPlainEditor) {
                 Button("Copy Text and Continue") {
@@ -357,7 +418,14 @@ private struct CollabEditorScreen: View {
             onLatestPage(detail.page)
             model.title = detail.page.path
         }
-        dismiss()
+        await close()
+    }
+
+    private func close() async {
+        guard !isClosing else { return }
+        isClosing = true
+        defer { isClosing = false }
+        if await model.settleBeforeClosing() { dismiss() }
     }
 }
 #endif
