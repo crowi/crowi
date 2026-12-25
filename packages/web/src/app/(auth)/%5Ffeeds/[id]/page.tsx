@@ -1,7 +1,7 @@
 'use client';
 
-import { use } from 'react';
-import { FeedView } from '@/components/feeds/feed-view';
+import { Suspense, use } from 'react';
+import { FeedReader } from '@/components/feeds/feed-reader';
 
 interface FeedPageProps {
   params: Promise<{ id: string }>;
@@ -9,5 +9,9 @@ interface FeedPageProps {
 
 export default function FeedPage({ params }: FeedPageProps) {
   const { id } = use(params);
-  return <FeedView key={id} id={id} />;
+  return (
+    <Suspense>
+      <FeedReader key={id} id={id} />
+    </Suspense>
+  );
 }

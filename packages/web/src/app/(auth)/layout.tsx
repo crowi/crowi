@@ -4,6 +4,7 @@ import { useEffect, useId, useRef } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { LogOut } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import { UserAvatar } from '@/components/user-avatar';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { useAuth } from '@/lib/use-auth';
@@ -41,6 +42,8 @@ import { ReadingWidthProvider } from '@/components/page-view/reading-width-provi
 // viewport (`w-screen`); the fixed left rail would overlap them, so the
 // sidebar is suppressed there.
 const FULL_BLEED_PREFIXES = ['/_edit', '/_history'];
+// A feed's reading screen (not the builder) fills the viewport too, header row included.
+const FEED_READER_ROUTE = /^\/_feeds\/(?!new$)[^/]+$/;
 
 export default function AuthLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
@@ -53,7 +56,8 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
   // its hierarchy tree on non-wiki routes (see PageSidebar). Full-bleed
   // routes (editor / history) opt out entirely.
   const sidebarPath = pathname === '/' ? '/' : decodePagePathFromUrl(pathname);
-  const showSidebar = !FULL_BLEED_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+  const isFeedReader = FEED_READER_ROUTE.test(pathname);
+  const showSidebar = !isFeedReader && !FULL_BLEED_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
   // While an inline-reauth-capable editor is mounted (or its modal is
   // open), both redirect routes below are suppressed so a session expiry
   // doesn't navigate away and throw the Y.Doc buffer out. The signal is
@@ -158,7 +162,12 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
               extends to the right, so the header shifts by half the extra width
               to keep its left edge on the article's. `left`, not a transform,
               so nothing inside gains a new containing block. */}
-                <div className="crowi-reading-app-row max-w-4xl mx-auto px-4 py-3 flex items-center gap-1 min-[360px]:gap-4 min-[1280px]:max-[1440px]:group-has-[[data-toc-columns]]/shell:max-w-[calc(var(--shell-pair)+2rem)] min-[1440px]:group-has-[[data-toc-columns=wide]]/shell:relative min-[1440px]:group-has-[[data-toc-columns=wide]]/shell:left-[var(--shell-rail-shift)] min-[1440px]:group-has-[[data-toc-columns=wide]]/shell:max-w-[calc(var(--shell-pair)+2rem)]">
+                <div
+                  className={cn(
+                    'crowi-reading-app-row max-w-4xl mx-auto px-4 py-3 flex items-center gap-1 min-[360px]:gap-4 min-[1280px]:max-[1440px]:group-has-[[data-toc-columns]]/shell:max-w-[calc(var(--shell-pair)+2rem)] min-[1440px]:group-has-[[data-toc-columns=wide]]/shell:relative min-[1440px]:group-has-[[data-toc-columns=wide]]/shell:left-[var(--shell-rail-shift)] min-[1440px]:group-has-[[data-toc-columns=wide]]/shell:max-w-[calc(var(--shell-pair)+2rem)]',
+                    isFeedReader && 'max-w-none',
+                  )}
+                >
                   {/* `relative` so the sidebar control can hang off the left of
               this cluster on viewports with a gutter to spare — see
               `SidebarFlyout`. */}

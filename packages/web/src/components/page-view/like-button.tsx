@@ -13,9 +13,11 @@ interface LikeButtonProps {
    * shrink to an icon-only button matching the watch / bookmark icons.
    */
   iconOnly?: boolean;
+  /** Shows the number of likes in place of the text label. */
+  count?: number;
 }
 
-export function LikeButton({ pageId, isLiked, iconOnly = false }: LikeButtonProps) {
+export function LikeButton({ pageId, isLiked, iconOnly = false, count }: LikeButtonProps) {
   const { toggle, isPending, isError, error } = useToggleLike(pageId, isLiked);
 
   const label = isLiked ? m['page.like_label_done']() : m['page.like_label']();
@@ -46,12 +48,12 @@ export function LikeButton({ pageId, isLiked, iconOnly = false }: LikeButtonProp
       size="sm"
       onClick={() => toggle()}
       disabled={isPending}
-      aria-label={ariaLabel}
+      aria-label={count === undefined ? ariaLabel : m['feeds.reader.like_aria']({ count, action: ariaLabel })}
       aria-pressed={isLiked}
       title={isError && error instanceof Error ? error.message : undefined}
     >
       <Icon className={`${iconClass} mr-1`} />
-      {label}
+      {count ?? label}
     </Button>
   );
 }

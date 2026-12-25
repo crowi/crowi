@@ -2,13 +2,9 @@
 
 import type { FeedResponseDefinition, FeedVisibility } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
-import { ChevronRight } from 'lucide-react';
-import { useId, useState } from 'react';
-import { Button } from '@/components/ui/button';
 import { describeFeedDefinition, displayRoleName, type FeedDefinitionViewRow, toLocalDateTimeInput } from '@/lib/feed-definition';
 import { FIELD_LABELS, PATH_MODE_LABELS, TYPE_LABELS, UNIT_LABELS } from '@/lib/feed-labels';
 import { displayUserName } from '@/lib/page-display-user';
-import { cn } from '@/lib/utils';
 
 export interface FeedDefinitionPanelProps {
   definition: FeedResponseDefinition;
@@ -95,51 +91,53 @@ function ConditionValue({ row }: { row: FeedDefinitionViewRow }) {
   }
 }
 
-function ConditionList({ heading, rows }: { heading: string; rows: FeedDefinitionViewRow[] }) {
+const ROW_CLASSNAME = 'grid grid-cols-[8rem_minmax(0,1fr)] gap-x-3 py-[5px]';
+
+function ConditionList({ rows }: { rows: FeedDefinitionViewRow[] }) {
   return (
-    <div className="space-y-1.5">
-      <h3 className="text-sm font-medium">{heading}</h3>
-      <dl className="space-y-2 text-sm">
-        {rows.map((row, index) => (
-          // Rows have no identity of their own and never reorder.
-          <div key={index} className="grid grid-cols-1 gap-x-3 sm:grid-cols-[10rem_minmax(0,1fr)]">
-            <dt className="text-muted-foreground">{FIELD_LABELS[row.kind]()}</dt>
-            <dd className="min-w-0">
-              <ConditionValue row={row} />
-            </dd>
-          </div>
-        ))}
-      </dl>
-    </div>
+    <dl>
+      {rows.map((row, index) => (
+        // Rows have no identity of their own and never reorder.
+        <div key={index} className={ROW_CLASSNAME}>
+          <dt className="min-w-0 text-muted-foreground [overflow-wrap:anywhere]">{FIELD_LABELS[row.kind]()}</dt>
+          <dd className="min-w-0">
+            <ConditionValue row={row} />
+          </dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
 export function FeedDefinitionPanel({ definition, visibility }: FeedDefinitionPanelProps) {
-  const [open, setOpen] = useState(false);
-  const panelId = useId();
   const view = describeFeedDefinition(definition);
 
   return (
-    <div className="space-y-2">
-      <Button variant="ghost" size="sm" className="-ml-2" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen(!open)}>
-        <ChevronRight className={cn('h-4 w-4', open && 'rotate-90')} />
-        {m['feeds.view.conditions_toggle']()}
-      </Button>
-      <div id={panelId} hidden={!open} className="space-y-3 rounded-lg border p-3">
-        {visibility === 'workspace' && (
-          <p role="note" className="text-sm text-muted-foreground">
-            {m['feeds.view.conditions_visible']()}
-          </p>
-        )}
-        {view.lockedDefinition ? (
-          <p className="text-sm">{m['feeds.view.locked_condition']()}</p>
-        ) : (
-          <>
-            <ConditionList heading={m['feeds.builder.match_heading']()} rows={view.match} />
-            {view.exclude.length > 0 && <ConditionList heading={m['feeds.builder.exclude_heading']()} rows={view.exclude} />}
-          </>
-        )}
-      </div>
+    <div className="my-[22px] border-y py-2 text-sm">
+      {view.lockedDefinition ? (
+        <p className="py-[5px]">{m['feeds.view.locked_condition']()}</p>
+      ) : (
+        <>
+          <ConditionList rows={view.match} />
+          {view.exclude.length > 0 && (
+            <>
+              <h3 className="pt-2 font-medium">{m['feeds.builder.exclude_heading']()}</h3>
+              <ConditionList rows={view.exclude} />
+            </>
+          )}
+        </>
+      )}
+      <dl>
+        <div className={ROW_CLASSNAME}>
+          <dt className="text-muted-foreground">{m['feeds.builder.visibility']()}</dt>
+          <dd className="min-w-0">{visibility === 'workspace' ? m['feeds.list.badge_shared']() : m['feeds.list.badge_private']()}</dd>
+        </div>
+      </dl>
+      {visibility === 'workspace' && (
+        <p role="note" className="py-[5px] text-muted-foreground">
+          {m['feeds.view.conditions_visible']()}
+        </p>
+      )}
     </div>
   );
 }
