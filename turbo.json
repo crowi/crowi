@@ -98,6 +98,11 @@
         "CROWI_TEST_SKIP_ANALYSIS"
       ]
     },
+    "@crowi/plugin-slack#test": {
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/web/messages/*.json"],
+      "env": ["CROWI_TEST_SKIP_ANALYSIS"]
+    },
     "@crowi/collab#test": {
       "dependsOn": [
         "^build",

@@ -11,6 +11,8 @@ import { displayUserName } from '@/lib/page-display-user';
 export interface FeedDefinitionPanelProps {
   definition: FeedResponseDefinition;
   visibility: FeedVisibility;
+  /** Where the feed is delivered; the row is left out without it. */
+  notification?: string;
 }
 
 const formatInstant = (iso: string) => toLocalDateTimeInput(iso).replace('T', ' ') || iso;
@@ -113,7 +115,7 @@ function ConditionList({ rows }: { rows: FeedDefinitionViewRow[] }) {
   );
 }
 
-export function FeedDefinitionPanel({ definition, visibility }: FeedDefinitionPanelProps) {
+export function FeedDefinitionPanel({ definition, visibility, notification }: FeedDefinitionPanelProps) {
   const view = describeFeedDefinition(definition);
 
   return (
@@ -136,6 +138,12 @@ export function FeedDefinitionPanel({ definition, visibility }: FeedDefinitionPa
           <dt className="text-muted-foreground">{m['feeds.builder.visibility']()}</dt>
           <dd className="min-w-0">{visibility === 'workspace' ? m['feeds.list.badge_shared']() : m['feeds.list.badge_private']()}</dd>
         </div>
+        {notification !== undefined && (
+          <div className={ROW_CLASSNAME}>
+            <dt className="text-muted-foreground">{m['feeds.notify.title']()}</dt>
+            <dd className="min-w-0 [overflow-wrap:anywhere]">{notification}</dd>
+          </div>
+        )}
       </dl>
       {visibility === 'workspace' && (
         <p role="note" className="py-[5px] text-muted-foreground">

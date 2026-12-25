@@ -2,12 +2,13 @@
 
 import type { FeedLatestPage, FeedSummary } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
-import { ChevronRight, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
+import { Bell, ChevronRight, Hash, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { useId, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { formatDistanceToNow } from '@/lib/date-utils';
+import { slackSummaryText } from '@/lib/feed-notify';
 import { canDeleteFeedAsAdmin, canDeleteFeedAsOwner, canEditFeed, type FeedActor } from '@/lib/feed-permissions';
 import { type FeedCount, feedEntryHref } from '@/lib/feed-unread';
 import { displayUserName } from '@/lib/page-display-user';
@@ -47,7 +48,6 @@ export function FeedListItem({ feed, actor, count, latest, onDelete }: FeedListI
   const canEdit = !!actor && !feed.owner.deleted && canEditFeed(actor, feed);
   const canDelete = !!actor && canDeleteFeedAsOwner(actor, feed);
   const canAdminDelete = !!actor && canDeleteFeedAsAdmin(actor, feed);
-  const hasMenu = canEdit || canDelete || canAdminDelete;
 
   return (
     <div className="relative transition-colors hover:bg-accent/50">
@@ -74,52 +74,66 @@ export function FeedListItem({ feed, actor, count, latest, onDelete }: FeedListI
               {latestText(latest)}
             </span>
           )}
-          <span id={`${id}meta`} className="mt-1 block text-xs leading-normal text-muted-foreground [overflow-wrap:anywhere]">
-            {isSelf ? m['feeds.list.created_by_self']() : m['feeds.list.created_by']({ name: displayUserName(feed.owner, feed.owner.username) })}
+          <span id={`${id}meta`} className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs leading-normal text-muted-foreground">
+            <span className="min-w-0 [overflow-wrap:anywhere]">
+              {isSelf ? m['feeds.list.created_by_self']() : m['feeds.list.created_by']({ name: displayUserName(feed.owner, feed.owner.username) })}
+            </span>
+            {feed.slack ? (
+              <span className="inline-flex min-w-0 items-center gap-1">
+                <Hash className="size-3.5 shrink-0" aria-hidden />
+                <span className="min-w-0 [overflow-wrap:anywhere]">{slackSummaryText(feed.slack)}</span>
+              </span>
+            ) : (
+              <span>{m['feeds.notify.list_none']()}</span>
+            )}
           </span>
         </span>
         {/* Room for the menu button, which sits over the link rather than inside it. */}
-        {hasMenu && <span className="size-8 shrink-0" />}
+        <span className="size-8 shrink-0" />
         <ChevronRight className="size-4 shrink-0" aria-hidden />
       </Link>
 
-      {hasMenu && (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              ref={triggerRef}
-              variant="ghost"
-              size="icon-sm"
-              className="absolute top-1/2 right-11 -translate-y-1/2"
-              aria-label={m['feeds.list.menu_aria']({ name: feed.name })}
-            >
-              <MoreHorizontal className="h-4 w-4" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            {canEdit && (
-              <DropdownMenuItem asChild>
-                <Link href={`/_feeds/${feed.id}/edit`}>
-                  <Pencil className="mr-2 h-4 w-4" />
-                  {m['feeds.list.action_edit']()}
-                </Link>
-              </DropdownMenuItem>
-            )}
-            {canDelete && (
-              <DropdownMenuItem variant="destructive" onSelect={() => onDelete(feed, 'owner', triggerRef.current)}>
-                <Trash2 className="mr-2 h-4 w-4" />
-                {m['feeds.list.action_delete']()}
-              </DropdownMenuItem>
-            )}
-            {canAdminDelete && (
-              <DropdownMenuItem variant="destructive" onSelect={() => onDelete(feed, 'admin', triggerRef.current)}>
-                <Trash2 className="mr-2 h-4 w-4" />
-                {m['feeds.list.action_admin_delete']()}
-              </DropdownMenuItem>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      )}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            ref={triggerRef}
+            variant="ghost"
+            size="icon-sm"
+            className="absolute top-1/2 right-11 -translate-y-1/2"
+            aria-label={m['feeds.list.menu_aria']({ name: feed.name })}
+          >
+            <MoreHorizontal className="h-4 w-4" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem asChild>
+            <Link href={`/_feeds/${feed.id}/notify`}>
+              <Bell className="mr-2 h-4 w-4" />
+              {m['feeds.notify.title']()}
+            </Link>
+          </DropdownMenuItem>
+          {canEdit && (
+            <DropdownMenuItem asChild>
+              <Link href={`/_feeds/${feed.id}/edit`}>
+                <Pencil className="mr-2 h-4 w-4" />
+                {m['feeds.list.action_edit']()}
+              </Link>
+            </DropdownMenuItem>
+          )}
+          {canDelete && (
+            <DropdownMenuItem variant="destructive" onSelect={() => onDelete(feed, 'owner', triggerRef.current)}>
+              <Trash2 className="mr-2 h-4 w-4" />
+              {m['feeds.list.action_delete']()}
+            </DropdownMenuItem>
+          )}
+          {canAdminDelete && (
+            <DropdownMenuItem variant="destructive" onSelect={() => onDelete(feed, 'admin', triggerRef.current)}>
+              <Trash2 className="mr-2 h-4 w-4" />
+              {m['feeds.list.action_admin_delete']()}
+            </DropdownMenuItem>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 }

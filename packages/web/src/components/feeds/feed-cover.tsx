@@ -2,10 +2,11 @@
 
 import type { Feed } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
-import { ArrowLeft, CheckCheck, Pencil, Trash2 } from 'lucide-react';
+import { ArrowLeft, Bell, CheckCheck, Pencil, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
+import { slackSummaryText } from '@/lib/feed-notify';
 import { type FeedCount, isExactZero } from '@/lib/feed-unread';
 import { FeedDefinitionPanel } from './feed-definition-panel';
 import { FeedDegradedNote } from './feed-degraded-note';
@@ -58,7 +59,11 @@ export function FeedCover({ feed, clauses, count, countText, noPages, canEdit, c
         {feed.description && (
           <p className="mt-1.5 text-sm leading-normal whitespace-pre-line text-muted-foreground [overflow-wrap:anywhere]">{feed.description}</p>
         )}
-        <FeedDefinitionPanel definition={feed.definition} visibility={feed.visibility} />
+        <FeedDefinitionPanel
+          definition={feed.definition}
+          visibility={feed.visibility}
+          notification={feed.slack ? slackSummaryText(feed.slack) : m['feeds.notify.cover_none']()}
+        />
         <div className="mb-3 empty:mb-0">
           <FeedDegradedNote definition={feed.definition} clauses={clauses} roleConditionsUnavailable={feed.degraded?.roleConditionsUnavailable} />
         </div>
@@ -78,6 +83,12 @@ export function FeedCover({ feed, clauses, count, countText, noPages, canEdit, c
               {m['feeds.reader.empty_unread_all_read']()}
             </span>
           )}
+          <Button asChild variant="outline" size="sm">
+            <Link href={`/_feeds/${feed.id}/notify`}>
+              <Bell className="size-4" />
+              {m['feeds.notify.title']()}
+            </Link>
+          </Button>
           {canEdit && (
             <Button asChild variant="outline" size="sm">
               <Link href={`/_feeds/${feed.id}/edit`}>

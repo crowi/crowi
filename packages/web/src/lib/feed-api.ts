@@ -14,7 +14,8 @@ export const feedKeys = {
   all: ['feeds'] as const,
   schema: (actorId: string, isAdmin: boolean) => ['feeds', 'schema', actorId, isAdmin] as const,
   own: () => ['feeds', 'own'] as const,
-  list: (scope: FeedScope) => ['feeds', 'list', scope] as const,
+  lists: ['feeds', 'list'] as const,
+  list: (scope: FeedScope) => [...feedKeys.lists, scope] as const,
   sidebar: (actorId: string) => ['feeds', 'sidebar', actorId] as const,
   // Role names and hidden entries depend on the reader, so what is cached per feed is cached per account.
   detailOf: (id: string) => ['feeds', 'detail', id] as const,
@@ -30,6 +31,7 @@ type FeedApiErrorInit = {
   formErrors?: string[];
   retryAfterSeconds?: number;
   keywordUnavailableCode?: string;
+  reason?: string;
   currentFeed?: Feed;
 };
 
@@ -41,6 +43,8 @@ export class FeedApiError extends Error {
   readonly formErrors?: string[];
   readonly retryAfterSeconds?: number;
   readonly keywordUnavailableCode?: string;
+  /** Why a digest could not be sent (`details.reason`). */
+  readonly reason?: string;
 
   constructor(init: FeedApiErrorInit) {
     super(`Feed request failed (${init.status})`);
@@ -51,6 +55,7 @@ export class FeedApiError extends Error {
     this.formErrors = init.formErrors;
     this.retryAfterSeconds = init.retryAfterSeconds;
     this.keywordUnavailableCode = init.keywordUnavailableCode;
+    this.reason = init.reason;
   }
 }
 export class FeedValidationError extends FeedApiError {}
@@ -92,7 +97,7 @@ export async function toFeedApiError(response: ErrorResponse): Promise<FeedApiEr
     error?: {
       code?: string;
       keywordUnavailableCode?: string;
-      details?: { fieldErrors?: Record<string, string[]>; formErrors?: string[]; retryAfterSeconds?: number; feed?: Feed };
+      details?: { fieldErrors?: Record<string, string[]>; formErrors?: string[]; retryAfterSeconds?: number; reason?: string; feed?: Feed };
     };
   } | null;
   const details = body?.error?.details;
@@ -105,6 +110,7 @@ export async function toFeedApiError(response: ErrorResponse): Promise<FeedApiEr
     fieldErrors: details?.fieldErrors,
     formErrors: details?.formErrors,
     retryAfterSeconds: details?.retryAfterSeconds ?? (Number.isFinite(header) && header > 0 ? header : undefined),
+    reason: details?.reason,
     currentFeed: details?.feed,
   });
 }
