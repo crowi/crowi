@@ -1,5 +1,15 @@
 # @crowi/web
 
+## 2.0.4
+
+### Patch Changes
+
+- 56b0a68: On a phone, the plugin list, the settings of a plugin and the user list in the admin screens no longer spill past the right edge. The buttons that clear the render cache now sit below the heading on narrow screens.
+- 4712959: An open HTML artifact no longer starts over when its page is updated: the new content swaps in once it has loaded, a maximized or full-screen view stays as it is and shows who updated the page, and the scroll position and `location.hash` carry over.
+- 57066e8: Typing Japanese or other input-method text while someone else edits the same line no longer duplicates or overwrites characters.
+- 535810e: On a narrow phone, the account ID on the profile settings no longer runs over the date next to it, and the theme and language controls on the login screen no longer cover the logo.
+- @crowi/api-contract@2.0.4
+
 ## 2.0.3
 
 ### Patch Changes
