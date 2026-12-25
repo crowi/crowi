@@ -49,7 +49,7 @@ const DOCKER_IMAGES = [
 // M-0: which route this run takes
 
 /**
- * `changesets/action` (src/index.ts, commit ae32849d5ba541f9ae29e40e22a623bc13562f51)
+ * `changesets/action` (src/index.ts, commit 8e7ff653316c02f4d48119ea3c54515d9625d65a)
  * counts changesets and, when all of them are empty, logs "All changesets are
  * empty. Not creating PR" and does nothing. It excludes `pre/` changesets only
  * while pre.json is in `pre` mode. So: nothing counted -> P, something counted

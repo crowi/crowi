@@ -68,14 +68,10 @@ export function validateClientMetadataDocument(target: CimdClientId, document: R
 
   if (clientId !== target.clientId) return fail('V-1');
   if (typeof name !== 'string' || !isAcceptableName(name)) return fail('V-2');
-  if (
-    !isStringArray(redirectUris) ||
-    redirectUris.length < 1 ||
-    redirectUris.length > MAX_REDIRECT_URIS ||
-    !redirectUris.every((uri) => isAcceptableRedirectUri(uri, target))
-  ) {
-    return fail('V-3');
-  }
+  if (!isStringArray(redirectUris)) return fail('V-3');
+  // Services list callbacks of their other hosts and of local tools too. A code only ever goes to the document's own host.
+  const usableRedirectUris = [...new Set(redirectUris.filter((uri) => isAcceptableRedirectUri(uri, target)))];
+  if (usableRedirectUris.length < 1 || usableRedirectUris.length > MAX_REDIRECT_URIS) return fail('V-3');
   if (grantTypes !== undefined && !(isStringArray(grantTypes) && grantTypes.includes('authorization_code'))) return fail('V-4');
   if (responseTypes !== undefined && !(isStringArray(responseTypes) && responseTypes.includes('code'))) return fail('V-5');
   if (authMethod !== undefined && typeof authMethod !== 'string') return fail('V-6');
@@ -91,7 +87,7 @@ export function validateClientMetadataDocument(target: CimdClientId, document: R
       clientId: target.clientId,
       host: target.host,
       name,
-      redirectUris: [...new Set(redirectUris)],
+      redirectUris: usableRedirectUris,
       grantTypes: grantTypes?.includes('refresh_token') ? ['authorization_code', 'refresh_token'] : ['authorization_code'],
       allowedScopes,
     },

@@ -1,5 +1,21 @@
 # @crowi/web
 
+## 2.0.3
+
+### Patch Changes
+
+- 8afec8f: The Authentication page of the admin screens now lists the login methods in use, including external accounts such as Google, and holds the registration mode and the email whitelist, which used to be on the Security page. It no longer says that signing in with an external account is unavailable.
+- 0bb3045: When typing with an input method (Japanese, Chinese, Korean), the Enter, Tab and arrow keys used to choose a conversion no longer pick a user in the user search or replace the path in the "Create page" dialog.
+- 0bb3045: On a Japanese screen, the dates in the admin user lists, the page history tooltips and the attachment usage view are now written in Japanese instead of English.
+- 0aa9b68: The badge for users awaiting approval now also appears on the "Admin" link of the page sidebar, so an administrator notices a new sign-up without opening the admin screens. The count is refreshed when moving between pages and when returning to the window, instead of only once a minute.
+- 0bb3045: The "Copy" button for a plugin action result now says why nothing was copied, for example on a wiki served over plain HTTP, instead of doing nothing.
+- 0bb3045: Relative times no longer read "0 mo ago" for something 28 or 29 days old, or "0 y ago" for something 360 to 364 days old.
+- 4d230f5: Every screen loads less JavaScript on first visit: the web app now loads a browser build of `@crowi/api-contract` (`@crowi/api-contract/browser`) that leaves out the OpenAPI metadata and unused code.
+- 18f6dec: Pages load less up front: the stylesheet every screen blocks on is about 280KB smaller because the Japanese font is declared once instead of once per weight, the page view, user page, trash and editor load about 115KB less JavaScript, and viewing a page fetches its backlinks once instead of twice, so "Read More" opens the next backlinks without waiting.
+- Updated dependencies [a316de1]
+- Updated dependencies [4d230f5]
+  - @crowi/api-contract@2.0.3
+
 ## 2.0.2
 
 ### Patch Changes

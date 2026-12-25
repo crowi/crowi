@@ -29,17 +29,21 @@ ChatGPT や Claude.ai の custom connector は、OAuth で Crowi の MCP サー�
 | ChatGPT | `chatgpt.com` |
 | Claude.ai | `claude.ai` |
 | Muse (Meta) | `muse.ai` |
+| Perplexity | `www.perplexity.ai` |
+| Grok | `grok.com` |
+| Google Antigravity | `antigravity.google` |
 
-ChatGPT、Claude.ai、Muse の host は、入力欄の上のボタンで足せます。足した後に「変更を保存」を押すと有効になります。
+表のサービスの host は、入力欄の上のボタンで足せます。足した後に「変更を保存」を押すと有効になります。
 
 許可した host のサービスは、管理者のほかの操作を待たずに、管理者も一般の利用者もすぐに接続できます。利用者に出るのは、Crowi のサインインと同意の画面だけです。host の許可が、外部のサービスに対するただ 1 つの許可です。
 
 - ChatGPT の `client_id` は固定の URL (`https://chatgpt.com/oauth/client.json`) か、callback ごとに path が変わる URL です。どちらも host は `chatgpt.com` なので、host を許可するだけで通ります。
+- 表に無いサービスも、Client ID Metadata Document に対応していれば host を書いて許可できます。戻り先の URL は、文書と同じ host の `https` のものだけを使います。手元の PC に戻るアプリ (VS Code など) は、この方法ではつながりません。
 - サービスが名前や redirect を変えると、Crowi が次に文書を取得した後の接続から新しい値が使われます。Crowi は文書をサービスが示す期間だけ cache するので、その間は前の値のままです。
 - 1 つのクライアントだけを止めるときは、下の「OAuth クライアント」の一覧で取り消します。サービス全体を止めるときは、その host を一覧から外します。
 
 <Callout type="warn">
-  **誰でもファイルを公開できる host は許可しないでください。** 同じ host に第三者がファイルを置けると、その人が自分の文書を置いて、許可したサービスを名乗れます。ChatGPT、Claude.ai、Muse の host は、第三者が任意の URL にファイルを置ける場所ではありません。
+  **誰でもファイルを公開できる host は許可しないでください。** 同じ host に第三者がファイルを置けると、その人が自分の文書を置いて、許可したサービスを名乗れます。上の表の host は、第三者が任意の URL にファイルを置ける場所ではありません。
 </Callout>
 
 ## OAuth クライアントの一覧
