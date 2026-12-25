@@ -8,7 +8,7 @@ import { CROWI_MCP_CLIENT_ID } from '@crowi/api-contract';
 import type Crowi from 'src/crowi';
 import type { OAuthClientDocument, OAuthClientSource, OAuthClientStatus } from 'src/models/oauth-client';
 
-import { EXTERNAL_CLIENT_SCOPES } from './external-oauth-policy';
+import { EXTERNAL_CLIENT_SCOPES, externalScopesOf } from './external-oauth-policy';
 
 /**
  * What `crowi-mcp` is, regardless of its row. The row exists so sessions and
@@ -108,7 +108,7 @@ export function toOAuthClientResolution(doc: OAuthClientDocument): OAuthClientRe
     displayName: doc.approvedName ?? clientId,
     metadataHost,
     redirectUris: [...doc.approvedRedirectUris],
-    allowedScopes: narrowToPermittedScopes(doc.allowedScopes, EXTERNAL_CLIENT_SCOPES),
+    allowedScopes: externalScopesOf(doc.allowedScopes),
     trusted: false,
     firstParty: false,
     mcpOnly: true,
