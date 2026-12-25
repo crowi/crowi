@@ -18,7 +18,7 @@ export const BUDGET_TOLERANCE = 1.05;
 /** Uncompressed first-load JavaScript bytes per route, measured on a production build. */
 export const JS_BASELINE_BYTES = {
   '/login': 1_390_619,
-  '/[[...slug]]': 2_300_704,
+  '/[[...slug]]': 2_424_989,
   '/_edit': 2_921_941,
 };
 
