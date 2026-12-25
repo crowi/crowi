@@ -1012,6 +1012,7 @@ describe('federated auth (RFC-0014 phase 1)', () => {
         terminal: { resolve: async () => ({ kind: 'redirect_error' as const, code: 'registration_unavailable' as const }) },
         linkingTerminal: { link: async () => ({ kind: 'linked' as const }) },
         getEnabledDriver: () => null,
+        getConfiguredDriver: () => null,
         getLinkCompletionRuntime: async () => ({
           store: {
             issue: async () => ({ ok: false as const, reason: 'state_expired' as const }),

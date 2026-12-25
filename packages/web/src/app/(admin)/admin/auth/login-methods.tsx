@@ -1,18 +1,48 @@
 'use client';
 
+import type { AuthProvider } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import Link from 'next/link';
+import { useState } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
-import { useAuthProviders } from '@/lib/use-auth-providers';
+import { Switch } from '@/components/ui/switch';
+import { useAdminAuthProviders, useSetAuthProviderEnabled } from '@/lib/use-admin-auth-providers';
+import { usePasskeyCapability } from '@/lib/use-passkeys';
 
 /**
- * The ways to sign in that the login screen offers now. Read-only: a provider
- * is listed once its plugin has complete credentials, which are edited on the
- * plugin's own settings page.
+ * The ways to sign in to this wiki. Every registered external provider is listed, set up or not, with its
+ * switch; its credentials are edited on the plugin's own settings page.
  */
 export function LoginMethods() {
-  const { data: providers, isLoading, error } = useAuthProviders();
+  const { data, isLoading, error, refetch } = useAdminAuthProviders();
+  // What the server says about the wiki, not what this browser or address can do.
+  const { capability } = usePasskeyCapability();
+  const setEnabled = useSetAuthProviderEnabled();
+  // Kept after closing, so the dialog's close animation still has its text.
+  const [confirming, setConfirming] = useState<{ name: string; open: boolean } | null>(null);
+  const target = data?.items.find((provider) => provider.name === confirming?.name);
+
+  const toggle = (provider: AuthProvider, enabled: boolean) => {
+    setEnabled.reset();
+    if (enabled) {
+      setEnabled.mutate({ name: provider.name, enabled: true });
+      return;
+    }
+    // The counts in the question have to be current.
+    void refetch();
+    setConfirming({ name: provider.name, open: true });
+  };
 
   return (
     <section className="space-y-4">
@@ -21,11 +51,34 @@ export function LoginMethods() {
         <p className="text-muted-foreground text-sm">{m['admin.auth.section_methods_lead']()}</p>
       </div>
 
+      {setEnabled.error && (
+        <Alert variant="destructive">
+          <AlertDescription>{setEnabled.error.message}</AlertDescription>
+        </Alert>
+      )}
+
       <ul className="divide-y rounded-md border text-sm">
         <li className="px-4 py-3">{m['admin.auth.method_password']()}</li>
-        {providers?.map((provider) => (
-          <li key={provider.name} className="px-4 py-3 wrap-anywhere">
-            {provider.buttonLabel}
+        {capability?.available && <li className="px-4 py-3">{m['admin.auth.method_passkey']()}</li>}
+        {data?.items.map((provider) => (
+          <li key={provider.name} className="flex items-center justify-between gap-4 px-4 py-3">
+            <div className="min-w-0 wrap-anywhere">
+              <div>{provider.buttonLabel}</div>
+              {!provider.configured && (
+                <div className="text-muted-foreground text-xs">
+                  {m['admin.auth.provider_unconfigured']()}{' '}
+                  <Link href={`/admin/plugins/edit?name=${encodeURIComponent(provider.plugin)}`} className="text-primary underline underline-offset-2">
+                    {m['admin.auth.methods_plugins_link']()}
+                  </Link>
+                </div>
+              )}
+            </div>
+            <Switch
+              checked={provider.enabled}
+              disabled={setEnabled.isPending}
+              aria-label={m['admin.auth.provider_switch_label']({ provider: provider.buttonLabel })}
+              onCheckedChange={(enabled) => toggle(provider, enabled)}
+            />
           </li>
         ))}
       </ul>
@@ -43,6 +96,35 @@ export function LoginMethods() {
           {m['admin.auth.methods_plugins_link']()}
         </Link>
       </p>
+
+      <AlertDialog open={confirming?.open ?? false} onOpenChange={(open) => !open && setConfirming((prev) => prev && { ...prev, open: false })}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="wrap-anywhere">{m['admin.auth.disable_title']({ provider: target?.buttonLabel ?? '' })}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {m['admin.auth.disable_body']()}
+              {target && target.linkedUsers > 0 && (
+                <span className="mt-2 block">
+                  {m['admin.auth.disable_linked']({ count: target.linkedUsers })}
+                  {target.usersWithoutOtherSignIn > 0 && (
+                    <>
+                      {' '}
+                      {m['admin.auth.disable_without_other']({ count: target.usersWithoutOtherSignIn })}{' '}
+                      {data?.canSendPasswordReset ? m['admin.auth.disable_recoverable']() : m['admin.auth.disable_stranded']()}
+                    </>
+                  )}
+                </span>
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{m['admin.auth.disable_cancel']()}</AlertDialogCancel>
+            <AlertDialogAction onClick={() => confirming && setEnabled.mutate({ name: confirming.name, enabled: false })}>
+              {m['admin.auth.disable_confirm']()}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </section>
   );
 }

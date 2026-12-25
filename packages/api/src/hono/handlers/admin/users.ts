@@ -18,7 +18,6 @@ import Debug from 'debug';
 
 import { hasLinkedFederatedIdentity, removeIdentityAndJournal } from 'src/auth/auth-provider-linking';
 import type Crowi from 'src/crowi';
-import { isDisabledPasswordAuth } from 'src/models/config';
 import type { UserDocument, UserModel } from 'src/models/user';
 import { appendAdminActionAudit } from 'src/service/admin-action-audit';
 import { issueAdminPasswordResetLink } from 'src/service/password-reset-link';
@@ -70,12 +69,6 @@ const emailLockedByFederatedIdentityBody = {
 } as const;
 const cannotUnlinkSelfBody = {
   error: { code: 'CANNOT_UNLINK_SELF' as const, message: 'An admin cannot unlink their own federated identity from here' as const },
-} as const;
-const passwordAuthDisabledUnlinkBody = {
-  error: {
-    code: 'PASSWORD_AUTH_DISABLED' as const,
-    message: 'Password sign-in is disabled on this instance, so this identity cannot be unlinked' as const,
-  },
 } as const;
 const notLinkedBody = {
   error: { code: 'NOT_LINKED' as const, message: 'This user has no identity for that provider' as const },
@@ -440,17 +433,10 @@ export const registerAdminUsersRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         const user = (await User.findById(id)) as UserDocument | null;
         if (!user) return c.json(userNotFoundBody, 404);
 
-        // Self-check before the password-auth-disabled check (spec step
-        // order): a password-less admin locking themselves out is a
-        // structural risk this route refuses before consulting instance
-        // policy, not because of it.
+        // A password-less admin locking themselves out is a structural risk this route refuses.
         const operatingUser = c.get('user');
         if (String(operatingUser._id) === String(user._id)) {
           return c.json(cannotUnlinkSelfBody, 409);
-        }
-
-        if (isDisabledPasswordAuth(crowi.getConfig())) {
-          return c.json(passwordAuthDisabledUnlinkBody, 409);
         }
 
         const identity = await crowi.model('UserIdentity').findOne({ userId: user._id, provider });

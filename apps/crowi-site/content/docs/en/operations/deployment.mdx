@@ -399,7 +399,6 @@ Passkeys are bound to the address people type, so settle these before letting an
 - The **relying-party ID** is the host name of the public web URL, and the **origin** is its scheme, host name and port. The public web URL is `AUTH_PUBLIC_WEB_URL`, or `CLIENT_URL` when that is unset (it must be an origin only). Set `AUTH_PUBLIC_API_URL` when the api answers on a different origin.
 - Use **one origin** for web and api where you can. A separate api origin works only within the same site, so that the cookies reach it and CORS allows it. **Passkeys do not work when web and api are on different sites** (different registrable domains); use the same origin or the same site.
 - The host must be a **DNS name served over HTTPS**. Plain HTTP works only for `localhost` in development, and IP addresses are never accepted. On an intranet, check with real browsers on your network that the name resolves and the certificate is trusted.
-- Passkeys are not offered when password sign-in is disabled or third-party sign-in is required.
 
 ### Before changing the public URL
 

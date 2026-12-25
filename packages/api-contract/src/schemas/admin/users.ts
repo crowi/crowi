@@ -300,13 +300,11 @@ export type UnlinkUserIdentityNotFoundError = z.infer<typeof UnlinkUserIdentityN
 
 /**
  * 409 for DELETE /admin/users/:id/identities/:provider: refused because the
- * target is the operating admin themself (`CANNOT_UNLINK_SELF`), or because
- * password auth is disabled instance-wide so a password would not help
- * (`PASSWORD_AUTH_DISABLED`).
+ * target is the operating admin themself (`CANNOT_UNLINK_SELF`).
  */
 export const UnlinkUserIdentityConflictErrorSchema = z.object({
   error: z.object({
-    code: z.enum(['CANNOT_UNLINK_SELF', 'PASSWORD_AUTH_DISABLED']),
+    code: z.enum(['CANNOT_UNLINK_SELF']),
     message: z.string(),
   }),
 });

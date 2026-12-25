@@ -1,11 +1,13 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ExternalDirectoryUnavailableError, ExternalRolesResponse, ListAuthProvidersResponse, SyncRunResult } from '@crowi/api-contract';
+import type { AuthProvider, ExternalDirectoryUnavailableError, ExternalRolesResponse, ListAuthProvidersResponse, SyncRunResult } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { apiClient, apiFetchWithTimeout } from './api-client';
 import { errorMessage } from './error-message';
 import { adminAccessKeys, adminRoleKeys } from './use-admin-access';
+import { appInfoKeys } from './use-app-info';
+import { authProviderKeys } from './use-auth-providers';
 
 export const adminAuthProviderKeys = {
   all: ['admin', 'auth-providers'] as const,
@@ -59,6 +61,23 @@ export function useAdminAuthProviders() {
     },
     staleTime: 60 * 1000,
     refetchOnWindowFocus: false,
+  });
+}
+
+/** Switches a provider on or off. The public list and `/app/info` follow from it. */
+export function useSetAuthProviderEnabled() {
+  const queryClient = useQueryClient();
+  return useMutation<AuthProvider, Error, { name: string; enabled: boolean }>({
+    mutationFn: async ({ name, enabled }) => {
+      const response = await apiClient.admin.auth.providers[':name'].$patch({ param: { name }, json: { enabled } });
+      if (response.status === 200) return (await response.json()) as AuthProvider;
+      throw await requestError(response);
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: adminAuthProviderKeys.list() });
+      void queryClient.invalidateQueries({ queryKey: authProviderKeys.list() });
+      void queryClient.invalidateQueries({ queryKey: appInfoKeys.all });
+    },
   });
 }
 

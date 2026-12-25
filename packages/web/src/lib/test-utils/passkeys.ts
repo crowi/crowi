@@ -82,7 +82,6 @@ export const statusBody = (passkeys: unknown[], extra: Record<string, unknown> =
   capability: capabilityHere(),
   passkeys,
   hasPassword: true,
-  localSignInAllowed: true,
   totpEnabled: false,
   ...extra,
 });

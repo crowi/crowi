@@ -216,13 +216,15 @@ describe('auth provider linking (3-stage link flow)', () => {
       await setDisablePasswordAuth(false);
     });
 
-    it('refuses while password auth is disabled instance-wide, and leaves the identity in place', async () => {
+    it('unlinks while the retired v1 password-off key is still true', async () => {
       const user = await seedUser();
+      await user.setPassword('Password!1');
+      await user.save();
       await UserIdentity().create({ userId: user._id, provider: 'unlink-p1', providerUserId: 'sub-1' });
       await setDisablePasswordAuth(true);
 
-      expect(await unlinkFederatedIdentity(crowi, user, 'unlink-p1')).toEqual({ kind: 'password_auth_disabled' });
-      expect(await UserIdentity().countDocuments({ userId: user._id, provider: 'unlink-p1' })).toBe(1);
+      expect(await unlinkFederatedIdentity(crowi, user, 'unlink-p1')).toEqual({ kind: 'unlinked' });
+      expect(await UserIdentity().countDocuments({ userId: user._id, provider: 'unlink-p1' })).toBe(0);
     });
 
     it('refuses when the user has no password set, and leaves the identity in place', async () => {

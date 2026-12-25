@@ -126,6 +126,11 @@ export const ERROR_MESSAGE_KEYS = {
   INVALID_CREDENTIALS: m['errors.invalid_credentials'],
   REFRESH_TOKEN_REQUIRED: m['errors.refresh_token_required'],
   REGISTRATION_CLOSED: m['errors.registration_closed'],
+  REGISTRATION_EXTERNAL_ONLY: m['errors.registration_external_only'],
+  // sign-in provider switches
+  PROVIDER_DISABLED: m['errors.provider_disabled'],
+  NO_USABLE_PROVIDER: m['errors.no_usable_provider'],
+  WOULD_LOCK_OUT_SELF: m['errors.would_lock_out_self'],
   // federated sign-in (RFC-0014)
   FEDERATED_HANDOFF_INVALID: m['errors.federated_handoff_invalid'],
   FEDERATED_HANDOFF_CONSUMED: m['errors.federated_handoff_consumed'],

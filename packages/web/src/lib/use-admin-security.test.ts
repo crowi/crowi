@@ -92,3 +92,14 @@ describe('useUpdateAdminSecuritySettings — a refused proxy entry', () => {
     expect(await refusedWith({ code: 'VALIDATION_ERROR', message: 'server text' })).toBe(m['admin.security.failed_to_save']());
   });
 });
+
+describe('useUpdateAdminSecuritySettings — external-only registration with no usable provider', () => {
+  it('says why in the language of the screen', async () => {
+    securityPut.mockResolvedValue({ status: 409, json: async () => ({ error: { code: 'NO_USABLE_PROVIDER', message: 'server text' } }) });
+    const { result } = renderHook(() => useUpdateAdminSecuritySettings(), { wrapper: wrapperFor(makeClient()) });
+
+    const message = await result.current.mutateAsync({ registrationMethods: 'external-only' }).catch((err: Error) => err.message);
+
+    expect(message).toBe(m['errors.no_usable_provider']());
+  });
+});

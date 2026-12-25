@@ -208,8 +208,11 @@ export function PendingLinkCompletionContainer({ pending, onPendingChange }: Pen
  * boundary — see `page.tsx`), so this component's own loading/error/empty
  * states never gate it.
  *
- * Renders nothing at all when the instance has no federated providers
- * configured, so an instance that only uses passwords never sees an
+ * A connected provider that cannot be used right now (switched off, or no
+ * longer configured) stays listed so that it can still be disconnected.
+ *
+ * Renders nothing at all when there is neither a usable provider nor a
+ * connected one, so an instance that only uses passwords never sees an
  * empty "linked accounts" card.
  */
 export function LinkedAccountsSection() {
@@ -223,12 +226,18 @@ export function LinkedAccountsSection() {
   const [confirming, setConfirming] = useState<{ name: string; label: string; open: boolean } | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
 
-  if (!providers || providers.length === 0) return null;
+  if (!providers) return null;
+  const rows = [
+    ...providers.map(({ name, buttonLabel }) => ({ name, label: buttonLabel, available: true, isLinked: linked?.some((i) => i.provider === name) ?? false })),
+    ...(linked ?? [])
+      .filter(({ provider }) => !providers.some(({ name }) => name === provider))
+      .map(({ provider, label }) => ({ name: provider, label: label ?? provider, available: false, isLinked: true })),
+  ];
+  if (rows.length === 0) return null;
 
   // The server is the authority on whether an unlink is allowed, so a
   // failed one is surfaced verbatim rather than translated per code —
-  // it already carries a specific reason (no password set, password
-  // sign-in disabled instance-wide).
+  // it already carries a specific reason (no password set).
   const unlinkError = unlink.isError ? (unlink.error.message ?? m['me.linked_accounts.unlink_failed']()) : null;
   const startError = startLink.isError && startLink.error?.code !== CONFIRMATION_REQUIRED ? m['me.linked_accounts.link_failed']() : null;
 
@@ -272,40 +281,32 @@ export function LinkedAccountsSection() {
         )}
 
         <ul className="divide-y rounded-md border">
-          {providers.map((provider) => {
-            const isLinked = linked?.includes(provider.name) ?? false;
-            return (
-              <li key={provider.name} className="flex items-center justify-between gap-4 p-3">
-                <div className="min-w-0">
-                  <div className="truncate font-medium">{provider.buttonLabel}</div>
-                  <div className="text-sm text-muted-foreground">{isLinked ? m['me.linked_accounts.linked']() : m['me.linked_accounts.not_linked']()}</div>
-                </div>
-                {isLinked ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={unlink.isPending}
-                    onClick={() => setPendingUnlink({ name: provider.name, label: provider.buttonLabel })}
-                  >
-                    <Link2Off className="h-4 w-4" />
-                    {m['me.linked_accounts.unlink']()}
-                  </Button>
-                ) : (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={startLink.isPending}
-                    onClick={(e) => handleStartLink({ name: provider.name, label: provider.buttonLabel }, e.currentTarget)}
-                  >
-                    <Link2 className="h-4 w-4" />
-                    {m['me.linked_accounts.link']()}
-                  </Button>
-                )}
-              </li>
-            );
-          })}
+          {rows.map(({ name, label, available, isLinked }) => (
+            <li key={name} className="flex items-center justify-between gap-4 p-3">
+              <div className="min-w-0">
+                <div className="truncate font-medium">{label}</div>
+                <div className="text-sm text-muted-foreground">{isLinked ? m['me.linked_accounts.linked']() : m['me.linked_accounts.not_linked']()}</div>
+                {!available && <div className="text-sm text-muted-foreground">{m['me.linked_accounts.unavailable']()}</div>}
+              </div>
+              {isLinked ? (
+                <Button type="button" variant="outline" size="sm" disabled={unlink.isPending} onClick={() => setPendingUnlink({ name, label })}>
+                  <Link2Off className="h-4 w-4" />
+                  {m['me.linked_accounts.unlink']()}
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={startLink.isPending}
+                  onClick={(e) => handleStartLink({ name, label }, e.currentTarget)}
+                >
+                  <Link2 className="h-4 w-4" />
+                  {m['me.linked_accounts.link']()}
+                </Button>
+              )}
+            </li>
+          ))}
         </ul>
       </CardContent>
 

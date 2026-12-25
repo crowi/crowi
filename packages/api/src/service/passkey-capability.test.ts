@@ -2,7 +2,7 @@ import type Crowi from 'src/crowi';
 import { crowi } from 'src/test/setup';
 import * as loggerModule from 'src/util/logger';
 
-import { reportPasskeyCapabilityAtBoot, resolvePasskeyCapability, resolvePublicPasskeyCapability } from './passkey-capability';
+import { reportPasskeyCapabilityAtBoot, resolvePasskeyCapability } from './passkey-capability';
 
 const resolve = (webUrl: string | null, nodeEnv = 'production') =>
   resolvePasskeyCapability({
@@ -39,15 +39,16 @@ describe('passkey capability', () => {
     expect(resolve(url)).toEqual({ available: false, reason });
   });
 
-  it('reports the sign-in settings only to the public function', () => {
+  it('stays available while the two retired v1 sign-in keys are true', () => {
     const previous = crowi.federatedAuthPublicUrls;
     crowi.federatedAuthPublicUrls = { webUrl: 'https://wiki.example.com', apiUrl: 'https://wiki.example.com' };
     crowi.getConfig().crowi['auth:disablePasswordAuth'] = true;
+    crowi.getConfig().crowi['auth:requireThirdPartyAuth'] = true;
     try {
       expect(resolvePasskeyCapability(crowi)).toMatchObject({ available: true });
-      expect(resolvePublicPasskeyCapability(crowi)).toEqual({ available: false, reason: 'LOCAL_SIGN_IN_DISABLED' });
     } finally {
-      crowi.getConfig().crowi['auth:disablePasswordAuth'] = false;
+      delete crowi.getConfig().crowi['auth:disablePasswordAuth'];
+      delete crowi.getConfig().crowi['auth:requireThirdPartyAuth'];
       crowi.federatedAuthPublicUrls = previous;
     }
   });

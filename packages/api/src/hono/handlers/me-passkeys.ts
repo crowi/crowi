@@ -28,7 +28,7 @@ import type Crowi from 'src/crowi';
 import { isTotpEnabled, MAX_PASSKEYS } from 'src/models/user-authentication-state';
 import { reissueSession, unixSeconds } from 'src/service/interactive-auth';
 import { sha256hex } from 'src/service/mfa-challenge';
-import { isLocalSignInAllowed, isPasskeyEligible, resolvePasskeyCapability } from 'src/service/passkey-capability';
+import { isPasskeyEligible, resolvePasskeyCapability } from 'src/service/passkey-capability';
 import {
   authorizePasskeyRegistration,
   commitPasskeyRegistration,
@@ -149,7 +149,7 @@ export const registerMePasskeyRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         const capability = capabilityHere();
         const status = await readPasskeyStatus(crowi, { userId: c.get('user')._id, rpId: capability.rpId });
         if (!status) return c.json(PASSKEY_UNAVAILABLE_BODY, 503);
-        return c.json({ capability, ...status, localSignInAllowed: isLocalSignInAllowed(crowi) }, 200);
+        return c.json({ capability, ...status }, 200);
       } catch (error) {
         debug('passkey status failed: %s', (error as Error).name);
         return c.json(PASSKEY_UNAVAILABLE_BODY, 503);
@@ -262,7 +262,6 @@ export const registerMePasskeyRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         const budget = await spend(c, 'manage');
         if (!budget.ok) return c.json(rateLimitedBody(budget.retryAfterSeconds), 429);
         if (!hasRecentLocalAuth({ ...sessionClaims(c), totpEnabled: isTotpEnabled(c.get('user')), now: new Date() })) return c.json(RECENT_AUTH_BODY, 409);
-        if (!isLocalSignInAllowed(crowi)) return c.json(failureBody(passkeyFailure('PASSKEY_NOT_ELIGIBLE')), 409);
 
         const userId = c.get('user')._id;
         const renamed = await renamePasskey(crowi, { userId, passkeyId: id, name, ...sessionVersions(c), rpId: capabilityHere().rpId });
@@ -282,7 +281,6 @@ export const registerMePasskeyRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         if (!budget.ok) return c.json(rateLimitedBody(budget.retryAfterSeconds), 429);
         const claims = sessionClaims(c);
         if (!hasRecentLocalAuth({ ...claims, totpEnabled: isTotpEnabled(c.get('user')), now })) return c.json(RECENT_AUTH_BODY, 409);
-        if (!isLocalSignInAllowed(crowi)) return c.json(failureBody(passkeyFailure('PASSKEY_NOT_ELIGIBLE')), 409);
 
         const removed = await removePasskey(crowi, { userId: c.get('user')._id, passkeyId: id, ...sessionVersions(c) });
         if (!removed.ok) return c.json(failureBody(removed), removed.status as 404);

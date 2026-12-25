@@ -29,6 +29,7 @@ import type { ErrorCode } from '@crowi/api-contract';
 import Debug from 'debug';
 import { deleteCookie } from 'hono/cookie';
 
+import { readRegistrationMethods } from 'src/auth/sign-in-policy';
 import type Crowi from 'src/crowi';
 import type { UserDocument } from 'src/models/user';
 import { completeInteractiveAuth, reissueSession } from 'src/service/interactive-auth';
@@ -163,6 +164,9 @@ export const registerTokenAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         const config = (await Config.loadAllConfig()) as { crowi: Record<string, unknown> };
         if (config.crowi['security:registrationMode'] === Config.SECURITY_REGISTRATION_MODE_CLOSED) {
           return c.json({ error: { code: 'REGISTRATION_CLOSED' as const, message: 'User registration is closed' } }, 403);
+        }
+        if (readRegistrationMethods(crowi) === 'external-only') {
+          return c.json({ error: { code: 'REGISTRATION_EXTERNAL_ONLY' as const, message: 'Registration is limited to external accounts' } }, 403);
         }
 
         // Email whitelist gate (legacy parity). Applied in every non-closed

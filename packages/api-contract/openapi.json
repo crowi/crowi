@@ -117,6 +117,10 @@
           "INVALID_CREDENTIALS",
           "REFRESH_TOKEN_REQUIRED",
           "REGISTRATION_CLOSED",
+          "REGISTRATION_EXTERNAL_ONLY",
+          "PROVIDER_DISABLED",
+          "NO_USABLE_PROVIDER",
+          "WOULD_LOCK_OUT_SELF",
           "FEDERATED_HANDOFF_INVALID",
           "FEDERATED_HANDOFF_CONSUMED",
           "FEDERATED_IDENTITY_IN_USE",
@@ -1432,8 +1436,7 @@
                 "enum": [
                   "PUBLIC_URL_UNAVAILABLE",
                   "INSECURE_ORIGIN",
-                  "INVALID_RP_ID",
-                  "LOCAL_SIGN_IN_DISABLED"
+                  "INVALID_RP_ID"
                 ]
               }
             },
@@ -1485,8 +1488,7 @@
                     "enum": [
                       "PUBLIC_URL_UNAVAILABLE",
                       "INSECURE_ORIGIN",
-                      "INVALID_RP_ID",
-                      "LOCAL_SIGN_IN_DISABLED"
+                      "INVALID_RP_ID"
                     ]
                   }
                 },
@@ -1537,9 +1539,6 @@
           "hasPassword": {
             "type": "boolean"
           },
-          "localSignInAllowed": {
-            "type": "boolean"
-          },
           "totpEnabled": {
             "type": "boolean"
           }
@@ -1548,7 +1547,6 @@
           "capability",
           "passkeys",
           "hasPassword",
-          "localSignInAllowed",
           "totpEnabled"
         ]
       },
@@ -20471,6 +20469,14 @@
                     "canSelfRegister": {
                       "type": "boolean"
                     },
+                    "registration": {
+                      "type": "string",
+                      "enum": [
+                        "open",
+                        "external-only",
+                        "closed"
+                      ]
+                    },
                     "rendererStylesheets": {
                       "type": "array",
                       "items": {
@@ -20513,6 +20519,7 @@
                     "apiVersion",
                     "capabilities",
                     "canSelfRegister",
+                    "registration",
                     "rendererStylesheets",
                     "artifactDelivery",
                     "authorityMode",
@@ -21162,7 +21169,7 @@
             }
           },
           "403": {
-            "description": "Registration is closed by the admin",
+            "description": "Registration is closed by the admin, the address is not allowed, or only external accounts may register (REGISTRATION_EXTERNAL_ONLY)",
             "content": {
               "application/json": {
                 "schema": {
@@ -22686,6 +22693,9 @@
                         "properties": {
                           "provider": {
                             "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
                           }
                         },
                         "required": [
@@ -23852,7 +23862,6 @@
                         "code": {
                           "type": "string",
                           "enum": [
-                            "FEDERATED_UNLINK_DISABLED",
                             "PASSWORD_REQUIRED"
                           ]
                         },
@@ -24180,7 +24189,7 @@
             }
           },
           "409": {
-            "description": "Username/email already taken, or the identity is already linked to a different user",
+            "description": "Username/email already taken, the identity is already linked to a different user, or the provider was switched off (PROVIDER_DISABLED)",
             "content": {
               "application/json": {
                 "schema": {
@@ -29749,8 +29758,7 @@
                           "enum": [
                             "PUBLIC_URL_UNAVAILABLE",
                             "INSECURE_ORIGIN",
-                            "INVALID_RP_ID",
-                            "LOCAL_SIGN_IN_DISABLED"
+                            "INVALID_RP_ID"
                           ]
                         }
                       },
@@ -30376,8 +30384,7 @@
                               "enum": [
                                 "PUBLIC_URL_UNAVAILABLE",
                                 "INSECURE_ORIGIN",
-                                "INVALID_RP_ID",
-                                "LOCAL_SIGN_IN_DISABLED"
+                                "INVALID_RP_ID"
                               ]
                             }
                           },
@@ -30428,9 +30435,6 @@
                     "hasPassword": {
                       "type": "boolean"
                     },
-                    "localSignInAllowed": {
-                      "type": "boolean"
-                    },
                     "totpEnabled": {
                       "type": "boolean"
                     }
@@ -30439,7 +30443,6 @@
                     "capability",
                     "passkeys",
                     "hasPassword",
-                    "localSignInAllowed",
                     "totpEnabled"
                   ]
                 }
@@ -140932,35 +140935,93 @@
         }
       }
     },
-    "/admin/auth": {
+    "/admin/auth/providers": {
       "get": {
         "tags": [
-          "admin.auth"
+          "admin.auth-providers"
         ],
         "security": [
           {
             "bearerAuth": []
           }
         ],
-        "summary": "Get the current auth:* settings",
+        "summary": "List the registered OAuth 2.0 / OIDC sign-in providers",
         "responses": {
           "200": {
-            "description": "Current authentication settings",
+            "description": "Providers in name order",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "requireThirdPartyAuth": {
-                      "type": "boolean"
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "plugin": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "oauth2",
+                              "oidc"
+                            ]
+                          },
+                          "buttonLabel": {
+                            "type": "string"
+                          },
+                          "configured": {
+                            "type": "boolean"
+                          },
+                          "syncsExternalRoles": {
+                            "type": "boolean"
+                          },
+                          "directory": {
+                            "type": "string",
+                            "enum": [
+                              "absent",
+                              "unconfigured",
+                              "configured"
+                            ]
+                          },
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "linkedUsers": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "usersWithoutOtherSignIn": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "plugin",
+                          "kind",
+                          "buttonLabel",
+                          "configured",
+                          "syncsExternalRoles",
+                          "directory",
+                          "enabled",
+                          "linkedUsers",
+                          "usersWithoutOtherSignIn"
+                        ]
+                      }
                     },
-                    "disablePasswordAuth": {
+                    "canSendPasswordReset": {
                       "type": "boolean"
                     }
                   },
                   "required": [
-                    "requireThirdPartyAuth",
-                    "disablePasswordAuth"
+                    "items",
+                    "canSendPasswordReset"
                   ]
                 }
               }
@@ -141006,210 +141067,7 @@
             }
           },
           "403": {
-            "description": "Admin permission required",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string",
-                          "enum": [
-                            "ADMIN_REQUIRED"
-                          ]
-                        },
-                        "message": {
-                          "type": "string",
-                          "enum": [
-                            "Admin permission required"
-                          ]
-                        },
-                        "redirectTo": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ]
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal server error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string",
-                          "enum": [
-                            "INTERNAL_ERROR"
-                          ]
-                        },
-                        "message": {
-                          "type": "string",
-                          "enum": [
-                            "Internal server error"
-                          ]
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ]
-                }
-              }
-            }
-          }
-        }
-      },
-      "put": {
-        "tags": [
-          "admin.auth"
-        ],
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "summary": "Update auth:* settings (requireThirdPartyAuth / disablePasswordAuth)",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "requireThirdPartyAuth": {
-                    "type": "boolean"
-                  },
-                  "disablePasswordAuth": {
-                    "type": "boolean"
-                  }
-                },
-                "required": [
-                  "requireThirdPartyAuth",
-                  "disablePasswordAuth"
-                ]
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Updated settings (re-read from in-memory cache)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "requireThirdPartyAuth": {
-                      "type": "boolean"
-                    },
-                    "disablePasswordAuth": {
-                      "type": "boolean"
-                    }
-                  },
-                  "required": [
-                    "requireThirdPartyAuth",
-                    "disablePasswordAuth"
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Enabling a third-party-dependent setting (requireThirdPartyAuth / disablePasswordAuth) is rejected because third-party sign-in was removed from core",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string",
-                          "enum": [
-                            "THIRD_PARTY_AUTH_UNAVAILABLE"
-                          ]
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ]
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Authentication required",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string",
-                          "enum": [
-                            "AUTHENTICATION_REQUIRED"
-                          ]
-                        },
-                        "message": {
-                          "type": "string",
-                          "enum": [
-                            "Authentication is required"
-                          ]
-                        },
-                        "redirectTo": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Admin permission required",
+            "description": "Admin web session required",
             "content": {
               "application/json": {
                 "schema": {
@@ -141286,8 +141144,8 @@
         }
       }
     },
-    "/admin/auth/providers": {
-      "get": {
+    "/admin/auth/providers/{name}": {
+      "patch": {
         "tags": [
           "admin.auth-providers"
         ],
@@ -141296,65 +141154,154 @@
             "bearerAuth": []
           }
         ],
-        "summary": "List the registered OAuth 2.0 / OIDC sign-in providers",
+        "summary": "Switch a sign-in provider on or off",
+        "description": "Switching off keeps the client settings and the linked accounts, so switching on again restores sign-in.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "name",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "enabled"
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "description": "Providers in name order",
+            "description": "The provider after the change",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "items": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "name": {
-                            "type": "string"
-                          },
-                          "plugin": {
-                            "type": "string"
-                          },
-                          "kind": {
-                            "type": "string",
-                            "enum": [
-                              "oauth2",
-                              "oidc"
-                            ]
-                          },
-                          "buttonLabel": {
-                            "type": "string"
-                          },
-                          "configured": {
-                            "type": "boolean"
-                          },
-                          "syncsExternalRoles": {
-                            "type": "boolean"
-                          },
-                          "directory": {
-                            "type": "string",
-                            "enum": [
-                              "absent",
-                              "unconfigured",
-                              "configured"
-                            ]
-                          }
-                        },
-                        "required": [
-                          "name",
-                          "plugin",
-                          "kind",
-                          "buttonLabel",
-                          "configured",
-                          "syncsExternalRoles",
-                          "directory"
-                        ]
-                      }
+                    "name": {
+                      "type": "string"
+                    },
+                    "plugin": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "oauth2",
+                        "oidc"
+                      ]
+                    },
+                    "buttonLabel": {
+                      "type": "string"
+                    },
+                    "configured": {
+                      "type": "boolean"
+                    },
+                    "syncsExternalRoles": {
+                      "type": "boolean"
+                    },
+                    "directory": {
+                      "type": "string",
+                      "enum": [
+                        "absent",
+                        "unconfigured",
+                        "configured"
+                      ]
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "linkedUsers": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "usersWithoutOtherSignIn": {
+                      "type": "integer",
+                      "minimum": 0
                     }
                   },
                   "required": [
-                    "items"
+                    "name",
+                    "plugin",
+                    "kind",
+                    "buttonLabel",
+                    "configured",
+                    "syncsExternalRoles",
+                    "directory",
+                    "enabled",
+                    "linkedUsers",
+                    "usersWithoutOtherSignIn"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "properties": {
+                            "fieldErrors": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "formErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "fieldErrors",
+                            "formErrors"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
                   ]
                 }
               }
@@ -141424,6 +141371,70 @@
                         "redirectTo": {
                           "type": "string"
                         }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND (no such sign-in provider)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "NOT_FOUND"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "WOULD_LOCK_OUT_SELF (you could no longer sign in) or NO_USABLE_PROVIDER (registration is external-only and no provider would be left); nothing was saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "$ref": "#/components/schemas/ErrorCode"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
                       },
                       "required": [
                         "code",
@@ -143023,6 +143034,13 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "registrationMethods": {
+                      "type": "string",
+                      "enum": [
+                        "all",
+                        "external-only"
+                      ]
                     }
                   },
                   "required": [
@@ -143030,7 +143048,8 @@
                     "registrationWhiteList",
                     "linkCardEnabled",
                     "htmlSanitizationEnabled",
-                    "trustedProxyCidrs"
+                    "trustedProxyCidrs",
+                    "registrationMethods"
                   ]
                 }
               }
@@ -143162,7 +143181,7 @@
           }
         ],
         "summary": "Partially update security:* settings",
-        "description": "Writes only the fields present in the body; an omitted field keeps its stored value. `{}` is a no-op 200. The saves run in order (linkCardEnabled, registrationMode / registrationWhiteList, htmlSanitizationEnabled, trustedProxyCidrs) and are not transactional: a 500 may leave earlier fields saved.",
+        "description": "Writes only the fields present in the body; an omitted field keeps its stored value. `{}` is a no-op 200. The saves run in order (linkCardEnabled, registrationMode / registrationWhiteList / registrationMethods, htmlSanitizationEnabled, trustedProxyCidrs) and are not transactional: a 500 may leave earlier fields saved.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -143194,6 +143213,13 @@
                     "items": {
                       "type": "string"
                     }
+                  },
+                  "registrationMethods": {
+                    "type": "string",
+                    "enum": [
+                      "all",
+                      "external-only"
+                    ]
                   }
                 }
               }
@@ -143233,6 +143259,13 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "registrationMethods": {
+                      "type": "string",
+                      "enum": [
+                        "all",
+                        "external-only"
+                      ]
                     }
                   },
                   "required": [
@@ -143240,7 +143273,8 @@
                     "registrationWhiteList",
                     "linkCardEnabled",
                     "htmlSanitizationEnabled",
-                    "trustedProxyCidrs"
+                    "trustedProxyCidrs",
+                    "registrationMethods"
                   ]
                 }
               }
@@ -143367,6 +143401,37 @@
                         "redirectTo": {
                           "type": "string"
                         }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "NO_USABLE_PROVIDER (registrationMethods external-only needs a usable sign-in provider; nothing was saved)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "$ref": "#/components/schemas/ErrorCode"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
                       },
                       "required": [
                         "code",
@@ -151492,8 +151557,7 @@
                             "code": {
                               "type": "string",
                               "enum": [
-                                "CANNOT_UNLINK_SELF",
-                                "PASSWORD_AUTH_DISABLED"
+                                "CANNOT_UNLINK_SELF"
                               ]
                             },
                             "message": {

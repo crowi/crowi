@@ -33,7 +33,6 @@
 
 import type { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
-import { isDisabledPasswordAuth } from 'src/models/config';
 import type { UserDocument } from 'src/models/user';
 import { syncExternalRoles } from 'src/service/page-access/external-role-sync';
 import { isDuplicateKeyError } from 'src/util/map-duplicate-key-error';
@@ -163,23 +162,14 @@ export async function resolveAuthProviderLinkReplay(
   return { kind: 'not_linked' };
 }
 
-/**
- * Unlink outcome. `password_required` covers BOTH guard failures on
- * purpose — "password auth is disabled instance-wide" and "you personally
- * have no password set" are the same actionable answer to the caller
- * ("you'd have no way back in"), and distinguishing them leaks instance
- * configuration to an endpoint that does not need to expose it. The
- * handler maps the disabled-instance case to its own error code because
- * that one IS fixed instance policy the user cannot act on.
- */
-export type UnlinkFederatedIdentityOutcome = { kind: 'unlinked' } | { kind: 'not_linked' } | { kind: 'password_auth_disabled' } | { kind: 'password_required' };
+/** Unlink outcome. `password_required`: without a password this account would have no way back in. */
+export type UnlinkFederatedIdentityOutcome = { kind: 'unlinked' } | { kind: 'not_linked' } | { kind: 'password_required' };
 
 /**
  * Remove `user`'s identity for `provider` and the journal row it leaves
  * behind, with NO precondition check — callers decide whether removal is
  * allowed (self-service `unlinkFederatedIdentity` below anchors on the
- * password guard; the admin path anchors on its own self/instance-policy
- * rules) and both must go through the exact same removal steps so neither
+ * password guard; the admin path anchors on its own self check) and both must go through the exact same removal steps so neither
  * one can reintroduce the f4143f14 regression on its own.
  *
  * Read the identity before removing anything: its `providerUserId` is what
@@ -260,16 +250,10 @@ export async function hasLinkedFederatedIdentity(crowi: Crowi, userId: UserDocum
  * what makes "don't strand the account" racy: two concurrent unlinks each
  * see the other's identity still present and both proceed, leaving an
  * account with no login method at all. Anchoring on the password instead
- * makes the guard depend on a document neither unlink touches — if
- * password auth is on and a password is set, that path survives any number
- * of concurrent unlinks; if password auth is off, no unlink is ever
- * allowed in the first place.
+ * makes the guard depend on a document neither unlink touches — if a
+ * password is set, that path survives any number of concurrent unlinks.
  */
 export async function unlinkFederatedIdentity(crowi: Crowi, user: UserDocument, provider: string): Promise<UnlinkFederatedIdentityOutcome> {
-  if (isDisabledPasswordAuth(crowi.getConfig())) {
-    return { kind: 'password_auth_disabled' };
-  }
-
   // `populateSecrets()` before `isPasswordSet()` — the password hash is
   // deliberately not on the ordinary `User` projection (same two-step
   // `handlers/me.ts` uses before every password-sensitive decision).

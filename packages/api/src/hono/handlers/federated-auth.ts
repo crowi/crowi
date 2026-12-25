@@ -35,16 +35,7 @@ import {
   startProviderLinkRoute,
   unlinkAuthProviderRoute,
 } from '@crowi/api-contract';
-import type {
-  AuthDriver,
-  AuthProfile,
-  AuthProfileInspection,
-  AuthVerifyResult,
-  OAuth2AuthDriver,
-  OAuthClientConfig,
-  OAuthTokens,
-  OidcAuthDriver,
-} from '@crowi/plugin-api';
+import type { AuthProfile, AuthProfileInspection, AuthVerifyResult, OAuth2AuthDriver, OAuthClientConfig, OAuthTokens, OidcAuthDriver } from '@crowi/plugin-api';
 import type { RouteHandler } from '@hono/zod-openapi';
 import Debug from 'debug';
 import type { Context } from 'hono';
@@ -57,6 +48,7 @@ import {
 } from 'src/auth/auth-provider-linking';
 import { classifyExternalRoles } from 'src/auth/external-roles';
 import { createUnavailableFederatedProfileTerminal, type FederatedProfileTerminal } from 'src/auth/federated-profile-terminal';
+import { type FederatedRouteDriver, getConfiguredFederatedDriver, getEnabledFederatedDriver, isProviderDisabled } from 'src/auth/sign-in-policy';
 import type Crowi from 'src/crowi';
 import { isTotpEnabled } from 'src/models/user-authentication-state';
 import { type AuthTestResultStore, createAuthTestResultStoreGetter } from 'src/service/auth-test-sign-in-store';
@@ -105,20 +97,8 @@ import { completeTestSignInCallback } from './federated-auth-test-sign-in';
 
 const debug = Debug('crowi:hono:handlers:federatedAuth');
 
-type FederatedRouteDriver = OAuth2AuthDriver | OidcAuthDriver;
-
-const isFederatedDriver = (driver: AuthDriver): driver is FederatedRouteDriver => driver.kind === 'oauth2' || driver.kind === 'oidc';
-
 /** The browser waits on the callback for this; a provider that does not answer ends in the failed sign-in page. */
 const TOKEN_EXCHANGE_TIMEOUT_MS = 10_000;
-
-/** The OAuth2/OIDC driver registered under `name`, or `null` when there is none or it has no client configuration. */
-export function getEnabledFederatedDriver(crowi: Crowi, name: string): FederatedRouteDriver | null {
-  const driver = crowi.getPlugins().auth.get(name);
-  if (!driver || !isFederatedDriver(driver)) return null;
-  if (driver.getClientConfig() == null) return null;
-  return driver;
-}
 
 export const PROVIDER_NOT_FOUND_BODY = { error: { code: 'NOT_FOUND' as const, message: 'Unknown or unconfigured provider' } };
 const HANDOFF_INVALID_BODY = {
@@ -535,8 +515,10 @@ export interface FederatedAuthRouteDeps {
   terminal: FederatedProfileTerminal;
   /** The terminal the confirmation-POST-side link branch calls after its fresh-User fence passes. */
   linkingTerminal: AuthProviderLinkingTerminal;
-  /** Enabled = registered, oauth2/oidc kind, and currently configured (design decision 1). */
+  /** The provider sign-in and linking may use: configured and not switched off. */
   getEnabledDriver: (name: string) => FederatedRouteDriver | null;
+  /** Configured, switched off or not: what the test sign-in uses, and how a switched-off provider is told from an unknown one. */
+  getConfiguredDriver: (name: string) => FederatedRouteDriver | null;
   /** Memoized accessor; every link handler calls this instead of constructing its own runtime. */
   getLinkCompletionRuntime: () => Promise<LinkCompletionRuntime>;
   /** Memoized accessor of the test sign-in result store. */
@@ -552,7 +534,7 @@ export interface FederatedAuthRouteDeps {
  * silently downgraded to sign-in.
  */
 export function buildProviderRedirect(deps: FederatedAuthRouteDeps): RouteHandler<typeof startFederatedProviderRoute, CrowiHonoBindings> {
-  const { crowi, stateUtil, getEnabledDriver } = deps;
+  const { crowi, stateUtil, getEnabledDriver, getConfiguredDriver } = deps;
   return async (c) => {
     // the raw URL
     // is inspected (not `c.req.valid('query')`, which the contract no
@@ -565,10 +547,14 @@ export function buildProviderRedirect(deps: FederatedAuthRouteDeps): RouteHandle
 
     const urls = crowi.getFederatedAuthPublicUrls();
     const { name } = c.req.valid('param');
-    const driver = urls ? getEnabledDriver(name) : null;
-    if (!urls || !driver) return c.json(PROVIDER_NOT_FOUND_BODY, 404);
-
     const { continue: continuePath, handoff_jwk: handoffJwkB64, handoff_proof: handoffProofB64 } = c.req.valid('query');
+    const driver = urls ? getEnabledDriver(name) : null;
+    if (!urls || !driver) {
+      if (urls && isProviderDisabled(crowi, name) && getConfiguredDriver(name)) {
+        return c.redirect(buildLoginErrorUrl(urls.webUrl, 'provider_disabled', continuePath), 302);
+      }
+      return c.json(PROVIDER_NOT_FOUND_BODY, 404);
+    }
 
     let publicJwk: webcrypto.JsonWebKey;
     try {
@@ -619,7 +605,7 @@ async function completeLinkCallback(
     error: string | undefined;
   },
 ): Promise<Response> {
-  const { crowi, stateUtil, getEnabledDriver, getLinkCompletionRuntime } = deps;
+  const { crowi, stateUtil, getConfiguredDriver, getLinkCompletionRuntime } = deps;
   const { name, returnedState, code, error } = input;
 
   // resolved
@@ -628,7 +614,7 @@ async function completeLinkCallback(
   // resolution — and even the state-pattern check — happen first,
   // independent of the ordinary sign-in branch's own cookie-first order.
   const urls = crowi.getFederatedAuthPublicUrls();
-  const driver = urls ? getEnabledDriver(name) : null;
+  const driver = urls ? getConfiguredDriver(name) : null;
   if (!urls || !driver) {
     return c.json(PROVIDER_NOT_FOUND_BODY, 404);
   }
@@ -665,7 +651,7 @@ async function completeLinkCallback(
     return fail();
   }
 
-  if (error || !code) {
+  if (error || !code || isProviderDisabled(crowi, name)) {
     return fail();
   }
 
@@ -713,7 +699,7 @@ async function completeLinkCallback(
  * sender-constrained handoff code).
  */
 export function completeFederatedCallback(deps: FederatedAuthRouteDeps): RouteHandler<typeof callbackFederatedProviderRoute, CrowiHonoBindings> {
-  const { crowi, stateUtil, terminal, handoffStore, getEnabledDriver } = deps;
+  const { crowi, stateUtil, terminal, handoffStore, getConfiguredDriver } = deps;
   return async (c) => {
     const { name } = c.req.valid('param');
     const { code, state: returnedState, error } = c.req.valid('query');
@@ -743,12 +729,15 @@ export function completeFederatedCallback(deps: FederatedAuthRouteDeps): RouteHa
     // a 404 per the contract, never folded into the generic
     // `invalid_state` login redirect (which requires a resolved `driver`
     // to even reach — see design decision 1).
-    const driver = urls ? getEnabledDriver(name) : null;
+    const driver = urls ? getConfiguredDriver(name) : null;
     if (!urls || !driver) {
       return c.json(PROVIDER_NOT_FOUND_BODY, 404);
     }
 
     const state = stateUtil.verify(rawCookie, name);
+    if (isProviderDisabled(crowi, name)) {
+      return c.redirect(buildLoginErrorUrl(urls.webUrl, 'provider_disabled', state?.continuePath), 302);
+    }
     // Cookie signature/expiry/provider (all inside `verify`) PLUS a
     // constant-time comparison against the IdP-echoed `state` query
     // parameter — the classic OAuth "state" CSRF defense, redundant with
@@ -926,13 +915,15 @@ export function startProviderLink(deps: FederatedAuthRouteDeps): RouteHandler<ty
  * never mutates the store.
  */
 export function getProviderLinkCompletion(deps: FederatedAuthRouteDeps): RouteHandler<typeof getProviderLinkCompletionRoute, CrowiHonoBindings> {
-  const { getLinkCompletionRuntime } = deps;
+  const { crowi, getLinkCompletionRuntime } = deps;
   return async (c) => {
     if (!isWebSession(c)) return c.json(NOT_WEB_SESSION_BODY, 403);
     const user = c.get('user');
     if (!user) return c.json(AUTH_REQUIRED_BODY, 401);
 
     const { name, code } = c.req.valid('param');
+
+    if (isProviderDisabled(crowi, name)) return c.json(LINK_COMPLETION_NOT_FOUND_BODY, 404);
 
     try {
       const runtime = await getLinkCompletionRuntime();
@@ -969,6 +960,8 @@ export function completeProviderLink(deps: FederatedAuthRouteDeps): RouteHandler
 
     const { name, code } = c.req.valid('param');
     const userId = user._id.toString();
+    // Before anything is consumed, so the code still works once the provider is switched back on.
+    if (isProviderDisabled(crowi, name)) return c.json(LINK_COMPLETION_NOT_FOUND_BODY, 404);
 
     try {
       const runtime = await getLinkCompletionRuntime();
@@ -1046,6 +1039,7 @@ export const registerFederatedAuthRoutes = (app: CrowiRouteApp, crowi: Crowi, op
   const User = crowi.model('User');
 
   const getEnabledDriver = (name: string) => getEnabledFederatedDriver(crowi, name);
+  const getConfiguredDriver = (name: string) => getConfiguredFederatedDriver(crowi, name);
 
   // lazy,
   // closure-memoized to at most ONE construction for the lifetime of this
@@ -1069,6 +1063,7 @@ export const registerFederatedAuthRoutes = (app: CrowiRouteApp, crowi: Crowi, op
     terminal,
     linkingTerminal,
     getEnabledDriver,
+    getConfiguredDriver,
     getLinkCompletionRuntime,
     getAuthTestResultStore: options.getAuthTestResultStore ?? createAuthTestResultStoreGetter(crowi),
   };
@@ -1159,7 +1154,7 @@ export const registerFederatedAuthRoutes = (app: CrowiRouteApp, crowi: Crowi, op
         const UserIdentity = crowi.model('UserIdentity');
         const fence = outcome.record.identityFence;
         const identityStillLinked = await UserIdentity.exists({ userId: fence.userId, provider: fence.provider, providerUserId: fence.providerUserId });
-        if (!identityStillLinked) {
+        if (!identityStillLinked || isProviderDisabled(crowi, fence.provider)) {
           return c.json(HANDOFF_INVALID_BODY, 401);
         }
 
@@ -1178,9 +1173,13 @@ export const registerFederatedAuthRoutes = (app: CrowiRouteApp, crowi: Crowi, op
       try {
         const UserIdentity = crowi.model('UserIdentity');
         const rows = await UserIdentity.find({ userId: user._id });
-        // Slugs only — the settings screen decides Link vs Unlink from
-        // this and needs nothing else. See the response schema's comment.
-        const identities = rows.map((row) => ({ provider: row.provider })).sort((a, b) => a.provider.localeCompare(b.provider));
+        // The label comes along because a switched-off provider is no longer in the public list.
+        const identities = rows
+          .map(({ provider }) => {
+            const driver = crowi.getPlugins().auth.get(provider);
+            return driver && driver.kind !== 'credential' ? { provider, label: driver.buttonLabel } : { provider };
+          })
+          .sort((a, b) => a.provider.localeCompare(b.provider));
         return c.json({ identities }, 200);
       } catch (err) {
         debug('listing linked identities failed: %s', (err as Error).message);
@@ -1204,16 +1203,6 @@ export const registerFederatedAuthRoutes = (app: CrowiRouteApp, crowi: Crowi, op
             return c.body(null, 204);
           case 'not_linked':
             return c.json({ error: { code: 'NOT_FOUND' as const, message: 'No identity is linked for this provider' } }, 404);
-          case 'password_auth_disabled':
-            return c.json(
-              {
-                error: {
-                  code: 'FEDERATED_UNLINK_DISABLED' as const,
-                  message: 'Password sign-in is disabled on this instance, so provider accounts cannot be disconnected',
-                },
-              },
-              409,
-            );
           case 'password_required':
             return c.json({ error: { code: 'PASSWORD_REQUIRED' as const, message: 'Set a password before disconnecting this provider account' } }, 409);
           default: {

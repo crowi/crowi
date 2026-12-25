@@ -2,17 +2,26 @@ import type { SecuritySettings, UpdateSecuritySettingsRequest } from '@crowi/api
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { mutateAsync, isPendingRef, useAuthProviders, useAdminSecuritySettings } = vi.hoisted(() => ({
+const { mutateAsync, isPendingRef, useAuthProviders, useAdminSecuritySettings, admin, setEnabled, usePasskeyCapability, refetch } = vi.hoisted(() => ({
   mutateAsync: vi.fn(),
   isPendingRef: { value: false },
   useAuthProviders: vi.fn(),
   useAdminSecuritySettings: vi.fn(),
+  admin: { useAdminAuthProviders: vi.fn(), error: { current: null as Error | null } },
+  setEnabled: vi.fn(),
+  usePasskeyCapability: vi.fn(),
+  refetch: vi.fn(),
 }));
 vi.mock('@/lib/use-admin-security', () => ({
   useAdminSecuritySettings,
   useUpdateAdminSecuritySettings: () => ({ mutateAsync, isPending: isPendingRef.value }),
 }));
 vi.mock('@/lib/use-auth-providers', () => ({ useAuthProviders }));
+vi.mock('@/lib/use-admin-auth-providers', () => ({
+  useAdminAuthProviders: admin.useAdminAuthProviders,
+  useSetAuthProviderEnabled: () => ({ mutate: setEnabled, reset: vi.fn(), isPending: false, error: admin.error.current }),
+}));
+vi.mock('@/lib/use-passkeys', () => ({ usePasskeyCapability }));
 
 import { m } from '@paraglide/messages.js';
 import AdminAuthPage from './page';
@@ -24,11 +33,33 @@ const BASE_SETTINGS: SecuritySettings = {
   linkCardEnabled: true,
   htmlSanitizationEnabled: true,
   trustedProxyCidrs: [],
+  registrationMethods: 'all',
 };
+
+const provider = (overrides: Record<string, unknown> = {}) => ({
+  name: 'google',
+  plugin: '@crowi/plugin-google',
+  kind: 'oidc',
+  buttonLabel: 'Google',
+  configured: true,
+  syncsExternalRoles: false,
+  directory: 'absent',
+  enabled: true,
+  linkedUsers: 0,
+  usersWithoutOtherSignIn: 0,
+  ...overrides,
+});
+
+const listing = (items: unknown[], canSendPasswordReset = true) =>
+  admin.useAdminAuthProviders.mockReturnValue({ data: { items, canSendPasswordReset }, isLoading: false, error: null, refetch });
 
 beforeEach(() => {
   useAdminSecuritySettings.mockReturnValue({ data: BASE_SETTINGS, isLoading: false, error: null });
   useAuthProviders.mockReturnValue({ data: [], isLoading: false, error: null });
+  listing([]);
+  usePasskeyCapability.mockReturnValue({ capability: null });
+  admin.error.current = null;
+  setEnabled.mockReset();
 });
 
 afterEach(() => {
@@ -40,25 +71,95 @@ afterEach(() => {
 const submitButton = () => screen.getByRole('button', { name: m['admin.common.submit']() });
 const sentPayload = () => mutateAsync.mock.calls[0][0] as UpdateSecuritySettingsRequest;
 const methods = () => screen.getAllByRole('listitem').map((item) => item.textContent);
+const toggleOf = (name: string) => screen.getByRole('switch', { name: m['admin.auth.provider_switch_label']({ provider: name }) });
 
 describe('AdminAuthPage', () => {
-  it('lists the password and every provider the login screen offers', () => {
-    useAuthProviders.mockReturnValue({ data: [{ name: 'google', buttonLabel: 'Google' }], isLoading: false, error: null });
+  it('lists the password and every registered provider with a switch, set up or not', () => {
+    listing([provider(), provider({ name: 'okta', buttonLabel: 'Okta', configured: false, enabled: false })]);
     render(<AdminAuthPage />);
-    expect(methods()).toEqual([m['admin.auth.method_password'](), 'Google']);
+
+    expect(methods()[0]).toBe(m['admin.auth.method_password']());
+    expect(toggleOf('Google')).toHaveAttribute('aria-checked', 'true');
+    expect(toggleOf('Okta')).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByText(m['admin.auth.provider_unconfigured'](), { exact: false })).toBeInTheDocument();
+    expect(screen.getAllByRole('switch')).toHaveLength(2);
   });
 
-  it('lists the password alone, and where to add a provider, when none is configured', () => {
+  it.each([
+    ['the wiki can use them, whatever this browser can', { available: true }, true],
+    ['the wiki cannot use them', { available: false, reason: 'INSECURE_ORIGIN' }, false],
+    ['the answer is not there', null, false],
+  ])('shows a passkey row only when %s', (_label, capability, shown) => {
+    usePasskeyCapability.mockReturnValue({ capability, serverAvailable: false, usable: false });
     render(<AdminAuthPage />);
-    expect(methods()).toEqual([m['admin.auth.method_password']()]);
-    expect(screen.getByRole('link', { name: m['admin.auth.methods_plugins_link']() })).toHaveAttribute('href', '/admin/plugins');
+
+    expect(methods()).toEqual([m['admin.auth.method_password'](), ...(shown ? [m['admin.auth.method_passkey']()] : [])]);
+    expect(screen.queryByRole('switch')).toBeNull();
+  });
+
+  it('switches on at once, and asks before switching off', async () => {
+    listing([provider({ linkedUsers: 24, usersWithoutOtherSignIn: 3 }), provider({ name: 'okta', buttonLabel: 'Okta', enabled: false })]);
+    render(<AdminAuthPage />);
+
+    fireEvent.click(toggleOf('Okta'));
+    expect(setEnabled).toHaveBeenLastCalledWith({ name: 'okta', enabled: true });
+
+    fireEvent.click(toggleOf('Google'));
+    const dialog = screen.getByRole('alertdialog');
+    expect(dialog).toHaveTextContent(m['admin.auth.disable_linked']({ count: 24 }));
+    expect(dialog).toHaveTextContent(m['admin.auth.disable_without_other']({ count: 3 }));
+    expect(refetch).toHaveBeenCalled();
+    expect(setEnabled).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: m['admin.auth.disable_confirm']() }));
+    expect(setEnabled).toHaveBeenLastCalledWith({ name: 'google', enabled: false });
+  });
+
+  it.each([
+    [true, m['admin.auth.disable_recoverable']()],
+    [false, m['admin.auth.disable_stranded']()],
+  ])('says how people get back in when password reset mail can be sent: %s', (canSendPasswordReset, text) => {
+    listing([provider({ linkedUsers: 2, usersWithoutOtherSignIn: 2 })], canSendPasswordReset);
+    render(<AdminAuthPage />);
+    fireEvent.click(toggleOf('Google'));
+    expect(screen.getByRole('alertdialog')).toHaveTextContent(text);
+  });
+
+  it('leaves out the counts when nobody is linked', () => {
+    listing([provider()]);
+    render(<AdminAuthPage />);
+    fireEvent.click(toggleOf('Google'));
+    expect(screen.getByRole('alertdialog')).not.toHaveTextContent(m['admin.auth.disable_linked']({ count: 0 }));
+  });
+
+  it('shows why a switch was refused', () => {
+    admin.error.current = new Error(m['errors.would_lock_out_self']());
+    render(<AdminAuthPage />);
+    expect(screen.getByText(m['errors.would_lock_out_self']())).toBeInTheDocument();
+  });
+
+  it('warns that registration is stopped when external-only has no usable provider', () => {
+    useAdminSecuritySettings.mockReturnValue({ data: { ...BASE_SETTINGS, registrationMethods: 'external-only' }, isLoading: false, error: null });
+    render(<AdminAuthPage />);
+    expect(screen.getByText(m['admin.auth.external_only_broken']())).toBeInTheDocument();
+  });
+
+  it('says why external-only cannot be chosen, and notes open registration by any external account', () => {
+    const { unmount } = render(<AdminAuthPage />);
+    expect(screen.getByText(m['admin.auth.external_only_unavailable']())).toBeInTheDocument();
+    expect(screen.queryByText(m['admin.auth.open_to_any_external']())).toBeNull();
+    unmount();
+
+    useAuthProviders.mockReturnValue({ data: [{ name: 'google', buttonLabel: 'Google' }] });
+    render(<AdminAuthPage />);
+    expect(screen.getByText(m['admin.auth.open_to_any_external']())).toBeInTheDocument();
+    expect(screen.queryByText(m['admin.auth.external_only_unavailable']())).toBeNull();
   });
 
   it('keeps the registration settings usable when the providers cannot be loaded', () => {
-    useAuthProviders.mockReturnValue({ data: undefined, isLoading: false, error: new Error('providers down') });
+    admin.useAdminAuthProviders.mockReturnValue({ data: undefined, isLoading: false, error: new Error('providers down'), refetch });
     render(<AdminAuthPage />);
     expect(screen.getByText('providers down')).toBeTruthy();
-    expect(screen.getByRole('combobox')).not.toBeDisabled();
+    expect(screen.getAllByRole('combobox')[0]).not.toBeDisabled();
   });
 });
 
@@ -117,7 +218,7 @@ describe('RegistrationForm', () => {
     isPendingRef.value = true;
     render(<RegistrationForm settings={BASE_SETTINGS} />);
     expect(screen.getByRole('textbox')).toBeDisabled();
-    expect(screen.getByRole('combobox')).toBeDisabled();
+    for (const select of screen.getAllByRole('combobox')) expect(select).toBeDisabled();
     expect(screen.getByRole('button', { name: m['admin.common.submit_pending']() })).toBeDisabled();
   });
 });
