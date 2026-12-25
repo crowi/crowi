@@ -1,7 +1,7 @@
 'use client';
 
 import type { PageAccessInheritedFrom, PageAccessPolicy } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import type * as React from 'react';
 import { useState } from 'react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';

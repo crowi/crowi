@@ -1,6 +1,6 @@
 'use client';
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import Link from 'next/link';
 import { useEffect, useId, useRef, useState } from 'react';
 import { PasskeySignIn } from '@/components/passkey/passkey-sign-in';

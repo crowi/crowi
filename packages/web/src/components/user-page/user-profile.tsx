@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { Bookmark, FileText } from 'lucide-react';
 import { UserAvatar } from '@/components/user-avatar';
 import type { UserPublic } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 // 'subpages' has no stat pill in the header (see the AC: the tab exists but
 // the profile stat row is unchanged) — it is only reachable by clicking the

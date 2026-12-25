@@ -1,7 +1,7 @@
 'use client';
 
 import type { AdminUserListItem, ResetTwoFactorResponse } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { Loader2 } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { userLabel } from '@/components/admin/user-action-dialogs';

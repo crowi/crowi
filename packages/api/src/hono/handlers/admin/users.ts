@@ -17,6 +17,7 @@ import { adminUsersRoutes, type InvitedUserResult } from '@crowi/api-contract';
 import Debug from 'debug';
 
 import { hasLinkedFederatedIdentity, removeIdentityAndJournal } from 'src/auth/auth-provider-linking';
+import { isPasswordSignInAdminOnly } from 'src/auth/sign-in-policy';
 import type Crowi from 'src/crowi';
 import type { UserDocument, UserModel } from 'src/models/user';
 import { appendAdminActionAudit } from 'src/service/admin-action-audit';
@@ -71,6 +72,12 @@ const emailLockedByFederatedIdentityBody = {
 } as const;
 const cannotUnlinkSelfBody = {
   error: { code: 'CANNOT_UNLINK_SELF' as const, message: 'An admin cannot unlink their own federated identity from here' as const },
+} as const;
+const adminPasswordRequiredBody = {
+  error: {
+    code: 'ADMIN_PASSWORD_REQUIRED' as const,
+    message: 'Password sign-in is for administrators only, so an administrator needs a password' as const,
+  },
 } as const;
 const notLinkedBody = {
   error: { code: 'NOT_LINKED' as const, message: 'This user has no identity for that provider' as const },
@@ -325,6 +332,10 @@ export const registerAdminUsersRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
       try {
         const user = (await User.findById(id)) as UserDocument | null;
         if (!user) return c.json(userNotFoundBody, 404);
+        // Checked at promotion time only: an administrator who has no password later is not demoted.
+        if (!user.admin && isPasswordSignInAdminOnly(crowi) && !(await user.populateSecrets()).isPasswordSet()) {
+          return c.json(adminPasswordRequiredBody, 409);
+        }
         const updated = await promisifyMethod<UserDocument>((cb) => user.makeAdmin(cb));
         return c.json({ user: toAdminUserPublic(updated) }, 200);
       } catch (err) {

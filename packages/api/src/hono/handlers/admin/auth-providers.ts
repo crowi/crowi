@@ -14,9 +14,12 @@ import {
   hasUsableProvider,
   isProviderDisabled,
   readDisabledProviders,
+  readPasswordSignInScope,
   readRegistrationMethods,
 } from 'src/auth/sign-in-policy';
 import type Crowi from 'src/crowi';
+import { resolvePasskeyCapability } from 'src/service/passkey-capability';
+import { canSendPasswordReset } from 'src/service/password-reset-link';
 import { runExternalRoleSyncNow } from 'src/service/page-access/external-role-sync-now';
 import { createLogger } from 'src/util/logger';
 
@@ -42,7 +45,7 @@ async function listProviderRows(crowi: Crowi) {
   return listFederatedAuthProviders(crowi).map((provider) => ({
     ...provider,
     enabled: !isProviderDisabled(crowi, provider.name),
-    ...(counts.get(provider.name) ?? { linkedUsers: 0, usersWithoutOtherSignIn: 0 }),
+    ...(counts.get(provider.name) ?? { linkedUsers: 0, usersWithoutOtherSignIn: 0, usersNeedingSetup: 0 }),
   }));
 }
 
@@ -50,8 +53,15 @@ export const registerAdminAuthProvidersRoutes = (app: CrowiRouteApp, crowi: Crow
   app
     .openapi(adminAuthProvidersRoutes.listAuthProvidersRoute, async (c) => {
       try {
-        const canSendPasswordReset = crowi.getMailer().isConfigured() && Boolean(crowi.getBaseUrl());
-        return c.json({ items: await listProviderRows(crowi), canSendPasswordReset }, 200);
+        return c.json(
+          {
+            items: await listProviderRows(crowi),
+            canSendPasswordReset: canSendPasswordReset(crowi),
+            passwordSignInScope: readPasswordSignInScope(crowi),
+            passkeyAvailable: resolvePasskeyCapability(crowi).available,
+          },
+          200,
+        );
       } catch (err) {
         logFailure('list-providers', err);
         return c.json(INTERNAL_ERROR_BODY, 500);

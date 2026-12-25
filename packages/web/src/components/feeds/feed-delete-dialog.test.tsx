@@ -8,7 +8,7 @@ vi.mock('@/lib/api-client', () => ({
   apiClient: { feeds: { ':id': { $delete: remove } }, admin: { feeds: { ':id': { $delete: adminRemove } } } },
 }));
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { FeedDeleteDialog, type FeedDeleteMode } from './feed-delete-dialog';
 
 const onOpenChange = vi.fn();

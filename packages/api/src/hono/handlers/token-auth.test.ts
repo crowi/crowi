@@ -3,6 +3,10 @@ import request from 'supertest';
 import { app, crowi, INVALID_USERNAME_CASES } from 'src/test/setup';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
 import { createJwtUtil } from 'src/util/jwt';
+import { enrollTotpForTest, totpCodeForTest } from 'src/test/mfa-fixtures';
+import { PASSKEY_ORIGIN, PASSKEY_RP_ID, usePublicWebUrl } from 'src/test/passkey-http';
+import { createSignInUser, linkIdentity, setPasswordSignInScope, SIGN_IN_PASSWORD, useUsableProviders } from 'src/test/password-sign-in';
+import { preauthCookie, verifySecondFactor, withOrigin } from 'src/test/two-factor-http';
 
 /**
  * RFC-0006 Phase 4 Batch 1 — integration tests for the migrated
@@ -489,5 +493,82 @@ describe('Routes /api/auth (Hono)', () => {
       expect(res.status).toBe(401);
       expect(res.body.error.code).toBe('AUTHENTICATION_REQUIRED');
     });
+  });
+});
+
+describe('POST /api/auth/login while password sign-in is for administrators only', () => {
+  let configSnapshot: ConfigRow[];
+  let previousUrls: typeof crowi.federatedAuthPublicUrls;
+  const login = (email: string, password = SIGN_IN_PASSWORD) => withOrigin(request(app).post('/api/auth/login')).send({ email, password });
+  const withPasskey = (userId: unknown) =>
+    crowi
+      .model('User')
+      .collection.updateOne({ _id: userId as never }, { $set: { 'mfa.passkeys': [{ id: 'k', rpId: PASSKEY_RP_ID, credentialId: `secret-${userId}` }] } });
+
+  beforeAll(async () => {
+    previousUrls = crowi.federatedAuthPublicUrls;
+    configSnapshot = await snapshotCrowiConfig(crowi);
+    await crowi.model('Config').applicationInstall();
+    await crowi.getConfigService().load();
+  });
+
+  beforeEach(async () => {
+    usePublicWebUrl(PASSKEY_ORIGIN);
+    useUsableProviders('zeta');
+    await setPasswordSignInScope('admins-only');
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  afterAll(async () => {
+    crowi.federatedAuthPublicUrls = previousUrls;
+    await restoreCrowiConfig(crowi, configSnapshot);
+  });
+
+  it('signs an administrator in, asking for the second factor they enrolled', async () => {
+    const admin = await createSignInUser({ admin: true });
+    await linkIdentity(admin.id, 'zeta');
+    expect((await login(admin.email)).status).toBe(200);
+
+    const { secret } = await enrollTotpForTest(crowi, admin.id);
+    const pending = await login(admin.email);
+    expect(pending.status).toBe(202);
+    const verified = await verifySecondFactor({
+      challengeToken: pending.body.challengeToken,
+      cookie: preauthCookie(pending).value,
+      code: await totpCodeForTest(secret, new Date()),
+    });
+    expect(verified.status).toBe(200);
+    expect(verified.body.signInSetupRequired).toBeUndefined();
+  });
+
+  it('refuses a non-administrator with another way in, naming only what they can use', async () => {
+    const linked = await createSignInUser();
+    await linkIdentity(linked.id, 'zeta');
+    const refused = await login(linked.email);
+    expect(refused.status).toBe(403);
+    expect(refused.body).toEqual({
+      error: { code: 'PASSWORD_SIGN_IN_NOT_ALLOWED', message: expect.any(String) },
+      providers: [{ name: 'zeta', buttonLabel: 'zeta' }],
+      passkey: false,
+    });
+
+    const keyHolder = await createSignInUser();
+    await withPasskey(keyHolder.id);
+    const res = await login(keyHolder.email);
+    expect(res.status).toBe(403);
+    expect(res.body).toMatchObject({ providers: [], passkey: true });
+    expect(JSON.stringify(res.body)).not.toContain(`secret-${keyHolder.id}`);
+  });
+
+  it('answers a wrong password as it always did, whether or not the account has another way in', async () => {
+    const linked = await createSignInUser();
+    await linkIdentity(linked.id, 'zeta');
+    const bare = await createSignInUser();
+    for (const user of [linked, bare]) {
+      const res = await login(user.email, 'not the password');
+      expect([res.status, res.body.error.code]).toEqual([401, 'INVALID_CREDENTIALS']);
+      expect(res.body.providers).toBeUndefined();
+    }
   });
 });

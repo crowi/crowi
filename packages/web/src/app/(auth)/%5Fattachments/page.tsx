@@ -1,6 +1,6 @@
 'use client';
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { useSearchParams } from 'next/navigation';
 import { Suspense } from 'react';
 import { AttachmentUsageView } from '@/components/page-view/attachment-usage-view';

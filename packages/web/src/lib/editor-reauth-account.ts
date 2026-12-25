@@ -6,8 +6,15 @@
 
 import { getAccessToken, getRefreshToken } from './auth-token';
 
-/** `two-factor-setup` asks for two-step verification to be set up; the others for signing in again, and outrank it. */
-export type ReauthReason = 'expired' | 'account-changed' | 'account-unknown' | 'two-factor-setup';
+/**
+ * `two-factor-setup` and `sign-in-method-setup` ask for something to be set up; the others for signing in again, and
+ * outrank them.
+ */
+export type ReauthReason = 'expired' | 'account-changed' | 'account-unknown' | 'two-factor-setup' | 'sign-in-method-setup';
+
+export function isSetupReason(reason: ReauthReason): boolean {
+  return reason === 'two-factor-setup' || reason === 'sign-in-method-setup';
+}
 
 /** `undefined`: no editor is mounted. `null`: mounted, but who opened it is unknown. */
 let editorOwner: string | null | undefined;
@@ -24,14 +31,14 @@ export function setEditorOwner(owner: string | null | undefined): void {
  * The claims of a JWT payload (no signature verification: they only tell whose
  * credential a token is, and of which kind). `null` when absent or unreadable.
  */
-export function readClaims(token: string | null): { userId?: unknown; type?: unknown } | null {
+export function readClaims(token: string | null): { userId?: unknown; type?: unknown; amr?: unknown } | null {
   if (!token) return null;
   const payload = token.split('.')[1];
   if (!payload) return null;
   try {
     const b64 = payload.replace(/-/g, '+').replace(/_/g, '/');
     const json = atob(b64.padEnd(b64.length + ((4 - (b64.length % 4)) % 4), '='));
-    return JSON.parse(json) as { userId?: unknown; type?: unknown } | null;
+    return JSON.parse(json) as { userId?: unknown; type?: unknown; amr?: unknown } | null;
   } catch {
     return null;
   }
@@ -41,6 +48,12 @@ export function readClaims(token: string | null): { userId?: unknown; type?: unk
 export function readUserId(token: string | null): string | null {
   const userId = readClaims(token)?.userId;
   return typeof userId === 'string' && userId !== '' ? userId : null;
+}
+
+/** Whether the session of `token` may only set up a sign-in method (the `amr` claim the api gives it). */
+export function needsSignInSetup(token: string | null): boolean {
+  const amr = readClaims(token)?.amr;
+  return Array.isArray(amr) && amr.includes('password_setup');
 }
 
 /**

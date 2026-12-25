@@ -1,7 +1,7 @@
 'use client';
 
 import type { FeedSchemaConditionDoc } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { Plus } from 'lucide-react';
 import { type Ref, useId, useRef } from 'react';
 import { Button } from '@/components/ui/button';

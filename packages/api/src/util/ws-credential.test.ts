@@ -3,6 +3,7 @@ import { type Context, Hono } from 'hono';
 import jwt from 'jsonwebtoken';
 import { Types } from 'mongoose';
 import { createJwtAuth, type HonoAuthVariables } from 'src/hono/middleware/auth';
+import { setPasswordSignInScope } from 'src/test/password-sign-in';
 import { saveTwoFactorRequirement } from 'src/service/two-factor-requirement';
 import { crowi, Fixture } from 'src/test/setup';
 import { createJwtUtil } from './jwt';
@@ -162,5 +163,18 @@ describe('liveness rules per credential kind and refs from each auth context', (
     expect(await statusFor({ exp: later })).toBe(200);
     expect(await statusFor({})).toBe(401);
     expect(await statusFor({ exp: later + 0.5 })).toBe(401);
+  });
+});
+
+describe('saving who may sign in with a password', () => {
+  it('keeps the connection credential of an existing web session alive', async () => {
+    const User = crowi.model('User');
+    const [user] = await Fixture.generate('User', [{ name: 'Ws Scope', username: 'ws-scope', email: 'ws-scope@example.com', status: User.STATUS_ACTIVE }]);
+    await setPasswordSignInScope('admins-only');
+    try {
+      expect(await checkWsCredential(crowi, String(user._id), { kind: 'web', authVersion: 0 }, 'pages:read')).toBe('live');
+    } finally {
+      await setPasswordSignInScope('all');
+    }
   });
 });

@@ -17,7 +17,11 @@
  * change.
  */
 
+import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { createLocalDriver } from '@crowi/plugin-storage-local';
 import { getRequestListener } from '@hono/node-server';
 import type { Http2Bindings, HttpBindings } from '@hono/node-server';
 import { faker } from '@faker-js/faker';
@@ -105,6 +109,9 @@ export let crowi: Crowi;
  * second one on top would just be redundant.
  */
 export let app: Server;
+
+/** Where this file's uploads go; removed when the file ends. */
+export let uploadRoot: string;
 
 /**
  * Response barrier (test harness only).
@@ -241,6 +248,15 @@ beforeAll(async () => {
     // is not leaves `afterEach` an instance instead of `undefined`.
     () => seedLegacyActivationRow(MONGO_URI),
   );
+
+  // The booted driver writes to `data/uploads` under the working directory, where the files would outlive the run. It is
+  // redirected here because a stored `rootDir` would make the database look like an installed wiki. The registered object
+  // is kept and only its methods are replaced: attachment delivery looks the driver up in the registry by identity, and
+  // serves an unregistered one without validators.
+  uploadRoot = await mkdtemp(path.join(os.tmpdir(), 'crowi-test-uploads-'));
+  const bootedStorage = crowi.getPlugins().active.storage;
+  if (!bootedStorage) throw new Error('[test-harness] setup.ts: no storage driver is active after boot');
+  Object.assign(bootedStorage, createLocalDriver({ rootDir: uploadRoot }));
 
   // The boot has built every collection and index by now and no test has run, so this is the shape later files on
   // every worker are emptied back to (`worker-db.js`).
@@ -400,7 +416,11 @@ afterAll(async () => {
     // regardless of whether the close above succeeded, warned, or was
     // skipped — see this block's structure and `closeSharedServer`'s doc
     // comment.
-    await crowi.teardownForCli();
+    try {
+      await crowi.teardownForCli();
+    } finally {
+      if (uploadRoot) await rm(uploadRoot, { recursive: true, force: true });
+    }
   }
 }, 60000);
 

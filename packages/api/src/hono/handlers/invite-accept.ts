@@ -13,6 +13,7 @@
 import { inviteAcceptRoutes } from '@crowi/api-contract';
 import Debug from 'debug';
 
+import { resolveInteractiveSessionOutcome, signInSetupFlag } from 'src/auth/sign-in-policy';
 import type Crowi from 'src/crowi';
 import { canIssueTwoFactorChallenge, completeInteractiveAuth } from 'src/service/interactive-auth';
 import { createMailTokenUtil } from 'src/util/mail-token';
@@ -91,10 +92,13 @@ export const registerInviteAcceptRoutes = (app: CrowiRouteApp, crowi: Crowi) => 
           return c.json(ALREADY_ACCEPTED_BODY, 409);
         }
 
+        const outcome = await resolveInteractiveSessionOutcome(crowi, activated, ['invite']);
+        if (outcome.kind === 'no-session') return c.json({ user: toAuthUser(activated), signInMethodRequired: true as const }, 200);
+
         const bindingValue = readPreauthBinding(c);
         const result = await completeInteractiveAuth(crowi, {
           user: activated,
-          source: { kind: 'invite', amr: ['invite'] },
+          source: { kind: 'invite', amr: outcome.amr },
           challengePurpose: 'login',
           bindingSecret: bindingValue,
           requestOrigin,
@@ -104,7 +108,7 @@ export const registerInviteAcceptRoutes = (app: CrowiRouteApp, crowi: Crowi) => 
         }
         if (result.kind === 'origin_rejected') return c.json(AUTH_REQUEST_REJECTED_BODY, 403);
         if (result.kind === 'unavailable') return c.json(INVALID_TOKEN_BODY, 401);
-        return c.json({ ...result.tokens, user: toAuthUser(activated) }, 200);
+        return c.json({ ...result.tokens, user: toAuthUser(activated), ...signInSetupFlag(outcome.amr) }, 200);
       } catch (error) {
         // The username findOne pre-check can be raced; the unique index is the
         // final defence. Map its E11000 to the same 409 the pre-check returns.

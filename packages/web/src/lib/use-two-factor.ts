@@ -7,7 +7,7 @@ import type {
   TwoFactorSetupResponse,
   TwoFactorStatusResponse,
 } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiClient } from './api-client';
@@ -164,11 +164,11 @@ export function useRegenerateBackupCodes() {
 }
 
 /** Starting a provider link on an account with two-factor on; `run` resolves to the URL to leave for. */
-export function useConfirmProviderLink(provider: string) {
+export function useConfirmProviderLink(provider: string, continuePath?: string) {
   return useTwoFactorAction(
     async (factor: TwoFactorFactorRequest, signal): Promise<{ authorizationUrl: string }> => {
       const response = await apiClient.auth.providers[':name']['link-start'].$post(
-        { param: { name: encodeProviderOrThrow(provider) }, json: { factor } },
+        { param: { name: encodeProviderOrThrow(provider) }, json: { factor, ...(continuePath && { continuePath }) } },
         { init: { signal, credentials: 'include' } },
       );
       if (response.status !== 200) throw await toError(response);

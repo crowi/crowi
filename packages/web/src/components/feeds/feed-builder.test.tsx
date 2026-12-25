@@ -43,7 +43,7 @@ vi.mock('@/lib/use-app-info', () => ({ useAppInfo: () => ({ data: undefined }) }
 vi.mock('next/link', () => nextLinkMockModule());
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import EditFeedPage from '@/app/(auth)/%5Ffeeds/[id]/edit/page';
 import { feedKeys } from '@/lib/use-feeds';
 import { FeedBuilder, type FeedBuilderProps } from './feed-builder';

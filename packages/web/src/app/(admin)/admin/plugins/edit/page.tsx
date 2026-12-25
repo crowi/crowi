@@ -14,7 +14,7 @@ import { PluginConfigForm } from '@/components/admin/plugin-config-form';
 import { PluginDepsBanner } from '@/components/admin/plugin-deps-banner';
 import { useAdminAuthProviders } from '@/lib/use-admin-auth-providers';
 import { useAdminPluginConfig, useAdminPluginConfigs, useAdminPlugins } from '@/lib/use-admin-plugins';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 export default function AdminPluginEditPage() {
   return (

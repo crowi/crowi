@@ -6,7 +6,7 @@ import { getAccessToken } from './auth-token';
 import { subscribeAuthTokenChange } from './auth-token-store';
 import { useConnection } from './connection-context';
 import { readUserId } from './editor-reauth-account';
-import { TWO_FACTOR_SETUP_PATH } from './login-redirect';
+import { SIGN_IN_SETUP_PATH, TWO_FACTOR_SETUP_PATH } from './login-redirect';
 import { isReauthSuppressed, subscribeEditorRelease } from './session-reauth-context';
 import { subscribeTokenRefreshed } from './token-refresh-notifier';
 import { authKeys } from './use-auth';
@@ -100,16 +100,22 @@ export function AuthSync(): null {
     return () => window.removeEventListener('auth:session-expired', onSessionExpired);
   }, [queryClient]);
 
-  // The api refuses everything until two-step verification is set up (dispatched by api-client.ts). An open editor
-  // asks for it in its own dialog, so as to keep the buffer; anywhere else the setup screen takes over and leads back.
+  // The api refuses everything until something is set up (dispatched by api-client.ts). An open editor asks for it in
+  // its own dialog, so as to keep the buffer; anywhere else the setup screen takes over and leads back.
   useEffect(() => {
-    const onSetupRequired = () => {
+    const onSetupRequired = (setupPath: string) => () => {
       const { pathname, search } = window.location;
-      if (isReauthSuppressed() || pathname === TWO_FACTOR_SETUP_PATH) return;
-      window.location.assign(`${TWO_FACTOR_SETUP_PATH}?continue=${encodeURIComponent(`${pathname}${search}`)}`);
+      if (isReauthSuppressed() || pathname === setupPath) return;
+      window.location.assign(`${setupPath}?continue=${encodeURIComponent(`${pathname}${search}`)}`);
     };
-    window.addEventListener('auth:two-factor-setup-required', onSetupRequired);
-    return () => window.removeEventListener('auth:two-factor-setup-required', onSetupRequired);
+    const onTwoFactor = onSetupRequired(TWO_FACTOR_SETUP_PATH);
+    const onSignInMethod = onSetupRequired(SIGN_IN_SETUP_PATH);
+    window.addEventListener('auth:two-factor-setup-required', onTwoFactor);
+    window.addEventListener('auth:sign-in-method-setup-required', onSignInMethod);
+    return () => {
+      window.removeEventListener('auth:two-factor-setup-required', onTwoFactor);
+      window.removeEventListener('auth:sign-in-method-setup-required', onSignInMethod);
+    };
   }, []);
 
   // Cross-tab token writes. `storage` fires only in OTHER tabs (never the

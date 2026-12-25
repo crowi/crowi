@@ -1,4 +1,4 @@
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, renderHook } from '@testing-library/react';
 import { act, createElement, type PropsWithChildren } from 'react';

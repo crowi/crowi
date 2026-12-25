@@ -5,7 +5,7 @@
  * body: recognising the frame's messages, sizing it to the reported height, and following its page links.
  */
 import { ARTIFACT_BLOCKED_MESSAGE_TYPE, ARTIFACT_HEIGHT_MESSAGE_TYPE, type ArtifactNavigateMessage, ArtifactNavigateMessageSchema } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { useRouter } from 'next/navigation';
 import { type Ref, type RefObject, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';

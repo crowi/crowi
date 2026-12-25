@@ -46,7 +46,7 @@ vi.mock('./portal-header', () => ({
   PortalOverline: () => null,
 }));
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { pageKeys } from '@/lib/page-query-keys';
 import { PageList } from './page-list';
 

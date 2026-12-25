@@ -47,7 +47,7 @@ import {
  * both collapse to the protocol-relative `//evil.example` this schema is
  * meant to reject, even though neither literally starts with `//`.
  */
-const ContinuePathSchema = z
+export const ContinuePathSchema = z
   .string()
   .regex(/^\/(?!\/)[^\\\x00-\x1F\x7F]*$/, 'continue must be a local path starting with a single "/" and contain no backslash or control characters')
   .max(2000, 'continue must be at most 2000 characters');
@@ -145,8 +145,11 @@ export const startProviderLinkRoute = createRoute({
     params: z.object({ name: z.string() }),
     body: {
       required: false,
-      description: 'Needed when the account has two-factor on: the current password and a second factor. Ignored otherwise.',
-      content: { 'application/json': { schema: z.object({ factor: TwoFactorFactorRequestSchema.optional() }) } },
+      description:
+        '`factor` (the current password and a second factor) is needed when the account has two-factor on, and ignored otherwise. `continuePath` is where to go once a sign-in method setup is done (default `/`).',
+      content: {
+        'application/json': { schema: z.object({ factor: TwoFactorFactorRequestSchema.optional(), continuePath: ContinuePathSchema.optional() }) },
+      },
     },
   },
   responses: {
@@ -311,7 +314,8 @@ export const unlinkAuthProviderRoute = createRoute({
       content: { 'application/json': { schema: ApiErrorSchema } },
     },
     409: {
-      description: 'Refused: password auth is disabled instance-wide, or this user has no password set',
+      description:
+        'Refused: this user has no password set (PASSWORD_REQUIRED), or it is the last sign-in method while password sign-in is limited to administrators (LAST_SIGN_IN_METHOD_REQUIRED)',
       content: { 'application/json': { schema: UnlinkAuthProviderErrorSchema } },
     },
     500: {

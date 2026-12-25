@@ -1,6 +1,6 @@
 'use client';
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { Bell, Home, ListFilter, type LucideIcon, User, Users } from 'lucide-react';
 import Link from 'next/link';
 import { type FeedCount, formatUnreadCount, isExactZero } from '@/lib/feed-unread';

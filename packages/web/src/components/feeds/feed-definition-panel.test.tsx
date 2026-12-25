@@ -1,5 +1,5 @@
 import type { FeedResponseDefinition } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 

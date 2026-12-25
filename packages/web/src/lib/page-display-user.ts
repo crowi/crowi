@@ -1,5 +1,5 @@
 import type { Page, PageListRow, PageWithRevision, RevisionListRow } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 // Detail pages and list rows share these fields; a list row's revision has no body.
 type DisplayUserSource = Pick<Page | PageWithRevision | PageListRow, 'creator' | 'lastUpdateUser'> & {

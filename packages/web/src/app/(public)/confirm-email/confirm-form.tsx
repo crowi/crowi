@@ -7,7 +7,7 @@ import { ArrowLeft, CheckCircle2, Loader2 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { apiClient } from '@/lib/api-client';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 type Phase = 'confirming' | 'done' | 'error';
 

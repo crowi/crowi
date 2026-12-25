@@ -1,7 +1,7 @@
 'use client';
 
 import type { FeedLatestPage, FeedSummary } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { ChevronRight, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { useId, useRef } from 'react';

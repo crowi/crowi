@@ -1,6 +1,6 @@
 'use client';
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { ListFilter } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { PageRowsSkeleton } from '@/components/page-list/page-list-shared';

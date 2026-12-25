@@ -11,7 +11,7 @@ import { apiClient } from '@/lib/api-client';
 import { loginWithPassword } from '@/lib/auth-login';
 import { getLocale } from '@paraglide/runtime.js';
 import { errorMessage } from '@/lib/error-message';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 export function InstallerForm() {
   const [isSubmitting, setIsSubmitting] = useState(false);

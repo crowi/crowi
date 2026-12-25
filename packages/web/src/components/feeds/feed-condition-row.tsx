@@ -1,7 +1,7 @@
 'use client';
 
 import { AutocompleteRequestSchema, FeedPathOpSchema, type FeedSchemaResponse, type SearchPageType, SearchPageTypeSchema } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { type LucideIcon, Plus, Trash2, Users, X } from 'lucide-react';
 import { type FocusEvent, type KeyboardEvent, type ReactNode, type Ref, useEffect, useId, useRef, useState } from 'react';
 import { OptionSelect } from '@/components/page-access/binding-row-parts';

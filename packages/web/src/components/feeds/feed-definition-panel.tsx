@@ -1,7 +1,7 @@
 'use client';
 
 import type { FeedResponseDefinition, FeedVisibility } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
 import { Fragment, type ReactNode } from 'react';
 import { describeFeedDefinition, displayRoleName, type FeedDefinitionViewRow, toLocalDateTimeInput } from '@/lib/feed-definition';

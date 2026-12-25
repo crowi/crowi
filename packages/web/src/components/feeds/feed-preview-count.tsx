@@ -1,5 +1,5 @@
 import type { FeedPreviewCount as Count } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 /**
  * How many matching pages the preview does not show. Nothing is said when they could not be counted, so that

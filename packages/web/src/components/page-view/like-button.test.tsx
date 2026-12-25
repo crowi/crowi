@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/api-client', () => ({ apiClient: { pages: {} } }));
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { LikeButton } from './like-button';
 
 const renderButton = (props: Partial<Parameters<typeof LikeButton>[0]> = {}) =>

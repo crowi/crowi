@@ -1,6 +1,6 @@
 'use client';
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { ZoomIn } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import Cropper from 'react-easy-crop';

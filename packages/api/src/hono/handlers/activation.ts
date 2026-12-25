@@ -10,6 +10,7 @@
 import { activationRoutes } from '@crowi/api-contract';
 import Debug from 'debug';
 
+import { resolveInteractiveSessionOutcome, signInSetupFlag } from 'src/auth/sign-in-policy';
 import type Crowi from 'src/crowi';
 import { canIssueTwoFactorChallenge, completeInteractiveAuth } from 'src/service/interactive-auth';
 import { createMailTokenUtil } from 'src/util/mail-token';
@@ -85,10 +86,13 @@ export const registerActivationRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
           return c.json(ALREADY_COMPLETED_BODY, 409);
         }
 
+        const outcome = await resolveInteractiveSessionOutcome(crowi, updated, ['activation']);
+        if (outcome.kind === 'no-session') return c.json({ user: toAuthUser(updated), signInMethodRequired: true as const }, 200);
+
         const bindingValue = readPreauthBinding(c);
         const result = await completeInteractiveAuth(crowi, {
           user: updated,
-          source: { kind: 'activation', amr: ['activation'] },
+          source: { kind: 'activation', amr: outcome.amr },
           challengePurpose: 'login',
           bindingSecret: bindingValue,
           requestOrigin,
@@ -98,7 +102,7 @@ export const registerActivationRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         }
         if (result.kind === 'origin_rejected') return c.json(AUTH_REQUEST_REJECTED_BODY, 403);
         if (result.kind === 'unavailable') return c.json(INVALID_TOKEN_BODY, 401);
-        return c.json({ ...result.tokens, user: toAuthUser(updated) }, 200);
+        return c.json({ ...result.tokens, user: toAuthUser(updated), ...signInSetupFlag(outcome.amr) }, 200);
       } catch (error) {
         debug('activation error:', error);
         return c.json(INTERNAL_ERROR_BODY, 500);

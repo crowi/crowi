@@ -10,7 +10,7 @@ import { resolveDisplayUser } from '@/lib/page-display-user';
 import { BACKLINKS_FETCH_LIMIT, useBacklinks } from '@/lib/use-backlinks';
 import { useForceCloseable } from '@/lib/use-force-closeable';
 import { SCROLL_TARGETS, scrollToSection } from '@/lib/scroll-to-section';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { MetaChip } from './meta-chip';
 import { LikersDialog } from './likers-dialog';
 import { SeenUsersDialog } from './seen-user-list';

@@ -10,7 +10,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { useHasPasskeys } from '@/lib/use-passkeys';
 import { useUpdatePassword } from '@/lib/use-profile';
 import type { UserProfileResponse } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 interface PasswordFormProps {
   profile: UserProfileResponse;

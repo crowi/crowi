@@ -1,6 +1,24 @@
 /** Where a session that still has to set two-step verification up is sent. */
 export const TWO_FACTOR_SETUP_PATH = '/_two-factor-setup';
 
+/** Where a session that may only set up a sign-in method (external account or passkey) is sent. */
+export const SIGN_IN_SETUP_PATH = '/_sign-in-setup';
+
+/** A `continue` that points back at the screen at `selfPath` would only loop. */
+export function withoutSelfContinue(raw: string | null, selfPath: string): string | null {
+  return raw?.split(/[?#]/, 1)[0] === selfPath ? null : raw;
+}
+
+/** The sign-in method setup screen, naming where to go on to once it is done. */
+export function signInSetupUrl(rawContinue: string | null): string {
+  return rawContinue ? `${SIGN_IN_SETUP_PATH}?continue=${encodeURIComponent(rawContinue)}` : SIGN_IN_SETUP_PATH;
+}
+
+/** Where to go with a session just issued outside `/login`, which has no `continue` to honour. */
+export function issuedSessionPath(username: string, signInSetupRequired: true | undefined): string {
+  return signInSetupRequired ? signInSetupUrl(null) : defaultLandingPath(username);
+}
+
 /**
  * Build a `/login?continue=…` URL that returns the user to their
  * current page after a successful login. Skips the `continue` param

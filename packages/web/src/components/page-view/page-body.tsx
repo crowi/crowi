@@ -2,7 +2,7 @@
 
 import { type PageWithRevision, resolveRelativeHref, unwrapRenderedAst } from '@crowi/api-contract';
 import { isReservedChromeId, safeDecodeFragment } from '@crowi/api-contract/html-sanitizer';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { AlertCircle, Check, Copy, Edit2, Link2, RefreshCw, X } from 'lucide-react';
 import Link from 'next/link';
 import { createContext, type RefObject, useContext, useEffect, useMemo, useRef } from 'react';

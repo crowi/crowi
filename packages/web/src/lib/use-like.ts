@@ -15,7 +15,7 @@ import type {
 import { apiClient } from './api-client';
 import { likersKeys } from './use-likers';
 import { notify } from './notify';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 /** Cached shape of a `['page', ...]` query (see `usePage`). */
 interface CachedPageData {

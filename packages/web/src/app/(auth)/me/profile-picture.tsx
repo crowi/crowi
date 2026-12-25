@@ -9,7 +9,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { canonicalizeLegacyAttachmentUrl } from '@/lib/attachment-url';
 import { useUploadPicture, useDeletePicture } from '@/lib/use-profile';
 import type { UserProfileResponse } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 // react-easy-crop is only needed once the user opens the crop dialog, so
 // keep it (and its ~tens-of-KB) out of the profile page's initial bundle.

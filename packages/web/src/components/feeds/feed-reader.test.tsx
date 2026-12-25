@@ -82,7 +82,7 @@ vi.mock('next/navigation', () => ({
   },
 }));
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { formatDistanceToNow } from '@/lib/date-utils';
 import { type NotifyPayload, setNotifyBackend } from '@/lib/notify';
 import { added, changed, definition, paragraph as fragmentParagraph, text as fragmentText, unchanged } from '@/lib/test-utils/change-fragments';

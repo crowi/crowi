@@ -18,7 +18,7 @@ import { EMBEDDED_ARTIFACT_PARAGRAPH } from './embedded-artifact-paragraph';
 import { type RenderMdastResult, renderMdastToReactResult } from './render-mdast';
 import { Button } from '@/components/ui/button';
 import { RendererPresentation, isDiagramPresentationReady, pickRendererPresentationAttrs } from '@/components/page-view/renderer-presentation';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { replaceLinkCardPreviewPlaceholders } from './link-card-preview-placeholder';
 import { PageContentBoundary } from '@/components/page-view/page-content-boundary';
 import { EmbeddedArtifactProvider, useEmbeddedArtifactParagraph } from '@/components/page-view/embedded-artifact-frame';

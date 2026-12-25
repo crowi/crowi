@@ -1,5 +1,5 @@
 import { FEED_LIMITS, type FeedResponseDefinition } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {

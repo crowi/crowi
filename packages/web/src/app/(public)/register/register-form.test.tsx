@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type AppInfoQuery, makeAppInfo } from '@/lib/use-app-info.test-helpers';
 

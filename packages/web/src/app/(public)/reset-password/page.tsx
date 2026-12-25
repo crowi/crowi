@@ -1,6 +1,6 @@
 import { Suspense } from 'react';
 import { ResetPasswordForm } from './reset-form';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { initRequestLocale } from '@/lib/request-locale';
 
 export async function generateMetadata() {

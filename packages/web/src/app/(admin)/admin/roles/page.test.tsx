@@ -42,7 +42,7 @@ vi.mock('@/lib/api-client', () => ({
   },
 }));
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { levelLabel } from '@/lib/page-access-labels';
 import AdminRolesPage from './page';
 

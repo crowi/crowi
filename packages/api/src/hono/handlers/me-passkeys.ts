@@ -24,6 +24,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { getCookie } from 'hono/cookie';
 import { createMiddleware } from 'hono/factory';
 
+import { isSignInMethodSetupAmr } from 'src/auth/sign-in-policy';
 import type Crowi from 'src/crowi';
 import { isTotpEnabled, MAX_PASSKEYS } from 'src/models/user-authentication-state';
 import { reissueSession, unixSeconds } from 'src/service/interactive-auth';
@@ -221,7 +222,9 @@ export const registerMePasskeyRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         if (!committed.ok) return c.json(failureBody(committed), committed.status as 400);
 
         const { user } = committed;
-        const tokens = reissueSession(crowi, { user, amr: intent.sessionAmr, authTime: intent.sessionAuthTime ?? 0 });
+        // Registering a passkey is what a setup session was for: the passkey replaces the limited session.
+        const amr = isSignInMethodSetupAmr(intent.sessionAmr) ? ['webauthn'] : intent.sessionAmr;
+        const tokens = reissueSession(crowi, { user, amr, authTime: intent.sessionAuthTime ?? 0 });
         await appendPasskeyEvent(crowi, { kind: 'passkey.registered', userId: user._id, actorId: user._id, metadata: { source: 'web', factor: 'webauthn' } });
         sendPasskeyNotice(crowi, user, 'added');
         return c.json({ ...tokens, user: toAuthUser(user), passkeys: toPasskeySummaries(user, intent.rpId) }, 200);

@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 const { get, post, verifyTwoFactor, storeTokens, router } = vi.hoisted(() => ({
   get: vi.fn(),
@@ -39,6 +39,19 @@ afterEach(() => {
 });
 
 describe('AcceptInviteForm', () => {
+  it('says to sign in another way when no session is issued', async () => {
+    post.mockResolvedValue(respond(200, { user: { username: 'alice' }, signInMethodRequired: true }));
+    await act(async () => {
+      render(<AcceptInviteForm />);
+    });
+
+    await submitForm();
+
+    expect(screen.getByText(m['auth.sign_in_method_required.body']())).toBeInTheDocument();
+    expect(storeTokens).not.toHaveBeenCalled();
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
   it('asks for the code on 202 and navigates after verification', async () => {
     post.mockResolvedValue(respond(202, challenge));
     verifyTwoFactor.mockResolvedValue({ kind: 'authenticated', username: 'alice' });

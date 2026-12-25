@@ -1,7 +1,7 @@
 'use client';
 
 import type { Feed, FeedSchemaResponse } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
 import { ArrowLeft } from 'lucide-react';
 import Link from 'next/link';

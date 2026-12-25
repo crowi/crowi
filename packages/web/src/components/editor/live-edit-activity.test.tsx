@@ -1,5 +1,5 @@
 import type { CollabLiveActor, CollabLiveEdit } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

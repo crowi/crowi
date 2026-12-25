@@ -1,7 +1,7 @@
 import { syntaxTree } from '@codemirror/language';
 import { type EditorState, type Extension, MapMode } from '@codemirror/state';
 import { EditorView, type Tooltip, type TooltipView } from '@codemirror/view';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { createAffordanceTooltip } from './affordance-tooltip';
 import { isSuppressedContext } from './autocomplete-extension';
 

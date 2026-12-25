@@ -29,7 +29,7 @@ import type { ErrorCode } from '@crowi/api-contract';
 import Debug from 'debug';
 import { deleteCookie } from 'hono/cookie';
 
-import { readRegistrationMethods } from 'src/auth/sign-in-policy';
+import { readRegistrationMethods, resolvePasswordSignIn, signInSetupFlag } from 'src/auth/sign-in-policy';
 import type Crowi from 'src/crowi';
 import type { UserDocument } from 'src/models/user';
 import { completeInteractiveAuth, reissueSession } from 'src/service/interactive-auth';
@@ -130,10 +130,21 @@ export const registerTokenAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
           return c.json({ error: { code, message } }, 403);
         }
 
+        const signIn = await resolvePasswordSignIn(crowi, user, ['pwd']);
+        if (signIn.kind === 'refused') {
+          return c.json(
+            {
+              error: { code: 'PASSWORD_SIGN_IN_NOT_ALLOWED' as const, message: 'This account cannot sign in with a password' },
+              ...signIn.methods,
+            },
+            403,
+          );
+        }
+
         const bindingValue = readPreauthBinding(c);
         const result = await completeInteractiveAuth(crowi, {
           user,
-          source: { kind: 'password', amr: ['pwd'] },
+          source: { kind: 'password', amr: signIn.amr },
           challengePurpose: 'login',
           bindingSecret: bindingValue,
           requestOrigin: requestOriginOf(c),
@@ -147,7 +158,7 @@ export const registerTokenAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         if (result.kind === 'unavailable') {
           return c.json(INVALID_CREDENTIALS_BODY, 401);
         }
-        return c.json({ ...result.tokens, user: toAuthUser(user) }, 200);
+        return c.json({ ...result.tokens, user: toAuthUser(user), ...signInSetupFlag(signIn.amr) }, 200);
       } catch (error) {
         debug('Login error:', error);
         return c.json(INTERNAL_ERROR_BODY, 500);
@@ -284,7 +295,7 @@ export const registerTokenAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         }
 
         const tokens = reissueSession(crowi, { user, amr, authTime });
-        return c.json({ ...tokens, user: toAuthUser(user) }, 200);
+        return c.json({ ...tokens, user: toAuthUser(user), ...signInSetupFlag(amr) }, 200);
       } catch (error) {
         debug('Token refresh error:', error);
         return c.json(INTERNAL_ERROR_BODY, 500);
@@ -300,6 +311,7 @@ export const registerTokenAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
     })
     .openapi(tokenMeRoute, async (c) => {
       const user = c.get('user');
+      const authContext = c.get('authContext');
       c.header('Cache-Control', 'private, no-store');
       // No route scope: any valid token may ask who it is. Only the address needs `profile:read`.
       const { email, ...identity } = toAuthUser(user);
@@ -311,7 +323,8 @@ export const registerTokenAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
             status: user.status,
             createdAt: user.createdAt.toISOString(),
           },
-          credential: { kind: c.get('authContext').kind, scopes: [...c.get('authScopes')].sort() },
+          credential: { kind: authContext.kind, scopes: [...c.get('authScopes')].sort() },
+          ...signInSetupFlag(authContext.kind === 'web' ? authContext.amr : undefined),
         },
         200,
       );

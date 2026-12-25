@@ -1,19 +1,23 @@
 'use client';
 
-import { type SecuritySettings, type TwoFactorRequirementResponse, type UpdateSecuritySettingsRequest, ValidationErrorSchema } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import {
+  type PasswordSignInScope,
+  type PasswordSignInStatusResponse,
+  type SecuritySettings,
+  type TwoFactorRequirementResponse,
+  type UpdateSecuritySettingsRequest,
+  ValidationErrorSchema,
+} from '@crowi/api-contract';
+import * as m from '@paraglide/messages.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { adminSecurityKeys } from './admin-security-keys';
 import { createAdminSettingsHooks } from './admin-settings-factory';
 import { apiClient } from './api-client';
 import { errorMessage } from './error-message';
 import { twoFactorKeys } from './two-factor-keys';
 import { adminAppSettingsKeys } from './use-admin-app-settings';
+import { adminAuthProviderKeys } from './use-admin-auth-providers';
 import { appInfoKeys } from './use-app-info';
-
-export const adminSecurityKeys = {
-  all: ['admin', 'security'] as const,
-  twoFactorRequirement: ['admin', 'security', 'two-factor-requirement'] as const,
-};
 
 /**
  * RFC-0006 Phase 4 Batch 9 — switched from `apiClient.admin.security.*`
@@ -33,7 +37,7 @@ const hooks = createAdminSettingsHooks<SecuritySettings, UpdateSecuritySettingsR
   fetchErrorMessage: 'Failed to fetch security settings',
   updateErrorMessage: 'Failed to update security settings',
   mapValidationError: (body) => {
-    if (body.error.code === 'NO_USABLE_PROVIDER') return new Error(errorMessage(body.error.code));
+    if (body.error.code === 'NO_USABLE_PROVIDER' || body.error.code === 'PASSWORD_SIGN_IN_ADMINS_ONLY') return new Error(errorMessage(body.error.code));
     const parsed = ValidationErrorSchema.safeParse(body);
     const entries = parsed.success ? parsed.data.error.details?.fieldErrors.trustedProxyCidrs : undefined;
     return new Error(entries ? m['admin.security.invalid_trusted_proxy_cidrs']({ entries: entries.join(', ') }) : m['admin.security.failed_to_save']());
@@ -80,6 +84,37 @@ export function useUpdateTwoFactorRequirement() {
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: adminSecurityKeys.twoFactorRequirement });
       void queryClient.invalidateQueries({ queryKey: twoFactorKeys.status() });
+    },
+  });
+}
+
+export function useAdminPasswordSignIn() {
+  return useQuery({
+    queryKey: adminSecurityKeys.passwordSignIn,
+    // The counts have to be current.
+    staleTime: 0,
+    queryFn: async (): Promise<PasswordSignInStatusResponse> => {
+      const response = await apiClient.admin.auth['password-sign-in'].$get();
+      if (response.status !== 200) throw await requirementError(response, () => m['admin.auth.failed_to_load']());
+      return response.json();
+    },
+  });
+}
+
+export function useUpdateAdminPasswordSignIn() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (scope: PasswordSignInScope): Promise<PasswordSignInStatusResponse> => {
+      const response = await apiClient.admin.auth['password-sign-in'].$put({ json: { scope } });
+      if (response.status !== 200) throw await requirementError(response, () => m['admin.security.failed_to_save']());
+      return response.json();
+    },
+    // Saving also fixes the registration methods; a refusal means what is shown is out of date.
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: adminSecurityKeys.passwordSignIn });
+      void queryClient.invalidateQueries({ queryKey: adminSecurityKeys.all, exact: true });
+      void queryClient.invalidateQueries({ queryKey: adminAuthProviderKeys.list() });
+      void queryClient.invalidateQueries({ queryKey: appInfoKeys.all });
     },
   });
 }

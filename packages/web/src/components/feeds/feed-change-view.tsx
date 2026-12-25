@@ -5,7 +5,7 @@
  * synthetic tree. Loaded by the reading screen only.
  */
 import type { PageChangeViewResponse } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { UnfoldVertical } from 'lucide-react';
 import { type ComponentProps, createContext, type ReactNode, type RefObject, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { changeViewRenderer } from '@/components/editor/change-view-nodes';

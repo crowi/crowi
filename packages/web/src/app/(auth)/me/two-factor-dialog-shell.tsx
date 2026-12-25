@@ -5,7 +5,7 @@ import { BackupCodesPanel } from '@/components/two-factor/backup-codes-panel';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { FormErrorList } from '@/components/ui/form-error-list';
 import { useAcknowledgeBackupCodes } from '@/lib/use-two-factor';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 /**
  * The dialog both two-factor flows run in. `children` lives inside the content, so

@@ -1,5 +1,5 @@
 import type { FeedNotification, Notification } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { formatDistanceToNow } from './date-utils';
 import { isRedactedNotificationTarget } from './notification-href';
 import { displayUserName } from './page-display-user';

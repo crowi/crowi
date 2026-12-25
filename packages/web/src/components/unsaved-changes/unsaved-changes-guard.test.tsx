@@ -1,5 +1,5 @@
 /* eslint-disable @next/next/no-html-link-for-pages -- the guard handles any anchor, so the fixtures are plain ones. */
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { UnsavedChangesGuard, type UnsavedChangesGuardProps } from './unsaved-changes-guard';

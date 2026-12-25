@@ -145,7 +145,7 @@ propagation alone.
 How people sign in, and who can create an account.
 
 - **Login methods**: The ways to sign in to this wiki: a row for email and password, a "Passkey" row when the wiki can use passkeys, and a row for each external account. Every external account whose plugin is installed is listed, each with an on/off switch. Only the ones that are set up and switched on appear on the login screen (a row that is not set up says so and links to the plugin settings). The client ID and secret are saved in the plugin settings (`/admin/plugins`). See [Signing in with an external account](./federated-auth) for the setup, the environment variables it needs and what switching off does.
-- **Ways to register**: "Email and password, or an external account" (the default) or "External accounts only". With external accounts only, the registration page shows just the external account buttons and the login screen folds the password fields. Accepting an invitation, signing in for existing users and creating the first administrator are unchanged. It cannot be chosen while no external account is usable.
+- **Ways to register**: "Email and password, or an external account" (the default) or "External accounts only". With external accounts only, the registration page shows just the external account buttons and the login screen folds the password fields. Accepting an invitation, signing in for existing users and creating the first administrator are unchanged. It cannot be chosen while no external account is usable. While [password sign-in is limited to administrators](#limiting-password-sign-in-to-administrators), it is fixed to "External accounts only".
 - **Registration mode (registrationMode)**: Controls how new users register.
   - `Open` — anyone can register; usable right after email confirmation.
   - `Restricted` — anyone can apply, but an **administrator must approve** the
@@ -167,6 +167,47 @@ How people sign in, and who can create an account.
 With external accounts only, the `Restricted` mode still waits for approval and the `Closed` mode still refuses registration through an external account. In the `Open` mode with an empty whitelist, anyone with an external account can register.
 
 The registration mode and the whitelist apply both to sign-up with an email address and password and to a first sign-in with an external account. The confirmation email is sent only for the former.
+
+### Limiting password sign-in to administrators
+
+On the Authentication page, the **Password sign-in** card offers "Available to everyone" (the default) or "Administrators only". With "Administrators only", administrators still sign in with a password as before (including the code if they have two-step verification), and everyone else signs in with an external account or a passkey. Saving it closes no existing sign-ins, personal access tokens, authorized apps, CLI or MCP connections, and deletes no passwords. The change is kept in the security record.
+
+#### When it can be saved
+
+Switching from "everyone" to "administrators only" needs both of these.
+
+- At least one external account is usable, or passkeys are usable on this wiki.
+- Every active administrator has a password. If some do not, the card shows how many. Have them set one from "Forgot your password?" on the sign-in screen first (this needs mail to be configured).
+
+Saving it **also fixes Ways to register to "External accounts only"** (even on a wiki with passkeys and no usable external account; invitations still work). The lock lasts only while password sign-in is limited, and going back to "everyone" does not change the registration setting back. While it is limited, you cannot make someone without a password an administrator.
+
+Before switching, check the card's count of active non-administrators with neither an external account nor a passkey, and tell them what will happen.
+
+#### What happens to people
+
+- **Someone with an external account or a passkey** is refused even with the correct password, and is shown the methods they can use.
+- **Someone with neither** can sign in with their password, but is taken to the sign-in method setup screen and can do nothing else until they link an external account or register a passkey. If they use two-step verification, they enter their password and code for this too. Afterwards they go on to the screen they were opening. Required two-step verification is not asked of them here. Sign-ins made by accepting an invitation, activating an account or resetting a password are treated the same way.
+- Administrators get a normal sign-in from an invitation, an activation or a password reset. For anyone else who already has a usable external account or a passkey, accepting an invitation or activating an account does not sign them in, and they are told to sign in with that method. On a password reset only a usable external account counts: the password is changed without signing them in. A reset removes every passkey, so someone who only had a passkey lands on the setup screen.
+
+#### If no external account is usable
+
+If a plugin or credential problem leaves no usable external account, the setting stays at "administrators only" and the card shows a warning. Where passkeys are usable, passkey sign-in and invitations keep working. If neither is usable, non-administrators cannot newly sign in to use the wiki (existing sign-ins and tokens keep working), so fix the external account or switch back to "everyone". While password sign-in is limited, the last usable external account cannot be switched off. When you switch off one of several, the confirmation shows how many people would have no way to sign in and how many would have to set up a method at their next sign-in.
+
+#### Restoring someone who lost a passkey device or an external account
+
+The setting never loosens by itself.
+
+- **Passkey**: **Remove two-step verification** under [Users](#users) removes their passkeys (no mail needed; it also removes the authenticator app and backup codes). Someone with a password and no other usable method sets one up again at their next sign-in. With mail available, resetting the password from "Forgot your password?" removes every passkey too.
+- **External account**: unlink it from the row menu under [Users](#users). For someone with a password this needs no mail.
+- **Someone without a password**: with mail and `CLIENT_URL` configured, they can set one from the reset mail and get back in (unlinking has the same requirement). **On a wiki that cannot send mail there is no way to restore them.** Set up mail first.
+
+#### Getting back in as an administrator
+
+Administrators can always use their password, so a broken external account or passkey does not lock them out. An administrator may still have no password after being reactivated from suspension, or after another administrator reset their password. If the card warns about it, sign in with an external account or a passkey, or set a password from the reset mail. If the saved value is damaged and cannot be read, the card offers a button to set it back to "everyone".
+
+#### Multiple API replicas
+
+When you upgrade to this version, **stop every api replica and then start the new version**. An old replica in a mixed deployment does not know about this limit. Without Redis, also restart every replica after changing the setting.
 
 ### Requiring two-step verification
 

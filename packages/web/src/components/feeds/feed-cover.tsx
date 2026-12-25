@@ -1,7 +1,7 @@
 'use client';
 
 import type { Feed } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { ArrowLeft, CheckCheck, Pencil, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import type { ReactNode } from 'react';

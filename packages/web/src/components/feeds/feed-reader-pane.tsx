@@ -1,7 +1,7 @@
 'use client';
 
 import type { FeedItem, PageReadResponse, PageWithRevision } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ArrowRight, CheckCheck, ChevronDown, ChevronUp, ExternalLink, MessageSquare, Undo2 } from 'lucide-react';
 import Link from 'next/link';

@@ -1,7 +1,7 @@
 import { render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { FeedPreviewCount } from './feed-preview-count';
 
 describe('FeedPreviewCount', () => {

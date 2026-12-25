@@ -15,14 +15,15 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { SetupFlow } from '@/app/(auth)/me/two-factor-setup-dialog';
 import { loginWithPassword, type TwoFactorChallenge } from '@/lib/auth-login';
-import { buildLoginRedirectUrl } from '@/lib/login-redirect';
+import { buildLoginRedirectUrl, SIGN_IN_SETUP_PATH } from '@/lib/login-redirect';
 import { useSessionReauthRequired } from '@/lib/session-reauth-context';
 import { signInNotice } from '@/lib/passkey-messages';
 import { usePasskeyAutofill } from '@/lib/use-passkey-autofill';
+import { useAppInfo } from '@/lib/use-app-info';
 import { useFreshTwoFactorStatus } from '@/lib/use-two-factor';
 import { clearTokens } from '@/lib/auth-token';
 import { mayClearEditorTokens } from '@/lib/editor-reauth-account';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 
 /**
  * Editor-only inline re-authentication modal.
@@ -48,19 +49,27 @@ import { m } from '@paraglide/messages.js';
  *
  * When two-step verification became required meanwhile, the same dialog asks
  * for it to be set up instead of for a sign-in (`reauthReason` is
- * `two-factor-setup`), with the same discard route.
+ * `two-factor-setup`), with the same discard route. A session that may only set
+ * up a sign-in method (`sign-in-method-setup`) is sent to the setup screen in
+ * another tab. While only administrators may use a password, anyone else is not
+ * asked for one.
  */
 export function SessionReauthModal() {
   const emailId = useId();
   const passwordId = useId();
   const setupLeadId = useId();
   const router = useRouter();
-  const { isReauthing, reauthEmail, expectedUserId, reauthReason, resolveReauth } = useSessionReauthRequired();
+  const { isReauthing, reauthEmail, expectedUserId, reauthReason, currentUserIsAdmin, resolveReauth } = useSessionReauthRequired();
+  const { data: appInfo } = useAppInfo();
+  // Not by what the person has: an account without an external account or passkey signs in from another tab too.
+  const hidePassword = !currentUserIsAdmin && appInfo?.passwordSignIn === 'admins-only';
   let accountNotice: string | null = null;
   if (expectedUserId === null) accountNotice = m['edit.reauth_owner_unknown']();
   else if (reauthReason === 'account-changed') accountNotice = m['edit.reauth_account_changed']();
   else if (reauthReason === 'account-unknown') accountNotice = m['edit.reauth_account_unverified']();
   const settingUp = reauthReason === 'two-factor-setup';
+  const settingUpMethod = reauthReason === 'sign-in-method-setup';
+  const asksForSetup = settingUp || settingUpMethod;
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -102,8 +111,9 @@ export function SessionReauthModal() {
   };
 
   const passkeyAutofill = usePasskeyAutofill({
-    // Setting two-step verification up asks for no sign-in, so nothing waits for a passkey then.
-    open: isReauthing && !settingUp,
+    // Setting something up asks for no sign-in, so nothing waits for a passkey then. Without the email field there is
+    // nothing to wait behind either.
+    open: isReauthing && !asksForSetup && !hidePassword,
     enabled: expectedUserId !== null && !challenge && !isSubmitting && !passkeyActive,
     expectedUserId,
     onSelected: () => {
@@ -175,11 +185,11 @@ export function SessionReauthModal() {
         onEscapeKeyDown={(e) => e.preventDefault()}
         onInteractOutside={(e) => e.preventDefault()}
         onPointerDownOutside={(e) => e.preventDefault()}
-        {...(settingUp && { 'aria-describedby': setupLeadId })}
+        {...(asksForSetup && { 'aria-describedby': setupLeadId })}
       >
-        {settingUp ? (
+        {asksForSetup ? (
           <p id={setupLeadId} className="text-sm">
-            {m['edit.two_factor_required_description']()}
+            {settingUp ? m['edit.two_factor_required_description']() : m['edit.sign_in_setup_description']()}
           </p>
         ) : (
           <DialogHeader>
@@ -196,6 +206,12 @@ export function SessionReauthModal() {
 
         {settingUp ? (
           <RequiredSetup onResolved={resolveReauth} />
+        ) : settingUpMethod ? (
+          <Button asChild className="h-auto min-h-9 w-full whitespace-normal py-2">
+            <Link href={SIGN_IN_SETUP_PATH} target="_blank" rel="noopener">
+              {m['edit.sign_in_setup_link']()}
+            </Link>
+          </Button>
         ) : challenge ? (
           <TwoFactorCodeForm
             challengeToken={challenge.challengeToken}
@@ -215,62 +231,64 @@ export function SessionReauthModal() {
             )}
             <FormErrorList errors={errors} />
 
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor={emailId}>{m['edit.reauth_email_label']()}</Label>
-                <div className="relative">
-                  <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                  <Input
-                    id={emailId}
-                    name="email"
-                    type="email"
-                    placeholder="E-mail"
-                    value={email}
-                    onChange={(e) => {
-                      setEmail(e.target.value);
-                      passkeyAutofill.interact();
-                    }}
-                    onFocus={passkeyAutofill.interact}
-                    onPointerDown={passkeyAutofill.interact}
-                    className="pl-10"
-                    required
-                    autoComplete="username webauthn"
-                  />
+            {!hidePassword && (
+              <form onSubmit={handleSubmit} className="space-y-4">
+                <div className="space-y-2">
+                  <Label htmlFor={emailId}>{m['edit.reauth_email_label']()}</Label>
+                  <div className="relative">
+                    <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                    <Input
+                      id={emailId}
+                      name="email"
+                      type="email"
+                      placeholder="E-mail"
+                      value={email}
+                      onChange={(e) => {
+                        setEmail(e.target.value);
+                        passkeyAutofill.interact();
+                      }}
+                      onFocus={passkeyAutofill.interact}
+                      onPointerDown={passkeyAutofill.interact}
+                      className="pl-10"
+                      required
+                      autoComplete="username webauthn"
+                    />
+                  </div>
                 </div>
-              </div>
 
-              <div className="space-y-2">
-                <Label htmlFor={passwordId}>{m['edit.reauth_password_label']()}</Label>
-                <div className="relative">
-                  <KeyRound className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                  <Input
-                    id={passwordId}
-                    name="password"
-                    type="password"
-                    placeholder="Password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="pl-10"
-                    required
-                    autoComplete="current-password"
-                    // Focus the password field on open — email is usually
-                    // pre-filled, so the user only needs to type the password.
-                    autoFocus
-                  />
+                <div className="space-y-2">
+                  <Label htmlFor={passwordId}>{m['edit.reauth_password_label']()}</Label>
+                  <div className="relative">
+                    <KeyRound className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                    <Input
+                      id={passwordId}
+                      name="password"
+                      type="password"
+                      placeholder="Password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      className="pl-10"
+                      required
+                      autoComplete="current-password"
+                      // Focus the password field on open — email is usually
+                      // pre-filled, so the user only needs to type the password.
+                      autoFocus
+                    />
+                  </div>
                 </div>
-              </div>
 
-              <Button type="submit" className="w-full" disabled={isSubmitting || expectedUserId === null}>
-                {isSubmitting ? (
-                  <>
-                    <Loader2 className="mr-1 h-4 w-4 animate-spin" />
-                    {m['edit.reauth_submitting']()}
-                  </>
-                ) : (
-                  m['edit.reauth_submit']()
-                )}
-              </Button>
-            </form>
+                <Button type="submit" className="w-full" disabled={isSubmitting || expectedUserId === null}>
+                  {isSubmitting ? (
+                    <>
+                      <Loader2 className="mr-1 h-4 w-4 animate-spin" />
+                      {m['edit.reauth_submitting']()}
+                    </>
+                  ) : (
+                    m['edit.reauth_submit']()
+                  )}
+                </Button>
+              </form>
+            )}
 
             <PasskeySignIn
               begin={beginPasskey}
@@ -286,7 +304,7 @@ export function SessionReauthModal() {
 
             {expectedUserId !== null && (
               <p className="text-muted-foreground text-xs">
-                {m['passkey.s50.hint']()}{' '}
+                {hidePassword ? m['edit.reauth_sign_in_elsewhere']() : m['passkey.s50.hint']()}{' '}
                 <Link href="/login" target="_blank" rel="noopener" className="text-primary underline underline-offset-2">
                   {m['passkey.s50.link']()}
                 </Link>

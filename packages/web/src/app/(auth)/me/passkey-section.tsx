@@ -1,7 +1,7 @@
 'use client';
 
 import type { PasskeySummary } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
+import * as m from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
 import { useCallback, useRef, useState } from 'react';
 import { PASSKEYS_ANCHOR, registerPasskeysHeading } from '@/components/passkey/passkey-review-link';
