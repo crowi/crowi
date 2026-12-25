@@ -41,15 +41,15 @@ const SERVER_INFO = {
   version: '1.0.0',
 } as const;
 
-const EMBED_BY_UPLOAD = `- To place a small HTML component inside a page's prose, upload the HTML with
-  crowi_begin_attachment_upload and \`artifact: true\`, PUT it, and write the
-  returned \`markdown\` into the page body as its own paragraph. The tool
-  description gives the HTML rules and the size limit; a rejected PUT answers
-  422 with the rule that failed.`;
+const EMBED_AVAILABLE = `- To place a small HTML component inside a page's prose, pass the HTML to
+  crowi_embed_html and write the returned \`markdown\` into the page body as
+  its own paragraph. For an HTML file already on disk, upload it with
+  crowi_begin_attachment_upload and \`artifact: true\` instead. The tool
+  descriptions give the HTML rules and the size limit.`;
 
 const EMBED_NOT_AVAILABLE = `- This connection cannot add files, so it cannot add a new HTML component to a
-  page's prose. If the user asks for one, tell them it needs a connection that
-  uses a personal access token with \`attachments:write\`.`;
+  page's prose. If the user asks for one, tell them to connect again and allow
+  read and write, or to use a personal access token with \`attachments:write\`.`;
 
 /**
  * Server-level usage guidance returned in the `initialize` response. MCP
@@ -95,7 +95,7 @@ Editing:
   argument it does not know is rejected rather than ignored.
 
 Embedded HTML:
-${canUploadFiles ? EMBED_BY_UPLOAD : EMBED_NOT_AVAILABLE}
+${canUploadFiles ? EMBED_AVAILABLE : EMBED_NOT_AVAILABLE}
 - When the whole page is HTML, create it with \`content_type: 'artifact'\` instead.
 
 Visibility (\`grant\` on create): 1 = public, 2 = restricted, 3 = specified users,
@@ -235,7 +235,7 @@ export interface McpServerContext {
   dispatch: Dispatch;
   /** The wiki's page-organization guidelines to put in `instructions`; `null` when the caller may not read them (no `pages:read`). */
   guidelines: string | null;
-  /** Whether the caller may add attachments (`attachments:write`), which an OAuth connection never may. */
+  /** Whether the caller may add attachments (`attachments:write`); without it the tools that do are not listed. */
   canUploadFiles: boolean;
   /** Called after a tool read a page's body; must not throw and is not awaited. */
   onPageRead?: (pageId: string) => void;
@@ -256,7 +256,7 @@ export const buildMcpServer = (ctx: McpServerContext): McpServer => {
     ...pageTools,
     ...batchMoveTools,
     ...searchTools,
-    ...attachmentTools,
+    ...(ctx.canUploadFiles ? attachmentTools : []),
     ...accessTools,
     ...accessPlanTools,
     ...accessRestoreTools,

@@ -95,7 +95,7 @@ describe('runOAuthClientSeed', () => {
       status: 'active',
     });
     expect(client?.redirectUris).toEqual(['http://127.0.0.1', 'http://localhost']);
-    expect(client?.allowedScopes).toEqual(['pages:read', 'pages:write', 'feeds:read', 'feeds:write']);
+    expect(client?.allowedScopes).toEqual(['pages:read', 'pages:write', 'attachments:write', 'feeds:read', 'feeds:write']);
 
     await OAuthClient().updateOne({ clientId: 'crowi-mcp' }, { $set: { name: 'Edited by operator' } });
     await runOAuthClientSeed(crowi);

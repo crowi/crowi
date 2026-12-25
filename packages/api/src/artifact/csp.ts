@@ -172,6 +172,11 @@ export function buildArtifactContentSecurityPolicy(markers: ArtifactDigestMarker
     "default-src 'none'", // D-1
     scriptSrc, // D-2
     styleSrc, // D-3
+    // Covers style attributes only; a style element still needs its digest.
+    // The artifact's own scripts can set the same declarations through
+    // `el.style`, which no policy restricts, and img-src / font-src decide
+    // what a declaration may load.
+    "style-src-attr 'unsafe-inline'",
     'img-src data: blob:', // D-4
     ...(snapshot.allowWebFonts ? [`font-src ${GOOGLE_FONTS_FONT_ORIGIN}`] : []), // D-5
     "connect-src 'none'", // D-6

@@ -2,6 +2,7 @@
 
 import { apiClient } from './api-client';
 import { createAdminSettingsHooks } from './admin-settings-factory';
+import { errorMessage } from './error-message';
 import { appInfoKeys } from './use-app-info';
 import { adminAppSettingsKeys } from './use-admin-app-settings';
 import { type SecuritySettings, type UpdateSecuritySettingsRequest, ValidationErrorSchema } from '@crowi/api-contract';
@@ -29,6 +30,7 @@ const hooks = createAdminSettingsHooks<SecuritySettings, UpdateSecuritySettingsR
   fetchErrorMessage: 'Failed to fetch security settings',
   updateErrorMessage: 'Failed to update security settings',
   mapValidationError: (body) => {
+    if (body.error.code === 'NO_USABLE_PROVIDER') return new Error(errorMessage(body.error.code));
     const parsed = ValidationErrorSchema.safeParse(body);
     const entries = parsed.success ? parsed.data.error.details?.fieldErrors.trustedProxyCidrs : undefined;
     return new Error(entries ? m['admin.security.invalid_trusted_proxy_cidrs']({ entries: entries.join(', ') }) : m['admin.security.failed_to_save']());

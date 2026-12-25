@@ -31,7 +31,7 @@ import type { RegistrationIntentRecord } from 'src/models/webauthn-challenge';
 import { isDuplicateKeyError } from 'src/util/map-duplicate-key-error';
 import { sha256hex } from './mfa-challenge';
 import { spendSecondFactor } from './mfa-enrollment';
-import { isLocalSignInAllowed, isPasskeyEligible } from './passkey-capability';
+import { isPasskeyEligible } from './passkey-capability';
 import { appendPasskeyEvent } from './passkey-notice';
 import { loadSelfServiceUser, resolveInstanceDisplayName } from './two-factor-self-service';
 import { newPasskeyToken, releaseRegistrationIntent, transitionRegistrationIntent } from './webauthn-challenge';
@@ -204,7 +204,6 @@ export async function verifyPasskeyAssertion(
   const info = verification.authenticationInfo;
   if (info.credentialDeviceType !== passkey.deviceType) return reject('verification');
 
-  if (!isLocalSignInAllowed(crowi)) return reject('conflict');
   const updated = await User.findOneAndUpdate(
     {
       _id: user._id,
@@ -422,7 +421,6 @@ async function storePasskey(
   // Still ours and still in time.
   const held = await transitionRegistrationIntent(crowi, { userId, intentId, now: new Date(), from: 'completing', to: 'completing' });
   if (!held || !userHandle) return passkeyFailure('PASSKEY_INTENT_INVALID');
-  if (!isLocalSignInAllowed(crowi)) return passkeyFailure('PASSKEY_NOT_ELIGIBLE');
 
   const User = crowi.model('User');
   const sameRpIds = {

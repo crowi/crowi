@@ -18,7 +18,7 @@ const SmtpConfigSchema = z
      * 465 regardless of this flag.
      */
     secure: z.boolean().default(false),
-    /** Send even when the server's certificate cannot be verified. Off keeps Node's own checks. */
+    /** Send even when the server's certificate cannot be verified. Off keeps Node's own checks, except on the same machine. */
     allowInvalidCertificate: z.boolean().default(false),
   })
   .strict();
@@ -83,6 +83,8 @@ const plugin: CrowiPlugin = {
 
 export default plugin;
 
+const LOOPBACK_ADDRESSES: readonly string[] = ['127.0.0.1', '::1'];
+
 /**
  * Build a nodemailer transport from config, or `null` when no host is
  * configured (so the sender reports a clear "not configured" error
@@ -93,8 +95,14 @@ export function buildTransport(config: SmtpConfig): Transporter | null {
     return null;
   }
   const secure = config.secure || config.port === 465;
+  // nodemailer asks the DNS server for `localhost` too, and a forged answer would take an unverified connection off this
+  // machine. The address leaves nothing to ask; the name still goes to the server in the TLS handshake.
+  const isLocalhost = config.host.toLowerCase() === 'localhost';
+  const host = isLocalhost ? '127.0.0.1' : config.host;
+  // Nobody can sit between Crowi and a server on the same machine, and a mail server's own certificate rarely names it.
+  const skipVerification = config.allowInvalidCertificate || LOOPBACK_ADDRESSES.includes(host);
   return nodemailer.createTransport({
-    host: config.host,
+    host,
     port: config.port,
     secure,
     auth:
@@ -109,7 +117,7 @@ export function buildTransport(config: SmtpConfig): Transporter | null {
     connectionTimeout: 30_000,
     greetingTimeout: 30_000,
     socketTimeout: 120_000,
-    ...(config.allowInvalidCertificate ? { tls: { rejectUnauthorized: false } } : {}),
+    ...(skipVerification ? { tls: { rejectUnauthorized: false, ...(isLocalhost ? { servername: 'localhost' } : {}) } } : {}),
   });
 }
 

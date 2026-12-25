@@ -19,12 +19,14 @@ interface Props {
   onOpenChange: (open: boolean) => void;
   onEnabled: () => void;
   onRestoreFocus: () => void;
+  /** Registered keys keep working after this is turned on, which the code step says. */
+  hasPasskeys: boolean;
 }
 
-export function TwoFactorSetupDialog({ open, onOpenChange, onEnabled, onRestoreFocus }: Props) {
+export function TwoFactorSetupDialog({ open, onOpenChange, onEnabled, onRestoreFocus, hasPasskeys }: Props) {
   return (
     <TwoFactorDialogShell open={open} onOpenChange={onOpenChange} onRestoreFocus={onRestoreFocus}>
-      {(setLocked) => <SetupFlow open={open} setLocked={setLocked} onClose={() => onOpenChange(false)} onEnabled={onEnabled} />}
+      {(setLocked) => <SetupFlow open={open} hasPasskeys={hasPasskeys} setLocked={setLocked} onClose={() => onOpenChange(false)} onEnabled={onEnabled} />}
     </TwoFactorDialogShell>
   );
 }
@@ -34,7 +36,9 @@ function SetupFlow({
   setLocked,
   onClose,
   onEnabled,
+  hasPasskeys,
 }: {
+  hasPasskeys: boolean;
   open: boolean;
   setLocked: (locked: boolean) => void;
   onClose: () => void;
@@ -164,6 +168,11 @@ function SetupFlow({
         <code className="bg-muted block rounded-md p-2 text-sm break-all">{enrollment.manualEntrySecret}</code>
       </div>
       <p className="text-muted-foreground text-xs">{m['me.two_factor.setup_expires']({ minutes: enrollment.minutes })}</p>
+      {hasPasskeys && (
+        <Alert>
+          <AlertDescription>{m['passkey.s44']()}</AlertDescription>
+        </Alert>
+      )}
       <FormErrorList errors={confirm.error ? [confirm.error.message] : []} />
       <form onSubmit={handleCode} className="space-y-4">
         <div className="space-y-2">

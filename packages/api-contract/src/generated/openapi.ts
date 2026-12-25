@@ -37,6 +37,8 @@ export interface paths {
                             apiVersion: string;
                             capabilities: components["schemas"]["Capability"][];
                             canSelfRegister: boolean;
+                            /** @enum {string} */
+                            registration: "open" | "external-only" | "closed";
                             rendererStylesheets: string[];
                             artifactDelivery: {
                                 enabled: boolean;
@@ -408,7 +410,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Registration is closed by the admin */
+                /** @description Registration is closed by the admin, the address is not allowed, or only external accounts may register (REGISTRATION_EXTERNAL_ONLY) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -1242,6 +1244,7 @@ export interface paths {
                         "application/json": {
                             identities: {
                                 provider: string;
+                                label?: string;
                             }[];
                         };
                     };
@@ -1819,7 +1822,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "FEDERATED_UNLINK_DISABLED" | "PASSWORD_REQUIRED";
+                                code: "PASSWORD_REQUIRED";
                                 message: string;
                             };
                         };
@@ -1982,7 +1985,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Username/email already taken, or the identity is already linked to a different user */
+                /** @description Username/email already taken, the identity is already linked to a different user, or the provider was switched off (PROVIDER_DISABLED) */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -3243,6 +3246,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description The account uses two-factor authentication or a passkey and has not signed in within the last five minutes (PASSKEY_RECENT_AUTH_REQUIRED) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: components["schemas"]["ErrorCode"] | ("FORBIDDEN" | "PAYLOAD_TOO_LARGE");
+                                message: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
                 /** @description Internal server error */
                 500: {
                     headers: {
@@ -4488,7 +4506,7 @@ export interface paths {
                             /** @enum {boolean} */
                             available: false;
                             /** @enum {string} */
-                            reason: "PUBLIC_URL_UNAVAILABLE" | "INSECURE_ORIGIN" | "INVALID_RP_ID" | "LOCAL_SIGN_IN_DISABLED";
+                            reason: "PUBLIC_URL_UNAVAILABLE" | "INSECURE_ORIGIN" | "INVALID_RP_ID";
                         };
                     };
                 };
@@ -4769,7 +4787,7 @@ export interface paths {
                                 /** @enum {boolean} */
                                 available: false;
                                 /** @enum {string} */
-                                reason: "PUBLIC_URL_UNAVAILABLE" | "INSECURE_ORIGIN" | "INVALID_RP_ID" | "LOCAL_SIGN_IN_DISABLED";
+                                reason: "PUBLIC_URL_UNAVAILABLE" | "INSECURE_ORIGIN" | "INVALID_RP_ID";
                             };
                             passkeys: {
                                 id: string;
@@ -4780,7 +4798,6 @@ export interface paths {
                                 lastUsedAt: string | null;
                             }[];
                             hasPassword: boolean;
-                            localSignInAllowed: boolean;
                             totpEnabled: boolean;
                         };
                     };
@@ -34759,6 +34776,212 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/pages/{pageId}/embedded-artifacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add an HTML component to a page from its source text
+         * @description Checks the HTML with the artifact rules and stores it as an attachment of the page. The page body is not changed: write the returned `markdown` into it as its own paragraph to show the component. Requires the `attachments:write` scope.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Page id (24-char hex ObjectId) */
+                    pageId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description The title of the frame shown in the page. */
+                        title: string;
+                        /** @description The HTML itself: a fragment or a complete document. */
+                        html: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Attachment created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            attachment: {
+                                id: string;
+                                originalName: string;
+                                fileFormat: string;
+                                fileSize: number;
+                                url: string;
+                                createdAt: string;
+                            };
+                            url: string;
+                            markdown: string;
+                        };
+                    };
+                };
+                /** @description Invalid page id (`INVALID_PAGE_ID`) or invalid request body (`VALIDATION_ERROR`) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET" | "ARTIFACT_MIME_INVALID";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description The credential lacks the `attachments:write` scope */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Page not found or not granted (`PAGE_NOT_FOUND`) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET" | "ARTIFACT_MIME_INVALID";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description The HTML exceeds the upload size limit (`FILE_TOO_LARGE`) */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET" | "ARTIFACT_MIME_INVALID";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description The artifact upload was refused: ingest rule violation, HTML artifact delivery not configured, or over the artifact size limit */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ARTIFACT_WRITE_REJECTED";
+                                /** @enum {string} */
+                                reason: "BODY_TOO_LARGE" | "DOM_LIMIT_EXCEEDED" | "HTML_PARSE_ERROR" | "DOCTYPE_INVALID" | "DOCUMENT_STRUCTURE_INVALID" | "ELEMENT_FORBIDDEN" | "INLINE_CODE_CONTENT_INVALID" | "ATTRIBUTE_FORBIDDEN" | "META_FORBIDDEN" | "EXTERNAL_REFERENCE" | "FONT_REFERENCE_FORBIDDEN" | "SCRIPT_TYPE_FORBIDDEN" | "MODULE_SPECIFIER_FORBIDDEN" | "CSS_PARSE_ERROR" | "CSS_AT_RULE_FORBIDDEN" | "CSS_FUNCTION_FORBIDDEN" | "CSS_STRING_ARGUMENT_FORBIDDEN" | "URL_FORBIDDEN" | "CSS_VALUE_NODE_LIMIT_EXCEEDED" | "CSS_VALUE_DEPTH_EXCEEDED" | "CSS_SOURCE_TOO_LARGE" | "NORMALIZER_MARKER_INVALID" | "NORMALIZATION_NOT_IDEMPOTENT" | "CONTENT_TYPE_INVALID" | "CONTENT_TYPE_CONFLICT" | "ARTIFACT_DELIVERY_NOT_CONFIGURED";
+                                ruleId: string;
+                                /** @enum {string} */
+                                diagnosticCode?: "PAGE_LINK_QUERY" | "PAGE_LINK_PERCENT_ENCODING" | "PAGE_LINK_RESERVED_ROUTE" | "PAGE_LINK_INVALID" | "PAGE_LINK_CONTEXT_FORBIDDEN" | "RESOURCE_REFERENCE_FORBIDDEN";
+                                message: string;
+                                target?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Per-user rate limit exceeded */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            error: "too_large" | "disallowed_type" | "DISALLOWED_MIME" | "rate_limited" | "no_permission";
+                            message: string;
+                            details?: {
+                                [key: string]: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Storage failure (`UPLOAD_FAILED`) */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET" | "ARTIFACT_MIME_INVALID";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/search": {
         parameters: {
             query?: never;
@@ -38584,190 +38807,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/auth": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get the current auth:* settings */
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Current authentication settings */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            requireThirdPartyAuth: boolean;
-                            disablePasswordAuth: boolean;
-                        };
-                    };
-                };
-                /** @description Authentication required */
-                401: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: {
-                                /** @enum {string} */
-                                code: "AUTHENTICATION_REQUIRED";
-                                /** @enum {string} */
-                                message: "Authentication is required";
-                                redirectTo?: string;
-                            };
-                        };
-                    };
-                };
-                /** @description Admin permission required */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: {
-                                /** @enum {string} */
-                                code: "ADMIN_REQUIRED";
-                                /** @enum {string} */
-                                message: "Admin permission required";
-                                redirectTo?: string;
-                            };
-                        };
-                    };
-                };
-                /** @description Internal server error */
-                500: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: {
-                                /** @enum {string} */
-                                code: "INTERNAL_ERROR";
-                                /** @enum {string} */
-                                message: "Internal server error";
-                            };
-                        };
-                    };
-                };
-            };
-        };
-        /** Update auth:* settings (requireThirdPartyAuth / disablePasswordAuth) */
-        put: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": {
-                        requireThirdPartyAuth: boolean;
-                        disablePasswordAuth: boolean;
-                    };
-                };
-            };
-            responses: {
-                /** @description Updated settings (re-read from in-memory cache) */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            requireThirdPartyAuth: boolean;
-                            disablePasswordAuth: boolean;
-                        };
-                    };
-                };
-                /** @description Enabling a third-party-dependent setting (requireThirdPartyAuth / disablePasswordAuth) is rejected because third-party sign-in was removed from core */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: {
-                                /** @enum {string} */
-                                code: "THIRD_PARTY_AUTH_UNAVAILABLE";
-                                message: string;
-                            };
-                        };
-                    };
-                };
-                /** @description Authentication required */
-                401: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: {
-                                /** @enum {string} */
-                                code: "AUTHENTICATION_REQUIRED";
-                                /** @enum {string} */
-                                message: "Authentication is required";
-                                redirectTo?: string;
-                            };
-                        };
-                    };
-                };
-                /** @description Admin permission required */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: {
-                                /** @enum {string} */
-                                code: "ADMIN_REQUIRED";
-                                /** @enum {string} */
-                                message: "Admin permission required";
-                                redirectTo?: string;
-                            };
-                        };
-                    };
-                };
-                /** @description Internal server error */
-                500: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: {
-                                /** @enum {string} */
-                                code: "INTERNAL_ERROR";
-                                /** @enum {string} */
-                                message: "Internal server error";
-                            };
-                        };
-                    };
-                };
-            };
-        };
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/admin/auth/providers": {
         parameters: {
             query?: never;
@@ -38802,7 +38841,11 @@ export interface paths {
                                 syncsExternalRoles: boolean;
                                 /** @enum {string} */
                                 directory: "absent" | "unconfigured" | "configured";
+                                enabled: boolean;
+                                linkedUsers: number;
+                                usersWithoutOtherSignIn: number;
                             }[];
+                            canSendPasswordReset: boolean;
                         };
                     };
                 };
@@ -38864,6 +38907,167 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/admin/auth/providers/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Switch a sign-in provider on or off
+         * @description Switching off keeps the client settings and the linked accounts, so switching on again restores sign-in.
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        enabled: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description The provider after the change */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            name: string;
+                            plugin: string;
+                            /** @enum {string} */
+                            kind: "oauth2" | "oidc";
+                            buttonLabel: string;
+                            configured: boolean;
+                            syncsExternalRoles: boolean;
+                            /** @enum {string} */
+                            directory: "absent" | "unconfigured" | "configured";
+                            enabled: boolean;
+                            linkedUsers: number;
+                            usersWithoutOtherSignIn: number;
+                        };
+                    };
+                };
+                /** @description VALIDATION_ERROR */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Admin web session required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ADMIN_REQUIRED";
+                                /** @enum {string} */
+                                message: "Admin permission required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description NOT_FOUND (no such sign-in provider) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "NOT_FOUND";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description WOULD_LOCK_OUT_SELF (you could no longer sign in) or NO_USABLE_PROVIDER (registration is external-only and no provider would be left); nothing was saved */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: components["schemas"]["ErrorCode"];
+                                message: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
         trace?: never;
     };
     "/admin/auth/providers/{name}/external-roles": {
@@ -39501,6 +39705,8 @@ export interface paths {
                             linkCardEnabled: boolean;
                             htmlSanitizationEnabled: boolean;
                             trustedProxyCidrs: string[];
+                            /** @enum {string} */
+                            registrationMethods: "all" | "external-only";
                         };
                     };
                 };
@@ -39558,7 +39764,7 @@ export interface paths {
         };
         /**
          * Partially update security:* settings
-         * @description Writes only the fields present in the body; an omitted field keeps its stored value. `{}` is a no-op 200. The saves run in order (linkCardEnabled, registrationMode / registrationWhiteList, htmlSanitizationEnabled, trustedProxyCidrs) and are not transactional: a 500 may leave earlier fields saved.
+         * @description Writes only the fields present in the body; an omitted field keeps its stored value. `{}` is a no-op 200. The saves run in order (linkCardEnabled, registrationMode / registrationWhiteList / registrationMethods, htmlSanitizationEnabled, trustedProxyCidrs) and are not transactional: a 500 may leave earlier fields saved.
          */
         put: {
             parameters: {
@@ -39576,6 +39782,8 @@ export interface paths {
                         linkCardEnabled?: boolean;
                         htmlSanitizationEnabled?: boolean;
                         trustedProxyCidrs?: string[];
+                        /** @enum {string} */
+                        registrationMethods?: "all" | "external-only";
                     };
                 };
             };
@@ -39593,6 +39801,8 @@ export interface paths {
                             linkCardEnabled: boolean;
                             htmlSanitizationEnabled: boolean;
                             trustedProxyCidrs: string[];
+                            /** @enum {string} */
+                            registrationMethods: "all" | "external-only";
                         };
                     };
                 };
@@ -39647,6 +39857,21 @@ export interface paths {
                                 /** @enum {string} */
                                 message: "Admin permission required";
                                 redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description NO_USABLE_PROVIDER (registrationMethods external-only needs a usable sign-in provider; nothing was saved) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: components["schemas"]["ErrorCode"];
+                                message: string;
+                                details?: unknown;
                             };
                         };
                     };
@@ -41366,6 +41591,11 @@ export interface paths {
                                     state: "none" | "pending" | "done" | "blocked";
                                     code: string | null;
                                 };
+                                twoFactor: {
+                                    enabled: boolean;
+                                    passkeyCount: number;
+                                    backupCodesSaved: boolean | null;
+                                };
                             }[];
                             pager: {
                                 page: number;
@@ -42851,6 +43081,170 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/users/{id}/reset-two-factor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove a user's two-factor authentication and passkeys
+         * @description Needs a sign-in of the administrator within the last five minutes. The user is signed out everywhere, their personal access tokens and authorized apps stop working, and they are mailed a notice. The password and the account status stay as they are.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        reason: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Removed, or nothing to remove (`removed: false`) */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {boolean} */
+                            removed: true;
+                            auditRecorded: boolean;
+                            /** @enum {string} */
+                            mail: "sent" | "failed";
+                            linkedProviders: string[] | null;
+                        } | {
+                            /** @enum {boolean} */
+                            removed: false;
+                        };
+                    };
+                };
+                /** @description Invalid id or reason */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Admin permission required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ADMIN_REQUIRED";
+                                /** @enum {string} */
+                                message: "Admin permission required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description User not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "NOT_FOUND";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Refused: the target is the operating admin themself (CANNOT_RESET_SELF), or the admin has to sign in again (PASSKEY_RECENT_AUTH_REQUIRED) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "CANNOT_RESET_SELF";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                code: components["schemas"]["ErrorCode"] | ("FORBIDDEN" | "PAYLOAD_TOO_LARGE");
+                                message: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/users/{id}/resend-invite": {
         parameters: {
             query?: never;
@@ -43309,7 +43703,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "CANNOT_UNLINK_SELF" | "PASSWORD_AUTH_DISABLED";
+                                code: "CANNOT_UNLINK_SELF";
                                 message: string;
                             };
                         } | {
@@ -49625,7 +50019,7 @@ export interface components {
             };
         };
         /** @enum {string} */
-        ErrorCode: "AUTHENTICATION_REQUIRED" | "ADMIN_REQUIRED" | "THIRD_PARTY_AUTH_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "USER_NOT_ACTIVE" | "EMAIL_NOT_CONFIRMED" | "AUTH_REQUEST_REJECTED" | "TWO_FACTOR_INVALID" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED" | "TWO_FACTOR_COOKIE_BLOCKED" | "PASSKEY_DUPLICATE" | "PASSKEY_INTENT_INVALID" | "PASSKEY_INVALID" | "PASSKEY_LIMIT_REACHED" | "PASSKEY_NOT_ELIGIBLE" | "PASSKEY_NOT_FOUND" | "PASSKEY_RATE_LIMITED" | "PASSKEY_RECENT_AUTH_REQUIRED" | "PASSKEY_REGISTRATION_ACTIVE" | "PASSKEY_UNAVAILABLE" | "INTERNAL_ERROR" | "VALIDATION_ERROR" | "INVALID_REQUEST" | "NOT_FOUND" | "CONFLICT" | "SERVICE_UNAVAILABLE" | "APPLICATION_NOT_INSTALLED" | "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "PAGE_NOT_GRANTED" | "PAGE_SECTION_NOT_FOUND" | "PAGE_CONTENT_TYPE_UNSUPPORTED" | "PAGE_REVISION_ERROR" | "PAGE_TWIN_EXISTS" | "INVALID_GRANT" | "IDEMPOTENCY_KEY_REQUIRED" | "IDEMPOTENCY_KEY_CONFLICT" | "PAGE_TRANSITION_IN_PROGRESS" | "PAGE_TRANSITION_INCOMPLETE" | "COMMENT_NOT_FOUND" | "NOTIFICATION_NOT_FOUND" | "USER_NOT_FOUND" | "USER_EXISTS" | "USERNAME_TAKEN" | "EMAIL_TAKEN" | "EMAIL_NOT_ALLOWED" | "ACTIVATION_ALREADY_COMPLETED" | "INVALID_ACTIVATION_TOKEN" | "INVALID_INVITE_TOKEN" | "INVITE_ALREADY_ACCEPTED" | "INVALID_RESET_TOKEN" | "INVALID_EMAIL_CHANGE_TOKEN" | "INVALID_CREDENTIALS" | "REFRESH_TOKEN_REQUIRED" | "REGISTRATION_CLOSED" | "FEDERATED_HANDOFF_INVALID" | "FEDERATED_HANDOFF_CONSUMED" | "FEDERATED_IDENTITY_IN_USE" | "FEDERATED_LINK_AUTH_STATE_CHANGED" | "FEDERATED_LINK_NOT_LINKED" | "LINK_COMPLETION_CONSUMED" | "ENCRYPTION_NOT_CONFIGURED" | "MAIL_FROM_NOT_CONFIGURED" | "MAIL_TEST_FAILED" | "PLUGIN_NOT_FOUND" | "PLUGIN_CONFIG_VALIDATION_FAILED" | "LINKED_IDENTITIES_EXIST" | "EXTERNAL_DIRECTORY_UNAVAILABLE" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "POLICY_MODEL_REQUIRED" | "POINTER_OPERATION_BUSY" | "PREVIEW_STALE" | "POLICY_CHOICE_REQUIRED" | "HIERARCHY_CONFIRMATION_REQUIRED" | "POLICY_IN_USE" | "OPERATION_IDENTITY_CONFLICT" | "CREATION_SCOPE_CHANGED" | "CREATION_CANCELLED" | "CREATION_NOT_CANCELLABLE" | "PATH_CONFLICT" | "HOME_PATH_OCCUPIED" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "TOP_PAGE_GRANT_PUBLIC_ONLY" | "AUTHORIZATION_FROZEN" | "ARTIFACT_SETTINGS_REJECTED" | "ARTIFACT_WRITE_REJECTED" | "ARTIFACT_URL_UNAVAILABLE";
+        ErrorCode: "AUTHENTICATION_REQUIRED" | "ADMIN_REQUIRED" | "THIRD_PARTY_AUTH_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "USER_NOT_ACTIVE" | "EMAIL_NOT_CONFIRMED" | "AUTH_REQUEST_REJECTED" | "TWO_FACTOR_INVALID" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED" | "TWO_FACTOR_COOKIE_BLOCKED" | "PASSKEY_DUPLICATE" | "PASSKEY_INTENT_INVALID" | "PASSKEY_INVALID" | "PASSKEY_LIMIT_REACHED" | "PASSKEY_NOT_ELIGIBLE" | "PASSKEY_NOT_FOUND" | "PASSKEY_RATE_LIMITED" | "PASSKEY_RECENT_AUTH_REQUIRED" | "PASSKEY_REGISTRATION_ACTIVE" | "PASSKEY_UNAVAILABLE" | "INTERNAL_ERROR" | "VALIDATION_ERROR" | "INVALID_REQUEST" | "NOT_FOUND" | "CONFLICT" | "SERVICE_UNAVAILABLE" | "APPLICATION_NOT_INSTALLED" | "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "PAGE_NOT_GRANTED" | "PAGE_SECTION_NOT_FOUND" | "PAGE_CONTENT_TYPE_UNSUPPORTED" | "PAGE_REVISION_ERROR" | "PAGE_TWIN_EXISTS" | "INVALID_GRANT" | "IDEMPOTENCY_KEY_REQUIRED" | "IDEMPOTENCY_KEY_CONFLICT" | "PAGE_TRANSITION_IN_PROGRESS" | "PAGE_TRANSITION_INCOMPLETE" | "COMMENT_NOT_FOUND" | "NOTIFICATION_NOT_FOUND" | "USER_NOT_FOUND" | "USER_EXISTS" | "USERNAME_TAKEN" | "EMAIL_TAKEN" | "EMAIL_NOT_ALLOWED" | "ACTIVATION_ALREADY_COMPLETED" | "INVALID_ACTIVATION_TOKEN" | "INVALID_INVITE_TOKEN" | "INVITE_ALREADY_ACCEPTED" | "INVALID_RESET_TOKEN" | "INVALID_EMAIL_CHANGE_TOKEN" | "INVALID_CREDENTIALS" | "REFRESH_TOKEN_REQUIRED" | "REGISTRATION_CLOSED" | "REGISTRATION_EXTERNAL_ONLY" | "PROVIDER_DISABLED" | "NO_USABLE_PROVIDER" | "WOULD_LOCK_OUT_SELF" | "FEDERATED_HANDOFF_INVALID" | "FEDERATED_HANDOFF_CONSUMED" | "FEDERATED_IDENTITY_IN_USE" | "FEDERATED_LINK_AUTH_STATE_CHANGED" | "FEDERATED_LINK_NOT_LINKED" | "LINK_COMPLETION_CONSUMED" | "ENCRYPTION_NOT_CONFIGURED" | "MAIL_FROM_NOT_CONFIGURED" | "MAIL_TEST_FAILED" | "PLUGIN_NOT_FOUND" | "PLUGIN_CONFIG_VALIDATION_FAILED" | "LINKED_IDENTITIES_EXIST" | "EXTERNAL_DIRECTORY_UNAVAILABLE" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "POLICY_MODEL_REQUIRED" | "POINTER_OPERATION_BUSY" | "PREVIEW_STALE" | "POLICY_CHOICE_REQUIRED" | "HIERARCHY_CONFIRMATION_REQUIRED" | "POLICY_IN_USE" | "OPERATION_IDENTITY_CONFLICT" | "CREATION_SCOPE_CHANGED" | "CREATION_CANCELLED" | "CREATION_NOT_CANCELLABLE" | "PATH_CONFLICT" | "HOME_PATH_OCCUPIED" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "TOP_PAGE_GRANT_PUBLIC_ONLY" | "AUTHORIZATION_FROZEN" | "ARTIFACT_SETTINGS_REJECTED" | "ARTIFACT_WRITE_REJECTED" | "ARTIFACT_URL_UNAVAILABLE";
         ApplicationNotInstalledError: {
             error: {
                 /** @enum {string} */
@@ -49931,7 +50325,7 @@ export interface components {
             /** @enum {boolean} */
             available: false;
             /** @enum {string} */
-            reason: "PUBLIC_URL_UNAVAILABLE" | "INSECURE_ORIGIN" | "INVALID_RP_ID" | "LOCAL_SIGN_IN_DISABLED";
+            reason: "PUBLIC_URL_UNAVAILABLE" | "INSECURE_ORIGIN" | "INVALID_RP_ID";
         };
         PasskeyStatus: {
             capability: {
@@ -49943,7 +50337,7 @@ export interface components {
                 /** @enum {boolean} */
                 available: false;
                 /** @enum {string} */
-                reason: "PUBLIC_URL_UNAVAILABLE" | "INSECURE_ORIGIN" | "INVALID_RP_ID" | "LOCAL_SIGN_IN_DISABLED";
+                reason: "PUBLIC_URL_UNAVAILABLE" | "INSECURE_ORIGIN" | "INVALID_RP_ID";
             };
             passkeys: {
                 id: string;
@@ -49954,7 +50348,6 @@ export interface components {
                 lastUsedAt: string | null;
             }[];
             hasPassword: boolean;
-            localSignInAllowed: boolean;
             totpEnabled: boolean;
         };
         PasskeySummary: {
@@ -51549,6 +51942,11 @@ export interface components {
                     /** @enum {string} */
                     state: "none" | "pending" | "done" | "blocked";
                     code: string | null;
+                };
+                twoFactor: {
+                    enabled: boolean;
+                    passkeyCount: number;
+                    backupCodesSaved: boolean | null;
                 };
             }[];
             pager: {

@@ -15,6 +15,10 @@ import { z } from '@hono/zod-openapi';
 export const RegistrationModeSchema = z.enum(['Open', 'Resricted', 'Closed']);
 export type RegistrationMode = z.infer<typeof RegistrationModeSchema>;
 
+/** Which ways of creating an account are offered: any, or only signing in with an external account. */
+export const RegistrationMethodsSchema = z.enum(['all', 'external-only']);
+export type RegistrationMethods = z.infer<typeof RegistrationMethodsSchema>;
+
 /**
  * Canonical shape of the security settings on the wire.
  *
@@ -25,6 +29,7 @@ export type RegistrationMode = z.infer<typeof RegistrationModeSchema>;
  *   - security:linkCardEnabled        -> linkCardEnabled
  *   - security:htmlSanitizationEnabled -> htmlSanitizationEnabled
  *   - security:trustedProxyCidrs       -> trustedProxyCidrs
+ *   - security:registrationMethods     -> registrationMethods
  *
  * NOTE: the legacy site-wide HTTP Basic auth (`security:basicName` /
  * `security:basicSecret`) was removed (breaking change). In the split
@@ -50,6 +55,7 @@ export const SecuritySettingsSchema = z.object({
   linkCardEnabled: z.boolean(),
   htmlSanitizationEnabled: z.boolean(),
   trustedProxyCidrs: z.array(z.string()),
+  registrationMethods: RegistrationMethodsSchema,
 });
 export type SecuritySettings = z.infer<typeof SecuritySettingsSchema>;
 

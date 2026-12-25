@@ -52,9 +52,9 @@ function PluginEditContent() {
         <>
           <PluginDepsBanner requires={currentPlugin?.requires} installedPlugins={pluginList.plugins} depConfigs={depConfigs} />
           <Card>
-            <CardHeader className="flex flex-row items-start justify-between gap-4">
-              <div>
-                <CardTitle className="font-mono">{data.name}</CardTitle>
+            <CardHeader className="flex flex-col items-start gap-4 sm:flex-row sm:justify-between">
+              <div className="min-w-0">
+                <CardTitle className="font-mono wrap-anywhere">{data.name}</CardTitle>
                 <CardDescription>{m['admin.plugins.edit_description']()}</CardDescription>
               </div>
               <ClearPluginRenderCacheButton pluginName={data.name} />

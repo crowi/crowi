@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { Mail, KeyRound, PenLine } from 'lucide-react';
@@ -10,14 +10,17 @@ import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { FormErrorList } from '@/components/ui/form-error-list';
+import { PasskeySignIn } from '@/components/passkey/passkey-sign-in';
 import { TwoFactorCodeForm } from '@/components/two-factor/two-factor-code-form';
 import { loginWithPassword, type TwoFactorChallenge } from '@/lib/auth-login';
-import { buildProviderStartUrl } from '@/lib/auth-handoff';
-import { postLoginDestination, safeContinueUrl } from '@/lib/login-redirect';
+import { postLoginDestination } from '@/lib/login-redirect';
 import { useAuth } from '@/lib/use-auth';
 import { useAppInfo } from '@/lib/use-app-info';
-import { type AuthProviderSummary, useAuthProviders } from '@/lib/use-auth-providers';
-import { BRAND_MARK_BY_PROVIDER } from '@/components/brand-icons';
+import { useAuthProviders } from '@/lib/use-auth-providers';
+import { signInNotice } from '@/lib/passkey-messages';
+import { usePasskeyAutofill } from '@/lib/use-passkey-autofill';
+import { usePasskeyCapability } from '@/lib/use-passkeys';
+import { ProviderButtons } from '@/components/auth/provider-buttons';
 import { m } from '@paraglide/messages.js';
 
 /**
@@ -33,20 +36,8 @@ const FEDERATED_ERROR_MESSAGES: Record<string, () => string> = {
   email_already_registered: () => m['auth.login.federated_error.email_already_registered'](),
   email_not_allowed: () => m['auth.login.federated_error.email_not_allowed'](),
   account_inactive: () => m['auth.login.federated_error.account_inactive'](),
+  provider_disabled: () => m['auth.login.federated_error.provider_disabled'](),
 };
-
-/**
- * The provider's own logo when we ship one, otherwise nothing.
- *
- * `iconUrl` from the API is deliberately NOT used as a fallback: it
- * would make the sign-in screen depend on a third-party host being
- * reachable, and disclose every visitor to that host before anyone has
- * chosen to sign in with it. A label-only button beats both.
- */
-function ProviderMark({ provider }: { provider: AuthProviderSummary }) {
-  const Mark = BRAND_MARK_BY_PROVIDER[provider.name];
-  return Mark ? <Mark className="h-4 w-4" /> : null;
-}
 
 export function LoginFormFallback() {
   return (
@@ -74,16 +65,23 @@ export function LoginForm() {
   // invite-only notice. Fail-open: while the flag is loading or if the fetch
   // failed (`canSelfRegister` undefined) the link stays visible — it is only
   // hidden when registration is definitively closed.
-  const { data: appInfo } = useAppInfo();
-  const showRegisterLink = appInfo?.canSelfRegister !== false;
+  const { data: appInfo, isLoading: isAppInfoLoading } = useAppInfo();
+  // An external-only wiki cannot "self register" with the form, but its register page still leads somewhere.
+  const showRegisterLink = appInfo?.registration ? appInfo.registration !== 'closed' : appInfo?.canSelfRegister !== false;
+  const externalOnly = appInfo?.registration === 'external-only';
 
   // Federated sign-in buttons (RFC-0014 phase 4). Fail-closed, unlike the
   // register link above: while the list is loading or the fetch failed,
   // no provider button is drawn. A button that cannot be trusted to
   // reach a configured provider is worse than no button — password
   // sign-in below always works.
-  const { data: authProviders } = useAuthProviders();
-  const [startingProvider, setStartingProvider] = useState<string | null>(null);
+  const { data: authProviders, isLoading: areProvidersLoading } = useAuthProviders();
+  // On an external-only wiki the password fields stay folded until asked for.
+  const [passwordOpened, setPasswordOpened] = useState(false);
+  const emailRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (passwordOpened) emailRef.current?.focus();
+  }, [passwordOpened]);
 
   // A federated sign-in that failed anywhere between `/start` and the
   // callback comes back here as `?error=<code>` — there is no response
@@ -113,6 +111,46 @@ export function LoginForm() {
   const [submitted, setSubmitted] = useState(false);
   const leaving = user !== null && !submitted;
 
+  const { usable: passkeyUsable } = usePasskeyCapability();
+  const [passkeyActive, setPasskeyActive] = useState(false);
+  // `ProviderButtons` keeps its own pending state, so a started external sign-in is also tracked here.
+  const [providerStarting, setProviderStarting] = useState(false);
+
+  const hasProviders = authProviders !== undefined && authProviders.length > 0;
+  const externalFirst = externalOnly && hasProviders;
+  // Which way round the screen goes is only known once these have answered; drawing before would move it.
+  // Storing a passkey sign-in makes `useAuth` load again; the same form stays up until the sign-in has been reported.
+  const showFallback = !passkeyActive && (isLoading || leaving || isAppInfoLoading || (externalOnly && areProvidersLoading));
+
+  const goOn = (username: string) => router.push(postLoginDestination(rawContinue, username));
+  const takeOverForPasskey = () => {
+    setSubmitted(true);
+    setPasskeyActive(true);
+    setErrors([]);
+    setChallengeExpired(false);
+  };
+  const passkeyAutofill = usePasskeyAutofill({
+    // The second-factor step is left out: coming back from it must not start waiting by itself.
+    open: !showFallback && (!externalFirst || passwordOpened),
+    enabled: !challenge && !isSubmitting && !providerStarting && !passkeyActive,
+    onSelected: takeOverForPasskey,
+    onAuthenticated: goOn,
+    onFailed: (failure) => {
+      setPasskeyActive(false);
+      setSubmitted(false);
+      if (failure.kind !== 'interrupted') setErrors([signInNotice(failure).text]);
+    },
+  });
+
+  const beginPasskey = () => {
+    takeOverForPasskey();
+    return passkeyAutofill.begin();
+  };
+  const abandonPasskey = () => {
+    passkeyAutofill.stop();
+    setPasskeyActive(false);
+  };
+
   useEffect(() => {
     if (user && !submitted) router.replace(postLoginDestination(rawContinue, user.username));
   }, [user, submitted, rawContinue, router]);
@@ -122,24 +160,22 @@ export function LoginForm() {
     setFormData((prev) => ({ ...prev, [name]: value }));
   };
 
-  // Not a plain `<a href>`: the phase-1 `/start` contract requires a
-  // sender proof (`handoff_jwk` + `handoff_proof`) that has to be
-  // generated and signed in this browser first, so the URL only exists
-  // after an async step. Once built we hand over with a full-page
-  // navigation — the flow leaves the SPA for the identity provider.
-  const handleProviderClick = async (provider: string) => {
-    setStartingProvider(provider);
+  const handleProviderStart = () => {
+    // A passkey attempt had taken over the navigation; hand it back.
+    if (passkeyActive) setSubmitted(false);
+    abandonPasskey();
     setErrors([]);
-    try {
-      window.location.assign(await buildProviderStartUrl(provider, safeContinueUrl(rawContinue)));
-    } catch {
-      setErrors([m['auth.providers.load_failed']()]);
-      setStartingProvider(null);
-    }
+    setProviderStarting(true);
+  };
+
+  const handleProviderError = (message: string) => {
+    setProviderStarting(false);
+    setErrors([message]);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    abandonPasskey();
     setSubmitted(true);
     setIsSubmitting(true);
     setErrors([]);
@@ -179,7 +215,7 @@ export function LoginForm() {
             challengeToken={challenge.challengeToken}
             methods={challenge.methods}
             expiresIn={challenge.expiresIn}
-            onVerified={(username) => router.push(postLoginDestination(rawContinue, username))}
+            onVerified={goOn}
             onRestart={handleRestart}
           />
         </CardContent>
@@ -187,7 +223,76 @@ export function LoginForm() {
     );
   }
 
-  if (isLoading || leaving) return <LoginFormFallback />;
+  if (showFallback) return <LoginFormFallback />;
+
+  const passwordForm = (
+    <form onSubmit={handleSubmit} className="space-y-4">
+      <div className="space-y-2">
+        <Label htmlFor="email">{m['auth.login.email_label']()}</Label>
+        <div className="relative">
+          <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+          <Input
+            ref={emailRef}
+            id="email"
+            name="email"
+            type="email"
+            placeholder="E-mail"
+            value={formData.email}
+            onChange={(e) => {
+              handleChange(e);
+              passkeyAutofill.interact();
+            }}
+            onFocus={passkeyAutofill.interact}
+            onPointerDown={passkeyAutofill.interact}
+            className="pl-10"
+            required
+            autoComplete="username webauthn"
+          />
+        </div>
+      </div>
+
+      <div className="space-y-2">
+        <Label htmlFor="password">{m['auth.login.password_label']()}</Label>
+        <div className="relative">
+          <KeyRound className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+          <Input
+            id="password"
+            name="password"
+            type="password"
+            placeholder="Password"
+            value={formData.password}
+            onChange={handleChange}
+            className="pl-10"
+            required
+            autoComplete="current-password"
+          />
+        </div>
+      </div>
+
+      <Button type="submit" className="w-full" size="lg" disabled={isSubmitting}>
+        {isSubmitting ? m['auth.login.submitting']() : m['auth.login.submit']()}
+      </Button>
+    </form>
+  );
+  const divider = (
+    <div className="relative text-center">
+      <span className="absolute inset-x-0 top-1/2 border-t" />
+      <span className="relative bg-card px-2 text-xs text-muted-foreground">{m['auth.providers.divider']()}</span>
+    </div>
+  );
+  const passkeyButton = (
+    <PasskeySignIn
+      begin={beginPasskey}
+      onAuthenticated={goOn}
+      onSettled={() => {
+        setPasskeyActive(false);
+        setSubmitted(false);
+      }}
+    />
+  );
+  const providerButtons = hasProviders && (
+    <ProviderButtons providers={authProviders} continueUrl={rawContinue} onStart={handleProviderStart} onError={handleProviderError} />
+  );
 
   return (
     <Card className="shadow-2xl">
@@ -207,69 +312,34 @@ export function LoginForm() {
         )}
         <FormErrorList errors={errors} />
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="email">{m['auth.login.email_label']()}</Label>
-            <div className="relative">
-              <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                id="email"
-                name="email"
-                type="email"
-                placeholder="E-mail"
-                value={formData.email}
-                onChange={handleChange}
-                className="pl-10"
-                required
-                autoComplete="username"
-              />
+        {externalFirst ? (
+          <>
+            <div className="space-y-3">
+              {providerButtons}
+              {passkeyButton}
             </div>
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="password">{m['auth.login.password_label']()}</Label>
-            <div className="relative">
-              <KeyRound className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                id="password"
-                name="password"
-                type="password"
-                placeholder="Password"
-                value={formData.password}
-                onChange={handleChange}
-                className="pl-10"
-                required
-                autoComplete="current-password"
-              />
+            <div className="mt-6 space-y-4">
+              {divider}
+              {passwordOpened ? (
+                passwordForm
+              ) : (
+                <Button type="button" variant="ghost" className="h-auto min-h-10 w-full whitespace-normal py-2" onClick={() => setPasswordOpened(true)}>
+                  {m['auth.login.password_toggle']()}
+                </Button>
+              )}
             </div>
-          </div>
-
-          <Button type="submit" className="w-full" size="lg" disabled={isSubmitting}>
-            {isSubmitting ? m['auth.login.submitting']() : m['auth.login.submit']()}
-          </Button>
-        </form>
-
-        {authProviders && authProviders.length > 0 && (
-          <div className="mt-6 space-y-3">
-            <div className="relative text-center">
-              <span className="absolute inset-x-0 top-1/2 border-t" />
-              <span className="relative bg-card px-2 text-xs text-muted-foreground">{m['auth.providers.divider']()}</span>
-            </div>
-            {authProviders.map((provider) => (
-              <Button
-                key={provider.name}
-                type="button"
-                variant="outline"
-                className="w-full"
-                size="lg"
-                disabled={startingProvider !== null}
-                onClick={() => handleProviderClick(provider.name)}
-              >
-                <ProviderMark provider={provider} />
-                {m['auth.providers.sign_in_with']({ provider: provider.buttonLabel })}
-              </Button>
-            ))}
-          </div>
+          </>
+        ) : (
+          <>
+            {passwordForm}
+            {(hasProviders || passkeyUsable) && (
+              <div className="mt-6 space-y-3">
+                {divider}
+                {passkeyButton}
+                {providerButtons}
+              </div>
+            )}
+          </>
         )}
 
         <div className="mt-4 text-center">

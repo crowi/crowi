@@ -505,7 +505,8 @@ describe('published docs', () => {
     (name) => `crowi_${name}`,
   );
   const commands = ['list', 'show', 'read', 'preview', 'create', 'edit', 'delete', 'schema'].map((name) => `crowi feed ${name}`);
-  const READ_WRITE = 'pages:read pages:write feeds:read feeds:write';
+  const LOGIN_SCOPE = 'pages:read pages:write feeds:read feeds:write';
+  const EXTERNAL_READ_WRITE = 'pages:read pages:write attachments:write feeds:read feeds:write';
 
   it.each(locales)('%s: the MCP pages name the tools', (locale) => {
     for (const name of ['guide/mcp.mdx', 'reference/api.mdx']) {
@@ -516,7 +517,7 @@ describe('published docs', () => {
   it.each(locales)('%s: the CLI pages name the commands and the login scope', (locale) => {
     for (const name of ['guide/cli.mdx', 'reference/cli.mdx']) {
       for (const command of commands) expect(page(locale, name)).toContain(command);
-      expect(page(locale, name)).toContain(READ_WRITE);
+      expect(page(locale, name)).toContain(LOGIN_SCOPE);
     }
   });
 
@@ -536,7 +537,7 @@ describe('published docs', () => {
   it.each(locales)('%s: AI integrations states both external scope sets', (locale) => {
     const text = page(locale, 'operations/ai-integrations.mdx');
     expect(text).toContain('`pages:read feeds:read`');
-    expect(text).toContain(`\`${READ_WRITE}\``);
+    expect(text).toContain(`\`${EXTERNAL_READ_WRITE}\``);
   });
 
   it.each(locales)('%s: reference/api lists the feed scopes and counts them', (locale) => {

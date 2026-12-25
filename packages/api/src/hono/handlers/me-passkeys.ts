@@ -28,11 +28,10 @@ import type Crowi from 'src/crowi';
 import { isTotpEnabled, MAX_PASSKEYS } from 'src/models/user-authentication-state';
 import { reissueSession, unixSeconds } from 'src/service/interactive-auth';
 import { sha256hex } from 'src/service/mfa-challenge';
-import { isLocalSignInAllowed, isPasskeyEligible, resolvePasskeyCapability } from 'src/service/passkey-capability';
+import { isPasskeyEligible, resolvePasskeyCapability } from 'src/service/passkey-capability';
 import {
   authorizePasskeyRegistration,
   commitPasskeyRegistration,
-  hasRecentLocalAuth,
   type PasskeyFailure,
   passkeyFailure,
   passkeysOf,
@@ -57,12 +56,15 @@ import { isAllowedAuthOrigin } from 'src/util/auth-origin';
 import type { CrowiHonoBindings, CrowiRouteApp } from '../app';
 
 import {
+  hasRecentSignIn,
   JSON_CONTENT_TYPE,
   PASSKEY_BODY_LIMIT_BYTES,
   PASSKEY_UNAVAILABLE_BODY,
   PAYLOAD_TOO_LARGE_BODY,
   passkeyErrorBody,
+  RECENT_AUTH_BODY,
   rateLimitedBody,
+  sessionClaims,
 } from './_helpers/passkey-http';
 import { readPreauthBinding, requestOriginOf, setPreauthBindingCookie } from './_helpers/two-factor-challenge';
 import { AUTH_REQUEST_REJECTED_BODY } from './_helpers/two-factor-errors';
@@ -72,14 +74,7 @@ const debug = Debug('crowi:hono:handlers:mePasskeys');
 
 const ROOT_PATH = '/me/passkeys';
 const WEB_SESSION_ONLY_BODY = passkeyErrorBody('FORBIDDEN', 'Passkeys can only be managed from a web session.');
-const RECENT_AUTH_BODY = passkeyErrorBody('PASSKEY_RECENT_AUTH_REQUIRED', 'Sign in again to continue');
 const REGISTRATION_ACTIVE_BODY = passkeyErrorBody('PASSKEY_REGISTRATION_ACTIVE', 'Another passkey operation is in progress');
-
-/** The assurance claims of the web session; a PAT or OAuth caller never gets this far. */
-const sessionClaims = (c: Context<CrowiHonoBindings>) => {
-  const auth = c.get('authContext');
-  return auth.kind === 'web' ? { amr: auth.amr ?? [], authTime: auth.authTime } : { amr: [], authTime: undefined };
-};
 
 const bindingHashOf = (c: Context<CrowiHonoBindings>) => sha256hex(getCookie(c, PREAUTH_BINDING_COOKIE) ?? '');
 
@@ -149,7 +144,7 @@ export const registerMePasskeyRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         const capability = capabilityHere();
         const status = await readPasskeyStatus(crowi, { userId: c.get('user')._id, rpId: capability.rpId });
         if (!status) return c.json(PASSKEY_UNAVAILABLE_BODY, 503);
-        return c.json({ capability, ...status, localSignInAllowed: isLocalSignInAllowed(crowi) }, 200);
+        return c.json({ capability, ...status }, 200);
       } catch (error) {
         debug('passkey status failed: %s', (error as Error).name);
         return c.json(PASSKEY_UNAVAILABLE_BODY, 503);
@@ -261,8 +256,7 @@ export const registerMePasskeyRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
       try {
         const budget = await spend(c, 'manage');
         if (!budget.ok) return c.json(rateLimitedBody(budget.retryAfterSeconds), 429);
-        if (!hasRecentLocalAuth({ ...sessionClaims(c), totpEnabled: isTotpEnabled(c.get('user')), now: new Date() })) return c.json(RECENT_AUTH_BODY, 409);
-        if (!isLocalSignInAllowed(crowi)) return c.json(failureBody(passkeyFailure('PASSKEY_NOT_ELIGIBLE')), 409);
+        if (!hasRecentSignIn(c)) return c.json(RECENT_AUTH_BODY, 409);
 
         const userId = c.get('user')._id;
         const renamed = await renamePasskey(crowi, { userId, passkeyId: id, name, ...sessionVersions(c), rpId: capabilityHere().rpId });
@@ -280,13 +274,12 @@ export const registerMePasskeyRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         const now = new Date();
         const budget = await spend(c, 'manage');
         if (!budget.ok) return c.json(rateLimitedBody(budget.retryAfterSeconds), 429);
-        const claims = sessionClaims(c);
-        if (!hasRecentLocalAuth({ ...claims, totpEnabled: isTotpEnabled(c.get('user')), now })) return c.json(RECENT_AUTH_BODY, 409);
-        if (!isLocalSignInAllowed(crowi)) return c.json(failureBody(passkeyFailure('PASSKEY_NOT_ELIGIBLE')), 409);
+        if (!hasRecentSignIn(c, now)) return c.json(RECENT_AUTH_BODY, 409);
 
         const removed = await removePasskey(crowi, { userId: c.get('user')._id, passkeyId: id, ...sessionVersions(c) });
         if (!removed.ok) return c.json(failureBody(removed), removed.status as 404);
         const { user } = removed;
+        const claims = sessionClaims(c);
         const tokens = reissueSession(crowi, { user, amr: claims.amr, authTime: claims.authTime ?? unixSeconds(now) });
         await appendPasskeyEvent(crowi, { kind: 'passkey.removed', userId: user._id, actorId: user._id, metadata: { source: 'web' } });
         sendPasskeyNotice(crowi, user, 'removed');

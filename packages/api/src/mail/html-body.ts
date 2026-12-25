@@ -81,6 +81,8 @@ const BODIES: Record<MailName, string[]> = {
   passwordChanged: noticeMail('passwordChanged'),
   passkeyAdded: noticeMail('passkeyAdded'),
   passkeyRemoved: noticeMail('passkeyRemoved'),
+  twoFactorRemoved: noticeMail('twoFactorRemoved'),
+  twoFactorRemovedWithPasskeys: noticeMail('twoFactorRemovedWithPasskeys'),
   test: [heading('{{ t.test.heading }}'), text('{{ t.test.intro }}', '0 24px 24px')],
 };
 

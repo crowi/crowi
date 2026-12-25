@@ -4,15 +4,19 @@
  * An HTML artifact embedded in a Markdown body: a paragraph holding only the attachment link with the artifact
  * fragment (recognised by `embedded-artifact-paragraph.ts`) is shown as a sandboxed frame at that position.
  *
- * The frame sits inside the page content boundary, whose paint containment traps `position: fixed`; "open" therefore
- * uses the Fullscreen API (or just grows the frame), never an overlay, and never moves the iframe — moving it reloads
- * it, and its signed URL lives only a minute.
+ * The running frame and its maximize control are shared with the artifact page (`maximizable-artifact-frame.tsx`).
  */
 import { m } from '@paraglide/messages.js';
-import { Maximize2, Minimize2, RotateCw } from 'lucide-react';
+import { RotateCw } from 'lucide-react';
 import { createContext, isValidElement, type ReactElement, type ReactNode, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { ArtifactNavigateConfirm, normalizeOrigin, useArtifactFrameBridge } from '@/components/page-view/artifact-frame-bridge';
-import { usePageContentOverlay } from '@/components/page-view/page-content-boundary';
+import { normalizeOrigin, useArtifactFrameBridge } from '@/components/page-view/artifact-frame-bridge';
+import {
+  ArtifactFrameShell,
+  ArtifactFrameTitle,
+  artifactFrameSize,
+  EmbeddedSandboxNotice,
+  useArtifactMaximize,
+} from '@/components/page-view/maximizable-artifact-frame';
 import { Button } from '@/components/ui/button';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { useAppInfo } from '@/lib/use-app-info';
@@ -69,22 +73,6 @@ export function useEmbeddedArtifactParagraph(attachmentId: string, children: Rea
   return <EmbeddedArtifactBlock key={attachmentId} attachmentId={attachmentId} title={title} />;
 }
 
-function FrameHeader({ title, children }: { title: string; children?: ReactNode }) {
-  return (
-    <div className="flex flex-wrap items-start gap-x-3 gap-y-1 border-b px-3 py-2">
-      <div className="min-w-0 flex-1">
-        <div title={title} className="line-clamp-2 text-sm font-semibold wrap-anywhere text-foreground">
-          {title}
-        </div>
-        <div className="text-xs text-muted-foreground">
-          {m['page.artifact.sandbox_notice_generated']()} {m['page.artifact.sandbox_notice_input_note']()}
-        </div>
-      </div>
-      {children && <div className="flex shrink-0 gap-1">{children}</div>}
-    </div>
-  );
-}
-
 interface RunningFrameProps {
   src: string;
   /** Changes with every document loaded into the frame. */
@@ -95,55 +83,34 @@ interface RunningFrameProps {
   onReload: () => void;
 }
 
-/** Outlives a reload, which replaces only the iframe: removing the container would leave full screen and drop the height. */
+/** Outlives a reload, which replaces only the iframe: removing the rest would close the overlay and drop the height. */
 function RunningFrame({ src, epoch, reloading, title, pagePath, onReload }: RunningFrameProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
-  const { height, pending, confirmPending, dismissPending } = useArtifactFrameBridge(frameRef, pagePath, epoch);
-  const [fullscreen, setFullscreen] = useState(false);
-  // Where an element cannot go full screen (iPhone Safari), opening grows the frame in place instead.
-  const [expanded, setExpanded] = useState(false);
-  const open = fullscreen || expanded;
-
-  useEffect(() => {
-    const onFullscreenChange = () => setFullscreen(containerRef.current !== null && document.fullscreenElement === containerRef.current);
-    document.addEventListener('fullscreenchange', onFullscreenChange);
-    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
-  }, []);
-
-  const close = useCallback(() => {
-    if (containerRef.current !== null && document.fullscreenElement === containerRef.current) void document.exitFullscreen();
-    setExpanded(false);
-  }, []);
-  usePageContentOverlay(open, close);
-
-  const enlarge = () => {
-    if (document.fullscreenEnabled !== true) setExpanded(true);
-    else void containerRef.current?.requestFullscreen().catch(() => setExpanded(true));
-  };
-
+  const bridge = useArtifactFrameBridge(frameRef, pagePath, epoch);
+  const overlay = useArtifactMaximize('embedded', frameRef);
+  const { className, style } = artifactFrameSize('embedded', overlay.maximized, bridge.height);
   return (
-    <div ref={containerRef} className={cn(fullscreen && 'flex h-full flex-col bg-background')}>
-      <FrameHeader title={title}>
+    <ArtifactFrameShell
+      overlay={overlay}
+      bridge={bridge}
+      frameRef={frameRef}
+      title={title}
+      actions={
         <Button type="button" variant="ghost" size="sm" disabled={reloading} onClick={onReload} className="text-muted-foreground hover:text-foreground">
           <RotateCw className="mr-1 h-4 w-4" />
           {m['page.artifact.reload']()}
         </Button>
-        <Button type="button" variant="ghost" size="sm" onClick={open ? close : enlarge} className="text-muted-foreground hover:text-foreground">
-          {open ? <Minimize2 className="mr-1 h-4 w-4" /> : <Maximize2 className="mr-1 h-4 w-4" />}
-          {open ? m['page.artifact.restore']() : m['page.artifact.embedded_open']()}
-        </Button>
-      </FrameHeader>
+      }
+    >
       <iframe
         key={epoch}
         ref={frameRef}
         src={`/_artifact-frame?src=${encodeURIComponent(src)}`}
         title={title}
-        className={cn('block w-full border-0', fullscreen ? 'min-h-0 flex-1' : !expanded && height === null && 'h-80')}
-        style={fullscreen ? undefined : expanded ? { height: 'calc(100dvh - 6rem)' } : height === null ? undefined : { height }}
+        className={cn('block border-0', className)}
+        style={style}
       />
-      {pending && <ArtifactNavigateConfirm pending={pending} onConfirm={confirmPending} onDismiss={dismissPending} className="m-2" />}
-    </div>
+    </ArtifactFrameShell>
   );
 }
 
@@ -260,7 +227,11 @@ export function EmbeddedArtifactBlock({ attachmentId, title }: { attachmentId: s
         <RunningFrame src={phase.url} epoch={phase.epoch} reloading={phase.reloading} title={title} pagePath={pagePath} onReload={() => void run()} />
       ) : (
         <>
-          <FrameHeader title={title} />
+          <div className="border-b px-3 py-2">
+            <ArtifactFrameTitle title={title}>
+              <EmbeddedSandboxNotice />
+            </ArtifactFrameTitle>
+          </div>
           {phase.kind === 'held' ? (
             <div className="flex h-32 flex-col items-center justify-center gap-2 px-4 text-center text-sm text-muted-foreground">
               <p>{m['page.artifact.embedded_held_body']()}</p>

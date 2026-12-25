@@ -11,15 +11,26 @@ export const AuthProviderSchema = z.object({
   syncsExternalRoles: z.boolean(),
   /** Whether member and role lookups can be made: `absent` when the driver offers none. */
   directory: z.enum(['absent', 'unconfigured', 'configured']),
+  /** `false` once an administrator switched it off. */
+  enabled: z.boolean(),
+  /** Active users with an account of this provider linked. */
+  linkedUsers: z.number().int().nonnegative(),
+  /** Of those, the ones with no password and no other provider they could sign in with. */
+  usersWithoutOtherSignIn: z.number().int().nonnegative(),
 });
 export type AuthProvider = z.infer<typeof AuthProviderSchema>;
 
 export const ListAuthProvidersResponseSchema = z.object({
   items: z.array(AuthProviderSchema),
+  /** Whether "forgot password" can reach a user: mail can be sent and `CLIENT_URL` is set. */
+  canSendPasswordReset: z.boolean(),
 });
 export type ListAuthProvidersResponse = z.infer<typeof ListAuthProvidersResponseSchema>;
 
 export const AuthProviderNameParamSchema = z.object({ name: z.string() });
+
+export const UpdateAuthProviderRequestSchema = z.object({ enabled: z.boolean() });
+export type UpdateAuthProviderRequest = z.infer<typeof UpdateAuthProviderRequestSchema>;
 
 export const ExternalDirectoryFailureReasonSchema = z.enum([
   'not-configured',

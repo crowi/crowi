@@ -342,6 +342,24 @@ export const BeginAttachmentUploadRequestSchema = z.object({
 });
 export type BeginAttachmentUploadRequest = z.infer<typeof BeginAttachmentUploadRequestSchema>;
 
+/**
+ * `POST /pages/{pageId}/embedded-artifacts` — an HTML component as text, for a
+ * client that cannot reach an upload URL (an AI service may only talk to the
+ * wiki through its MCP connection).
+ */
+export const EmbedHtmlRequestSchema = z.object({
+  title: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    // eslint-disable-next-line no-control-regex -- rejecting control characters is the point of this pattern.
+    .regex(/^[^\u0000-\u001f\u007f]+$/, 'title must be a single line without control characters')
+    .describe('The title of the frame shown in the page.'),
+  html: z.string().min(1).describe('The HTML itself: a fragment or a complete document.'),
+});
+export type EmbedHtmlRequest = z.infer<typeof EmbedHtmlRequestSchema>;
+
 export const BeginAttachmentUploadResponseSchema = z.object({
   upload_url: z.string(),
   method: z.literal('PUT'),

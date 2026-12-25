@@ -53,7 +53,7 @@ export const PasskeyCapabilitySchema = z.discriminatedUnion('available', [
   z.object({ available: z.literal(true), rpId: z.string(), origin: z.string() }),
   z.object({
     available: z.literal(false),
-    reason: z.enum(['PUBLIC_URL_UNAVAILABLE', 'INSECURE_ORIGIN', 'INVALID_RP_ID', 'LOCAL_SIGN_IN_DISABLED']),
+    reason: z.enum(['PUBLIC_URL_UNAVAILABLE', 'INSECURE_ORIGIN', 'INVALID_RP_ID']),
   }),
 ]);
 export type PasskeyCapability = z.infer<typeof PasskeyCapabilitySchema>;
@@ -160,7 +160,6 @@ export const PasskeyStatusSchema = z.object({
   capability: PasskeyCapabilitySchema,
   passkeys: z.array(PasskeySummarySchema),
   hasPassword: z.boolean(),
-  localSignInAllowed: z.boolean(),
   totpEnabled: z.boolean(),
 });
 export type PasskeyStatus = z.infer<typeof PasskeyStatusSchema>;

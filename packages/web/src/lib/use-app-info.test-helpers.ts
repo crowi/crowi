@@ -27,6 +27,7 @@ export const makeAppInfo = (overrides: Partial<AppInfoResponse> = {}): AppInfoRe
   apiVersion: 'v2',
   capabilities: [],
   canSelfRegister: true,
+  registration: overrides.canSelfRegister === false ? 'closed' : 'open',
   rendererStylesheets: [],
   artifactDelivery: { enabled: false, origin: null },
   authorityMode: 'legacy',

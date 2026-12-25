@@ -13,6 +13,7 @@ import { AccessTokensSection } from './access-tokens-section';
 import { LinkedAccountsSection, type PendingLinkCompletion, PendingLinkCompletionContainer } from './linked-accounts-section';
 import { McpSetupSection } from './mcp-setup-section';
 import { OAuthSessionsSection } from './oauth-sessions-section';
+import { PasskeySection } from './passkey-section';
 import { PasswordForm } from './password-form';
 import { ProfileForm } from './profile-form';
 import { ProfilePicture } from './profile-picture';
@@ -196,9 +197,11 @@ function ProfileSettingsLayout({ profile, dateLocale }: { profile: NonNullable<R
               <CardDescription>{m['me.two_factor.lead']()}</CardDescription>
             </CardHeader>
             <CardContent>
-              <TwoFactorSection />
+              <TwoFactorSection ownerId={profile.id} />
             </CardContent>
           </Card>
+
+          <PasskeySection ownerId={profile.id} currentEmail={profile.email} />
 
           <LinkedAccountsSection />
 

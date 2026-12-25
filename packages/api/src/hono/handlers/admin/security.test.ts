@@ -85,6 +85,7 @@ describe('Routes /api/admin/security (Hono)', () => {
         linkCardEnabled: true,
         htmlSanitizationEnabled: true,
         trustedProxyCidrs: [],
+        registrationMethods: 'all',
       });
     });
 
@@ -103,6 +104,7 @@ describe('Routes /api/admin/security (Hono)', () => {
         linkCardEnabled: true,
         htmlSanitizationEnabled: true,
         trustedProxyCidrs: [],
+        registrationMethods: 'all',
       });
     });
 
@@ -213,6 +215,7 @@ describe('Routes /api/admin/security (Hono)', () => {
         linkCardEnabled: false,
         htmlSanitizationEnabled: true,
         trustedProxyCidrs: [],
+        registrationMethods: 'all',
       });
 
       // Round-trip via GET to verify the in-memory cache and the persisted
@@ -305,6 +308,7 @@ describe('Routes /api/admin/security (Hono)', () => {
           linkCardEnabled: true,
           htmlSanitizationEnabled: true,
           trustedProxyCidrs: [],
+          registrationMethods: 'all',
         });
       });
     });
@@ -374,6 +378,7 @@ describe('Routes /api/admin/security (Hono)', () => {
           linkCardEnabled: true,
           htmlSanitizationEnabled: true,
           trustedProxyCidrs: [],
+          registrationMethods: 'all',
         });
         expect(saveConfig).not.toHaveBeenCalled();
         expect(saveConfigValue).not.toHaveBeenCalled();
@@ -477,13 +482,14 @@ describe('Routes /api/admin/security (Hono)', () => {
           .set(authHeaders(adminToken))
           .send(body as object);
 
-      it('GET and PUT 200 bodies carry all five fields with the right types', async () => {
+      it('GET and PUT 200 bodies carry all six fields with the right types', async () => {
         const shape = {
           registrationMode: expect.any(String),
           registrationWhiteList: expect.any(Array),
           linkCardEnabled: expect.any(Boolean),
           htmlSanitizationEnabled: expect.any(Boolean),
           trustedProxyCidrs: expect.any(Array),
+          registrationMethods: 'all',
         };
         const getRes = await request(app).get('/api/admin/security').set(authHeaders(adminToken));
         expect(getRes.body).toEqual(shape);

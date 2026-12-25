@@ -17,6 +17,8 @@ export type ScopeChoice = 'read' | 'read_write';
 const CHOICE_SCOPES: Record<ScopeChoice, readonly string[]> = EXTERNAL_SCOPE_CHOICES;
 const READ_SCOPES = CHOICE_SCOPES.read;
 const WRITE_SCOPES = CHOICE_SCOPES.read_write.filter((s) => !READ_SCOPES.includes(s));
+/** Changing pages and adding files are granted together, whichever of them was asked for. */
+const PAGE_WRITE_SCOPES: readonly string[] = ['pages:write', 'attachments:write'];
 
 const splitScopes = (scope: string): string[] => scope.split(/\s+/).filter((s) => s.length > 0);
 const isSameSet = (a: readonly string[], b: readonly string[]): boolean => {
@@ -40,8 +42,10 @@ const choiceGrant = (choice: ScopeChoice, scopes: readonly string[]): string[] =
 export function planExternalScopeChoice(requested: string | undefined, permitted: readonly string[]): { scopes: string[]; preselect: ScopeChoice } | null {
   if (permitted.length === 0) return null;
   const negotiated = negotiateExternalScopes(requested, permitted);
+  const writes = new Set(negotiated.filter((s) => WRITE_SCOPES.includes(s)));
+  if (PAGE_WRITE_SCOPES.some((s) => writes.has(s))) for (const s of PAGE_WRITE_SCOPES) writes.add(s);
   // Both choices include reading, so a write-only request must still be able to pick one.
-  const scopes = negotiated.some((s) => WRITE_SCOPES.includes(s)) ? permitted.filter((s) => READ_SCOPES.includes(s) || negotiated.includes(s)) : negotiated;
+  const scopes = writes.size > 0 ? permitted.filter((s) => READ_SCOPES.includes(s) || writes.has(s)) : negotiated;
 
   const options = scopeChoiceOptions(scopes);
   if (options.length === 1) return { scopes, preselect: options[0] };

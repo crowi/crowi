@@ -331,6 +331,29 @@ echo "$OUT" | grep -q '^BACKLOG_REVIEW_DUE: slot-free (1/2 active)$' \
   || fail "BACKLOG_REVIEW_DUE: slot-free (1/2 active) should count the worktree without a task file: $OUT"
 rm "$ROOT/.feature-state/tasks/busy-a.json" "$ROOT/.feature-state/tasks/busy-b.json" "$ROOT/.feature-state/tasks/gone-c.json" "$ROOT/.feature-state/tasks/held-stale.json"
 
+# ---------------------------------------------------------------------------
+section "lane D: Dependabot PRs"
+mkdir -p "$WORK/gh-bin"
+cat >"$WORK/gh-bin/gh" <<'EOF'
+#!/bin/sh
+case "$*" in
+  "pr list "*"--author app/dependabot --state open"*) cat "$GH_STUB_PRS" ;;
+esac
+EOF
+chmod +x "$WORK/gh-bin/gh"
+dep_prs_once() {
+  PATH="$WORK/gh-bin:$SAFE_PATH" GH_STUB_PRS="$WORK/prs" ORCH_ROOT="$ROOT" ORCH_SEEN_FILE="$WORK/seen-dep-pr" \
+    "$BASH_BIN" "$SCRIPT" --once 2>&1 | grep '^NEW_DEPENDABOT_PR'
+}
+printf '7\tbump some/action from 1 to 2\n' >"$WORK/prs"
+[ "$(dep_prs_once)" = "NEW_DEPENDABOT_PR: #7 bump some/action from 1 to 2" ] \
+  && ok "an open Dependabot PR is reported" \
+  || fail "the open Dependabot PR was not reported"
+printf '7\tbump some/action from 1 to 2\n8\tbump other/action\n' >"$WORK/prs"
+[ "$(dep_prs_once)" = "NEW_DEPENDABOT_PR: #8 bump other/action" ] \
+  && ok "a restarted watcher reports only the PR it has not reported" \
+  || fail "a known Dependabot PR was reported again, or a new one was missed"
+
 echo
 echo "== $PASS passed, $FAIL failed =="
 [ "$FAIL" -eq 0 ]

@@ -19,7 +19,7 @@ const MCP = `${ISSUER}/api/mcp`;
 const EMAIL = 'oauth-mcp-client@example.com';
 const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
 const READ = 'pages:read feeds:read';
-const BOTH = 'pages:read pages:write feeds:read feeds:write';
+const BOTH = 'pages:read pages:write attachments:write feeds:read feeds:write';
 const LOCALHOST_REDIRECT = 'http://localhost:51234/callback';
 const LOOPBACK_REDIRECT = 'http://127.0.0.1:61000/callback/3f9c2a';
 const INELIGIBLE = { error: 'invalid_grant', error_description: 'The client is not eligible' };
@@ -168,13 +168,13 @@ describe('crowi-mcp OAuth client', () => {
     expect((await connect({}, READ)).scope).toBe(READ);
 
     const { challenge } = pkce();
-    const { res } = await createAuthorizeContext(app, webToken, params(challenge, { scope: 'pages:read attachments:write write' }));
+    const { res } = await createAuthorizeContext(app, webToken, params(challenge, { scope: 'pages:read comments:write write' }));
     expect(res.status).toBe(200);
     expect(res.body.scopes).toEqual(['pages:read']);
     expect(res.body.scopeChoice).toEqual({ options: ['read'], preselect: 'read' });
-    expect((await connect({ scope: 'pages:read attachments:write write' })).scope).toBe('pages:read');
+    expect((await connect({ scope: 'pages:read comments:write write' })).scope).toBe('pages:read');
 
-    const wide = [...BOTH.split(' '), 'attachments:write', 'write'];
+    const wide = [...BOTH.split(' '), 'comments:write', 'write'];
     const storedCode = await authorizeCode();
     await Code().updateOne({ codeHash: Code().hashCode(storedCode.code) }, { $set: { scopes: wide } });
     const exchanged = await token(storedCode);
@@ -212,7 +212,7 @@ describe('crowi-mcp OAuth client', () => {
       );
       await refused();
       const { challenge } = pkce();
-      const { res } = await createAuthorizeContext(app, webToken, params(challenge, { scope: `${BOTH} attachments:write` }));
+      const { res } = await createAuthorizeContext(app, webToken, params(challenge, { scope: `${BOTH} comments:write` }));
       expect(res.status).toBe(200);
       expect(res.body.client.trusted).toBe(false);
       expect(res.body.scopes).toEqual(BOTH.split(' '));

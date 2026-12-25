@@ -285,6 +285,11 @@ export class MailService {
     await this.send({ to, htmlTemplate: action === 'added' ? 'passkeyAdded' : 'passkeyRemoved', lang, vars: this.brandVars() });
   }
 
+  /** Security notification that an administrator removed the recipient's two-factor authentication and passkeys. */
+  async sendTwoFactorRemovedNotice(to: string, lang: string | undefined, passkeysRemoved: boolean): Promise<void> {
+    await this.send({ to, htmlTemplate: passkeysRemoved ? 'twoFactorRemovedWithPasskeys' : 'twoFactorRemoved', lang, vars: this.brandVars() });
+  }
+
   /** The password-reset link an administrator sent to the account's owner. */
   async sendAdminPasswordResetLink(to: string, lang: string | undefined, resetUrl: string): Promise<void> {
     await this.send({ to, htmlTemplate: 'adminPasswordReset', lang, vars: { ...this.brandVars(), resetUrl } });

@@ -96,7 +96,7 @@ export function isIssuableScope(value: string): value is Scope {
  */
 export const EXTERNAL_SCOPE_CHOICES: Readonly<Record<'read' | 'read_write', readonly Scope[]>> = {
   read: ['pages:read', 'feeds:read'],
-  read_write: ['pages:read', 'pages:write', 'feeds:read', 'feeds:write'],
+  read_write: ['pages:read', 'pages:write', 'attachments:write', 'feeds:read', 'feeds:write'],
 };
 
 const SCOPE_SET: ReadonlySet<string> = new Set(SCOPES);

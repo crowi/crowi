@@ -9,6 +9,8 @@ import request from 'supertest';
 
 const listRoles = jest.fn<ReturnType<ExternalMemberDirectory['listRoles']>, []>();
 
+const NOBODY = { enabled: true, linkedUsers: 0, usersWithoutOtherSignIn: 0 };
+
 describe('Routes /api/admin/auth/providers (Hono)', () => {
   let admin: Awaited<ReturnType<typeof createTestUser>>;
   let userToken: string;
@@ -55,6 +57,7 @@ describe('Routes /api/admin/auth/providers (Hono)', () => {
         configured: false,
         syncsExternalRoles: false,
         directory: 'absent',
+        ...NOBODY,
       },
       {
         name: 'unready',
@@ -64,8 +67,18 @@ describe('Routes /api/admin/auth/providers (Hono)', () => {
         configured: false,
         syncsExternalRoles: true,
         directory: 'unconfigured',
+        ...NOBODY,
       },
-      { name: 'zeta', plugin: 'test-plugin', kind: 'oauth2', buttonLabel: 'Zeta', configured: true, syncsExternalRoles: true, directory: 'configured' },
+      {
+        name: 'zeta',
+        plugin: 'test-plugin',
+        kind: 'oauth2',
+        buttonLabel: 'Zeta',
+        configured: true,
+        syncsExternalRoles: true,
+        directory: 'configured',
+        ...NOBODY,
+      },
     ]);
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(listRoles).not.toHaveBeenCalled();
@@ -134,5 +147,112 @@ describe('Routes /api/admin/auth/providers (Hono)', () => {
       listRoles.mockResolvedValue({ kind: 'failed', reason });
       expect(await startRun('zeta')).toMatchObject({ status: 409, body: { error: { code: 'EXTERNAL_DIRECTORY_UNAVAILABLE', details: { reason } } } });
     }
+  });
+});
+
+describe('sign-in provider counts and switching off yourself', () => {
+  const URLS = { apiUrl: 'https://api.test.example', webUrl: 'https://web.test.example' };
+  const configured = () => fakeAuthDriver({ getClientConfig: () => ({ clientId: 'id', clientSecret: 'secret' }) });
+  let admin: Awaited<ReturnType<typeof createTestUser>>;
+  let savedUrls: typeof URLS | null;
+
+  const User = () => crowi.model('User');
+  const UserIdentity = () => crowi.model('UserIdentity');
+  const save = (value: string[]) => crowi.getConfigService().saveConfigValue('crowi', 'auth:disabledProviders', value);
+  const list = () => request(app).get('/api/admin/auth/providers').set(authHeaders(admin.accessToken));
+  const patch = (name: string, enabled: boolean) =>
+    request(app).patch(`/api/admin/auth/providers/${name}`).set(authHeaders(admin.accessToken)).send({ enabled });
+
+  async function member(username: string, providers: string[], { password = false, status }: { password?: boolean; status?: number } = {}) {
+    const user = new (User())({ name: username, username, email: `${username}@example.com`, status: status ?? User().STATUS_ACTIVE });
+    if (password) user.setPassword('Password!1');
+    await user.save();
+    for (const provider of providers) await UserIdentity().create({ userId: user._id, provider, providerUserId: `${username}-${provider}` });
+  }
+
+  beforeAll(async () => {
+    savedUrls = crowi.federatedAuthPublicUrls;
+    crowi.federatedAuthPublicUrls = URLS;
+    admin = await createTestUser({ name: 'Switch Admin', username: 'switchAdmin', email: 'switch-admin@example.com', admin: true });
+    await UserIdentity().deleteMany({});
+    await member('count-only-a', ['a']);
+    await member('count-with-password', ['a'], { password: true });
+    await member('count-both', ['a', 'b']);
+    await member('count-a-and-off', ['a', 'off']);
+    await member('count-suspended', ['a'], { status: User().STATUS_SUSPENDED });
+    await member('count-invited', ['a'], { status: User().STATUS_INVITED });
+    await member('count-deleted', ['a'], { status: User().STATUS_DELETED });
+  });
+
+  afterAll(async () => {
+    crowi.federatedAuthPublicUrls = savedUrls;
+    await save([]);
+    await UserIdentity().deleteMany({});
+  });
+
+  beforeEach(async () => {
+    useAuthRegistry(crowi, { a: configured(), b: configured(), off: configured() });
+    await save(['off']);
+    await UserIdentity().deleteMany({ userId: admin.user._id });
+    await User().updateOne({ _id: admin.user._id }, { $unset: { password: '' } });
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it('AC-6: counts only active users, and who would have no other way in', async () => {
+    const res = await list();
+    expect(res.body.items.map((i: Record<string, unknown>) => [i.name, i.enabled, i.linkedUsers, i.usersWithoutOtherSignIn])).toEqual([
+      ['a', true, 4, 2],
+      ['b', true, 1, 0],
+      ['off', false, 1, 0],
+    ]);
+    expect(typeof res.body.canSendPasswordReset).toBe('boolean');
+  });
+
+  it('AC-6: asks the database once however many providers there are', async () => {
+    const aggregate = jest.spyOn(UserIdentity(), 'aggregate');
+    await list();
+    expect(aggregate).toHaveBeenCalledTimes(1);
+  });
+
+  it('AC-13: says whether a password reset mail can reach anyone', async () => {
+    const mailer = crowi.getMailer();
+    jest.spyOn(mailer, 'isConfigured').mockReturnValue(true);
+    jest.spyOn(crowi, 'getBaseUrl').mockReturnValue('https://wiki.example.com');
+    expect((await list()).body.canSendPasswordReset).toBe(true);
+    jest.spyOn(crowi, 'getBaseUrl').mockReturnValue(null);
+    expect((await list()).body.canSendPasswordReset).toBe(false);
+  });
+
+  it.each([
+    ['no password and no other provider', ['a'], false, 409],
+    ['a password', ['a'], true, 200],
+    ['another usable provider', ['a', 'b'], false, 200],
+    ['only a switched-off other provider', ['a', 'off'], false, 409],
+    ['no account of the provider at all', ['b'], false, 200],
+  ])('AC-12: switching off with %s', async (_label, providers, password, status) => {
+    for (const provider of providers) await UserIdentity().create({ userId: admin.user._id, provider, providerUserId: `admin-${provider}` });
+    if (password) {
+      const user = await User().findById(admin.user._id);
+      user!.setPassword('Password!1');
+      await user!.save();
+    }
+
+    const res = await patch('a', false);
+    expect(res.status).toBe(status);
+    if (status === 409) expect(res.body.error.code).toBe('WOULD_LOCK_OUT_SELF');
+    expect((await list()).body.items.find((i: { name: string }) => i.name === 'a').enabled).toBe(status === 409);
+  });
+
+  it('switches on again, answers the row, and 404s for a name that is not a redirect provider', async () => {
+    const res = await patch('off', true);
+    expect(res.body).toMatchObject({ name: 'off', enabled: true, linkedUsers: 1 });
+    expect((await patch('nothing', false)).status).toBe(404);
+  });
+
+  it('AC-8: refuses a member', async () => {
+    const other = await createTestUser({ name: 'Switch Member', username: 'switchMember', email: 'switch-member@example.com' });
+    const res = await request(app).patch('/api/admin/auth/providers/a').set(authHeaders(other.accessToken)).send({ enabled: false });
+    expect(res.status).toBe(403);
   });
 });

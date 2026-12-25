@@ -10,7 +10,7 @@ const props = (overrides: Partial<ExternalConsentCardProps> = {}): ExternalConse
   resource: 'https://wiki.example.com/api/mcp',
   account: { name: 'Taro', username: 'taro' },
   scopeChoice: { options: ['read', 'read_write'], preselect: 'read_write' },
-  scopes: ['pages:read', 'pages:write', 'feeds:read', 'feeds:write'],
+  scopes: ['pages:read', 'pages:write', 'attachments:write', 'feeds:read', 'feeds:write'],
   error: null,
   isSubmitting: false,
   disabled: false,
@@ -37,7 +37,7 @@ describe('ExternalConsentCard', () => {
       'https://wiki.example.com/api/mcp',
       'Taro (@taro)',
       `許可すると、${NAME} は Crowi の wiki の内容を読んで、claude.ai のサービスへ送ることがあります。`,
-      `読み書きを許可すると、${NAME} はあなたのアカウントで Crowi のページを作成・変更し、フィードを作成・編集・削除します。フィードは、ほかのメンバーにも共有できます。`,
+      `読み書きを許可すると、${NAME} はあなたのアカウントで Crowi のページを作成・変更し、ファイルを追加し、フィードを作成・編集・削除します。フィードは、ほかのメンバーにも共有できます。`,
       'この接続を自分のアプリから始めたのでなければ、許可しないでください。',
     ]) {
       expect(screen.getByText(text)).toBeInTheDocument();
@@ -46,8 +46,10 @@ describe('ExternalConsentCard', () => {
 
     expect(screen.getByRole('group', { name: '許可する権限' })).toBeInTheDocument();
     expect(radio('読み書き')).toBeChecked();
+    expect(radio('読み書き')).toHaveAccessibleDescription('ページの作成・変更・削除、ファイルの追加、フィードの作成・編集・削除');
+    expect(radio('読むだけ')).toHaveAccessibleDescription('ページの検索と閲覧、フィードの閲覧');
     approve();
-    expect(onApprove).toHaveBeenLastCalledWith('pages:read pages:write feeds:read feeds:write');
+    expect(onApprove).toHaveBeenLastCalledWith('pages:read pages:write attachments:write feeds:read feeds:write');
 
     fireEvent.click(radio('読むだけ'));
     expect(onApprove).toHaveBeenCalledTimes(1);
@@ -56,10 +58,22 @@ describe('ExternalConsentCard', () => {
   });
 
   it.each([
-    [['pages:read', 'pages:write'], ' Crowi のページを作成・変更します。'],
-    [['pages:read', 'feeds:read', 'feeds:write'], 'フィードを作成・編集・削除します。フィードは、ほかのメンバーにも共有できます。'],
-  ])('discloses only the writes within %j', (scopes, writes) => {
+    [
+      ['pages:read', 'pages:write', 'attachments:write'],
+      ' Crowi のページを作成・変更し、ファイルを追加します。',
+      'ページの作成・変更・削除と、ファイルの追加',
+      'ページの検索と閲覧',
+    ],
+    [
+      ['pages:read', 'feeds:read', 'feeds:write'],
+      'フィードを作成・編集・削除します。フィードは、ほかのメンバーにも共有できます。',
+      'フィードの作成・編集・削除',
+      'ページの検索と閲覧、フィードの閲覧',
+    ],
+  ])('discloses only the writes within %j', (scopes, writes, writeHint, readHint) => {
     render(<ExternalConsentCard {...props({ scopes })} />);
+    expect(radio('読み書き')).toHaveAccessibleDescription(writeHint);
+    expect(radio('読むだけ')).toHaveAccessibleDescription(readHint);
     expect(screen.getByText(`読み書きを許可すると、${NAME} はあなたのアカウントで${writes}`)).toBeInTheDocument();
   });
 
@@ -91,7 +105,7 @@ describe('ExternalConsentCard', () => {
 
   it.each([
     ['read', '読むだけ', 'pages:read feeds:read'],
-    ['read_write', '書き込み (このアプリは読み取りを求めていません)', 'pages:read pages:write feeds:read feeds:write'],
+    ['read_write', '書き込み (このアプリは読み取りを求めていません)', 'pages:read pages:write attachments:write feeds:read feeds:write'],
   ] as const)('states a single %s permission without radios', (only, label, scope) => {
     const onApprove = vi.fn();
     render(<ExternalConsentCard {...props({ scopeChoice: { options: [only], preselect: only }, onApprove })} />);

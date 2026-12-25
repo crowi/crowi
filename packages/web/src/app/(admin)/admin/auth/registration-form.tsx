@@ -1,6 +1,6 @@
 'use client';
 
-import type { RegistrationMode, SecuritySettings, UpdateSecuritySettingsRequest } from '@crowi/api-contract';
+import type { RegistrationMethods, RegistrationMode, SecuritySettings, UpdateSecuritySettingsRequest } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { Save } from 'lucide-react';
 import { useState } from 'react';
@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea';
 import { formatLineList, parseLineList, sameList } from '@/lib/line-list';
 import { useUpdateAdminSecuritySettings } from '@/lib/use-admin-security';
+import { useAuthProviders } from '@/lib/use-auth-providers';
 
 /**
  * Display labels for the registrationMode enum.
@@ -28,11 +29,13 @@ const REGISTRATION_MODE_OPTIONS: { value: RegistrationMode; label: () => string;
 
 type FormData = {
   registrationMode: RegistrationMode;
+  registrationMethods: RegistrationMethods;
   registrationWhiteListRaw: string;
 };
 
 const toFormData = (settings: SecuritySettings): FormData => ({
   registrationMode: settings.registrationMode,
+  registrationMethods: settings.registrationMethods,
   registrationWhiteListRaw: formatLineList(settings.registrationWhiteList),
 });
 
@@ -40,6 +43,7 @@ const toFormData = (settings: SecuritySettings): FormData => ({
 const buildChanges = (formData: FormData, baseline: FormData): UpdateSecuritySettingsRequest => {
   const changes: UpdateSecuritySettingsRequest = {};
   if (formData.registrationMode !== baseline.registrationMode) changes.registrationMode = formData.registrationMode;
+  if (formData.registrationMethods !== baseline.registrationMethods) changes.registrationMethods = formData.registrationMethods;
   const whiteList = parseLineList(formData.registrationWhiteListRaw);
   if (!sameList(whiteList, parseLineList(baseline.registrationWhiteListRaw))) changes.registrationWhiteList = whiteList;
   return changes;
@@ -81,6 +85,12 @@ export function RegistrationForm({ settings }: { settings: SecuritySettings }) {
       setError(err instanceof Error ? err.message : m['admin.auth.failed_to_save']());
     }
   };
+
+  // The public list is exactly the providers a visitor can use.
+  const { data: providers } = useAuthProviders();
+  const noneUsable = providers?.length === 0;
+  const someUsable = Boolean(providers?.length);
+  const openToAnyExternal = someUsable && formData.registrationMode === 'Open' && parseLineList(formData.registrationWhiteListRaw).length === 0;
 
   const currentModeOption = REGISTRATION_MODE_OPTIONS.find((option) => option.value === formData.registrationMode);
 
@@ -127,6 +137,39 @@ export function RegistrationForm({ settings }: { settings: SecuritySettings }) {
             <p id="registrationMode-help" className="text-xs text-muted-foreground">
               {currentModeOption.description()}
             </p>
+          )}
+        </div>
+
+        <div className="space-y-2">
+          <Label htmlFor="registrationMethods">{m['admin.auth.field_registration_methods']()}</Label>
+          <Select
+            value={formData.registrationMethods}
+            onValueChange={(value: RegistrationMethods) => edit({ registrationMethods: value })}
+            name="registrationMethods"
+            disabled={isPending}
+          >
+            <SelectTrigger id="registrationMethods" className="w-full text-left whitespace-normal data-[size=default]:h-auto data-[size=default]:min-h-9">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{m['admin.auth.registration_methods_all']()}</SelectItem>
+              <SelectItem value="external-only" disabled={!someUsable}>
+                {m['admin.auth.registration_methods_external']()}
+              </SelectItem>
+            </SelectContent>
+          </Select>
+          {noneUsable &&
+            (baseline.registrationMethods === 'external-only' ? (
+              <Alert variant="destructive">
+                <AlertDescription>{m['admin.auth.external_only_broken']()}</AlertDescription>
+              </Alert>
+            ) : (
+              <p className="text-xs text-muted-foreground">{m['admin.auth.external_only_unavailable']()}</p>
+            ))}
+          {openToAnyExternal && (
+            <Alert>
+              <AlertDescription>{m['admin.auth.open_to_any_external']()}</AlertDescription>
+            </Alert>
           )}
         </div>
 
