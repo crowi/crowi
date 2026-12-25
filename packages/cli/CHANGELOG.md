@@ -1,5 +1,32 @@
 # @crowi/cli
 
+## 2.1.0-rc.0
+
+### Minor Changes
+
+- 6412782: `crowi` and `crowi-admin` now exit with an error when given more arguments than a command accepts, instead of silently ignoring the extra ones (for example, `crowi search foo bar` used to search for `foo` only). Quote arguments that contain spaces, and check scripts that pass extra arguments. The `crowi` CLI now requires Node.js 20 or later.
+- 45322fe: HTML artifacts can now be embedded in the text of a Markdown page. Store the HTML with `crowi attach add --artifact` or the MCP tool `crowi_embed_html`, which takes the HTML directly so that AI services without other access to the wiki can use it, put the returned line in the body as its own paragraph, and it runs there in an isolated sandbox, with buttons to open it full screen and to reload it. The HTML is validated at upload by the artifact rules, is limited to 256 KiB, and needs artifact delivery to be configured on the server.
+- c4ee9ae: Administrators can now set the wiki's page-organization guidelines (where and under what names pages are created) from the new "Page guidelines" admin screen. AI assistants connected through MCP receive them when they connect and can re-read them with the new `crowi_get_wiki_guidelines` tool, and `crowi guidelines` prints them in the CLI. A wiki that has not set any keeps the built-in default.
+- 29ec2ba: AI agents and scripts can read a long markdown page one section at a time. `crowi toc <path-or-id>` lists the page's headings with their anchorIds and `crowi section <path-or-id> <anchor>` prints just that section, and the MCP tools `crowi_get_toc` and `crowi_get_section` do the same, backed by the new `GET /pages/section` route. Both refuse artifact (HTML) pages with the new `PAGE_CONTENT_TYPE_UNSUPPORTED` error, and a missing anchor answers `PAGE_SECTION_NOT_FOUND`.
+
+### Patch Changes
+
+- 73f3f28: Writing to a page someone is editing no longer reloads their editor. When an AI agent (MCP), the CLI or the API updates such a page, only that change is merged into the document being edited, unsaved typing stays, and the result is saved as one revision. A change that overlaps unsaved edits is refused with the new 409 `PAGE_LIVE_EDIT_CONFLICT` (`crowi update --force` does not override it); since reading the page again does not show those edits, the error names the lines being edited and the revision they are numbered in (also in `details`), so the change can be sent again around them, and a change that was applied but could not be saved answers the new 503 `PAGE_LIVE_WRITE_NOT_SAVED`, which is safe to send again. The editor shows such a write as it lands: the changed text is coloured in the writer's colour for 10 seconds with a name tag such as "alice's Claude Code", a notice says how many places changed and offers to show them, and the AI appears among the people on the page for 3 minutes. When an AI reads a page over MCP while its own user has that page open in the editor, only that user sees it among the people on the page.
+- Updated dependencies [73f3f28]
+- Updated dependencies [6d770cc]
+- Updated dependencies [45322fe]
+- Updated dependencies [b7a4707]
+- Updated dependencies [eb294f6]
+- Updated dependencies [c4ee9ae]
+- Updated dependencies [29ec2ba]
+  - @crowi/api-contract@2.1.0-rc.0
+
+## 2.0.4
+
+### Patch Changes
+
+- @crowi/api-contract@2.0.4
+
 ## 2.0.3
 
 ### Patch Changes

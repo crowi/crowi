@@ -1,5 +1,33 @@
 # @crowi/admin-cli
 
+## 2.1.0-rc.0
+
+### Minor Changes
+
+- 6412782: `crowi` and `crowi-admin` now exit with an error when given more arguments than a command accepts, instead of silently ignoring the extra ones (for example, `crowi search foo bar` used to search for `foo` only). Quote arguments that contain spaces, and check scripts that pass extra arguments. The `crowi` CLI now requires Node.js 20 or later.
+
+### Patch Changes
+
+- Updated dependencies [73f3f28]
+- Updated dependencies [6d770cc]
+- Updated dependencies [669321c]
+- Updated dependencies [45322fe]
+- Updated dependencies [b7a4707]
+- Updated dependencies [eb294f6]
+- Updated dependencies [c97bbd4]
+- Updated dependencies [29ec2ba]
+- Updated dependencies [a74b606]
+  - @crowi/api@2.1.0-rc.0
+
+## 2.0.4
+
+### Patch Changes
+
+- Updated dependencies [5da0186]
+- Updated dependencies [49034f6]
+- Updated dependencies [4712959]
+  - @crowi/api@2.0.4
+
 ## 2.0.3
 
 ### Patch Changes

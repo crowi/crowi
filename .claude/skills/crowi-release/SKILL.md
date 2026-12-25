@@ -52,6 +52,7 @@ Trusted Publisher 等はそちら)。この skill はエージェント手順に
 1. **changeset**: `pnpm changeset status` (RC の線の checkout ではローカルの `main` が無く動かない。`node scripts/release-manifest.mjs` の manifest が同じ計画を出す) — 溜まっている changeset と bump 内容。2.0.0 の正式版より後は、`@crowi/api` / `@crowi/web` / `@crowi/api-contract` が `minor` に上がるのは、ロードマップのマイナーの目玉の機能が入るときだけである (規則は `crowi-changesets` の bump level の節)。目玉の機能でない changeset が `minor` を持っていたら、材料に No-Go の理由として書き、`patch` に直すよう示す。
 2. **Version PR**: `gh pr list --head changeset-release/<ブランチ> --state open --json number,title,url`
    — open なら差分(CHANGELOG / bump)を要約。無ければ「changeset が無い or CI 未走」。
+   — RC の線では、main の先頭が線に入っているかも見る: `git fetch origin && git merge-base --is-ancestor origin/main origin/<ブランチ>`。偽なら No-Go (main で直した不具合が RC に残る)。pre-flight では取り込まず、線の担当に「線に main を取り込む (C)」を頼んで止まり、push された後に pre-flight をやり直す。
 3. **CI**: `gh run list --branch <ブランチ> --limit 5 --json displayTitle,conclusion,workflowName`
    — <ブランチ> が green か (RC の線の Version PR でも CI が走る)。
 4. **前回リリースからの差分**: 前回の tag は `git describe` でなく `node scripts/aggregate-release-notes.mjs --previous-of <今回の tag か HEAD の想定 tag>` で決める (main の 2.0.x が線の RC を前回にしない規則)。→
@@ -219,12 +220,14 @@ node scripts/release-rehearsal.mjs --line dev-2.1
 
 ## 線に main を取り込む (C、取り込みのたび)
 
-線の checkout で `git merge origin/main` (rebase しない)。衝突したら `node scripts/release-line-merge.mjs` で解く (pre.json・消費済みの changeset・package.json の `version`・CHANGELOG だけを決まった規則で解き、残りは `unresolved` として一覧にする。推測では解かない)。`node scripts/check-release-line-state.mjs --branch <線> --rc-line-from origin/main` が通ってから commit する。RC の線でない線 (`dev-2.2` が `dev-2.1` を取り込むなど) は `changeset version` を走らせないので、リリースの状態は衝突しない。
+main に push があるたび、すぐ取り込む。RC の線の Version PR が開いていても待たない (push すると作り直される)。
+
+線の checkout で `git fetch origin` してから `git merge origin/main` (rebase しない)。衝突したら `node scripts/release-line-merge.mjs` で解く (pre.json・消費済みの changeset・package.json の `version`・CHANGELOG だけを決まった規則で解き、残りは `unresolved` として一覧にする。推測では解かない)。`node scripts/check-release-line-state.mjs --branch <線> --rc-line-from origin/main` が通ってから commit する。RC の線でない線 (`dev-2.2` が `dev-2.1` を取り込むなど) は `changeset version` を走らせないので、リリースの状態は衝突しない。
 
 ## 次の minor を出す (S、2.1.0 を例に)
 
 1. 後継の線 (`dev-2.2`) が `KNOWN_LINES` にあることと、予行 (定常の段階) が通ることを確かめる。
-2. `dev-2.1` の Version PR が開いていれば merge して最後の RC を出すか閉じ、`dev-2.1` で C を行って push し、CI が通るのを待つ。
+2. `dev-2.1` で C を行って push し、CI が通るのを待つ。最後の RC を出すなら、その後で作り直された Version PR を merge する。出さないなら閉じる (push のたびに作り直されるので、最後の push の後に閉じる)。
 3. main の checkout で `git merge-base --is-ancestor origin/main origin/dev-2.1` が真であることを確かめ (偽なら main が動いたので 2 に戻る)、`git merge --no-ff origin/dev-2.1`。
 4. 続けて `pnpm changeset pre exit` を実行し、`RC_LINE` を `dev-2.2` に、`release.yml` の trigger の `dev-2.1` を `dev-2.2` に替えて、すべてを 1 つの commit にする。S0-2 と同じく `.changeset/pre/` を利用者に向けた changeset 1 つに置き換える (理由と確かめ方は S0-2)。push は指示を待つ。
 5. manifest が `2.1.0-rc.N` → `2.1.0` を通して Version PR を作り、merge (GO) で `latest` に出る (配布版 `v2.1.0`、Docker は `2.1.0` と `latest`)。リリースノートの前回は最新の `v2.0.x`、節は `## 2.1.0` だけ。
