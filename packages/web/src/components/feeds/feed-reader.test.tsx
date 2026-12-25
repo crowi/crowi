@@ -22,6 +22,7 @@ const api = vi.hoisted(() => ({
   unread: vi.fn(),
   like: vi.fn(),
   unlike: vi.fn(),
+  changes: vi.fn(),
 }));
 const { useAuth } = vi.hoisted(() => ({ useAuth: vi.fn() }));
 
@@ -54,7 +55,14 @@ vi.mock('@/lib/api-client', () => ({
       ':id': { $get: api.get, $delete: api.remove, items: { $get: api.items }, 'read-all': { $post: api.readAll, undo: { $post: api.undo } } },
     },
     admin: { feeds: { ':id': { $delete: api.adminRemove } } },
-    pages: { $get: api.page, read: { $post: api.read }, unread: { $post: api.unread }, like: { $post: api.like }, unlike: { $post: api.unlike } },
+    pages: {
+      $get: api.page,
+      read: { $post: api.read },
+      unread: { $post: api.unread },
+      like: { $post: api.like },
+      unlike: { $post: api.unlike },
+      ':page_id': { changes: { $get: api.changes } },
+    },
   },
   apiOrigin: () => '',
 }));
@@ -75,7 +83,9 @@ vi.mock('next/navigation', () => ({
 }));
 
 import { m } from '@paraglide/messages.js';
+import { formatDistanceToNow } from '@/lib/date-utils';
 import { type NotifyPayload, setNotifyBackend } from '@/lib/notify';
+import { added, changed, definition, paragraph as fragmentParagraph, text as fragmentText, unchanged } from '@/lib/test-utils/change-fragments';
 import { feedKeys } from '@/lib/use-feeds';
 import { FeedReader } from './feed-reader';
 
@@ -93,6 +103,8 @@ type Stored = {
   contentType: 'markdown' | 'artifact';
   body?: unknown;
   toc?: { level: number; text: string; anchorId: string }[];
+  /** The id of the current revision; derived from the page's when left out. */
+  rev?: string;
 };
 
 const stored = (n: number, overrides: Partial<Stored> = {}): Stored => ({
@@ -105,7 +117,7 @@ const stored = (n: number, overrides: Partial<Stored> = {}): Stored => ({
   ...overrides,
 });
 
-const revisionOf = (row: Stored) => `r${row._id}`;
+const revisionOf = (row: Stored) => row.rev ?? `r${row._id}`;
 const author = { _id: 'u7', username: 'sato', name: 'Sato', email: 'sato@example.com', createdAt: '2026-01-01T00:00:00.000Z' };
 
 const listRow = (row: Stored) => ({
@@ -143,6 +155,26 @@ const pageOf = (row: Stored) => ({
   },
 });
 
+const changeBlocks = () => [
+  unchanged(fragmentParagraph(fragmentText('Same as before'))),
+  added(fragmentParagraph(fragmentText('Brand new line'))),
+  unchanged(fragmentParagraph(fragmentText('Also the same'))),
+  added(fragmentParagraph(fragmentText('Second new line'))),
+];
+
+const changesAnswer = (row: Stored, overrides: Record<string, unknown> = {}) =>
+  makeApiResponse(200, {
+    page_id: row._id,
+    current_revision_id: revisionOf(row),
+    base_revision_id: hex(900),
+    renderer_version: 'test',
+    mode: 'changes',
+    reason: null,
+    blocks: changeBlocks(),
+    changed_blocks: 2,
+    ...overrides,
+  });
+
 /** A small model of the API the screen talks to. */
 let pages: Stored[];
 let pageSize: number;
@@ -172,6 +204,7 @@ function serve() {
     row.lastRead = json.revision_id;
     return makeApiResponse(200, { pageId: row._id, marked: true, revisionId: json.revision_id, previousRevisionId: previous, readAt: row.updatedAt });
   });
+  api.changes.mockImplementation(async ({ param }) => changesAnswer(find(param.page_id) as Stored));
   api.unread.mockImplementation(async ({ json }) => {
     const row = find(json.page_id) as Stored;
     row.unread = true;
@@ -555,7 +588,7 @@ describe('keys', () => {
     expect(open).not.toHaveBeenCalled();
     expect(key('v')).toBe(false);
     expect(open).toHaveBeenCalledWith('/docs/guide-1', '_blank', 'noopener');
-    expect(key('c')).toBe(true);
+    expect(key('x')).toBe(true);
   });
 
   it('takes no key while a dialog, a menu or a maximized view is open', async () => {
@@ -680,7 +713,7 @@ describe('the open page', () => {
     renderReader();
     await loaded();
 
-    for (const text of ['help_next', 'help_step', 'help_space', 'help_unread', 'help_open', 'help_close'] as const) {
+    for (const text of ['help_next', 'help_step', 'help_space', 'help_change', 'help_unread', 'help_open', 'help_close'] as const) {
       expect(within(pane()).getByText(m[`feeds.reader.${text}`]())).toBeInTheDocument();
     }
   });
@@ -1250,7 +1283,7 @@ describe('narrow and worst-case data', () => {
     expect(within(pane()).getByRole('heading', { level: 1 }).className).toContain('[overflow-wrap:anywhere]');
     expect(root.innerHTML).not.toContain('break-all');
     // The shared buttons bring their own colour transition, so only what this screen adds is checked.
-    for (const file of ['feed-reader', 'feed-reader-list', 'feed-reader-pane', 'feed-cover', 'feed-reader-rail', 'unread-count-badge']) {
+    for (const file of ['feed-reader', 'feed-reader-list', 'feed-reader-pane', 'feed-change-view', 'feed-cover', 'feed-reader-rail', 'unread-count-badge']) {
       expect(readFileSync(path.join(process.cwd(), `src/components/feeds/${file}.tsx`), 'utf8'), file).not.toMatch(/\b(animate|transition|duration)-/);
     }
     const bar = root.querySelector('[data-thumb-bar]') as HTMLElement;
@@ -1270,5 +1303,293 @@ describe('narrow and worst-case data', () => {
     renderReader();
     await loaded(1);
     await waitFor(() => expect(document.querySelector('[data-thumb-bar]')).toBeNull());
+  });
+});
+
+describe('what changed since the page was read', () => {
+  const BASE = hex(900);
+  const updatedPage = (n: number, overrides: Partial<Stored> = {}) => stored(n, { lastRead: BASE, rev: hex(500 + n), ...overrides });
+  const barCount = (count = 2) => m['feeds.change.bar.count']({ count });
+  const sinceText = (at: string) => m['feeds.change.bar.since']({ time: formatDistanceToNow(at) });
+  const bar = () => within(pane()).queryByText(barCount());
+  const note = () => within(pane()).queryByText(m['feeds.change.unavailable']());
+  const badge = () => within(pane()).queryByText(m['feeds.reader.updated_badge']());
+  const open = (n: number) => fireEvent.click(rowOf(n));
+  const barShown = () => within(pane()).findByText(barCount());
+  /** The read response carries the time of this read, unlike the row's earlier one. */
+  const readNow = () =>
+    api.read.mockImplementation(async ({ json }) => {
+      const row = find(json.page_id) as Stored;
+      const previous = row.lastRead;
+      row.unread = false;
+      row.lastRead = json.revision_id;
+      return makeApiResponse(200, {
+        pageId: row._id,
+        marked: true,
+        revisionId: json.revision_id,
+        previousRevisionId: previous,
+        readAt: new Date().toISOString(),
+      });
+    });
+
+  it('asks once, from the revision read before, only after the read is recorded', async () => {
+    pages = [updatedPage(1), stored(2)];
+    let answer: (value: unknown) => void = () => {};
+    api.read.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    renderReader();
+    await loaded();
+    open(1);
+    await bodyShown(1);
+    await waitFor(() => expect(api.read).toHaveBeenCalled());
+    expect(api.changes).not.toHaveBeenCalled();
+
+    await act(async () =>
+      answer(makeApiResponse(200, { pageId: hex(1), marked: true, revisionId: hex(501), previousRevisionId: BASE, readAt: new Date().toISOString() })),
+    );
+    await barShown();
+    expect(api.changes).toHaveBeenCalledTimes(1);
+    expect(api.changes).toHaveBeenCalledWith({ param: { page_id: hex(1) }, query: { base_revision_id: BASE } });
+    expect(within(pane()).getByText('Brand new line')).toBeInTheDocument();
+    expect(badge()).not.toBeInTheDocument();
+    expect(within(rowOf(1)).getByText(m['feeds.reader.updated_badge']())).toBeInTheDocument();
+  });
+
+  it('asks nothing about an artifact or a page never read', async () => {
+    pages = [stored(1), updatedPage(2, { contentType: 'artifact' })];
+    renderReader();
+    await loaded();
+    open(1);
+    await bodyShown(1);
+    await waitFor(() => expect(statusText()).toContain(m['feeds.reader.marked_read']()));
+    open(2);
+    await waitFor(() => expect(pane().querySelector('[data-artifact]')).not.toBeNull());
+    await waitFor(() => expect(pages[1].unread).toBe(false));
+    await act(async () => {});
+
+    expect(api.changes).not.toHaveBeenCalled();
+  });
+
+  it('keeps the base of a revision when the page is opened again, and takes a new one for a newer revision', async () => {
+    pages = [updatedPage(1), stored(2)];
+    renderReader();
+    await loaded();
+    open(1);
+    await barShown();
+
+    open(2);
+    await bodyShown(2);
+    open(1);
+    await barShown();
+    await waitFor(() => expect(api.read).toHaveBeenCalledTimes(3));
+    await act(async () => {});
+    expect(bar()).toBeInTheDocument();
+    expect(api.changes).toHaveBeenCalledTimes(1);
+
+    pages[0].rev = hex(601);
+    act(() => void window.dispatchEvent(new Event('focus')));
+    await waitFor(() => expect(api.changes).toHaveBeenCalledTimes(2));
+    expect(api.changes.mock.calls[1][0].query).toEqual({ base_revision_id: hex(501) });
+    await barShown();
+  });
+
+  it('forgets the bases for another account', async () => {
+    pages = [updatedPage(1), stored(2)];
+    const { client, rerender } = renderReader();
+    await loaded();
+    open(1);
+    await barShown();
+
+    signIn('u2');
+    rerender(
+      <QueryClientProvider client={client}>
+        <FeedReader id="feed-1" />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(api.read).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    expect(bar()).not.toBeInTheDocument();
+  });
+
+  it('says when the page was read before this visit, not when it was read now', async () => {
+    pages = [updatedPage(1), stored(2)];
+    readNow();
+    renderReader();
+    await loaded();
+    open(1);
+    await barShown();
+    await act(async () => {});
+
+    expect(within(pane()).getByText(sinceText(pages[0].updatedAt))).toBeInTheDocument();
+  });
+
+  it.each([
+    ['before the read is answered', false],
+    ['after the read is answered', true],
+  ])('takes the time from a list row that arrives %s', async (_label, late) => {
+    pages = [updatedPage(1), stored(2)];
+    const listed = { items: pages.map(listRow) };
+    readNow();
+    let serveList: () => void = () => {};
+    api.items.mockReturnValueOnce(
+      new Promise((resolve) => {
+        serveList = () => resolve(makeApiResponse(200, listed));
+      }),
+    );
+    let answerRead: () => Promise<void> = async () => {};
+    const recorded = api.read.getMockImplementation() as (args: unknown) => Promise<unknown>;
+    api.read.mockImplementationOnce(
+      (args) =>
+        new Promise((resolve) => {
+          answerRead = async () => resolve(await recorded(args));
+        }),
+    );
+    nav.state.url = `/_feeds/feed-1?page=${hex(1)}`;
+    renderReader();
+    await bodyShown(1);
+    await waitFor(() => expect(api.read).toHaveBeenCalled());
+    if (late) {
+      await act(async () => answerRead());
+      await barShown();
+      await act(async () => serveList());
+    } else {
+      await act(async () => serveList());
+      await loaded();
+      await act(async () => answerRead());
+    }
+
+    expect(await within(pane()).findByText(sinceText(pages[0].updatedAt))).toBeInTheDocument();
+  });
+
+  it('shows no time from a row that already records this read', async () => {
+    pages = [updatedPage(1), stored(2)];
+    api.items.mockResolvedValue(makeApiResponse(200, { items: [listRow({ ...pages[0], lastRead: hex(501) })] }));
+    api.read.mockResolvedValue(
+      makeApiResponse(200, { pageId: hex(1), marked: true, revisionId: hex(501), previousRevisionId: BASE, readAt: new Date().toISOString() }),
+    );
+    renderReader();
+    await loaded(1);
+    open(1);
+    await barShown();
+
+    expect(within(pane()).queryByText(m['feeds.change.bar.since']({ time: '' }).trim(), { exact: false })).not.toBeInTheDocument();
+  });
+
+  it('shows no time when the row had read a different revision than the one compared with', async () => {
+    pages = [updatedPage(1, { lastRead: hex(899) }), stored(2)];
+    api.read.mockResolvedValue(
+      makeApiResponse(200, { pageId: hex(1), marked: true, revisionId: hex(501), previousRevisionId: BASE, readAt: new Date().toISOString() }),
+    );
+    renderReader();
+    await loaded();
+    open(1);
+    await barShown();
+
+    expect(within(pane()).queryByText(sinceText(pages[0].updatedAt))).not.toBeInTheDocument();
+  });
+
+  it('moves to the next change with c and with the button, and scrolls the pane to it', async () => {
+    pages = [updatedPage(1), stored(2)];
+    renderReader();
+    await loaded();
+    open(1);
+    await barShown();
+    const changes = Array.from(pane().querySelectorAll<HTMLElement>('[data-ch]'));
+    expect(changes).toHaveLength(2);
+    changes.forEach((element, index) => {
+      vi.spyOn(element, 'getBoundingClientRect').mockReturnValue({ top: 100 * (index + 1) } as DOMRect);
+    });
+    Object.defineProperties(pane(), {
+      scrollHeight: { value: 1000, configurable: true },
+      clientHeight: { value: 400, configurable: true },
+    });
+    pane().scrollTop = 0;
+
+    expect(key('c')).toBe(false);
+    expect(changes[0]).toHaveFocus();
+    expect(pane().scrollTop).toBe(80);
+    act(() => void key('c'));
+    expect(changes[1]).toHaveFocus();
+
+    fireEvent.click(within(pane()).getByRole('button', { name: m['feeds.change.bar.full']() }));
+    fireEvent.click(within(pane()).getByRole('button', { name: new RegExp(m['feeds.change.bar.next']()) }));
+    expect(pane().querySelector('[data-ch]')).toHaveFocus();
+  });
+
+  it.each([
+    ['too_large', true],
+    ['no_change', false],
+  ])('shows the whole body for a full answer (%s)', async (reason, noted) => {
+    pages = [updatedPage(1), stored(2)];
+    api.changes.mockImplementation(async () => changesAnswer(pages[0], { mode: 'full', reason, blocks: [], changed_blocks: 0 }));
+    renderReader();
+    await loaded();
+    open(1);
+    await waitFor(() => expect(api.changes).toHaveBeenCalled());
+    await act(async () => {});
+
+    expect(await bodyShown(1)).toBeInTheDocument();
+    expect(note() !== null).toBe(noted);
+    expect(bar()).not.toBeInTheDocument();
+    expect(badge()).toBeInTheDocument();
+  });
+
+  it('shows the whole body and the line when only a definition changed', async () => {
+    pages = [updatedPage(1), stored(2)];
+    const blocks = [changed({ node: definition('a', 'https://example.com/new'), previous: definition('a', 'https://example.com/old') })];
+    api.changes.mockImplementation(async () => changesAnswer(pages[0], { blocks, changed_blocks: 1 }));
+    renderReader();
+    await loaded();
+    open(1);
+
+    expect(await within(pane()).findByText(m['feeds.change.unavailable']())).toBeInTheDocument();
+    expect(await bodyShown(1)).toBeInTheDocument();
+    expect(badge()).toBeInTheDocument();
+  });
+
+  it('keeps the body and the read when the request fails, and asks again only on a new open', async () => {
+    pages = [updatedPage(1), stored(2)];
+    api.changes.mockImplementation(async () => makeApiResponse(500, {}));
+    renderReader();
+    await loaded();
+    open(1);
+
+    expect(await within(pane()).findByText(m['feeds.change.unavailable']())).toBeInTheDocument();
+    expect(await bodyShown(1)).toBeInTheDocument();
+    expect(api.read).toHaveBeenCalledTimes(1);
+    expect(toasts).toHaveLength(0);
+    act(() => void window.dispatchEvent(new Event('focus')));
+    await act(async () => {});
+    expect(api.changes).toHaveBeenCalledTimes(1);
+
+    open(2);
+    await bodyShown(2);
+    open(1);
+    await waitFor(() => expect(api.changes).toHaveBeenCalledTimes(2));
+  });
+
+  it('draws nothing of another revision and reads the page again only once', async () => {
+    pages = [updatedPage(1), stored(2)];
+    api.changes.mockImplementation(async () => changesAnswer(pages[0], { current_revision_id: hex(777) }));
+    renderReader();
+    await loaded();
+    open(1);
+
+    await waitFor(() => expect(api.page).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    expect(api.page).toHaveBeenCalledTimes(2);
+    expect(bar()).not.toBeInTheDocument();
+    expect(note()).not.toBeInTheDocument();
+    expect(await bodyShown(1)).toBeInTheDocument();
+
+    pages[0].rev = hex(601);
+    api.changes.mockImplementation(async () => changesAnswer(pages[0]));
+    act(() => void window.dispatchEvent(new Event('focus')));
+    await barShown();
+    expect(api.changes).toHaveBeenCalledTimes(2);
   });
 });

@@ -11,6 +11,7 @@ import { PageRowsSkeleton } from '@/components/page-list/page-list-shared';
 import { Button } from '@/components/ui/button';
 import { ErrorAlert } from '@/components/ui/error-alert';
 import { NotFoundCard } from '@/components/ui/not-found-card';
+import { type ChangeContext, decideChangeContext } from '@/lib/feed-change';
 import { feedLoadErrorMessage } from '@/lib/feed-errors';
 import { canDeleteFeedAsAdmin, canDeleteFeedAsOwner, canEditFeed } from '@/lib/feed-permissions';
 import { type FeedReaderFilter, feedCountOf, formatUnreadCount, isExactZero, limitUnreadRows, readerHref, sumUnreadCounts } from '@/lib/feed-unread';
@@ -24,6 +25,7 @@ import { FeedNotFoundError, useFeed, useFeedItems } from '@/lib/use-feeds';
 import { usePage } from '@/lib/use-page';
 import { usePageTitle } from '@/lib/use-page-title';
 import { cn } from '@/lib/utils';
+import { focusNextChange } from './feed-change-view';
 import { FeedCover } from './feed-cover';
 import { FeedDeleteDialog, type FeedDeleteMode } from './feed-delete-dialog';
 import { hasOpenOverlay, type ReaderKeyAction, readerKeyAction } from './feed-reader-keys';
@@ -38,6 +40,7 @@ export interface FeedReaderProps {
 /** The reading screen breaks out of the centred column and fills the viewport under the header. */
 const FRAME_CLASSNAME = 'mx-[calc(50%-50vw)] -my-8 flex h-[calc(100dvh-3.75rem)] w-screen flex-col overflow-hidden';
 const READ_ALL_TOAST_MS = 6000;
+const PENDING_CHANGE_CONTEXT: ChangeContext = { baseRevisionId: undefined, lastReadRevisionId: null, readAt: null };
 
 function BackLink() {
   return (
@@ -116,7 +119,9 @@ function ReaderBody({ feed, onRefetchFeed, onGone }: { feed: Feed; onRefetchFeed
   const [kept, setKept] = useState<Kept>({ scope, rows: new Map(), taken: null });
   const [showCover, setShowCover] = useState(false);
   const [status, setStatus] = useState<{ pageId: string | null; text: string }>({ pageId: null, text: '' });
-  const [opened, setOpened] = useState<Record<string, { updated: boolean; previousRevisionId: string | null }>>({});
+  const [opened, setOpened] = useState<Record<string, { updated: boolean }>>({});
+  /** By `pageId:revisionId`, so a newer revision of a page is compared with its own base. */
+  const [changeContextByRevision, setChangeContextByRevision] = useState<Record<string, ChangeContext>>({});
   const [resume, setResume] = useState<{ scope: string; cursor: string } | null>(null);
   const [deletion, setDeletion] = useState<{ mode: FeedDeleteMode; trigger: HTMLElement | null }>({ mode: 'owner', trigger: null });
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -146,6 +151,21 @@ function ReaderBody({ feed, onRefetchFeed, onGone }: { feed: Feed; onRefetchFeed
     else if (openRow) setKept({ ...kept, rows: new Map(kept.rows).set(openPageId, asRead(openRow)), taken: openPageId });
   }
   if (resume && resume.scope !== scope) setResume(null);
+
+  const shownRevisionId = page.page?._id === openPageId ? page.page?.revision?._id : undefined;
+  const changeKey = openPageId && shownRevisionId ? `${openPageId}:${shownRevisionId}` : null;
+  // The row's read state from before this view is recorded; recording it rewrites the row to the shown revision.
+  const rowRead = openRow?.read;
+  if (changeKey && rowRead?.lastReadRevisionId && rowRead.lastReadRevisionId !== shownRevisionId) {
+    const context = changeContextByRevision[changeKey] ?? PENDING_CHANGE_CONTEXT;
+    const settled = !!context.baseRevisionId && context.lastReadRevisionId === context.baseRevisionId;
+    if (!settled && (context.lastReadRevisionId !== rowRead.lastReadRevisionId || context.readAt !== rowRead.readAt)) {
+      setChangeContextByRevision({
+        ...changeContextByRevision,
+        [changeKey]: { ...context, lastReadRevisionId: rowRead.lastReadRevisionId, readAt: rowRead.readAt },
+      });
+    }
+  }
 
   // The unread listing alone cannot tell a feed with no page from one that has been read through.
   const probe = useFeedItems(feed.id, feed.updatedAt, { enabled: filter === 'unread' && !!items.data && rows.length === 0 && !hasMore });
@@ -209,7 +229,6 @@ function ReaderBody({ feed, onRefetchFeed, onGone }: { feed: Feed; onRefetchFeed
   // A list newer than the body on screen means the body has to be read again.
   const listedRevision = serverRows.find((row) => row._id === openPageId)?.revision;
   const listedRevisionId = typeof listedRevision === 'object' ? listedRevision._id : undefined;
-  const shownRevisionId = page.page?._id === openPageId ? page.page?.revision?._id : undefined;
   useEffect(() => {
     if (!openPageId || !listedRevisionId || !shownRevisionId || listedRevisionId === shownRevisionId) return;
     void queryClient.invalidateQueries({ queryKey: pageKeys.detail({ page_id: openPageId }) });
@@ -290,7 +309,7 @@ function ReaderBody({ feed, onRefetchFeed, onGone }: { feed: Feed; onRefetchFeed
           const row = previous.rows.get(pageId) ?? openRow;
           return filter === 'unread' && row ? { ...previous, rows: new Map(previous.rows).set(pageId, asUnread(row)) } : previous;
         });
-        setOpened((previous) => ({ ...previous, [pageId]: { updated: false, previousRevisionId: null } }));
+        setOpened((previous) => ({ ...previous, [pageId]: { updated: false } }));
         announce(m['feeds.reader.marked_unread']());
         notify.info(m['feeds.reader.marked_unread']());
         paneRef.current?.focus({ preventScroll: true });
@@ -357,7 +376,14 @@ function ReaderBody({ feed, onRefetchFeed, onGone }: { feed: Feed; onRefetchFeed
     const marked = result?.marked === true;
     if (marked) {
       const previousRevisionId = result.previousRevisionId;
-      setOpened((previous) => ({ ...previous, [pageId]: { updated: previousRevisionId !== null && previousRevisionId !== revisionId, previousRevisionId } }));
+      setOpened((previous) => ({ ...previous, [pageId]: { updated: previousRevisionId !== null && previousRevisionId !== revisionId } }));
+      setChangeContextByRevision((previous) => {
+        const key = `${pageId}:${revisionId}`;
+        const context = previous[key] ?? PENDING_CHANGE_CONTEXT;
+        // Opening the same revision again is answered with that revision itself, so the first answer stays.
+        if (context.baseRevisionId !== undefined) return previous;
+        return { ...previous, [key]: { ...context, baseRevisionId: decideChangeContext(previousRevisionId, revisionId) } };
+      });
     }
     setStatus((previous) => ({
       ...previous,
@@ -404,6 +430,9 @@ function ReaderBody({ feed, onRefetchFeed, onGone }: { feed: Feed; onRefetchFeed
         return;
       case 'openTab':
         openInNewTab();
+        return;
+      case 'nextChange':
+        focusNextChange(paneRef.current);
     }
   };
 
@@ -504,6 +533,7 @@ function ReaderBody({ feed, onRefetchFeed, onGone }: { feed: Feed; onRefetchFeed
           page={page}
           paneRef={paneRef}
           updated={openUpdated}
+          changeContext={changeKey ? changeContextByRevision[changeKey] : undefined}
           onReadResult={onReadResult}
           onClose={closePage}
           onPrevious={() => step(-1)}

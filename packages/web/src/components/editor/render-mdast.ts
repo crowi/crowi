@@ -14,6 +14,7 @@ import type { State } from 'mdast-util-to-hast';
 import { toJsxRuntime } from 'hast-util-to-jsx-runtime';
 import type { Element as HastElement, Properties as HastProperties, Root as HastRoot } from 'hast';
 import type { ReactNode } from 'react';
+import type { ChangeViewRenderer } from './change-view-nodes';
 import { CrowiAlert, type CrowiAlertVariant, isCrowiAlertVariant } from './crowi-alert';
 import { createArtifactKeeper, EMBEDDED_ARTIFACT_PARAGRAPH, markEmbeddedArtifactParagraphs } from './embedded-artifact-paragraph';
 
@@ -230,6 +231,11 @@ export interface RenderMdastOptions {
   policy?: HtmlSanitizationPolicy;
   /** Origins an iframe may not target; without it the relaxed policy rejects every iframe. */
   iframeOrigins?: HtmlIframeOrigins;
+  /**
+   * Renders the feed reader's change view. Taken as a value so that only the screen that shows it loads its code.
+   * The render fails when author HTML broke the change marks.
+   */
+  changeView?: ChangeViewRenderer;
 }
 
 export type RenderMdastResult =
@@ -340,9 +346,16 @@ export function renderMdastToReactResult(renderedAst: unknown, options: RenderMd
   if (invalid) return { status: 'failed', reason: invalid };
 
   const produced = new WeakSet<object>();
+  let changeRun: ReturnType<ChangeViewRenderer['begin']> | undefined;
+  if (options.changeView) {
+    const markerNonce = createSlotNonce();
+    if (!markerNonce) return { status: 'failed', reason: 'invalid-input' };
+    changeRun = options.changeView.begin(markerNonce);
+  }
+  const handlers = { ...createHandlers(produced), ...(changeRun?.handlers as ReturnType<typeof createHandlers>) };
   let hast: ReturnType<typeof toHast>;
   try {
-    hast = toHast(renderedAst as Parameters<typeof toHast>[0], { allowDangerousHtml: true, handlers: createHandlers(produced) });
+    hast = toHast(renderedAst as Parameters<typeof toHast>[0], { allowDangerousHtml: true, handlers });
   } catch {
     return { status: 'failed', reason: 'parse-failed' };
   }
@@ -358,6 +371,7 @@ export function renderMdastToReactResult(renderedAst: unknown, options: RenderMd
   if (!slotNonce) return { status: 'failed', reason: 'invalid-input' };
   const sanitized = sanitizeWebHast(hast as HastRoot, { policy: options.policy ?? 'strict', slotNonce, iframeOrigins: options.iframeOrigins });
   if (sanitized.failure) return { status: 'failed', reason: sanitized.failure };
+  if (changeRun && !changeRun.markNodes(sanitized.tree)) return { status: 'failed', reason: 'parse-failed' };
   // Only for a caller that renders the name; otherwise it would end up in the DOM.
   const artifactComponent = (options.components as Record<string, unknown> | undefined)?.[EMBEDDED_ARTIFACT_PARAGRAPH];
   if (artifactComponent) markEmbeddedArtifactParagraphs(sanitized.tree);
