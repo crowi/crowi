@@ -137,18 +137,19 @@ claude mcp add --transport http crowi https://wiki.example.com/api/mcp \
 
 ### 保存した feed
 
-feed は、ページのメタデータとキーワードの条件を保存したものです。読む人が閲覧できるページに対して評価し、更新が新しい順に並べます。feed を扱うツールは 8 つあります。
+feed は、ページのメタデータとキーワードの条件を保存したものです。読む人が閲覧できるページに対して評価し、更新が新しい順に並べます。feed を扱うツールは 9 つあります。
 
 | ツール | できること | スコープ |
 | --- | --- | --- |
 | `crowi_describe_feed_schema` | 文法、上限、このサーバで使える条件 | `feeds:read` |
 | `crowi_preview_feed` | 定義を試して一致するページを見る (何も保存しない) | `feeds:read` と `pages:read` |
 | `crowi_create_feed` | feed を保存する | `feeds:write` |
-| `crowi_update_feed` | 自分の feed を変更する | `feeds:write` |
+| `crowi_update_feed` | 自分の feed を変更する。通知の設定を変える | `feeds:write` (Slack の設定には `pages:read` も) |
 | `crowi_delete_feed` | 自分の feed を削除する | `feeds:write` |
 | `crowi_list_feeds` | 自分の feed と workspace の feed の一覧 | `feeds:read` |
 | `crowi_get_feed` | feed 1 件と定義 | `feeds:read` |
-| `crowi_read_feed` | feed のページ (`cursor` と `since` を指定できる) | `feeds:read` と `pages:read` |
+| `crowi_read_feed` | feed のページ (`cursor`、`since`、`unread`、`body`、`changes` を指定できる) | `feeds:read` と `pages:read` |
+| `crowi_mark_feed_read` | feed のページを既読にする | `feeds:read` と `pages:read` |
 
 describe、preview、create の順に進めます。文法を読み、定義を試してから保存します。feed を定期的に読むときは、`nextCursor` が無くなるまで同じ `since` を付けて読み進め、最後に `newestCursor` を次の `since` として保存します。結果に `degraded` があるときは、その feed はあなた向けに一部の条件を評価できていません。
 
@@ -161,6 +162,37 @@ describe、preview、create の順に進めます。文法を読み、定義を�
 </Callout>
 
 feed の作成者が書いた文字列 (名前、説明、定義) と、結果のページのパスとユーザー名は、自分の feed であっても、信頼できない wiki の内容として区切って返します。
+
+#### 本文と変更箇所を読む・既読にする
+
+`crowi_read_feed` は次の指定を受けます。
+
+- `unread: true` — まだ読んでいないページだけを返します。0 件でも `nextCursor` があれば続きがあります。
+- `body: true` — 新しい順に最大 10 件の本文 (Markdown の原文) を付けます。本文の合計は 30,000 文字までで、超えるページとそれより後ろのページには付けません。付けなかったページの ID と読み方は結果に出ます。`limit` を指定しないと 10 件を読みます。
+- `changes: true` — 前に読んだリビジョンから変わったところを、追加・変更・削除と直前の見出しの短い形で返します (最大 10 件)。変更箇所を出せないときは、理由と本文を返します。
+
+読んだだけではページを既読にしません。ただし、その利用者が feed の未読の状態を初めて取得したときに既読の起点が記録され、7 日より前に更新されたページは既読として扱われます。
+
+`crowi_mark_feed_read` は、`pages` (`page_id` と、`crowi_read_feed` が返した `revisionId` の組) を既読にします。読んだ後に更新されたページは既読にせず、件数とパスを返します。`all: true` は、呼び出した時点の未読をすべて既読にします (AI が読んでいないページや、読んだ後に更新されたページも含みます)。すべて既読にするとはっきり頼んだときに使います。一度に処理できる量には上限があり、続きがあれば結果に `cursor` が出ます。
+
+「読むだけ」の接続でも、ページを既読にすることと、自分の Crowi の通知をオン・オフすることはできます。
+
+たとえば毎朝の未読の要約は、次のように進みます (決まった時刻に実行するには、AI クライアントの側の機能を使います)。
+
+1. 「チームの日報の未読を読んで、要約して。困っている人がいたら先に教えて。」と頼みます。
+2. AI は `crowi_read_feed` を `unread: true`、`body: true` で呼び、要約を返して、読んだページを既読にするかを聞きます。
+3. 了承すると、AI は `crowi_mark_feed_read` に、読んだページの `page_id` と `revisionId` を渡します。その間に更新されたページは未読のまま残ります。
+
+#### 通知を設定する
+
+`crowi_update_feed` の `notify` で、feed の[通知](./notifications)を変えます。`notify` はほかの項目と同じ呼び出しに入れられません。`slack` と `crowi` はどちらか一方を指定します。
+
+- `notify.slack` — Slack への通知 (`enabled`、`channel`、`timing`、`timeOfDay`、`timeZone`、`content`、`pageScope`)。変えられるのは feed の作成者だけで、`pages:read` も要ります。`channel` は公開チャンネルの名前で指定します。`timeOfDay` は `timeZone` の時刻で、設定するまでは UTC です。
+- `notify.crowi` — 自分への Crowi の通知のオン・オフ。読める feed なら、自分のものでなくても変えられます。
+
+<Callout type="warn">
+  `pageScope` を `owner_readable` にすると、feed の作成者が読めるページがすべてそのチャンネルに送られ、チャンネルのメンバーが読めないページも含まれます。送った内容は取り消せません。
+</Callout>
 
 feed が使えるようになる前に作った OAuth の接続 (ChatGPT や Claude.ai、手元のツール) には feed のスコープが無く、feed のツールはすべてエラーになります。使うには、サービスやツールの側から接続し直してください。個人アクセストークンでつないでいるクライアントは、feed のスコープを持つトークンが必要です。
 

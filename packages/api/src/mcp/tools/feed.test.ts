@@ -53,7 +53,7 @@ const item = {
 };
 
 describe('feed MCP tools', () => {
-  it('registers the eight tools against the feed routes', () => {
+  it('registers the nine tools against the feed routes', () => {
     expect(feedTools.map((tool) => [tool.name, tool.method, tool.path, tool.kind, tool.scope])).toEqual([
       ['crowi_describe_feed_schema', 'GET', '/feeds/schema', 'query', 'feeds:read'],
       ['crowi_preview_feed', 'POST', '/feeds/preview', 'body', 'feeds:read pages:read'],
@@ -63,6 +63,7 @@ describe('feed MCP tools', () => {
       ['crowi_list_feeds', 'GET', '/feeds', 'query', 'feeds:read'],
       ['crowi_get_feed', 'GET', '/feeds/{feed_id}', 'query', 'feeds:read'],
       ['crowi_read_feed', 'GET', '/feeds/{feed_id}/items', 'query', 'feeds:read pages:read'],
+      ['crowi_mark_feed_read', 'POST', '/feeds/{feed_id}/read', 'body', 'feeds:read pages:read'],
     ]);
     expect(feedTools.every((tool) => tool.errorMapper === mapFeedError)).toBe(true);
   });

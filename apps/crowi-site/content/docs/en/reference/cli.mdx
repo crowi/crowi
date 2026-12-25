@@ -68,7 +68,9 @@ The scope names are the ones in the catalog on [HTTP API](./api). The default lo
 | `me roles` | Show the Roles you belong to (explicit and implicit) | — | `pages:read` |
 | `feed list` | List your own and workspace feeds | `--scope <mine\|shared\|all>` / `--limit <n>` / `--cursor <c>` / `--format <mode>` / `--template <tpl>` | `feeds:read` |
 | `feed show <id>` | Show a feed and its definition | — | `feeds:read` |
-| `feed read <id>` | Read the pages of a feed | `--since <cursor>` / `--cursor <c>` / `--limit <n>` / `--format <mode>` / `--template <tpl>` | `feeds:read` / `pages:read` |
+| `feed read <id>` | Read the pages of a feed | `--since <cursor>` / `--cursor <c>` / `--limit <n>` / `--unread` / `--body` / `--changes` / `--format <mode>` / `--template <tpl>` | `feeds:read` / `pages:read` |
+| `feed mark-read <id> [page...]` | Mark pages of a feed as read; a `page` is `<page-id>` or `<page-id>@<revision-id>` | `--all` / `--cursor <c>` | `feeds:read` / `pages:read` |
+| `feed notify <id>` | Show or change the notification settings | `--crowi on\|off` / `--slack on\|off` / `--channel <name>` / `--timing daily\|weekly\|on-update` / `--time <HH:MM>` / `--timezone <IANA>` / `--content title-and-excerpt\|title-only` / `--page-scope everyone\|owner-readable` | `feeds:read` to show and for `--crowi`; `feeds:write` / `pages:read` to change Slack |
 | `feed preview` | Evaluate a definition without saving it | definition source / `--limit <n>` / `--cursor <c>` / `--format <mode>` / `--template <tpl>` | `feeds:read` / `pages:read` |
 | `feed create` | Save a feed | `--name <name>` (required) / `--description <text>` / `--visibility private\|workspace` / definition source | `feeds:write` |
 | `feed edit <id>` | Change a feed you own | `--name` / `--description` / `--clear-description` / `--visibility` / definition source | `feeds:write` |
@@ -100,7 +102,7 @@ When the server accepts an operation but it does not finish within the request, 
 
 ## feed
 
-The commands are `crowi feed list`, `crowi feed show <id>`, `crowi feed read <id>`, `crowi feed preview`, `crowi feed create`, `crowi feed edit <id>`, `crowi feed delete <id>` and `crowi feed schema`.
+The commands are `crowi feed list`, `crowi feed show <id>`, `crowi feed read <id>`, `crowi feed preview`, `crowi feed create`, `crowi feed edit <id>`, `crowi feed delete <id>`, `crowi feed schema`, `crowi feed mark-read <id>` and `crowi feed notify <id>`.
 
 The feed scopes are not in the default login scope. A command that lacks one exits `3` and prints the command to run: `crowi login --scope "pages:read pages:write feeds:read feeds:write"`.
 
@@ -121,9 +123,9 @@ A second `--text` exits `6`. The keyword is 1 to 200 characters after trimming, 
 
 On a wiki without role conditions, `preview`, `create` and `edit` with a definition that names a role exit `6`, and so does `read` of a saved feed that names one. `feed schema` shows whether they are available and which roles you can select.
 
-`list` and `read` take `--format` / `--template` like `ls`. `read` adds `Continue:` and `Newest:` lines to human output and warns on stderr when some clauses could not be evaluated. `--json` prints the server response unchanged.
+`list` and `read` take `--format` / `--template` like `ls`. `read` adds `Continue:` and `Newest:` lines to human output and warns on stderr when some clauses could not be evaluated. `--json` prints the server response unchanged, except that `read` with `--body` or `--changes` adds `body` and `changes` to the items and an `enrichment` object with the counts of what was and was not added.
 
-A `404` means two things. For `show`, `read`, `edit` and `delete` it is a feed you cannot see (missing, deleted, or someone else's private one): `feed not found: <id>`, exit `4`. For `schema`, `list`, `preview` and `create` it is a server without feeds, and the message says the instance may not support the command (also exit `4`). Changing or deleting a workspace feed you do not own exits `3` with the server's message.
+A `404` means two things. For `show`, `read`, `edit`, `delete`, `mark-read` and `notify` it is a feed you cannot see (missing, deleted, or someone else's private one): `feed not found: <id>`, exit `4` (for `mark-read` and `notify` the message also says the instance may not support the command). For `schema`, `list`, `preview` and `create` it is a server without feeds, and the message says the instance may not support the command (also exit `4`). Changing or deleting a workspace feed you do not own exits `3` with the server's message.
 
 ## Page access in JSON
 

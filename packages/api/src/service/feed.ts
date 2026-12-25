@@ -1020,11 +1020,19 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
       const scope = await issuePageListScope(deps.authorizer, { actorId, lifecycle: 'live' });
       const found = await deps.pages.readReadablePageRevisions(scope, request.page_ids.filter(isValidObjectId));
       const readable = new Map(found.map((page) => [page.pageId, page.revisionId]));
-      await deps.reads.setReadStates({
-        userId: actorId,
-        rows: [...readable].flatMap(([pageId, revisionId]) => (revisionId === null ? [] : [{ pageId, lastReadRevisionId: revisionId, readAt: now }])),
-      });
-      return { kind: 'ok', response: { results: request.page_ids.map((pageId) => ({ pageId, marked: readable.has(pageId) })) } };
+      const updated = new Set<string>();
+      const rows: { pageId: string; lastReadRevisionId: string; readAt: Date }[] = [];
+      for (const [pageId, revisionId] of readable) {
+        if (revisionId === null) continue;
+        const seen = request.revision_ids?.[pageId];
+        if (seen !== undefined && seen !== revisionId) updated.add(pageId);
+        else rows.push({ pageId, lastReadRevisionId: revisionId, readAt: now });
+      }
+      await deps.reads.setReadStates({ userId: actorId, rows });
+      const results = request.page_ids.map((pageId) =>
+        updated.has(pageId) ? { pageId, marked: false, updated: true } : { pageId, marked: readable.has(pageId) },
+      );
+      return { kind: 'ok', response: { results } };
     },
 
     markFeedAllRead: async ({ actorId, hasRolesReadScope, feedId, request, now }) => {

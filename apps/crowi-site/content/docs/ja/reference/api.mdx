@@ -263,11 +263,12 @@ feed が更新または削除されると、api は作った人の通知の接�
 | `crowi_describe_feed_schema` | feed の定義の文法と、このサーバで使える条件を返す | `feeds:read` |
 | `crowi_preview_feed` | 定義を保存せずに評価する | `feeds:read` と `pages:read` |
 | `crowi_create_feed` | feed を保存する | `feeds:write` |
-| `crowi_update_feed` | 自分の feed を変更する | `feeds:write` |
+| `crowi_update_feed` | 自分の feed を変更する。`notify` で Slack への通知 (作成者のみ) か自分の Crowi の通知を変える | `feeds:write` (Slack の設定には `pages:read` も) |
 | `crowi_delete_feed` | 自分の feed を削除する | `feeds:write` |
 | `crowi_list_feeds` | 自分の feed と workspace の feed の一覧 | `feeds:read` |
 | `crowi_get_feed` | feed 1 件と定義を読む | `feeds:read` |
-| `crowi_read_feed` | feed のページを読む (`cursor` / `since`) | `feeds:read` と `pages:read` |
+| `crowi_read_feed` | feed のページを読む (`cursor` / `since` / `unread` / `body` / `changes`) | `feeds:read` と `pages:read` |
+| `crowi_mark_feed_read` | feed のページを既読にする (`pages` か `all`。`all` の続きは `cursor`) | `feeds:read` と `pages:read` |
 
 ### 添付ファイルのアップロード URL
 
