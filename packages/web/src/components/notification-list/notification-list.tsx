@@ -51,7 +51,7 @@ export function NotificationList() {
     const href = resolveNotificationHref(opened);
     if (href === null) return;
     // `scroll: false` so Next.js doesn't jump-to-top while the target
-    // heading is still being rendered; page-content's hash-watching
+    // heading is still being rendered; page-body's hash-watching
     // MutationObserver does the in-page scroll once the AST lands.
     router.push(href, { scroll: false });
     // Same caveat as notification-bell: hash-watch only re-runs on

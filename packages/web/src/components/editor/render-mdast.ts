@@ -36,12 +36,12 @@ interface CrowiFrontmatterMdastNode {
  * Custom `toHast` handler for `crowiFrontmatter` — rendered as a `<dl>`
  * of `<dt>`/`<dd>` pairs (a 2-column grid via `.crowi-frontmatter` in
  * `globals.css`), not a `<table>`: every real `<table>` element is
- * unconditionally wrapped by `page-content.tsx`'s `MarkdownTableFullscreen`
+ * unconditionally wrapped by `page-body.tsx`'s `MarkdownTableFullscreen`
  * / `markdown-preview.tsx`'s `w-full border-collapse` override, neither of
  * which fits a handful of metadata rows (open question default: no
  * border, muted key, body-color value). `<dl>`/`<dt>`/`<dd>` have no
  * component override in either caller, so this needs no change to
- * `page-content.tsx` or `markdown-preview.tsx` — both already share this
+ * `page-body.tsx` or `markdown-preview.tsx` — both already share this
  * function, so page-view/preview parity is automatic. Text nodes only
  * (never markdown-reinterpreted, matching the node's `children`-less
  * mdast shape): each key/value is `entries[]`'s raw string, unescaped by
@@ -161,7 +161,7 @@ function crowiAlertHandler(state: State, node: CrowiAlertMdastNode): HastElement
 /**
  * Minimal hast subset used by `wrapSections`. Keeping this local
  * avoids pulling `@types/hast` into the editor surface (already
- * a dep of `page-content.tsx` but the shape is small enough that
+ * a dep of `page-body.tsx` but the shape is small enough that
  * duplication is cheaper than another type-export plumbing pass).
  */
 export type HastLike = {
@@ -180,7 +180,7 @@ const HEADING_RE = /^h[1-6]$/;
  * show page has a wrappable element. Pure walk; mutates in place
  * (caller passes a fresh hast tree from `toHast`).
  *
- * Lifted out of `page-content.tsx` so the editor preview can run the
+ * Lifted out of `page-body.tsx` so the editor preview can run the
  * same wrap when `sectionWrap: true`. The preview path keeps it off
  * (no anchor jump or hover affordances exist in the preview pane).
  */
@@ -213,7 +213,7 @@ export function wrapSections(tree: HastLike): void {
 export interface RenderMdastOptions {
   /**
    * Toggle the `wrapSections` pass + `<section>` component override.
-   * The show page (`page-content.tsx`) wants the wrap so its URL hash
+   * The show page (`page-body.tsx`) wants the wrap so its URL hash
    * highlight can climb to the section element; the editor preview
    * never reads the URL hash, so it leaves the tree unwrapped to keep
    * the produced React tree closer to plain mdast.
