@@ -72,6 +72,18 @@ describe('@crowi/plugin-slack plugin contract', () => {
     expect(slackPlugin.configI18n?.en?.manifest?.description).toContain('https://api.slack.com/apps/');
   });
 
+  it('registers a feed digest driver and a channel directory for slack', () => {
+    const ctx = stubCtx({ botToken: '', signingSecret: '' });
+    const digests: string[] = [];
+    const directories: string[] = [];
+
+    slackPlugin.registerFeedDigest?.({ register: (target, driver) => digests.push(`${target}:${typeof driver.sendDigest}`) }, ctx);
+    slackPlugin.registerFeedChannelDirectory?.({ register: (target, directory) => directories.push(`${target}:${typeof directory.listChannels}`) }, ctx);
+
+    expect(digests).toEqual(['slack:function']);
+    expect(directories).toEqual(['slack:function']);
+  });
+
   // feature-plugin-capability-scoping: declares exactly the models it
   // reads (read-only) via ctx.model('Page') in events.ts.
   it('declares modelAccess for the models it reads via ctx.model()', () => {
@@ -145,8 +157,8 @@ describe('buildManifest', () => {
   it('names the app after the wiki and describes the integration broadly', () => {
     expect(manifest.display_information.name).toBe('Acme Wiki');
     expect(manifest.display_information.description).toContain('Acme Wiki');
-    // Description is forward-looking (not unfurl-only) for later capabilities.
-    expect(manifest.display_information.description).toMatch(/notifications|slash commands/);
+    expect(manifest.display_information.description).toContain('feed notifications');
+    expect(manifest.display_information.description).not.toContain('to come');
   });
 
   it("truncates an over-long wiki name to Slack's 35-char name limit", () => {
@@ -176,7 +188,9 @@ describe('buildManifest', () => {
   });
 
   it('requests least-privilege bot scopes only', () => {
-    expect(manifest.oauth_config.scopes.bot).toEqual(['links:read', 'links:write', 'chat:write']);
+    expect(manifest.oauth_config.scopes.bot).toEqual(['links:read', 'links:write', 'chat:write', 'channels:read']);
+    expect(manifest.oauth_config.scopes.bot).not.toContain('chat:write.public');
+    expect(manifest.oauth_config.scopes.bot).not.toContain('groups:read');
   });
 
   it('disables socket mode (HTTP Events API is used)', () => {

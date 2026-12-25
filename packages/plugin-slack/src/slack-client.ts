@@ -1,3 +1,4 @@
+import type { FeedChannel } from '@crowi/plugin-api';
 import { WebClient } from '@slack/web-api';
 import type { SlackUnfurls } from './unfurl';
 
@@ -10,20 +11,81 @@ import type { SlackUnfurls } from './unfurl';
  * ESM-only `@slack/web-api` import and remains unit-testable.
  */
 export interface SlackClientState {
+  /** For `chat.unfurl`, with the SDK's default retries. */
   client: WebClient | null;
+  /**
+   * For digests and the channel list. The SDK defaults retry for about half an hour and sleep through a 429 while
+   * holding the request queue, which would outlive the caller's deadline and hold back unfurls.
+   */
+  feedClient: WebClient | null;
 }
 
 const state: SlackClientState = {
   client: null,
+  feedClient: null,
 };
 
+export const SLACK_REQUEST_TIMEOUT_MS = 15_000;
+export const SLACK_CHANNEL_PAGE_SIZE = 200;
+export const SLACK_CHANNEL_LIST_MAX_CHANNELS = 2_000;
+/** Slack filters archived channels after filling a page, so pages can be short; this bounds the calls too. */
+const SLACK_CHANNEL_LIST_MAX_PAGES = SLACK_CHANNEL_LIST_MAX_CHANNELS / SLACK_CHANNEL_PAGE_SIZE;
+
+export class SlackNotConfiguredError extends Error {
+  constructor() {
+    super('@crowi/plugin-slack: bot token is not configured, or contains characters a token cannot have.');
+    this.name = 'SlackNotConfiguredError';
+  }
+}
+
 /**
- * Rebuild the WebClient from a (decrypted) bot token, or clear it when unset. A token with characters no header can
+ * Rebuild both clients from a (decrypted) bot token, or clear them when unset. A token with characters no header can
  * carry (a pasted line break) is treated as unset: `fetch` would refuse it with an error that quotes the token.
  */
 export function configureSlackClient(botToken: string): void {
   const token = botToken.trim();
-  state.client = /^[\x21-\x7e]+$/.test(token) ? new WebClient(token) : null;
+  const usable = /^[\x21-\x7e]+$/.test(token);
+  state.client = usable ? new WebClient(token) : null;
+  state.feedClient = usable ? new WebClient(token, { retryConfig: { retries: 0 }, rejectRateLimitedCalls: true, timeout: SLACK_REQUEST_TIMEOUT_MS }) : null;
+}
+
+export function isFeedClientConfigured(): boolean {
+  return state.feedClient !== null;
+}
+
+function requireFeedClient(): WebClient {
+  if (!state.feedClient) throw new SlackNotConfiguredError();
+  return state.feedClient;
+}
+
+export async function postMessage(args: { channel: string; text: string }): Promise<{ ts: string | null }> {
+  const result = await requireFeedClient().chat.postMessage({
+    channel: args.channel,
+    text: args.text,
+    mrkdwn: true,
+    // No automatic links, mentions or previews: the only links in a digest are the ones it writes itself.
+    parse: 'none',
+    link_names: false,
+    unfurl_links: false,
+    unfurl_media: false,
+  });
+  return { ts: result.ts ?? null };
+}
+
+/** Public channels only, up to `SLACK_CHANNEL_LIST_MAX_CHANNELS`. A failed page fails the whole list. */
+export async function listPublicChannels(): Promise<FeedChannel[]> {
+  const client = requireFeedClient();
+  const channels: FeedChannel[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < SLACK_CHANNEL_LIST_MAX_PAGES; page++) {
+    const result = await client.conversations.list({ types: 'public_channel', exclude_archived: true, limit: SLACK_CHANNEL_PAGE_SIZE, cursor });
+    for (const { id, name, is_member } of result.channels ?? []) {
+      if (id && name) channels.push({ id, name: name.replace(/^#/, ''), isMember: is_member === true });
+    }
+    cursor = result.response_metadata?.next_cursor || undefined;
+    if (!cursor || channels.length >= SLACK_CHANNEL_LIST_MAX_CHANNELS) break;
+  }
+  return channels.slice(0, SLACK_CHANNEL_LIST_MAX_CHANNELS);
 }
 
 /** `fetch failed` says nothing by itself; the reason (`ENOTFOUND`, a TLS code) is on a nested error. */
@@ -44,7 +106,7 @@ function networkErrorCode(error: unknown): string | undefined {
 export async function postUnfurls(args: { channel: string; ts: string; unfurls: SlackUnfurls }): Promise<void> {
   const client = state.client;
   if (!client) {
-    throw new Error('@crowi/plugin-slack: bot token is not configured, or contains characters a token cannot have.');
+    throw new SlackNotConfiguredError();
   }
   try {
     await client.chat.unfurl({
