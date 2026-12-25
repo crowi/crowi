@@ -1,6 +1,8 @@
 import type {
   AuthDriver,
   AuthRegistry,
+  FeedDigestDriver,
+  FeedDigestRegistry,
   MailSender,
   MailSenderRegistry,
   NotifierDriver,
@@ -93,6 +95,10 @@ export const makeAuthScope = (registry: DriverRegistry<AuthDriver>, plugin: stri
 
 export const makeNotifierScope = (registry: DriverRegistry<NotifierDriver>, plugin: string): NotifierRegistry => ({
   register: (driverName, driver) => registry.register(driverName, driver, plugin),
+});
+
+export const makeFeedDigestScope = (registry: DriverRegistry<FeedDigestDriver>, plugin: string): FeedDigestRegistry => ({
+  register: (target, driver) => registry.register(target, driver, plugin),
 });
 
 export const makeMailScope = (registry: DriverRegistry<MailSender>, plugin: string): MailSenderRegistry => ({

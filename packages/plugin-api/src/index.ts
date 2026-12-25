@@ -49,6 +49,16 @@ export { createOAuth2Driver, createOidcDriver } from './registries/auth';
 export type { EmailMessage, MailSender, MailSenderRegistry } from './registries/mail';
 export type { NotificationPayload, NotifierDriver, NotifierRegistry } from './registries/notifier';
 export type {
+  FeedDigest,
+  FeedDigestDestination,
+  FeedDigestDriver,
+  FeedDigestFailureCode,
+  FeedDigestItem,
+  FeedDigestLocale,
+  FeedDigestRegistry,
+  FeedDigestSendResult,
+} from './registries/feed-digest';
+export type {
   SearchableDoc,
   SearchDriver,
   SearchDriverCapabilities,
