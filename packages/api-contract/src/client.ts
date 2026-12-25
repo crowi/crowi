@@ -1396,6 +1396,7 @@ const stubFeed = {
     visibility: 'private' as const,
     createdAt: '',
     updatedAt: '',
+    version: 0,
     definition: { schemaVersion: 1 as const, match: [{ field: 'depth' as const, max: 1 }], sort: { by: 'updatedAt' as const, dir: 'desc' as const } },
   },
 };
@@ -1418,6 +1419,7 @@ const stubFeedSchema = {
     maxFeedsPerOwner: 0,
     maxLimit: 0,
     maxCursorLength: 0,
+    maxCount: 0,
   },
   withinUnits: [],
   visibility: { values: [], default: 'private' as const, disclosure: '' },
