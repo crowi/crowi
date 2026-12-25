@@ -401,8 +401,14 @@ export const FeedItemReadStateSchema = z.object({
 });
 export type FeedItemReadState = z.infer<typeof FeedItemReadStateSchema>;
 
+/** The longest excerpt of a feed item, in graphemes, including a trailing `…`. */
+export const FEED_EXCERPT_MAX_CHARS = 120;
+
 /** `read` is absent where no read state is reported (a preview). */
-export const FeedItemSchema = PageListRowWithCallerAccessSchema.extend({ read: FeedItemReadStateSchema.optional() });
+export const FeedItemSchema = PageListRowWithCallerAccessSchema.extend({
+  read: FeedItemReadStateSchema.optional(),
+  excerpt: z.string().optional().describe('A short plain-text opening of the page. Absent when none can be made.'),
+});
 export type FeedItem = z.infer<typeof FeedItemSchema>;
 
 export const FeedItemsResponseSchema = z.object({
@@ -462,10 +468,21 @@ export type FeedReadUndoRequest = z.infer<typeof FeedReadUndoRequestSchema>;
 export const FeedReadUndoResponseSchema = z.object({ restored: z.number().int().min(0) });
 export type FeedReadUndoResponse = z.infer<typeof FeedReadUndoResponseSchema>;
 
+export const FeedLatestPageSchema = z.object({
+  path: z.string(),
+  title: z.string(),
+  updatedBy: FeedUserRefSchema.nullable(),
+  updatedAt: z.string(),
+});
+export type FeedLatestPage = z.infer<typeof FeedLatestPageSchema>;
+
 export const FeedUnreadCountSchema = z.object({
   feedId: z.string(),
   count: z.number().int().min(0).max(FEED_READ_LIMITS.maxCount),
   truncated: z.boolean().describe('The count is a lower bound.'),
+  latest: FeedLatestPageSchema.nullable()
+    .optional()
+    .describe('The newest page of the feed the caller can read. Null when no page matches, absent when it could not be determined.'),
 });
 export type FeedUnreadCount = z.infer<typeof FeedUnreadCountSchema>;
 
