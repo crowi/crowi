@@ -25,16 +25,16 @@ export function FeedConflictDialog({ open, onKeepEditing, onLoad, onOverwrite, o
   return (
     <AlertDialog open={open} onOpenChange={(next) => !next && onKeepEditing()}>
       <AlertDialogContent onCloseAutoFocus={onCloseAutoFocus}>
-        <AlertDialogHeader>
+        <AlertDialogHeader className="text-left">
           <AlertDialogTitle className="leading-snug">{m['feeds.sync.conflict_title']()}</AlertDialogTitle>
           <AlertDialogDescription>{m['feeds.sync.conflict_body']()}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter className="flex-row flex-wrap justify-end">
-          <AlertDialogCancel className="border-0 bg-transparent shadow-none">{m['feeds.sync.keep_editing']()}</AlertDialogCancel>
-          <Button type="button" variant="outline" onClick={onLoad}>
+          <AlertDialogCancel className="border-0 bg-transparent px-3 shadow-none">{m['feeds.sync.keep_editing']()}</AlertDialogCancel>
+          <Button type="button" variant="outline" className="px-3" onClick={onLoad}>
             {m['feeds.sync.load']()}
           </Button>
-          <Button type="button" onClick={onOverwrite}>
+          <Button type="button" className="px-3" onClick={onOverwrite}>
             {m['feeds.sync.overwrite']()}
           </Button>
         </AlertDialogFooter>
