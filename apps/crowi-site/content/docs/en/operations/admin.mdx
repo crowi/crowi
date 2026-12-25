@@ -144,7 +144,8 @@ propagation alone.
 
 How people sign in, and who can create an account.
 
-- **Login methods**: The methods the login screen offers now. Email and password is always available. An external account such as Google joins this list and the login screen once its client ID and secret are saved in the plugin settings (`/admin/plugins`). See [Signing in with an external account](./federated-auth) for the setup and the environment variables it needs.
+- **Login methods**: The ways to sign in to this wiki: a row for email and password, a "Passkey" row when the wiki can use passkeys, and a row for each external account. Every external account whose plugin is installed is listed, each with an on/off switch. Only the ones that are set up and switched on appear on the login screen (a row that is not set up says so and links to the plugin settings). The client ID and secret are saved in the plugin settings (`/admin/plugins`). See [Signing in with an external account](./federated-auth) for the setup, the environment variables it needs and what switching off does.
+- **Ways to register**: "Email and password, or an external account" (the default) or "External accounts only". With external accounts only, the registration page shows just the external account buttons and the login screen folds the password fields. Accepting an invitation, signing in for existing users and creating the first administrator are unchanged. It cannot be chosen while no external account is usable.
 - **Registration mode (registrationMode)**: Controls how new users register.
   - `Open` — anyone can register; usable right after email confirmation.
   - `Restricted` — anyone can apply, but an **administrator must approve** the
@@ -162,6 +163,8 @@ How people sign in, and who can create an account.
   - `admin@example.com` — that exact full address only
   - `@example.com` — any local-part at that domain
   - `example.com` — that domain or any subdomain of it
+
+With external accounts only, the `Restricted` mode still waits for approval and the `Closed` mode still refuses registration through an external account. In the `Open` mode with an empty whitelist, anyone with an external account can register.
 
 The registration mode and the whitelist apply both to sign-up with an email address and password and to a first sign-in with an external account. The confirmation email is sent only for the former.
 

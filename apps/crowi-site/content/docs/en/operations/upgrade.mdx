@@ -110,6 +110,13 @@ A replica left on the old version cannot answer passkey sign-in, and a password 
 
 To go back to a version without passkeys, delete every passkey **before** starting the old version, following "Going back to a version without passkeys" in [Admin](./admin).
 
+### The release that added switches for external accounts
+
+The admin "Authentication" page can now switch each external account on or off and limit registration to external accounts. Upgrading alone changes nothing. For what stays in place when you switch one off, and how to undo it, see [Signing in with an external account](./federated-auth).
+
+- **Stop every api replica**, then start web and api together on the same version. A replica left on the old version still accepts sign-in with an external account you switched off.
+- The settings carried over from v1 that require an external login or stop password sign-in are no longer read. On a database migrated from v1 where they were on, users with a password can now unlink accounts, and passkeys become available.
+
 ### A release that bumps the renderer version
 
 Rendered page output is stored on the revision and reused only when the renderer version that produced it matches the running one exactly. After a bump, older pages are re-rendered on every read and the result is not stored. Rebuild the stored output once, **immediately after** deploying.
