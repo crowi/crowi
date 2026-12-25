@@ -17,7 +17,8 @@ import { postLoginDestination } from '@/lib/login-redirect';
 import { useAuth } from '@/lib/use-auth';
 import { useAppInfo } from '@/lib/use-app-info';
 import { useAuthProviders } from '@/lib/use-auth-providers';
-import { usePasskeyAttempt } from '@/lib/use-passkey-attempt';
+import { signInNotice } from '@/lib/passkey-messages';
+import { usePasskeyAutofill } from '@/lib/use-passkey-autofill';
 import { usePasskeyCapability } from '@/lib/use-passkeys';
 import { ProviderButtons } from '@/components/auth/provider-buttons';
 import { m } from '@paraglide/messages.js';
@@ -110,20 +111,43 @@ export function LoginForm() {
   const [submitted, setSubmitted] = useState(false);
   const leaving = user !== null && !submitted;
 
-  // Storing a passkey sign-in makes `useAuth` load again; the same form stays up until the sign-in has been reported.
-  const passkeyAttempt = usePasskeyAttempt();
   const { usable: passkeyUsable } = usePasskeyCapability();
   const [passkeyActive, setPasskeyActive] = useState(false);
+  // `ProviderButtons` keeps its own pending state, so a started external sign-in is also tracked here.
+  const [providerStarting, setProviderStarting] = useState(false);
 
-  const beginPasskey = () => {
+  const hasProviders = authProviders !== undefined && authProviders.length > 0;
+  const externalFirst = externalOnly && hasProviders;
+  // Which way round the screen goes is only known once these have answered; drawing before would move it.
+  // Storing a passkey sign-in makes `useAuth` load again; the same form stays up until the sign-in has been reported.
+  const showFallback = !passkeyActive && (isLoading || leaving || isAppInfoLoading || (externalOnly && areProvidersLoading));
+
+  const goOn = (username: string) => router.push(postLoginDestination(rawContinue, username));
+  const takeOverForPasskey = () => {
     setSubmitted(true);
     setPasskeyActive(true);
     setErrors([]);
     setChallengeExpired(false);
-    return passkeyAttempt.begin();
+  };
+  const passkeyAutofill = usePasskeyAutofill({
+    // The second-factor step is left out: coming back from it must not start waiting by itself.
+    open: !showFallback && (!externalFirst || passwordOpened),
+    enabled: !challenge && !isSubmitting && !providerStarting && !passkeyActive,
+    onSelected: takeOverForPasskey,
+    onAuthenticated: goOn,
+    onFailed: (failure) => {
+      setPasskeyActive(false);
+      setSubmitted(false);
+      if (failure.kind !== 'interrupted') setErrors([signInNotice(failure).text]);
+    },
+  });
+
+  const beginPasskey = () => {
+    takeOverForPasskey();
+    return passkeyAutofill.begin();
   };
   const abandonPasskey = () => {
-    passkeyAttempt.cancel();
+    passkeyAutofill.stop();
     setPasskeyActive(false);
   };
 
@@ -141,6 +165,12 @@ export function LoginForm() {
     if (passkeyActive) setSubmitted(false);
     abandonPasskey();
     setErrors([]);
+    setProviderStarting(true);
+  };
+
+  const handleProviderError = (message: string) => {
+    setProviderStarting(false);
+    setErrors([message]);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -185,7 +215,7 @@ export function LoginForm() {
             challengeToken={challenge.challengeToken}
             methods={challenge.methods}
             expiresIn={challenge.expiresIn}
-            onVerified={(username) => router.push(postLoginDestination(rawContinue, username))}
+            onVerified={goOn}
             onRestart={handleRestart}
           />
         </CardContent>
@@ -193,11 +223,7 @@ export function LoginForm() {
     );
   }
 
-  // Which way round the screen goes is only known once these have answered; drawing before would move it.
-  if (!passkeyActive && (isLoading || leaving || isAppInfoLoading || (externalOnly && areProvidersLoading))) return <LoginFormFallback />;
-
-  const hasProviders = authProviders !== undefined && authProviders.length > 0;
-  const externalFirst = externalOnly && hasProviders;
+  if (showFallback) return <LoginFormFallback />;
 
   const passwordForm = (
     <form onSubmit={handleSubmit} className="space-y-4">
@@ -212,10 +238,15 @@ export function LoginForm() {
             type="email"
             placeholder="E-mail"
             value={formData.email}
-            onChange={handleChange}
+            onChange={(e) => {
+              handleChange(e);
+              passkeyAutofill.interact();
+            }}
+            onFocus={passkeyAutofill.interact}
+            onPointerDown={passkeyAutofill.interact}
             className="pl-10"
             required
-            autoComplete="username"
+            autoComplete="username webauthn"
           />
         </div>
       </div>
@@ -252,7 +283,7 @@ export function LoginForm() {
   const passkeyButton = (
     <PasskeySignIn
       begin={beginPasskey}
-      onAuthenticated={(username) => router.push(postLoginDestination(rawContinue, username))}
+      onAuthenticated={goOn}
       onSettled={() => {
         setPasskeyActive(false);
         setSubmitted(false);
@@ -260,7 +291,7 @@ export function LoginForm() {
     />
   );
   const providerButtons = hasProviders && (
-    <ProviderButtons providers={authProviders} continueUrl={rawContinue} onStart={handleProviderStart} onError={(message) => setErrors([message])} />
+    <ProviderButtons providers={authProviders} continueUrl={rawContinue} onStart={handleProviderStart} onError={handleProviderError} />
   );
 
   return (

@@ -290,3 +290,142 @@ describe('SessionReauthModal passkey sign-in and the other-tab hint', () => {
     expect(within(dialog).queryByRole('link', { name: m['passkey.s50.link']() })).toBeNull();
   });
 });
+
+describe('SessionReauthModal passkey autofill', () => {
+  const TOKEN = 'A'.repeat(43);
+  let routes: Parameters<typeof fakeApi>[0];
+  let server: ReturnType<typeof fakeApi>;
+  let pick: () => Promise<void>;
+
+  beforeEach(() => {
+    stubPasskeySupport();
+    (window.PublicKeyCredential as unknown as Record<string, unknown>).isConditionalMediationAvailable = async () => true;
+    webauthn.cancelCeremony.mockReset();
+    webauthn.startAuthentication.mockReset().mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          pick = () => act(async () => resolve(assertionResponse));
+        }),
+    );
+    routes = {
+      'GET /api/auth/passkeys/capability': () => json(capabilityHere()),
+      'POST /api/auth/passkeys/options': () => json({ challengeToken: TOKEN, expiresIn: 300, options: { challenge: 'c' } }),
+      'POST /api/auth/passkeys/verify': () => json(tokenPair('user-a', 8)),
+    };
+    server = fakeApi(routes);
+  });
+
+  const sentOptions = () => server.sent('POST', '/api/auth/passkeys/options');
+  const emailField = (dialog: HTMLElement) => within(dialog).getByLabelText(m['edit.reauth_email_label']());
+  const waiting = async () => {
+    const invalidate = renderModals();
+    await waitFor(() => expect(webauthn.startAuthentication).toHaveBeenCalledTimes(1));
+    return { invalidate, dialog: screen.getByRole('dialog') };
+  };
+
+  it('waits behind the address field while the password keeps the focus, and resumes for the owner', async () => {
+    const { invalidate, dialog } = await waiting();
+    expect(emailField(dialog)).toHaveAttribute('autocomplete', 'username webauthn');
+    expect(within(dialog).getByLabelText(m['edit.reauth_password_label']())).toHaveFocus();
+
+    await pick();
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(invalidate).toHaveBeenCalled();
+    expect(localStorage.getItem('accessToken')).toBe(mkToken('user-a', 'access', 8));
+  });
+
+  it.each([
+    ['another account', () => json(tokenPair('user-b')), m['edit.reauth_account_mismatch']()],
+    ['a refusal', () => json(errorBody('PASSKEY_INVALID'), 401), m['passkey.s25']()],
+    ['a lost connection', () => Promise.reject(new TypeError('offline')), m['passkey.s28']()],
+    ['a rate limit', () => json(errorBody('TOO_MANY', { retryAfterSeconds: 60 }), 429), m['passkey.s27']({ seconds: '60' })],
+  ])('keeps the dialog and the stored session after %s', async (_label, handler, text) => {
+    routes['POST /api/auth/passkeys/verify'] = handler;
+    const { invalidate, dialog } = await waiting();
+    await pick();
+
+    expect(await within(dialog).findByText(text)).toBeInTheDocument();
+    expect(localStorage.getItem('accessToken')).toBe(mkAccessToken('user-a'));
+    expect(invalidate).not.toHaveBeenCalled();
+  });
+
+  it('keeps the dialog and the stored session when the passkey is picked after the time ran out', async () => {
+    const { invalidate, dialog } = await waiting();
+    const stored = localStorage.getItem('accessToken');
+    // Only the clock moves, as after a sleep: the deadline timer has not run yet.
+    vi.setSystemTime(Date.now() + 300_001);
+    await pick();
+
+    expect(await within(dialog).findByText(m['passkey.s23']())).toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    expect(localStorage.getItem('accessToken')).toBe(stored);
+    expect(invalidate).not.toHaveBeenCalled();
+    expect(server.sent('POST', '/api/auth/passkeys/verify')).toHaveLength(0);
+  });
+
+  it('ends the wait for a password sign-in', async () => {
+    loginWithPassword.mockResolvedValue({ kind: 'error', message: 'wrong-password' });
+    const { dialog } = await waiting();
+    await submitPassword(dialog);
+    const signal = sentOptions()[0]!.signal!;
+
+    expect(signal.aborted).toBe(true);
+    await pick();
+    expect(server.sent('POST', '/api/auth/passkeys/verify')).toHaveLength(0);
+    expect(within(dialog).getByText('wrong-password')).toBeInTheDocument();
+  });
+
+  it('ends the wait for discarding the edit', async () => {
+    const { dialog } = await waiting();
+    fireEvent.click(within(dialog).getByRole('button', { name: m['edit.reauth_discard']() }));
+
+    expect(sentOptions()[0]!.signal!.aborted).toBe(true);
+    expect(router.push).toHaveBeenCalled();
+  });
+
+  it('ends the wait when the owner signs in from another tab', async () => {
+    await waiting();
+    act(() => {
+      localStorage.setItem('accessToken', mkAccessToken('user-a', 2));
+      window.dispatchEvent(new StorageEvent('storage', { key: 'accessToken', newValue: 'fresh' }));
+    });
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(sentOptions()[0]!.signal!.aborted).toBe(true);
+  });
+
+  it('starts again from the address field after the time ran out', async () => {
+    vi.useFakeTimers();
+    renderModals();
+    const flush = async () => {
+      for (let i = 0; i < 5; i++) await act(() => vi.advanceTimersByTimeAsync(1));
+    };
+    await flush();
+    await act(() => vi.advanceTimersByTimeAsync(300_000));
+    await flush();
+    expect(sentOptions()).toHaveLength(1);
+
+    fireEvent.focus(emailField(screen.getByRole('dialog')));
+    await flush();
+    expect(sentOptions()).toHaveLength(2);
+  });
+
+  it('never waits when the opening account is unknown', async () => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <SessionReauthProvider pageId="p" currentUserId={null} currentEmail={null}>
+          <SessionReauthModal />
+        </SessionReauthProvider>
+      </QueryClientProvider>,
+    );
+    act(() => {
+      window.dispatchEvent(new CustomEvent('auth:session-expired'));
+    });
+    await screen.findByRole('button', { name: m['passkey.s19']() });
+    await act(async () => {
+      fireEvent.focus(emailField(screen.getByRole('dialog')));
+    });
+
+    expect(sentOptions()).toHaveLength(0);
+  });
+});

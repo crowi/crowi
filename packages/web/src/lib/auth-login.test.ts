@@ -176,6 +176,24 @@ describe('loginWithPasskey', () => {
     expect(storeTokens).not.toHaveBeenCalled();
   });
 
+  it('passes autofill and its callback to the adapter, and only then', async () => {
+    const onAssertion = vi.fn();
+    const current = attempt();
+
+    await loginWithPasskey(current, undefined, { mode: 'autofill', onAssertion });
+    expect(authenticate).toHaveBeenLastCalledWith({ challenge: 'c' }, current, { onAssertion });
+
+    await loginWithPasskey(current);
+    expect(authenticate.mock.lastCall).toEqual([{ challenge: 'c' }, current]);
+  });
+
+  it('sends nothing to verify when the assertion fails', async () => {
+    authenticate.mockRejectedValue(new DOMException('no', 'NotAllowedError'));
+
+    await expect(loginWithPasskey(attempt(), undefined, { mode: 'autofill' })).resolves.toMatchObject({ kind: 'cancelled' });
+    expect(passkeyVerifyPost).not.toHaveBeenCalled();
+  });
+
   it('stores nothing when the attempt was cancelled while the answer was on its way', async () => {
     const active = { value: true };
     passkeyVerifyPost.mockImplementation(async () => {

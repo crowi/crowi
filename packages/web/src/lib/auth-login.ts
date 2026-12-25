@@ -5,7 +5,15 @@ import { apiClient } from './api-client';
 import { storeTokens } from './auth-token';
 import { readUserId } from './editor-reauth-account';
 import { errorMessage } from './error-message';
-import { authenticatePasskey, type PasskeyAttempt, type PasskeyFailure, passkeyError, readHttpFailure, stoppedFailure } from './passkey-browser';
+import {
+  authenticatePasskey,
+  type PasskeyAttempt,
+  type PasskeyFailure,
+  type PasskeyMode,
+  passkeyError,
+  readHttpFailure,
+  stoppedFailure,
+} from './passkey-browser';
 import { signInNotice } from './passkey-messages';
 
 export type TwoFactorMethod = 'totp' | 'backup_code';
@@ -110,14 +118,28 @@ function stopped(failure: PasskeyFailure): PasskeyLoginResult {
   return { kind: 'error', message: signInNotice(failure).text, failure };
 }
 
+/** How the assertion is asked for; `onAssertion` is only called in `autofill` mode. */
+export interface PasskeyCeremony {
+  mode?: PasskeyMode;
+  onAssertion?: () => void;
+}
+
 /**
  * Sign-in with a passkey alone. Stores the token pair itself, and only while
  * the attempt is still the current one. With `expectedUserId`, a session for
  * anyone else is not stored.
  */
-export function loginWithPasskey(attempt: PasskeyAttempt, expectedUserId?: undefined): Promise<PasskeyLoginResult>;
-export function loginWithPasskey(attempt: PasskeyAttempt, expectedUserId: string | null): Promise<PasskeyLoginResult | AccountMismatchResult>;
-export async function loginWithPasskey(attempt: PasskeyAttempt, expectedUserId?: string | null): Promise<PasskeyLoginResult | AccountMismatchResult> {
+export function loginWithPasskey(attempt: PasskeyAttempt, expectedUserId?: undefined, ceremony?: PasskeyCeremony): Promise<PasskeyLoginResult>;
+export function loginWithPasskey(
+  attempt: PasskeyAttempt,
+  expectedUserId: string | null,
+  ceremony?: PasskeyCeremony,
+): Promise<PasskeyLoginResult | AccountMismatchResult>;
+export async function loginWithPasskey(
+  attempt: PasskeyAttempt,
+  expectedUserId?: string | null,
+  ceremony?: PasskeyCeremony,
+): Promise<PasskeyLoginResult | AccountMismatchResult> {
   const halted = () => stopped(stoppedFailure(attempt));
   try {
     const requestedAt = Date.now();
@@ -127,7 +149,10 @@ export async function loginWithPasskey(attempt: PasskeyAttempt, expectedUserId?:
     attempt.setDeadline(expiresIn, requestedAt);
     if (!attempt.isActive() || attempt.isExpired()) return halted();
 
-    const assertion = await authenticatePasskey(options, attempt);
+    const assertion =
+      ceremony?.mode === 'autofill'
+        ? await authenticatePasskey(options, attempt, { onAssertion: ceremony.onAssertion })
+        : await authenticatePasskey(options, attempt);
     if (!attempt.isActive() || attempt.isExpired()) return halted();
 
     const response = await apiClient.auth.passkeys.verify.$post({ json: { challengeToken, response: assertion } }, { init: { signal: attempt.signal } });

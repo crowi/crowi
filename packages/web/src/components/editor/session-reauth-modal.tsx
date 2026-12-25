@@ -15,7 +15,8 @@ import { Label } from '@/components/ui/label';
 import { loginWithPassword, type TwoFactorChallenge } from '@/lib/auth-login';
 import { buildLoginRedirectUrl } from '@/lib/login-redirect';
 import { useSessionReauthRequired } from '@/lib/session-reauth-context';
-import { usePasskeyAttempt } from '@/lib/use-passkey-attempt';
+import { signInNotice } from '@/lib/passkey-messages';
+import { usePasskeyAutofill } from '@/lib/use-passkey-autofill';
 import { clearTokens } from '@/lib/auth-token';
 import { mayClearEditorTokens } from '@/lib/editor-reauth-account';
 import { m } from '@paraglide/messages.js';
@@ -46,7 +47,6 @@ export function SessionReauthModal() {
   const emailId = useId();
   const passwordId = useId();
   const router = useRouter();
-  const passkeyAttempt = usePasskeyAttempt();
   const { isReauthing, reauthEmail, expectedUserId, reauthReason, resolveReauth } = useSessionReauthRequired();
   let accountNotice: string | null = null;
   if (expectedUserId === null) accountNotice = m['edit.reauth_owner_unknown']();
@@ -59,6 +59,7 @@ export function SessionReauthModal() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [challenge, setChallenge] = useState<TwoFactorChallenge | null>(null);
   const [challengeExpired, setChallengeExpired] = useState(false);
+  const [passkeyActive, setPasskeyActive] = useState(false);
 
   // Pre-fill the email + clear the password/errors when the modal opens.
   // Following the React docs "adjust state when a prop changes" pattern:
@@ -74,12 +75,51 @@ export function SessionReauthModal() {
       setErrors([]);
       setChallenge(null);
       setChallengeExpired(false);
+      setPasskeyActive(false);
     }
   }
 
+  const rejectAccount = () => {
+    setPasskeyActive(false);
+    setChallenge(null);
+    setChallengeExpired(false);
+    setPassword('');
+    setErrors([m['edit.reauth_account_mismatch']()]);
+  };
+
+  const resumeWithPasskey = () => {
+    setPasskeyActive(false);
+    resolveReauth();
+  };
+
+  const passkeyAutofill = usePasskeyAutofill({
+    open: isReauthing,
+    enabled: expectedUserId !== null && !challenge && !isSubmitting && !passkeyActive,
+    expectedUserId,
+    onSelected: () => {
+      setPasskeyActive(true);
+      setErrors([]);
+    },
+    onAuthenticated: resumeWithPasskey,
+    onAccountMismatch: rejectAccount,
+    onFailed: (failure) => {
+      setPasskeyActive(false);
+      if (failure.kind !== 'interrupted') setErrors([signInNotice(failure).text]);
+    },
+  });
+
+  const beginPasskey = () => {
+    setPasskeyActive(true);
+    return passkeyAutofill.begin();
+  };
+  const abandonPasskey = () => {
+    passkeyAutofill.stop();
+    setPasskeyActive(false);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    passkeyAttempt.cancel();
+    abandonPasskey();
     setIsSubmitting(true);
     setErrors([]);
     setChallengeExpired(false);
@@ -100,13 +140,6 @@ export function SessionReauthModal() {
     setIsSubmitting(false);
   };
 
-  const rejectAccount = () => {
-    setChallenge(null);
-    setChallengeExpired(false);
-    setPassword('');
-    setErrors([m['edit.reauth_account_mismatch']()]);
-  };
-
   const handleRestart = (reason: 'user' | 'expired') => {
     setChallenge(null);
     setChallengeExpired(reason === 'expired');
@@ -119,6 +152,7 @@ export function SessionReauthModal() {
     // user to the same editor URL after they log in (a fresh page load,
     // so the buffer is gone — the warning made that clear).
     // A session someone else has since signed in to is left alone.
+    abandonPasskey();
     if (mayClearEditorTokens()) clearTokens();
     router.push(buildLoginRedirectUrl(window.location.pathname + window.location.search));
   };
@@ -173,10 +207,15 @@ export function SessionReauthModal() {
                     type="email"
                     placeholder="E-mail"
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      passkeyAutofill.interact();
+                    }}
+                    onFocus={passkeyAutofill.interact}
+                    onPointerDown={passkeyAutofill.interact}
                     className="pl-10"
                     required
-                    autoComplete="username"
+                    autoComplete="username webauthn"
                   />
                 </div>
               </div>
@@ -215,11 +254,14 @@ export function SessionReauthModal() {
             </form>
 
             <PasskeySignIn
-              begin={passkeyAttempt.begin}
+              begin={beginPasskey}
               expectedUserId={expectedUserId}
-              onAuthenticated={() => resolveReauth()}
+              onAuthenticated={resumeWithPasskey}
               onAccountMismatch={rejectAccount}
-              onSettled={() => setErrors([])}
+              onSettled={() => {
+                setPasskeyActive(false);
+                setErrors([]);
+              }}
               disabled={expectedUserId === null}
             />
 
