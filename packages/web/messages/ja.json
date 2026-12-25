@@ -182,7 +182,7 @@
   "admin.auth.password_sign_in_count": "外部アカウントもパスキーも無い有効な管理者以外: {count} 人",
   "admin.auth.password_sign_in_blocked": "外部アカウントもパスキーも使えないため保存できません。",
   "admin.auth.password_sign_in_no_provider": "使える外部アカウントがありません。パスキーでのサインインと招待は使えます。",
-  "admin.auth.password_sign_in_nothing_usable": "使える外部アカウントもパスキーもありません。管理者以外の人は wiki を使えません。",
+  "admin.auth.password_sign_in_nothing_usable": "使える外部アカウントもパスキーもありません。管理者以外の人は新しくサインインできません。",
   "admin.auth.password_sign_in_admins_without_password": "パスワードを持たない有効な管理者: {count} 人。先にパスワードを設定してください。",
   "admin.auth.password_sign_in_no_reset_mail": "パスワード再設定メールを送れないため、パスワードを持たない管理者はこの画面からは戻せません。",
   "admin.auth.password_sign_in_back_to_all": "「全員」に戻す",

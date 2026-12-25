@@ -182,7 +182,7 @@
   "admin.auth.password_sign_in_count": "Active non-administrators with neither an external account nor a passkey: {count}",
   "admin.auth.password_sign_in_blocked": "It can't be saved because neither an external account nor passkeys is usable.",
   "admin.auth.password_sign_in_no_provider": "No external account is usable. Passkey sign-in and invitations remain available.",
-  "admin.auth.password_sign_in_nothing_usable": "Neither an external account nor passkeys is usable. Only administrators can use the wiki.",
+  "admin.auth.password_sign_in_nothing_usable": "Neither an external account nor passkeys is usable. Only administrators can start a new sign-in.",
   "admin.auth.password_sign_in_admins_without_password": "Active administrators without a password: {count}. Set a password first.",
   "admin.auth.password_sign_in_no_reset_mail": "Password reset email isn't configured, so an administrator without a password can't recover from this screen.",
   "admin.auth.password_sign_in_back_to_all": "Set back to everyone",
