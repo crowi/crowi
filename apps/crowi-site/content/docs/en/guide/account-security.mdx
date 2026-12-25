@@ -1,6 +1,6 @@
 ---
 title: Account and security
-description: Changing your password, two-step verification, personal access tokens, authorized apps and linked accounts
+description: Changing your password, two-step verification, passkeys, personal access tokens, authorized apps and linked accounts
 ---
 
 import { Callout } from 'fumadocs-ui/components/callout';
@@ -48,6 +48,22 @@ When you don't have your authenticator app, choose **Use a backup code** on the 
 If you have **at least two** backup codes left, sign in with one, turn two-step verification off with another, and set it up again on the new device. The code you signed in with is used up, so turning it off takes a second one. With only one code left you can still sign in, but you can neither turn two-step verification off nor make new codes. In that case, or with no codes at all, ask your administrator: they can [remove it from your account](/docs/en/reference/admin-cli).
 
 The server needs HTTPS in production and an encryption key. If the screen says two-step verification can't be turned on, pass the message on to your administrator.
+
+## Passkeys
+
+A passkey lets you sign in by verifying yourself on your device (screen lock, fingerprint, a security key and so on) instead of typing a password. You manage them in the **Passkeys** card on the Security & integrations tab, up to ten per account. A passkey works only at the address it was added at.
+
+- **Adding one asks who you are every time.** Enter your password (and a verification code or backup code when two-step verification is on), or verify with a passkey you already have. You then create the passkey in the browser's prompt and give it a name (you can rename it later). You need a password on this wiki to add one.
+- **Signing in** uses the **Sign in with a passkey** button on the sign-in screen, without an email address. It is also offered when your session expires while you are editing; only the account that opened the editor can continue it.
+- **Two-step verification.** A passkey signs you in on its own: no verification code is asked for, even with two-step verification on.
+- **Removing** a passkey stops it from working for this wiki. A copy left on your device or in your password manager has to be removed there. Renaming or removing may ask you to sign in again with the same account first.
+- Adding or removing a passkey **signs out your other web sessions**. Personal access tokens and authorized apps keep working.
+- Changing your password, turning two-step verification on and signing out keep your passkeys.
+- **Completing a password reset from the emailed link removes every passkey** of the account, whatever address it was added at. Asking for the email alone does not.
+
+If you lose the device that holds your passkey, sign in with your password (and a verification code or backup code) or with another passkey, then remove the lost one.
+
+If the wiki moves to another host name, passkeys added at the old one can't be used. Sign in the way you did before, remove the ones you no longer need and add new ones. The card shows which keys belong to another address.
 
 ## Personal access tokens
 

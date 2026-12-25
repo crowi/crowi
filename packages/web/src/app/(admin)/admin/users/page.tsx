@@ -15,6 +15,7 @@ import {
   ConfirmActionDialog,
   EditUserDialog,
   InviteUsersDialog,
+  ResetPasswordConfirmDialog,
   ResetPasswordResultDialog,
   UnlinkIdentityDialog,
   UpdateEmailDialog,
@@ -54,6 +55,7 @@ type DialogState =
   | { kind: 'invite' }
   | { kind: 'edit'; user: AdminUserListItem }
   | { kind: 'update-email'; user: AdminUserListItem }
+  | { kind: 'reset-confirm'; user: AdminUserListItem }
   | { kind: 'reset'; user: AdminUserListItem }
   | { kind: 'unlink-identity'; user: AdminUserListItem; provider: string; providerLabel: string }
   | { kind: 'confirm'; action: ConfirmKind; user: AdminUserListItem; error?: string };
@@ -147,9 +149,7 @@ export default function AdminUsersPage() {
         setDialog({ kind: 'update-email', user: action.user });
         return;
       case 'reset-password':
-        setDialog({ kind: 'reset', user: action.user });
-        resetPassword.reset();
-        resetPassword.mutate({ id: action.user._id });
+        setDialog({ kind: 'reset-confirm', user: action.user });
         return;
       case 'unlink-identity':
         if (!action.provider) return;
@@ -192,6 +192,13 @@ export default function AdminUsersPage() {
       return;
     }
     toggleStatus.mutate({ id: user._id, nextStatus: action === 'activate' ? 'active' : 'suspended' }, { onSuccess: () => setDialog(CLOSED), onError });
+  };
+
+  const confirmReset = () => {
+    if (dialog.kind !== 'reset-confirm') return;
+    setDialog({ kind: 'reset', user: dialog.user });
+    resetPassword.reset();
+    resetPassword.mutate({ id: dialog.user._id });
   };
 
   const closeResetDialog = () => {
@@ -280,6 +287,12 @@ export default function AdminUsersPage() {
 
       <UnlinkIdentityDialog
         target={dialog.kind === 'unlink-identity' ? { user: dialog.user, provider: dialog.provider, providerLabel: dialog.providerLabel } : null}
+        onOpenChange={(open) => !open && setDialog(CLOSED)}
+      />
+
+      <ResetPasswordConfirmDialog
+        user={dialog.kind === 'reset-confirm' ? dialog.user : null}
+        onConfirm={confirmReset}
         onOpenChange={(open) => !open && setDialog(CLOSED)}
       />
 

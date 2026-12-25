@@ -1,8 +1,8 @@
+import { m } from '@paraglide/messages.js';
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, renderHook } from '@testing-library/react';
 import { act, createElement, type PropsWithChildren } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { m } from '@paraglide/messages.js';
 
 const api = vi.hoisted(() => ({
   setup: vi.fn(),
@@ -27,14 +27,15 @@ vi.mock('./api-client', () => ({
 vi.mock('./auth-token', () => ({ storeTokens: api.storeTokens }));
 
 import { makeApiResponse } from './test-utils/mocks';
+import { passkeyKeys } from './use-passkeys';
 import {
+  type TwoFactorError,
   twoFactorKeys,
   useAcknowledgeBackupCodes,
   useConfirmTwoFactorSetup,
   useDisableTwoFactor,
   useRegenerateBackupCodes,
   useStartTwoFactorSetup,
-  type TwoFactorError,
 } from './use-two-factor';
 
 const CODES = { backupCodes: ['a'], backupCodesGeneratedAt: 'g', accessToken: 'at', refreshToken: 'rt', expiresIn: 60 };
@@ -89,7 +90,8 @@ describe.each(operations)('two-factor %s', (_name, useOperation, input, request,
     expect(request).toHaveBeenCalledTimes(1);
     expect(request.mock.calls[0][0]).toEqual({ json: input });
     expect(api.storeTokens.mock.calls).toEqual(storesTokens ? [[CODES, 60]] : []);
-    expect(invalidate.mock.calls).toEqual(invalidates ? [[{ queryKey: twoFactorKeys.status() }]] : []);
+    // Turning two-step verification on or off also changes what the passkey card says.
+    expect(invalidate.mock.calls).toEqual(invalidates ? [[{ queryKey: twoFactorKeys.status() }], [{ queryKey: passkeyKeys.statuses() }]] : []);
     expect(client.getMutationCache().getAll()).toEqual([]);
   });
 

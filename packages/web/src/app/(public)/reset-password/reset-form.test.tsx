@@ -88,3 +88,15 @@ describe('ResetPasswordForm', () => {
     expect(screen.getByText(m['errors.auth_request_rejected']())).toBeInTheDocument();
   });
 });
+
+describe('ResetPasswordForm passkey notice', () => {
+  it('says the keys are removed before sending and on the code step', async () => {
+    post.mockResolvedValue(respond(202, challenge));
+    render(<ResetPasswordForm />);
+    expect(screen.getByText(m['passkey.s40']())).toBeInTheDocument();
+
+    await submitPassword();
+
+    expect(screen.getByText(m['passkey.s40']())).toBeInTheDocument();
+  });
+});

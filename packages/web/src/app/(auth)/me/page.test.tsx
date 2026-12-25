@@ -35,8 +35,10 @@ import type { ReactNode } from 'react';
 import { AccessTokensSection } from './access-tokens-section';
 import { OAuthSessionsSection } from './oauth-sessions-section';
 import SettingsPage from './page';
+import { PasskeySection } from './passkey-section';
+import { TwoFactorSection } from './two-factor-section';
 
-const PROFILE = { id: 'u1', federated: false, createdAt: '2024-01-01T00:00:00Z' };
+const PROFILE = { id: 'u1', email: 'alice@example.com', federated: false, createdAt: '2024-01-01T00:00:00Z' };
 
 /**
  * Walks a (never-rendered) React element tree looking for a node whose `.type` is `target` — lets the AC-6 wiring test below confirm `OAuthSessionsSection` sits alongside `AccessTokensSection` in the `securityTab` prop WITHOUT rendering either (which would pull in their own hooks / network calls — neither is mocked in this file).
@@ -171,5 +173,18 @@ describe('SettingsPage — security tab wiring (AC-6)', () => {
     const props = settingsLayoutProps.mock.calls.at(-1)?.[0] as { securityTab?: ReactNode } | undefined;
     expect(containsComponentType(props?.securityTab, AccessTokensSection)).toBe(true);
     expect(containsComponentType(props?.securityTab, OAuthSessionsSection)).toBe(true);
+  });
+});
+
+describe('SettingsPage — passkey card (AC-1)', () => {
+  it('sits right after the two-step verification card and gets the profile', () => {
+    render(<SettingsPage />);
+
+    const props = settingsLayoutProps.mock.calls.at(-1)?.[0] as { securityTab: { props: { children: ReactNode[] } } };
+    const cards = props.securityTab.props.children;
+    const twoFactor = cards.findIndex((card) => containsComponentType(card, TwoFactorSection));
+    const passkeys = cards[twoFactor + 1] as { type: unknown; props: { ownerId: string; currentEmail: string } };
+    expect(passkeys.type).toBe(PasskeySection);
+    expect(passkeys.props).toMatchObject({ ownerId: 'u1', currentEmail: 'alice@example.com' });
   });
 });

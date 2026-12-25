@@ -8,6 +8,7 @@ import { apiClient } from './api-client';
 import { storeTokens } from './auth-token';
 import { errorMessage } from './error-message';
 import { encodeProviderOrThrow } from './use-auth-providers';
+import { passkeyKeys } from './use-passkeys';
 
 export const twoFactorKeys = {
   all: ['two-factor'] as const,
@@ -84,6 +85,7 @@ function useInvalidateStatus() {
   const queryClient = useQueryClient();
   return () => {
     queryClient.invalidateQueries({ queryKey: twoFactorKeys.status() });
+    queryClient.invalidateQueries({ queryKey: passkeyKeys.statuses() });
   };
 }
 

@@ -48,6 +48,7 @@ export function ForgotPasswordForm() {
             <CheckCircle2 className="h-4 w-4" />
             <AlertDescription>{m['auth.forgot.check_email_body']()}</AlertDescription>
           </Alert>
+          <p className="text-muted-foreground text-sm">{m['passkey.s39']()}</p>
           <Link href="/login" className="inline-flex items-center gap-1 text-sm text-primary hover:underline">
             <ArrowLeft className="h-4 w-4" />
             {m['auth.common.back_to_signin']()}
@@ -87,6 +88,7 @@ export function ForgotPasswordForm() {
               />
             </div>
           </div>
+          <p className="text-muted-foreground text-xs">{m['passkey.s39']()}</p>
           <Button type="submit" className="w-full" size="lg" disabled={isSubmitting}>
             {isSubmitting ? m['auth.forgot.submitting']() : m['auth.forgot.submit']()}
           </Button>

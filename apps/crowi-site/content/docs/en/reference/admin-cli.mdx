@@ -22,7 +22,8 @@ description: Subcommands, options and exit codes of crowi-admin
 | `replace url` | Replace a URL / host string across every page body | [Migrating from v1](../operations/upgrading-from-v1) |
 | `watcher backfill` | Backfill watch rows for pages created before auto-watch (idempotent) | [Notifications](../guide/notifications) |
 | `page-history repair` | Repair the internal state of page metadata history | [Admin panel](../operations/admin) |
-| `mfa disable` | Remove two-factor authentication from an account locked out of it | [Admin panel](../operations/admin) |
+| `mfa disable` | Remove two-factor authentication and passkeys from an account locked out of them | [Admin panel](../operations/admin) |
+| `mfa purge-passkeys` | Remove every passkey before going back to a version without passkeys (stop every api first) | [Admin panel](../operations/admin) |
 
 ## Options
 
@@ -75,8 +76,12 @@ description: Subcommands, options and exit codes of crowi-admin
 | `mfa disable` | `--reason <text>` | (required) | Stored in the security event (1 to 500 characters) |
 | `mfa disable` | `--yes` | off | Skip the confirmation prompt |
 | `mfa disable` | `--json` | off | Emit the result as one line of JSON |
+| `mfa purge-passkeys` | `--yes` | off | Skip the confirmation prompt |
+| `mfa purge-passkeys` | `--json` | off | Emit the result as one line of JSON |
 
 The only global options are `--help` and `--version`. The connection is resolved from environment variables (`MONGO_URI` / `CROWI_ENCRYPTION_KEY`). Every command boots the api internally, so `SECRET_TOKEN` is required too — unset, empty, whitespace-only, or a known placeholder value prints a formatted initialization-failure message and exits with code `1`.
+
+The `--json` line of `mfa purge-passkeys` is `{"outcome":"purged"|"failed","affectedAccounts":n,"remainingPasskeys":n|null,"remainingChallenges":n|null}`; the counts are `null` when the command could not read them. Exit code `0` means both remaining counts are `0`. `mfa disable` adds `passkeysRemoved` and `passkeyNotice` (`sent` / `unavailable`) to its `reset` line when it removed passkeys.
 
 ## Exit codes
 
@@ -85,7 +90,8 @@ The only global options are `--help` and `--version`. The connection is resolved
 | `0` | Success, including a completed dry run | all |
 | `1` | Fatal error (init failure, an invalid option value, an exception before work started) | all |
 | `2` | Partial — the run completed but at least one item failed (re-run recommended) | `rebuild storage copy` / `rebuild attachment-display-derivatives` / `replace url` / `page-history repair` |
-| `2` | Invalid input — nothing was changed | `mfa disable` |
+| `1` | Did not finish (including an interruption); run it again before starting an older version | `mfa purge-passkeys` |
+| `2` | Invalid input — nothing was changed | `mfa disable` / `mfa purge-passkeys` |
 | `130` | Interrupted (Ctrl-C), after cleaning up and printing the progress summary | `rebuild attachment-display-derivatives` |
 
 ## Related pages

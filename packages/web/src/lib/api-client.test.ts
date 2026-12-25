@@ -6,9 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const envMock = vi.fn<(key: string) => string | undefined>();
 vi.mock('./runtime-env', () => ({ env: (key: string) => envMock(key) }));
 
-import { apiBaseUrl, apiFetch, apiFetchWithTimeout, apiOrigin, resolveApiUrl } from './api-client';
+import { apiBaseUrl, apiFetch, apiFetchForPasskeys, apiFetchWithTimeout, apiOrigin, resolveApiUrl } from './api-client';
 import { setEditorOwner } from './editor-reauth-account';
 import { mkAccessToken } from './test-utils/mocks';
+import { mkToken } from './test-utils/passkeys';
 import { subscribeTokenRefreshed } from './token-refresh-notifier';
 
 describe('api base resolution', () => {
@@ -643,5 +644,81 @@ describe('apiFetch — inside an editor', () => {
     expect(authorizationOf(0)).toBeNull();
     expect((fetchMock.mock.calls[0] as [unknown, RequestInit])[1].credentials).toBe('include');
     expect(reasons()).toEqual([]);
+  });
+});
+
+describe('apiFetch — sign-in and passkey requests', () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+  const respond = (status: number, body: unknown = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const bearer = (call: number) => new Headers((fetchMock.mock.calls[call]?.[1] as RequestInit).headers).get('authorization');
+  const signIn = (userId: string, iat = 1) => {
+    localStorage.setItem('accessToken', mkToken(userId, 'access', iat));
+    localStorage.setItem('refreshToken', mkToken(userId, 'refresh', iat));
+  };
+
+  beforeEach(() => {
+    envMock.mockReturnValue(undefined);
+    localStorage.clear();
+    fetchMock = vi.fn(async () => respond(401));
+    vi.stubGlobal('fetch', fetchMock);
+  });
+  afterEach(() => localStorage.clear());
+
+  it.each([
+    '/api/auth/login',
+    '/api/auth/passkeys/capability',
+    '/api/auth/passkeys/options',
+    '/api/auth/passkeys/verify',
+  ])('sends %s without the stored session, and neither refreshes nor resends after a 401', async (path) => {
+    signIn('user-a');
+    await apiFetch(path, { method: 'POST' });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(bearer(0)).toBeNull();
+  });
+
+  it.each(['/api/auth/login', '/api/me/passkeys/registration/finish'])('keeps the cookie on %s', async (path) => {
+    fetchMock.mockImplementation(async () => respond(200));
+    signIn('user-a');
+    await apiFetch(path);
+    expect((fetchMock.mock.calls[0]?.[1] as RequestInit).credentials).toBe('include');
+  });
+
+  const management = (isActive: () => boolean = () => true) => apiFetchForPasskeys('user-a', isActive);
+  const refreshing = (userId: string) =>
+    fetchMock.mockImplementation(async (url: string) => {
+      if (String(url).endsWith('/auth/refresh')) {
+        return respond(200, { accessToken: mkToken(userId, 'access', 2), refreshToken: mkToken(userId, 'refresh', 2), expiresIn: 60 });
+      }
+      return respond(fetchMock.mock.calls.length > 2 ? 200 : 401);
+    });
+
+  it('refreshes and resends once for the same account', async () => {
+    signIn('user-a');
+    refreshing('user-a');
+
+    expect((await management()('/api/me/passkeys')).status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(bearer(2)).toBe(`Bearer ${mkToken('user-a', 'access', 2)}`);
+  });
+
+  it('does not resend when the refresh answers for another account', async () => {
+    signIn('user-a');
+    refreshing('user-b');
+
+    expect((await management()('/api/me/passkeys')).status).toBe(401);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['the stored session is another account', () => signIn('user-b'), () => true],
+    ['the stored refresh token is another account', () => localStorage.setItem('refreshToken', mkToken('user-b', 'refresh')), () => true],
+    ['the operation is over', () => {}, () => false],
+  ])('sends nothing when %s', async (_label, arrange, isActive) => {
+    signIn('user-a');
+    arrange();
+
+    expect((await management(isActive)('/api/me/passkeys')).status).toBe(401);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
