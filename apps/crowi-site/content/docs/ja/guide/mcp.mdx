@@ -190,7 +190,7 @@ curl --fail-with-body -X PUT --data-binary @photo.png '<upload_url>'
 
 - 大きさの上限は 256 KiB です (管理者の設定した artifact の上限のほうが小さければ、そちらになります)。
 - HTML は保存する前に検証され、通らなければ何も保存されません。応答の `ruleId`・`reason`・`target` を見て HTML を直してください。
-- 見た目は `<style>` に書きます。スクリプトの中で `style="…"` や `onclick="…"` を含む文字列から要素を作ると、検証は通りますが、ブラウザが無視するので見た目や動きが崩れます。`element.style.height = '80px'` やクラス、`addEventListener` を使ってください。
+- 見た目は `<style>` か `style` 属性に書きます。`onclick="…"` のようなイベント属性は使えません。スクリプトが文字列で書き込んだイベント属性や、スクリプトが作った `<style>` は、検証を通ってもブラウザが止めます。止められると、枠の上に「一部の表示がブロックされました」と出ます (イベント属性では、クリックなどの操作をしたとき)。動きは `addEventListener` で付け、CSS の規則は HTML の `<style>` に書いてください。
 - 手元に HTML のファイルがあるときは、`crowi_begin_attachment_upload` に `artifact: true` を指定し、ファイルの種類を `text/html` にして送ることもできます。
 
 表示のされ方は [artifact ページ](./artifacts) を参照してください。
@@ -200,6 +200,8 @@ curl --fail-with-body -X PUT --data-binary @photo.png '<upload_url>'
 `crowi_create_page` / `crowi_update_page` は省略可能な `content_type` フィールド(`'markdown'` または `'artifact'`)を受け取ります。省略したときはサーバの既定に従い、`crowi_create_page` は markdown のページになり、`crowi_update_page` は現在の種別をそのまま保ちます。`content_type` を省略した update が artifact ページを markdown に戻すことはありません。`'artifact'` を指定するときは、`body` が**単一の自己完結 HTML document** である必要があります。つまり、外部の `<script>` / `<link>` / `<img>` / module を参照せず、リソースを指す相対パスも使わず、バイナリは `data:` URI で埋め込みます。他の wiki ページへのリンクだけは例外で、HTML の `a` / `area` の `href` にはページのパスを artifact 自身のページからの相対 (`/team/guide` / `./guide` / `../guide#section` / `guide`) で書けます。ページ名に含まれる `%` は `href` では `%25` と書きます (`100%25done` はページ `100%done` に解決され、`100%done` は拒否されます)。書き方と動作の詳細は [crowi CLI の artifact ガイド](./cli#artifact-から-wiki-ページへリンクする) にあります。種別は本文の中身から推測されないので、artifact のつもりのときは必ず明示してください。
 
 ページを読み取るとき (`crowi_get_page` / `crowi_get_revision`) も、結果の `content_type` にその種別が出ます。返ってきた本文が markdown なのか HTML なのかを、AI はそれを見て判断できます。
+
+タブや画面の切り替えがある artifact は、選んでいるものを `location.hash` に持たせ、読み込み時にそこから復元するように作ります。ページが更新されても、読者は同じ画面にとどまれます。
 
 外部の stylesheet は使えませんが、管理者が Web フォントを許可している wiki では Google Fonts の stylesheet だけは使え、許可されていなければ FONT_REFERENCE_FORBIDDEN で拒否されます。
 

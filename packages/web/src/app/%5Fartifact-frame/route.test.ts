@@ -68,6 +68,15 @@ describe('GET /_artifact-frame', () => {
       vi.stubEnv('NEXT_PUBLIC_ARTIFACT_ORIGIN', 'https://artifacts.example.net');
     });
 
+    it('keeps the fragment of src on the inner iframe, where the artifact restores its screen from it', async () => {
+      const { GET } = await importRoute();
+      const src = 'https://artifacts.example.net/api/artifact/p1/r1?t=tok#tab-2';
+      const res = await GET(requestFor(`https://wiki.example.com/_artifact-frame?src=${encodeURIComponent(src)}`));
+
+      expect(res.status).toBe(200);
+      expect(iframeAttr(await res.text(), 'src')).toBe(src);
+    });
+
     it('200s a matching src with the exact CSP (no `self`) and a single sandboxed inner iframe', async () => {
       const { GET } = await importRoute();
       const src = 'https://artifacts.example.net/api/artifact/p1/r1?t=tok';

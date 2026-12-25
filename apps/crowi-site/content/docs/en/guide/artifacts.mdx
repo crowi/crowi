@@ -31,6 +31,14 @@ Select “Maximize” above the frame to expand the artifact across the browser 
 - Select “Restore” or press Escape to return to the normal view. In full screen, the first Escape leaves full screen and a second one returns to the normal view. Escape also works when focus is inside the artifact, unless the artifact handles Escape itself; in that case, the artifact's action takes priority.
 - Maximizing or entering full screen does not reload the artifact, so its current state stays in place.
 - While maximized, the notice remains below the artifact and comes into view when you scroll down.
+- When the safety limits stop part of an artifact from working, “Part of this content was blocked” appears above the frame. The browser console shows what was stopped.
+
+## Updates while you are reading
+
+When the page is updated while an artifact is open, the new content takes its place once it has loaded. A maximized or full-screen view stays as it is, and a maximized one shows who updated the page at the bottom right.
+
+- The scroll position and `location.hash` carry over to the new content. State the artifact holds only in memory, such as what you typed into a field, does not.
+- If the new content cannot be prepared or loaded, the previous content stays on screen with a “Try again” button. If artifact delivery is no longer configured on the server, the previous content is removed too.
 
 ## Embedding in the text of a page
 
@@ -51,7 +59,7 @@ An artifact can also be one part of a Markdown page rather than the whole page. 
 How it displays and what you can do with it:
 
 - A frame starts running when it comes near the screen. Up to eight start by themselves on one page; later ones start when you select “Show”.
-- “Open” fills the screen (in a browser without full-screen support, the frame grows taller instead). The HTML is not reloaded. “Restore” returns it.
+- “Maximize” expands the frame across the browser window, as on an artifact page. The HTML is not reloaded, and what you typed stays. “Restore” or Escape returns it to its place in the page.
 - “Reload” runs the HTML again from the beginning.
 - If the attachment has been deleted, or artifact delivery is not configured on the server, Crowi shows “This embed can't be displayed” with a link to the attachment.
 - As on an artifact page, the HTML runs in an isolated sandbox, what you type into it is not guaranteed to stay private, and links inside it behave the same way.

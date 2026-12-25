@@ -28,6 +28,14 @@ export const ARTIFACT_HEIGHT_MESSAGE_TYPE = 'crowi:artifact-height';
 export const ARTIFACT_ESCAPE_MESSAGE_TYPE = 'crowi:artifact-escape';
 
 /**
+ * `type` of the `{ type }` message posted, once per document, when the
+ * artifact's Content-Security-Policy refuses something it tried to do. The
+ * browser says so only in the console, so without it neither the reader nor
+ * the author can tell that part of the artifact is missing.
+ */
+export const ARTIFACT_BLOCKED_MESSAGE_TYPE = 'crowi:artifact-blocked';
+
+/**
  * `type` of the `{ type, href, disposition }` message the frame bridge posts
  * when the reader activates a page link inside the artifact. `href` is the raw
  * attribute value; the wiki page parses and authorizes it before navigating.
@@ -42,6 +50,31 @@ export const ArtifactNavigateMessageSchema = z
   })
   .strict();
 export type ArtifactNavigateMessage = z.infer<typeof ArtifactNavigateMessageSchema>;
+
+/**
+ * `type` of the message the wiki page posts into an artifact to ask where the
+ * reader is (`ARTIFACT_STATE_REQUEST_MESSAGE_TYPE`) or to put them back there
+ * (`ARTIFACT_STATE_RESTORE_MESSAGE_TYPE`, with `x` / `y`), so the place survives
+ * the frame being replaced by a newer revision. The frame bridge answers both
+ * with an `ARTIFACT_STATE_MESSAGE_TYPE` message.
+ */
+export const ARTIFACT_STATE_REQUEST_MESSAGE_TYPE = 'crowi:artifact-state-request';
+export const ARTIFACT_STATE_RESTORE_MESSAGE_TYPE = 'crowi:artifact-state-restore';
+export const ARTIFACT_STATE_MESSAGE_TYPE = 'crowi:artifact-state';
+
+/** Longest `location.hash` (including `#`) carried over to the next revision. */
+export const ARTIFACT_STATE_HASH_MAX_LENGTH = 2000;
+
+/** Comes from the artifact's own (untrusted) document. */
+export const ArtifactStateMessageSchema = z
+  .object({
+    type: z.literal(ARTIFACT_STATE_MESSAGE_TYPE),
+    x: z.number().finite(),
+    y: z.number().finite(),
+    hash: z.string().startsWith('#').max(ARTIFACT_STATE_HASH_MAX_LENGTH).optional(),
+  })
+  .strict();
+export type ArtifactStateMessage = z.infer<typeof ArtifactStateMessageSchema>;
 
 export const MintArtifactUrlResponseSchema = z.object({
   url: z.string(),

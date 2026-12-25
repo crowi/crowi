@@ -2,10 +2,12 @@
  * The one piece of code delivery adds to a served artifact: a fixed inline
  * script that tells the wiki page what only the artifact's own document can
  * see. It reports the document's content height, so the page can grow the
- * frame to fit instead of scrolling inside it, and it forwards Escape, so a
- * maximized frame can be restored while focus is inside it. The artifact runs
- * sandboxed on an opaque origin, so the page can neither measure its layout
- * nor hear its key events.
+ * frame to fit instead of scrolling inside it, it forwards Escape, so a
+ * maximized frame can be restored while focus is inside it, and it tells the
+ * page where the reader is (and puts them back), so a newer revision can
+ * replace the frame without losing their place. The artifact runs sandboxed
+ * on an opaque origin, so the page can neither measure its layout, hear its
+ * key events nor read its scroll position.
  *
  * A second fixed script, the navigation guard, sits right before `</head>`
  * and turns the reader's activation of a page link into a message to the
@@ -16,7 +18,17 @@
  * (`prepareArtifactDelivery`), and the stored bytes stay the author's (the
  * download route serves them untouched).
  */
-import { ARTIFACT_ESCAPE_MESSAGE_TYPE, ARTIFACT_HEIGHT_MESSAGE_TYPE, ARTIFACT_LINK_MAX_LENGTH, ARTIFACT_NAVIGATE_MESSAGE_TYPE } from '@crowi/api-contract';
+import {
+  ARTIFACT_BLOCKED_MESSAGE_TYPE,
+  ARTIFACT_ESCAPE_MESSAGE_TYPE,
+  ARTIFACT_HEIGHT_MESSAGE_TYPE,
+  ARTIFACT_LINK_MAX_LENGTH,
+  ARTIFACT_NAVIGATE_MESSAGE_TYPE,
+  ARTIFACT_STATE_HASH_MAX_LENGTH,
+  ARTIFACT_STATE_MESSAGE_TYPE,
+  ARTIFACT_STATE_REQUEST_MESSAGE_TYPE,
+  ARTIFACT_STATE_RESTORE_MESSAGE_TYPE,
+} from '@crowi/api-contract';
 
 import { sha256DigestToken } from './csp';
 
@@ -56,6 +68,11 @@ import { sha256DigestToken } from './csp';
 // Escape is forwarded only if the artifact did not cancel it. The check waits
 // for a timer because the artifact may have its own listener registered after
 // this one, which cancels the key only once this listener has already run.
+//
+// State requests are honoured from the wiki page only (`parent.parent`), so
+// a frame the artifact nests cannot drive its scroll. The restore scrolls
+// instantly: an artifact's `scroll-behavior: smooth` would otherwise animate
+// it after the new frame is already on screen.
 export const ARTIFACT_FRAME_BRIDGE_SCRIPT = `(function () {
   var target = window.parent.parent;
   var root = document.documentElement;
@@ -103,6 +120,16 @@ export const ARTIFACT_FRAME_BRIDGE_SCRIPT = `(function () {
   if (document.body) observer.observe(document.body);
   new MutationObserver(schedule).observe(root, { attributes: true, characterData: true, childList: true, subtree: true });
   window.addEventListener('load', schedule);
+  window.addEventListener('message', function (event) {
+    var data = event.data;
+    if (event.source !== target || !data) return;
+    if (data.type === ${JSON.stringify(ARTIFACT_STATE_RESTORE_MESSAGE_TYPE)}) window.scrollTo({ left: data.x, top: data.y, behavior: 'instant' });
+    else if (data.type !== ${JSON.stringify(ARTIFACT_STATE_REQUEST_MESSAGE_TYPE)}) return;
+    var state = { type: ${JSON.stringify(ARTIFACT_STATE_MESSAGE_TYPE)}, x: window.scrollX, y: window.scrollY };
+    var hash = window.location.hash;
+    if (hash && hash.length <= ${ARTIFACT_STATE_HASH_MAX_LENGTH}) state.hash = hash;
+    target.postMessage(state, '*');
+  });
   window.addEventListener('keydown', function (event) {
     if (event.key !== 'Escape') return;
     setTimeout(function () {
@@ -131,6 +158,11 @@ export const ARTIFACT_FRAME_BRIDGE_DIGEST = sha256DigestToken(ARTIFACT_FRAME_BRI
 // `defaultPrevented` is read on entry: an earlier capture listener that
 // cancelled the event vetoes the message, but a later author preventDefault
 // cannot recall one already sent. This listener never stops propagation.
+//
+// This script also reports the first policy violation, because it runs earlier
+// than the frame bridge. A script in the document's head still runs before it,
+// and Chromium can deliver that script's violation before the listener exists
+// (when the head arrives in pieces); its buffered ReportingObserver replays it.
 export const ARTIFACT_NAVIGATION_GUARD_SCRIPT = `(function () {
   var HTML_NS = 'http://www.w3.org/1999/xhtml';
   var BLOCKING_TAGS = { input: 1, label: 1, select: 1, textarea: 1, summary: 1 };
@@ -186,6 +218,14 @@ export const ARTIFACT_NAVIGATION_GUARD_SCRIPT = `(function () {
   document.addEventListener('click', handleLinkActivation, true);
   document.addEventListener('auxclick', handleLinkActivation, true);
   document.addEventListener('contextmenu', handleLinkActivation, true);
+  var blockedReported = false;
+  function reportBlocked() {
+    if (blockedReported || window.parent === window) return;
+    blockedReported = true;
+    window.parent.parent.postMessage({ type: ${JSON.stringify(ARTIFACT_BLOCKED_MESSAGE_TYPE)} }, '*');
+  }
+  document.addEventListener('securitypolicyviolation', reportBlocked, true);
+  if (window.ReportingObserver) new window.ReportingObserver(reportBlocked, { types: ['csp-violation'], buffered: true }).observe();
 })();`;
 
 /** CSP hash-source token (without quotes) matching exactly {@link ARTIFACT_NAVIGATION_GUARD_SCRIPT}. */
