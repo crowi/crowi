@@ -1,8 +1,9 @@
 /**
  * RFC-0027 — the feed tools through `/api/mcp`: dispatch, boundary validation, fencing and the scope matrix.
  */
-import type { SearchDriver } from '@crowi/plugin-api';
+import type { FeedChannelDirectory, SearchDriver } from '@crowi/plugin-api';
 import type { UserDocument } from 'src/models/user';
+import { DriverRegistry } from 'src/plugin/registries';
 import { asModelAuthority, withSearchDriver } from 'src/test/feed-services';
 import { app, crowi } from 'src/test/setup';
 import { createPageViaApi, createTestUser } from 'src/test/test-helpers';
@@ -175,6 +176,108 @@ describe('feed tools over /api/mcp', () => {
 
       expect(result.isError).toBe(true);
       expect(result.structuredContent).toMatchObject({ status: 503, error: { code: 'SERVICE_UNAVAILABLE' } });
+    });
+  });
+
+  describe('unread, bodies, changes and mark read', () => {
+    let writerToken: string;
+    let token: string;
+    let feedId: string;
+    let pageId: string;
+    let revisionId: string;
+
+    const feedDefinition = { ...definition, match: [{ field: 'path', op: 'prefix', values: ['/mcp-read'] }] };
+    type ReadItem = { _id: string; path: string; revision: { _id: string }; body?: string; changes?: { mode: string; entries: Array<{ text: string }> } };
+    const read = async (args: Record<string, unknown> = {}) => {
+      const result = await callMcp(token, 'crowi_read_feed', { feed_id: feedId, ...args });
+      expect(result.isError).toBeFalsy();
+      return { text: result.content[0].text, items: (result.structuredContent?.items ?? []) as unknown as ReadItem[] };
+    };
+    const mark = (pages: Array<{ page_id: string; revision_id: string }>) => callMcp(token, 'crowi_mark_feed_read', { feed_id: feedId, pages });
+    const edit = async (body: string) => {
+      const current = await crowi.model('Page').findById(pageId).lean<{ revision: { toString: () => string } }>();
+      const res = await request(app)
+        .put('/api/pages')
+        .set('Authorization', `Bearer ${writerToken}`)
+        .send({ page_id: pageId, revision_id: String(current?.revision), body });
+      expect(res.status).toBe(200);
+    };
+
+    beforeAll(async () => {
+      const writer = await createTestUser({ name: 'Mcp Feed Writer', username: 'mcpFeedWriter', email: 'mcp-feed-writer@example.com' });
+      writerToken = writer.accessToken;
+      await createPageViaApi(writerToken, '/mcp-read/page', '# Title\n\nfirst text');
+      token = await issueToken(owner, ['pages:read', 'feeds:read']);
+      feedId = await created(ownerToken, { name: 'reading', definition: feedDefinition });
+    });
+
+    it('reads the unread pages with their bodies, and marks the ones read with their revision', async () => {
+      const plain = await read();
+      expect(plain.text).toContain('unread: true');
+      expect(plain.items[0]).not.toHaveProperty('body');
+
+      const { text, items } = await read({ unread: true, body: true });
+      expect(items[0].body).toBe('# Title\n\nfirst text');
+      expect(text).toContain('first text');
+      expect(outsideFences(text)).not.toContain('first text');
+      pageId = items[0]._id;
+      revisionId = items[0].revision._id;
+      expect(text).toContain(`revisionId: ${revisionId}`);
+
+      const marked = await mark([{ page_id: pageId, revision_id: revisionId }]);
+      expect(marked.content[0].text).toBe('Marked 1 of 1 page(s) read.');
+      expect((await read({ unread: true })).items).toEqual([]);
+    });
+
+    it('returns the changes since the revision read last', async () => {
+      await edit('# Title\n\nfirst text\n\nsecond text');
+      const { text, items } = await read({ unread: true, changes: true });
+      expect(items[0].changes).toMatchObject({ mode: 'changes', entries: [{ kind: 'added', heading: 'Title', text: 'second text' }] });
+      expect(items[0]).not.toHaveProperty('body');
+      expect(text).toContain('- added under "Title": second text');
+    });
+
+    it('leaves a page updated after it was read unread', async () => {
+      const [seen] = (await read({ unread: true })).items;
+      await edit('# Title\n\nthird text');
+
+      const result = await mark([{ page_id: pageId, revision_id: seen.revision._id }]);
+
+      expect(result.content[0].text).toContain('Marked 0 of 1 page(s) read.');
+      expect(result.content[0].text).toContain('1 page(s) not marked because they were updated after you read them.');
+      expect(result.content[0].text).toContain('/mcp-read/page');
+      expect((await read({ unread: true })).items).toHaveLength(1);
+    });
+
+    it('marks everything with all, and a later update is unread again', async () => {
+      const all = await callMcp(token, 'crowi_mark_feed_read', { feed_id: feedId, all: true });
+      expect(all.content[0].text).toBe('Marked 1 page(s) read.');
+      await edit('# Title\n\nfourth text');
+      expect((await read({ unread: true })).items).toHaveLength(1);
+    });
+
+    it('saves a Slack digest by channel name, for the owner with pages:read only', async () => {
+      const channel = { id: 'C0000001', name: 'general', isMember: true };
+      const original = crowi.pluginRegistries;
+      const feedChannel = new DriverRegistry<FeedChannelDirectory>('feed channel');
+      feedChannel.register('slack', { listChannels: async () => ({ ok: true, channels: [channel], truncated: false }) }, 'test');
+      crowi.pluginRegistries = { ...(original as NonNullable<typeof original>), feedChannel };
+      const slack = { enabled: true, channel: 'general', timing: 'daily', timeOfDay: '09:00', timeZone: 'Asia/Tokyo' };
+      try {
+        const saved = await callMcp(ownerToken, 'crowi_update_feed', { feed_id: feedId, notify: { slack } });
+        expect(saved.isError).toBeFalsy();
+        expect(saved.structuredContent).toMatchObject({ slack: { enabled: true, channel: { id: channel.id, name: channel.name }, timeZone: 'Asia/Tokyo' } });
+
+        const shared = await created(ownerToken, { name: 'shared reading', visibility: 'workspace', definition: feedDefinition });
+        const others = await callMcp(otherToken, 'crowi_update_feed', { feed_id: shared, notify: { slack } });
+        expect(others.structuredContent).toMatchObject({ status: 403, error: { code: 'FORBIDDEN' } });
+
+        const writeOnly = await issueToken(owner, ['feeds:write']);
+        const refused = await callMcp(writeOnly, 'crowi_update_feed', { feed_id: feedId, notify: { slack } });
+        expect(refused.structuredContent).toMatchObject({ status: 403, error: { code: 'INSUFFICIENT_SCOPE' } });
+      } finally {
+        crowi.pluginRegistries = original;
+      }
     });
   });
 

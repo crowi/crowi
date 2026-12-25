@@ -118,6 +118,8 @@ Feeds (saved page conditions, evaluated under the reader's own access):
 - To poll, keep the \`newestCursor\` of the first page, follow \`nextCursor\`
   with the same \`since\` until it is absent, then use the kept value as the
   next \`since\`.
+- crowi_read_feed takes \`unread\`, \`body\` and \`changes\`; reading marks nothing
+  read, crowi_mark_feed_read does, when the user asks or agrees.
 - \`degraded\` lists clauses that could not be evaluated, so the result may not
   match the whole definition.
 - \`author\` conditions can name roles: crowi_describe_feed_schema says whether
