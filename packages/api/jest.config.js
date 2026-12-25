@@ -342,6 +342,9 @@ module.exports = {
   // Automatically restore mock state between every test
   // restoreMocks: false,
 
+  // Splits `--shard` by expected duration instead of by path hash.
+  testSequencer: '<rootDir>/src/test/shard-sequencer.js',
+
   // The root directory that Jest should scan for tests and modules within
   // rootDir: null,
 
