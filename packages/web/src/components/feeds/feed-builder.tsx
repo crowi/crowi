@@ -666,12 +666,12 @@ function FeedBuilderForm({
                 <span className="min-w-0">
                   <span className="block">{option.label}</span>
                   {option.help && (
-                    <span id={ids.help} className="block text-xs text-muted-foreground">
+                    <span id={ids.help} className="block text-xs leading-[21px] text-muted-foreground">
                       {option.help}
                     </span>
                   )}
                   {option.value === 'workspace' && rolesDisclosed && (
-                    <span role="note" id={ids.disclosure} className="mt-1 block text-xs text-muted-foreground">
+                    <span role="note" id={ids.disclosure} className="mt-1 block text-xs leading-[21px] text-muted-foreground">
                       {m['feeds.builder.disclosure_roles']()}
                     </span>
                   )}
