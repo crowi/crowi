@@ -1487,6 +1487,7 @@
   "feeds.reader.help_next": "次の未読",
   "feeds.reader.help_step": "次・前の記事",
   "feeds.reader.help_space": "本文を送る。最後まで来たら次の未読",
+  "feeds.reader.help_change": "更新されたページで、次の変更へ",
   "feeds.reader.help_unread": "未読に戻す",
   "feeds.reader.help_open": "ページを開く",
   "feeds.reader.help_close": "この画面に戻る",

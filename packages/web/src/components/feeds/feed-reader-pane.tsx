@@ -2,10 +2,11 @@
 
 import type { FeedItem, PageReadResponse, PageWithRevision } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
+import { useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ArrowRight, CheckCheck, ChevronDown, ChevronUp, ExternalLink, MessageSquare, Undo2 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { type ReactNode, type RefObject, useCallback, useId, useMemo, useState } from 'react';
+import { type ReactNode, type RefObject, useEffect, useId, useMemo, useState } from 'react';
 import { ArtifactView } from '@/components/page-view/artifact-view';
 import { LikeButton } from '@/components/page-view/like-button';
 import { PageBody, type PageBodyRenderStatus } from '@/components/page-view/page-body';
@@ -13,12 +14,16 @@ import { Button } from '@/components/ui/button';
 import { ErrorAlert } from '@/components/ui/error-alert';
 import { UserAvatar } from '@/components/user-avatar';
 import { formatDistanceToNow } from '@/lib/date-utils';
+import type { ChangeContext } from '@/lib/feed-change';
 import type { FeedCount } from '@/lib/feed-unread';
 import { displayUserName, resolveDisplayUser } from '@/lib/page-display-user';
 import { pageDisplayName, pageDisplayParent, pagePathToHref, pageTitleContext } from '@/lib/page-path';
+import { pageKeys } from '@/lib/page-query-keys';
 import { SCROLL_TARGETS } from '@/lib/scroll-to-section';
 import { canMarkPageRead, useBodyShown, useMarkPageReadOnView } from '@/lib/use-feed-read';
 import type { usePage } from '@/lib/use-page';
+import { usePageChanges } from '@/lib/use-page-change';
+import { ChangeUnavailableNote, FeedChangeView } from './feed-change-view';
 
 export interface FeedReaderPaneProps {
   /** The open page, or `null` to show the cover. */
@@ -28,6 +33,8 @@ export interface FeedReaderPaneProps {
   paneRef: RefObject<HTMLDivElement | null>;
   /** The "updated since you read it" mark of the open page. */
   updated: boolean;
+  /** What the shown revision is compared with, once it is known. */
+  changeContext?: ChangeContext;
   onReadResult: (pageId: string, revisionId: string, result: PageReadResponse | null) => void;
   onClose: () => void;
   onPrevious: () => void;
@@ -67,11 +74,16 @@ function Notice({ title, body, onNextUnread, onClose }: { title: string; body: s
   );
 }
 
-type ArticleProps = Pick<FeedReaderPaneProps, 'paneRef' | 'updated' | 'onReadResult' | 'onNextUnread' | 'nextRow' | 'allRead' | 'count' | 'countText'> & {
+type ArticleProps = Pick<
+  FeedReaderPaneProps,
+  'paneRef' | 'updated' | 'changeContext' | 'onReadResult' | 'onNextUnread' | 'nextRow' | 'allRead' | 'count' | 'countText'
+> & {
   page: PageWithRevision;
+  /** The revision mismatches already answered with a re-read, so each one reads the page again only once. */
+  staleChanges: Set<string>;
 };
 
-function Article({ page, paneRef, updated, onReadResult, onNextUnread, nextRow, allRead, count, countText }: ArticleProps) {
+function Article({ page, paneRef, updated, changeContext, onReadResult, onNextUnread, nextRow, allRead, count, countText, staleChanges }: ArticleProps) {
   const headingId = useId();
   const pathname = usePathname();
   const revision = page.revision;
@@ -81,6 +93,30 @@ function Article({ page, paneRef, updated, onReadResult, onNextUnread, nextRow, 
   const user = resolveDisplayUser(page);
   const linkContext = useMemo(() => ({ path: page.path, hasQuery: false }), [page.path]);
   const { shown, onRenderStatus } = useBodyShown(revisionId, isArtifact);
+  const queryClient = useQueryClient();
+  const [barShown, setBarShown] = useState(false);
+
+  const changes = usePageChanges({
+    pageId: page._id,
+    baseRevisionId: changeContext?.baseRevisionId,
+    displayedRevisionId: revisionId,
+    enabled: revision?.contentType === 'markdown',
+  });
+  const answered = changes.data;
+  // An answer about another revision is never drawn over this body; the page is read again instead.
+  const staleRevisionId = answered && answered.current_revision_id !== revisionId ? answered.current_revision_id : null;
+  const change = answered && !staleRevisionId && answered.mode === 'changes' && answered.changed_blocks >= 1 ? answered : null;
+  const unavailable = changes.isError || (!staleRevisionId && answered?.mode === 'full' && answered.reason !== null && answered.reason !== 'no_change');
+  // The time is only the one of the revision the changes are counted from.
+  const readAt = changeContext && changeContext.lastReadRevisionId === changeContext.baseRevisionId ? changeContext.readAt : null;
+
+  useEffect(() => {
+    if (!staleRevisionId) return;
+    const key = `${page._id}:${revisionId}:${staleRevisionId}`;
+    if (staleChanges.has(key)) return;
+    staleChanges.add(key);
+    void queryClient.invalidateQueries({ queryKey: pageKeys.detail({ page_id: page._id }) });
+  }, [staleRevisionId, page._id, revisionId, staleChanges, queryClient]);
 
   useMarkPageReadOnView({
     pageId: page._id,
@@ -91,6 +127,15 @@ function Article({ page, paneRef, updated, onReadResult, onNextUnread, nextRow, 
   });
 
   const nextContext = nextRow && pageTitleContext(nextRow.path);
+  const bodyProps = {
+    page,
+    linkContext,
+    sectionLinkPath: href,
+    targetHash: '',
+    sanitizationKey: JSON.stringify([pathname, page._id, '']),
+    hashScrollContainer: paneRef,
+    onRenderStatus,
+  };
 
   return (
     <article
@@ -109,7 +154,7 @@ function Article({ page, paneRef, updated, onReadResult, onNextUnread, nextRow, 
             <span className="text-muted-foreground">{m['feeds.reader.updated_ago']({ time: formatDistanceToNow(page.updatedAt ?? page.createdAt) })}</span>
           </span>
         </div>
-        {updated && (
+        {updated && !barShown && (
           <span className="mt-2 inline-block rounded-full bg-muted px-2 py-px text-xs font-medium text-amber-700 dark:text-amber-400">
             {m['feeds.reader.updated_badge']()}
           </span>
@@ -118,16 +163,13 @@ function Article({ page, paneRef, updated, onReadResult, onNextUnread, nextRow, 
 
       {isArtifact ? (
         <ArtifactView page={page} />
+      ) : change ? (
+        <FeedChangeView key={revisionId} {...bodyProps} change={change} readAt={readAt} paneRef={paneRef} onBarChange={setBarShown} />
       ) : (
-        <PageBody
-          page={page}
-          linkContext={linkContext}
-          sectionLinkPath={href}
-          targetHash=""
-          sanitizationKey={JSON.stringify([pathname, page._id, ''])}
-          hashScrollContainer={paneRef}
-          onRenderStatus={onRenderStatus}
-        />
+        <>
+          {unavailable && <ChangeUnavailableNote />}
+          <PageBody {...bodyProps} />
+        </>
       )}
 
       <div className="mt-8 flex flex-wrap gap-1.5">
@@ -179,7 +221,7 @@ function Article({ page, paneRef, updated, onReadResult, onNextUnread, nextRow, 
 }
 
 /** The bar and body of the open page. */
-function OpenPage(props: FeedReaderPaneProps & { pageId: string }) {
+function OpenPage(props: FeedReaderPaneProps & { pageId: string; staleChanges: Set<string> }) {
   const { page, pageId, onNextUnread, onClose } = props;
   const data = page.page?._id === pageId ? page.page : null;
   const href = data ? pagePathToHref(data.path) : null;
@@ -189,7 +231,10 @@ function OpenPage(props: FeedReaderPaneProps & { pageId: string }) {
   return (
     <>
       {/* The opaque bar covers the pane's focus outline, so it draws those edges itself. */}
-      <div className="sticky top-0 z-[3] flex items-center gap-1 border-b bg-background px-2 py-1.5 group-focus-visible/pane:shadow-[inset_0_2px_0_var(--ring),inset_2px_0_0_var(--ring),inset_-2px_0_0_var(--ring)] min-[46rem]:px-4 min-[46rem]:py-2">
+      <div
+        data-reader-topbar
+        className="sticky top-0 z-[3] flex items-center gap-1 border-b bg-background px-2 py-1.5 group-focus-visible/pane:shadow-[inset_0_2px_0_var(--ring),inset_2px_0_0_var(--ring),inset_-2px_0_0_var(--ring)] min-[46rem]:px-4 min-[46rem]:py-2"
+      >
         <Button type="button" variant="ghost" size="sm" className={`${barButton} min-[46rem]:hidden`} onClick={onClose}>
           <ArrowLeft className="size-4" />
           {m['feeds.reader.back_to_list']()}
@@ -281,6 +326,7 @@ function OpenPage(props: FeedReaderPaneProps & { pageId: string }) {
 /** The right pane of the reading screen, scrolled on its own. */
 export function FeedReaderPane(props: FeedReaderPaneProps) {
   const { paneRef, className, pageId, cover } = props;
+  const [staleChanges] = useState(() => new Set<string>());
   return (
     <div
       ref={paneRef}
@@ -289,7 +335,7 @@ export function FeedReaderPane(props: FeedReaderPaneProps) {
       tabIndex={0}
       className={`group/pane min-h-0 min-w-0 overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${className ?? ''}`}
     >
-      {pageId ? <OpenPage {...props} pageId={pageId} /> : cover}
+      {pageId ? <OpenPage {...props} pageId={pageId} staleChanges={staleChanges} /> : cover}
     </div>
   );
 }

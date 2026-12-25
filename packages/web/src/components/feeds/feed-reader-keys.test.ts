@@ -37,7 +37,7 @@ describe('readerKeyAction', () => {
     [' ', 'scroll'],
     ['m', 'unread'],
     ['v', 'openTab'],
-    ['c', null],
+    ['c', 'nextChange'],
     ['x', null],
   ])('maps %j to %s with a page open', (key, action) => {
     expect(readerKeyAction(key, state)).toBe(action);

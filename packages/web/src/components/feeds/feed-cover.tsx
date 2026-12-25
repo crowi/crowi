@@ -35,6 +35,7 @@ const HELP = [
   { keys: ['n'], label: () => m['feeds.reader.help_next']() },
   { keys: ['j', 'k'], label: () => m['feeds.reader.help_step']() },
   { keys: ['Space'], label: () => m['feeds.reader.help_space']() },
+  { keys: ['c'], label: () => m['feeds.reader.help_change']() },
   { keys: ['m'], label: () => m['feeds.reader.help_unread']() },
   { keys: ['v'], label: () => m['feeds.reader.help_open']() },
   { keys: ['Esc'], label: () => m['feeds.reader.help_close']() },

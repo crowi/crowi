@@ -1487,6 +1487,7 @@
   "feeds.reader.help_next": "Next unread",
   "feeds.reader.help_step": "Next and previous page",
   "feeds.reader.help_space": "Scroll the page, then go to the next unread",
+  "feeds.reader.help_change": "On an updated page, go to the next change",
   "feeds.reader.help_unread": "Mark as unread",
   "feeds.reader.help_open": "Open the page",
   "feeds.reader.help_close": "Return to this screen",

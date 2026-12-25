@@ -1,4 +1,4 @@
-export type ReaderKeyAction = 'close' | 'next' | 'down' | 'up' | 'scroll' | 'unread' | 'openTab';
+export type ReaderKeyAction = 'close' | 'next' | 'down' | 'up' | 'scroll' | 'unread' | 'openTab' | 'nextChange';
 
 export interface ReaderKeyState {
   /** The event target is in a form control or an editable region. */
@@ -30,6 +30,8 @@ export function readerKeyAction(key: string, state: ReaderKeyState): ReaderKeyAc
     case ' ':
       if (state.shift || state.onControl) return null;
       return state.pageOpen ? 'scroll' : 'next';
+    case 'c':
+      return state.pageOpen ? 'nextChange' : null;
     case 'm':
       return state.pageOpen && !state.repeat ? 'unread' : null;
     case 'v':
