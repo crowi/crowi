@@ -20,12 +20,10 @@ import type { SecuritySettings, TwoFactorRequirementConditions, TwoFactorRequire
 import { adminSecurityRoutes } from '@crowi/api-contract';
 import Debug from 'debug';
 import type { Context } from 'hono';
-import { getCookie, setCookie } from 'hono/cookie';
 import { createMiddleware } from 'hono/factory';
 
 import { hasUsableProvider, REGISTRATION_METHODS_KEY, readRegistrationMethods } from 'src/auth/sign-in-policy';
 import type Crowi from 'src/crowi';
-import { PREAUTH_CHECK_COOKIE, PREAUTH_CHECK_VALUE, preauthCheckCookieOptions } from 'src/service/preauth-binding';
 import { countUsersToBeAsked, isTwoFactorRequired, saveTwoFactorRequirement } from 'src/service/two-factor-requirement';
 import { readTwoFactorStatus } from 'src/service/two-factor-self-service';
 import { isAllowedAuthOrigin } from 'src/util/auth-origin';
@@ -38,6 +36,7 @@ import { createJwtAdminRequired } from '../../middleware/admin';
 import { AUTH_REQUIRED_BODY } from '../../middleware/auth';
 import { INTERNAL_ERROR_BODY } from '../_helpers/errors';
 import { hasRecentSignIn } from '../_helpers/passkey-http';
+import { COOKIE_BLOCKED_BODY, confirmCheckCookie, issueCheckCookie } from '../_helpers/preauth-check';
 import { requestOriginOf } from '../_helpers/two-factor-challenge';
 import { AUTH_REQUEST_REJECTED_BODY } from '../_helpers/two-factor-errors';
 
@@ -45,8 +44,6 @@ const debug = Debug('crowi:hono:handlers:admin:security');
 const logger = () => createLogger('crowi:hono:handlers:admin:security');
 
 const REQUIREMENT_PATH = '/admin/security/two-factor-requirement';
-
-const COOKIE_BLOCKED_BODY = { error: { code: 'TWO_FACTOR_COOKIE_BLOCKED' as const, message: 'The sign-in cookie did not come back from this browser' } };
 
 const sanitizeWhiteList = (list: string[]): string[] => list.map((entry) => entry.trim()).filter((entry) => entry.length > 0);
 
@@ -87,9 +84,6 @@ const readRequirement = async (crowi: Crowi, c: Context<CrowiHonoBindings>): Pro
     usersToBeAsked,
   };
 };
-
-const issueCheckCookie = (crowi: Crowi, c: Context<CrowiHonoBindings>) =>
-  setCookie(c, PREAUTH_CHECK_COOKIE, PREAUTH_CHECK_VALUE, preauthCheckCookieOptions(crowi.node_env));
 
 export const registerAdminSecurityRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   app.use('/admin/security/*', createJwtAdminRequired(crowi));
@@ -181,11 +175,7 @@ export const registerAdminSecurityRoutes = (app: CrowiRouteApp, crowi: Crowi) =>
       try {
         if (required) {
           if (!isAllowedAuthOrigin(crowi, requestOriginOf(c))) return c.json(AUTH_REQUEST_REJECTED_BODY, 403);
-          if (getCookie(c, PREAUTH_CHECK_COOKIE) !== PREAUTH_CHECK_VALUE) {
-            // Sent again, so that someone who has only just cleared cookies passes on a second try.
-            issueCheckCookie(crowi, c);
-            return c.json(COOKIE_BLOCKED_BODY, 409);
-          }
+          if (!confirmCheckCookie(crowi, c)) return c.json(COOKIE_BLOCKED_BODY, 409);
           const current = await readRequirement(crowi, c);
           if (!current) return c.json(AUTH_REQUIRED_BODY, 401);
           const unmet = (Object.keys(current.conditions) as (keyof TwoFactorRequirementConditions)[]).filter((name) => !current.conditions[name]);
