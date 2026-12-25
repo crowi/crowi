@@ -550,3 +550,235 @@ describe('LoginForm on an external-only wiki', () => {
     expect(screen.getByText(m['auth.login.federated_error.provider_disabled']())).toBeInTheDocument();
   });
 });
+
+describe('LoginForm passkey autofill', () => {
+  const openWiki = { data: makeAppInfo({ canSelfRegister: true }), isLoading: false, isError: false };
+  const externalOnly = { data: makeAppInfo({ canSelfRegister: false, registration: 'external-only' }), isLoading: false, isError: false };
+  const google = { data: [{ name: 'google', buttonLabel: 'Google' }] };
+  const emailField = () => screen.getByLabelText(m['auth.login.email_label']());
+  const passwordField = () => screen.getByLabelText(m['auth.login.password_label']());
+  const signInWithPasskeyButton = () => screen.getByRole('button', { name: m['passkey.s19']() });
+
+  interface Call {
+    signal: AbortSignal;
+    mode: string | undefined;
+    select: () => void;
+    finish: (value: unknown) => Promise<void>;
+  }
+  let calls: Call[];
+  const waits = () => calls.filter((call) => call.mode === 'autofill');
+
+  const flush = () => act(async () => {});
+  const mount = async () => {
+    const view = render(<LoginForm />);
+    await flush();
+    return view;
+  };
+  const use = async (event: (element: Element) => void) => {
+    event(emailField());
+    await flush();
+  };
+  const submitPassword = async () => {
+    fireEvent.change(emailField(), { target: { value: 'a@example.com' } });
+    fireEvent.change(passwordField(), { target: { value: 'pw' } });
+    await act(async () => {
+      fireEvent.submit(passwordField().closest('form')!);
+    });
+  };
+
+  beforeEach(() => {
+    mockAppInfo(openWiki);
+    usable.current = true;
+    vi.stubGlobal('PublicKeyCredential', { isConditionalMediationAvailable: vi.fn().mockResolvedValue(true) });
+    calls = [];
+    loginWithPasskey.mockImplementation((attempt: { signal: AbortSignal }, _expected: unknown, ceremony?: { mode: string; onAssertion: () => void }) => {
+      let resolve!: (value: unknown) => void;
+      const promise = new Promise((done) => (resolve = done));
+      calls.push({
+        signal: attempt.signal,
+        mode: ceremony?.mode,
+        select: () => act(() => ceremony?.onAssertion()),
+        finish: (value) => act(async () => resolve(value)),
+      });
+      return promise;
+    });
+  });
+
+  it('marks the address field for passkeys, keeping its label and the buttons usable while waiting', async () => {
+    useAuthProviders.mockReturnValue(google);
+    await mount();
+
+    expect(waits()).toHaveLength(1);
+    expect(emailField()).toHaveAttribute('autocomplete', 'username webauthn');
+    expect(passwordField()).toHaveAttribute('autocomplete', 'current-password');
+    for (const button of screen.getAllByRole('button')) expect(button).toBeEnabled();
+  });
+
+  it('completes a picked passkey and leaves once, although storing it makes the auth state load', async () => {
+    searchParams.current = new URLSearchParams('continue=%2Fwiki%2Fpage');
+    const view = await mount();
+    calls[0]!.select();
+    useAuth.mockReturnValue({ user: null, isLoading: true, isAuthenticated: true });
+    view.rerender(<LoginForm />);
+    expect(emailField()).toBeInTheDocument();
+
+    useAuth.mockReturnValue(signedIn);
+    await calls[0]!.finish({ kind: 'authenticated', username: 'alice' });
+
+    expect(router.push).toHaveBeenCalledExactlyOnceWith('/wiki/page');
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it('does not follow an off-site continue', async () => {
+    searchParams.current = new URLSearchParams('continue=https%3A%2F%2Fevil.example');
+    await mount();
+    calls[0]!.select();
+    await calls[0]!.finish({ kind: 'authenticated', username: 'alice' });
+
+    expect(router.push).toHaveBeenCalledExactlyOnceWith('/');
+  });
+
+  it.each([
+    [{ kind: 'network' }, m['passkey.s28']()],
+    [{ kind: 'rate_limited', retryAfterSeconds: 60 }, m['passkey.s27']({ seconds: '60' })],
+    [{ kind: 'expired' }, m['passkey.s23']()],
+    [{ kind: 'refused' }, m['passkey.s25']()],
+  ])('says why a picked passkey did not sign in (%o) and gives the form back', async (failure, text) => {
+    await mount();
+    calls[0]!.select();
+    await calls[0]!.finish({ kind: 'error', message: 'unused', failure });
+
+    expect(screen.getByRole('alert')).toHaveTextContent(text);
+    expect(signInWithPasskeyButton()).toBeEnabled();
+  });
+
+  it('says nothing when the wait ends before a passkey is picked, and starts again only from the field', async () => {
+    await mount();
+    await calls[0]!.finish({ kind: 'cancelled', failure: { kind: 'cancelled' } });
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(waits()).toHaveLength(1);
+    await use(fireEvent.focus);
+    expect(waits()).toHaveLength(2);
+  });
+
+  it.each([
+    ['pointerdown', (element: Element) => fireEvent.pointerDown(element)],
+    ['input', (element: Element) => fireEvent.change(element, { target: { value: 'a' } })],
+  ])('starts again on %s', async (_label, event) => {
+    await mount();
+    await calls[0]!.finish({ kind: 'cancelled' });
+    await use(event);
+
+    expect(waits()).toHaveLength(2);
+  });
+
+  it('ends the wait for a password sign-in, and does not restart it by itself after the code step', async () => {
+    loginWithPassword.mockResolvedValue({ kind: 'two_factor_required', methods: ['totp'], challengeToken: 't', expiresIn: 300 });
+    await mount();
+    await submitPassword();
+    expect(calls[0]!.signal.aborted).toBe(true);
+    await calls[0]!.finish({ kind: 'error', message: 'late', failure: { kind: 'network' } });
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '最初からやり直す' }));
+    await flush();
+    expect(waits()).toHaveLength(1);
+    await use(fireEvent.focus);
+    expect(waits()).toHaveLength(2);
+  });
+
+  it('shows the password error, not the passkey one, after a password sign-in took over', async () => {
+    let answer!: (value: unknown) => void;
+    loginWithPassword.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    await mount();
+    await submitPassword();
+    await calls[0]!.finish({ kind: 'error', message: 'late', failure: { kind: 'network' } });
+
+    expect(screen.getByRole('button', { name: m['auth.login.submitting']() })).toBeDisabled();
+    expect(screen.queryByRole('alert')).toBeNull();
+    await act(async () => answer({ kind: 'error', message: 'wrong-password' }));
+
+    expect(screen.getByRole('alert')).toHaveTextContent('wrong-password');
+    expect(screen.queryByText(m['passkey.s28']())).toBeNull();
+    expect(waits()).toHaveLength(1);
+  });
+
+  it('stays stopped while an external sign-in starts, and can start again once that failed', async () => {
+    useAuthProviders.mockReturnValue(google);
+    let fail!: () => void;
+    buildProviderStartUrl.mockReturnValue(new Promise((_resolve, reject) => (fail = () => reject(new Error('no')))));
+    await mount();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Google でサインイン' }));
+    });
+    expect(calls[0]!.signal.aborted).toBe(true);
+    await use(fireEvent.focus);
+    expect(waits()).toHaveLength(1);
+
+    await act(async () => fail());
+    await use(fireEvent.focus);
+    expect(waits()).toHaveLength(2);
+  });
+
+  it('ends the wait when another tab signs in', async () => {
+    const view = await mount();
+    useAuth.mockReturnValue(signedIn);
+    view.rerender(<LoginForm />);
+    await flush();
+
+    expect(calls[0]!.signal.aborted).toBe(true);
+    expect(router.replace).toHaveBeenCalledWith('/user/alice');
+  });
+
+  it('ends the wait before the passkey button asks for its own options', async () => {
+    await mount();
+    let abortedWhenAsked: boolean | undefined;
+    loginWithPasskey.mockImplementationOnce(() => {
+      abortedWhenAsked = calls[0]!.signal.aborted;
+      return new Promise(() => {});
+    });
+    await act(async () => {
+      fireEvent.click(signInWithPasskeyButton());
+    });
+
+    expect(abortedWhenAsked).toBe(true);
+  });
+
+  it('waits only once the folded password fields are opened', async () => {
+    mockAppInfo(externalOnly);
+    useAuthProviders.mockReturnValue(google);
+    await mount();
+    expect(waits()).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole('button', { name: m['auth.login.password_toggle']() }));
+    await flush();
+    expect(emailField()).toHaveFocus();
+    expect(waits()).toHaveLength(1);
+  });
+
+  it.each([
+    ['there is no usable provider', { data: [] }],
+    ['the provider list could not be read', { data: undefined, isError: true }],
+  ])('waits from the start when %s', async (_label, providers) => {
+    mockAppInfo(externalOnly);
+    useAuthProviders.mockReturnValue(providers);
+    await mount();
+
+    expect(waits()).toHaveLength(1);
+  });
+
+  it.each([
+    ['/app/info', { data: undefined, isLoading: true, isError: false }, { data: [] }],
+    ['the provider list', externalOnly, { data: undefined, isLoading: true }],
+  ])('does not wait while %s loads', async (_label, appInfo, providers) => {
+    mockAppInfo(appInfo);
+    useAuthProviders.mockReturnValue(providers);
+    await mount();
+
+    expect(waits()).toHaveLength(0);
+  });
+});

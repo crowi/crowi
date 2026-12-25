@@ -44,6 +44,9 @@ const isHttpFailure = (value: unknown): value is PasskeyHttpFailure =>
 
 export const DEFAULT_RETRY_AFTER_SECONDS = 300;
 
+/** `autofill` waits behind the email field until the user picks a passkey from the browser's suggestions. */
+export type PasskeyMode = 'button' | 'autofill';
+
 export async function readHttpFailure(response: { status: number; json: () => Promise<unknown> }): Promise<PasskeyHttpFailure> {
   const body = (await response.json().catch(() => undefined)) as { error?: { code?: unknown; details?: { retryAfterSeconds?: unknown } } } | null | undefined;
   const code = typeof body?.error?.code === 'string' ? body.error.code : undefined;
@@ -98,6 +101,14 @@ export function supportsPasskeys(): boolean {
   );
 }
 
+export async function supportsPasskeyAutofill(): Promise<boolean> {
+  try {
+    return (await window.PublicKeyCredential?.isConditionalMediationAvailable?.()) === true;
+  } catch {
+    return false;
+  }
+}
+
 let promptSequence = 0;
 
 /** Why an attempt that may no longer go on was stopped. */
@@ -123,10 +134,30 @@ async function ceremony<T>(attempt: PasskeyAttempt, start: (library: WebAuthnLib
   }
 }
 
-export async function authenticatePasskey(options: PasskeyAuthenticationOptions, attempt: PasskeyAttempt): Promise<PasskeyAuthenticationResponse> {
+/** Passing `autofill` waits in conditional mediation; `onAssertion` is the first sign that the user picked a passkey. */
+export async function authenticatePasskey(
+  options: PasskeyAuthenticationOptions,
+  attempt: PasskeyAttempt,
+  autofill?: { onAssertion?: () => void },
+): Promise<PasskeyAuthenticationResponse> {
   return ceremony(attempt, async (library) => {
     const optionsJSON = options as Parameters<WebAuthnLibrary['startAuthentication']>[0]['optionsJSON'];
-    const response = await library.startAuthentication({ optionsJSON, useBrowserAutofill: false });
+    const response = await library.startAuthentication(
+      autofill
+        ? {
+            optionsJSON,
+            useBrowserAutofill: true,
+            // The library checks for support before it creates the signal `cancelCeremony` aborts,
+            // so an attempt that ended in between is only stopped here.
+            overrideGetOptions: (getOptions) => {
+              if (!attempt.isActive()) library.WebAuthnAbortService.cancelCeremony();
+              return getOptions;
+            },
+          }
+        : { optionsJSON, useBrowserAutofill: false },
+    );
+    // Before the checks below: an assertion that arrives too late still means the user chose.
+    autofill?.onAssertion?.();
     const { userHandle } = response.response;
     // The wire contract requires it; a browser that leaves it out cannot name the account.
     if (!userHandle) throw new PasskeyBrowserError({ kind: 'refused' });
