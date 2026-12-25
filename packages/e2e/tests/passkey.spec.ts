@@ -271,6 +271,9 @@ test.describe('passkeys', () => {
     await expireSession();
     await pressSignIn(dialog, second);
     await expect(dialog.getByText(TEXT.otherAccount)).toBeVisible();
+    // The autofill wait can be the one that reports this while the button's own attempt still runs,
+    // and that request would be answered by whichever authenticator gets presence next.
+    await expect(dialog.getByRole('button', { name: TEXT.signIn })).toBeEnabled();
 
     await second.presence(false);
     await pressSignIn(dialog, ownAuthenticator);
