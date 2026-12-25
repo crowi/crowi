@@ -9,7 +9,7 @@ import { assertSecurityEventReason } from 'src/models/security-event';
 import { USER_UNIQUE_COLLATION, type UserDocument } from 'src/models/user';
 import { isTotpEnabled, nextCounter } from 'src/models/user-authentication-state';
 
-import { resetAllCredentials } from './mfa-reset';
+import { HAS_FACTOR, resetAllCredentials } from './mfa-reset';
 import { appendPasskeyEvent } from './passkey-notice';
 
 /** Leaf paths only: selecting the parent `mfa` would also load the `select: false` secrets under it. */
@@ -70,6 +70,39 @@ async function countPasskeys(crowi: Crowi, userId: Types.ObjectId): Promise<numb
     .aggregate<{ count: number }>([{ $match: { _id: userId } }, { $project: { count: { $size: { $ifNull: ['$mfa.passkeys', []] } } } }])
     .read('primary');
   return row?.count ?? 0;
+}
+
+export type TwoFactorSummary = { enabled: boolean; passkeyCount: number; backupCodesSaved: boolean | null };
+
+/** The second factors of several accounts in one query, computed in the database: no secret, hash or key name is loaded. */
+export async function readTwoFactorSummaries(crowi: Crowi, userIds: Types.ObjectId[]): Promise<Map<string, TwoFactorSummary>> {
+  const isSet = (path: string) => ({ $ne: [{ $ifNull: [path, null] }, null] });
+  const rows = await crowi
+    .model('User')
+    .aggregate<{ _id: Types.ObjectId; enabled: boolean; passkeyCount: number; saved: boolean }>([
+      { $match: { _id: { $in: userIds } } },
+      {
+        $project: {
+          enabled: isSet('$mfa.totp.enabledAt'),
+          passkeyCount: { $size: { $ifNull: ['$mfa.passkeys', []] } },
+          saved: isSet('$mfa.totp.backupCodesConfirmedAt'),
+        },
+      },
+    ])
+    .read('primary');
+  return new Map(
+    rows.map((row) => [String(row._id), { enabled: row.enabled, passkeyCount: row.passkeyCount, backupCodesSaved: row.enabled ? row.saved : null }]),
+  );
+}
+
+/** Whether the account has two-factor on or a passkey; one query that reads the id only. */
+export async function hasSecondFactor(crowi: Crowi, userId: Types.ObjectId): Promise<boolean> {
+  return (
+    (await crowi
+      .model('User')
+      .exists({ _id: userId, ...HAS_FACTOR })
+      .read('primary')) !== null
+  );
 }
 
 const findById = (crowi: Crowi, userId: string) => crowi.model('User').findById(userId).select(TWO_FACTOR_RECOVERY_USER_PROJECTION).read('primary').exec();

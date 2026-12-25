@@ -12,6 +12,7 @@
  *   PUT    /attachment-uploads/{token}        — raw-bytes upload to that URL
  *                                               (the token is the credential;
  *                                               no auth middleware)
+ *   POST   /pages/{pageId}/embedded-artifacts — add an HTML component sent as text
  *
  * Note: the raw streaming routes (`GET /attachments/{id}` /
  * `GET /attachments/by-key/{key}`) remain Express-mounted in the
@@ -59,6 +60,7 @@ import {
   AttachmentUploadUrlErrorSchema,
   BeginAttachmentUploadRequestSchema,
   BeginAttachmentUploadResponseSchema,
+  EmbedHtmlRequestSchema,
   PutAttachmentUploadResponseSchema,
   AttachmentMetaSchema,
   AttachmentUsageResponseSchema,
@@ -492,6 +494,63 @@ export const putAttachmentUploadRoute = createRoute({
   },
 });
 
+/**
+ * Add an HTML component to a page from JSON text. It is stored exactly like an
+ * artifact upload to a signed URL, without the second request. Used by the MCP
+ * tool `crowi_embed_html`.
+ */
+export const embedHtmlRoute = createRoute({
+  method: 'post',
+  path: '/pages/{pageId}/embedded-artifacts',
+  tags: ['attachment'],
+  security: [{ bearerAuth: [] }],
+  summary: 'Add an HTML component to a page from its source text',
+  description:
+    'Checks the HTML with the artifact rules and stores it as an attachment of the page. The page body is not changed: write the returned `markdown` into it as its own paragraph to show the component. Requires the `attachments:write` scope.',
+  request: {
+    params: PageIdPathParamsSchema,
+    body: {
+      required: true,
+      content: { 'application/json': { schema: EmbedHtmlRequestSchema } },
+    },
+  },
+  responses: {
+    201: {
+      description: 'Attachment created',
+      content: { 'application/json': { schema: PutAttachmentUploadResponseSchema } },
+    },
+    400: {
+      description: 'Invalid page id (`INVALID_PAGE_ID`) or invalid request body (`VALIDATION_ERROR`)',
+      content: { 'application/json': { schema: z.union([AttachmentUploadUrlErrorSchema, ValidationErrorSchema]) } },
+    },
+    401: {
+      description: 'Authentication required',
+      content: { 'application/json': { schema: AuthenticationRequiredErrorSchema } },
+    },
+    403: {
+      description: 'The credential lacks the `attachments:write` scope',
+      content: { 'application/json': { schema: InsufficientScopeErrorSchema } },
+    },
+    404: {
+      description: 'Page not found or not granted (`PAGE_NOT_FOUND`)',
+      content: { 'application/json': { schema: AttachmentUploadUrlErrorSchema } },
+    },
+    413: {
+      description: 'The HTML exceeds the upload size limit (`FILE_TOO_LARGE`)',
+      content: { 'application/json': { schema: AttachmentUploadUrlErrorSchema } },
+    },
+    422: ARTIFACT_UPLOAD_REJECTION_RESPONSE,
+    429: {
+      description: 'Per-user rate limit exceeded',
+      content: { 'application/json': { schema: UploadAttachmentErrorSchema } },
+    },
+    500: {
+      description: 'Storage failure (`UPLOAD_FAILED`)',
+      content: { 'application/json': { schema: AttachmentUploadUrlErrorSchema } },
+    },
+  },
+});
+
 export const attachmentRoutes = {
   // `/pages/{pageId}/attachments/usage` MUST register before
   // `/pages/{pageId}/attachments` so the literal `/usage` suffix wins;
@@ -507,4 +566,5 @@ export const attachmentRoutes = {
   getUploadPolicyRoute,
   beginAttachmentUploadRoute,
   putAttachmentUploadRoute,
+  embedHtmlRoute,
 };

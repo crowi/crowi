@@ -136,12 +136,6 @@ describe('passkey sign-in', () => {
         expect([res.status, res.body]).toEqual([401, INVALID]);
         await User.replaceOne({ _id: user.id }, before);
       }
-      crowi.getConfig().crowi['auth:requireThirdPartyAuth'] = true;
-      try {
-        expect((await signInOptions()).body.error.code).toBe('PASSKEY_UNAVAILABLE');
-      } finally {
-        crowi.getConfig().crowi['auth:requireThirdPartyAuth'] = false;
-      }
       const events = await listSecurityEvents(crowi, { userId: user.id, limit: 50 });
       const rejections = events.filter((e) => e.kind === 'passkey.authentication_rejected').map((e) => e.metadata.rejection);
       expect(rejections).toEqual(expect.arrayContaining(['verification', 'counter']));
@@ -160,20 +154,6 @@ describe('passkey sign-in', () => {
         await signInVerify('x', { challengeToken: 'A'.repeat(43) }, 'https://evil.example'),
       ];
       for (const res of results) expect([res.status, res.body]).toEqual([401, INVALID]);
-    });
-
-    it('refuses a challenge issued before local sign-in was turned off with the same 401', async () => {
-      const user = await registered();
-      const options = await signInOptions();
-      const cookie = cookieOf(options, 'crowi.passkey-preauth')!;
-      crowi.getConfig().crowi['auth:disablePasswordAuth'] = true;
-      try {
-        expect((await signInOptions()).status).toBe(503);
-        const res = await signInVerify(cookie, { challengeToken: options.body.challengeToken, response: user.key.assert(options.body.options) });
-        expect([res.status, res.body]).toEqual([401, INVALID]);
-      } finally {
-        crowi.getConfig().crowi['auth:disablePasswordAuth'] = false;
-      }
     });
 
     it('options refuse a foreign origin and an oversized body', async () => {

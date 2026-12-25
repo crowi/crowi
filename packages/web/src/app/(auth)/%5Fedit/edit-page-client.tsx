@@ -6,7 +6,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, Loader2, Save, X } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import type * as Y from 'yjs';
 import { CollabForceReloadDialog } from '@/components/editor/collab-force-reload-dialog';
@@ -28,11 +28,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { ErrorAlert } from '@/components/ui/error-alert';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { getAccessToken } from '@/lib/auth-token';
-import { subscribeAuthTokenChange } from '@/lib/auth-token-store';
 import { resetAccountCache } from '@/lib/auth-sync';
 import { type CollabToastState, reduceCollabStatusToast } from '@/lib/collab-status-toast';
-import { readUserId } from '@/lib/editor-reauth-account';
 import { notify } from '@/lib/notify';
 import { observeYTextUntil } from '@/lib/observe-ytext-until';
 import { levelLabel } from '@/lib/page-access-labels';
@@ -61,11 +58,12 @@ import {
 } from '@/lib/use-drafts';
 import { usePage } from '@/lib/use-page';
 import { type PageGrantController, usePageGrantControl } from '@/lib/use-page-grant-control';
-import { invalidatePageContentQueries, PageRevisionConflictError, useUpdatePage } from '@/lib/use-page-mutations';
 import { usePageLevelGate } from '@/lib/use-page-level-gate';
+import { invalidatePageContentQueries, PageRevisionConflictError, useUpdatePage } from '@/lib/use-page-mutations';
 import { usePageTitle } from '@/lib/use-page-title';
 import { usePresence } from '@/lib/use-presence';
 import { useScrollSync } from '@/lib/use-scroll-sync';
+import { useTokenUserId } from '@/lib/use-token-user-id';
 import { useWideViewport } from '@/lib/use-wide-viewport';
 
 type Feedback = { kind: 'conflict' | 'error'; message: string };
@@ -120,27 +118,6 @@ interface EditorAccount {
 }
 
 const EditorAccountContext = createContext<(EditorAccount & { userId: string; onRegistered: () => void }) | null>(null);
-
-function subscribeTokenUser(listener: () => void): () => void {
-  const unsubscribe = subscribeAuthTokenChange(listener);
-  const onStorage = (e: StorageEvent) => {
-    if (e.key === 'accessToken') listener();
-  };
-  window.addEventListener('storage', onStorage);
-  return () => {
-    unsubscribe();
-    window.removeEventListener('storage', onStorage);
-  };
-}
-
-/** userId of the stored access token, followed across same-tab and cross-tab writes. */
-function useTokenUserId(): string | null {
-  return useSyncExternalStore(
-    subscribeTokenUser,
-    () => readUserId(getAccessToken()),
-    () => null,
-  );
-}
 
 /**
  * Holds back everything the editor does (page fetch, draft creation, presence,

@@ -14,6 +14,7 @@
 #                                                      <n> counts against the worktree's release line)
 #   REVIEW_THRESHOLD: <n> impl commits since <sha>    (lane C — act: /crowi-review <sha>..main)
 #   NEW_DEPENDABOT: #<num> <severity> <package>       (lane D — act: report; /crowi-deps is the fixer)
+#   NEW_DEPENDABOT_PR: #<num> <title>                 (lane D — act: /crowi-deps, which redoes the update on main)
 #   NEW_FLAKY_ISSUE: #<num> <title>                   (lane F — act: report only; fix is /crowi-fix)
 #   UPDATED_FLAKY_ISSUE: #<num> <title>               (lane F — act: report only; fix is /crowi-fix)
 #   MAIN_INFRA_CHANGED: <sha> [<areas>] -> <ids>      (lane G — act: ask those worktree roles to merge their line;
@@ -65,7 +66,7 @@ case "${1:-}" in
   --until-event) UNTIL_EVENT=1 ;;
 esac
 
-seen_ready="" seen_stall="" seen_review="" seen_dep="" seen_flake="" seen_backlog="" infra_base=""
+seen_ready="" seen_stall="" seen_review="" seen_dep="" seen_dep_pr="" seen_flake="" seen_backlog="" infra_base=""
 flake_baseline_seeded=0
 has() { case " $2 " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 
@@ -77,6 +78,7 @@ if [ -f "$SEEN_FILE" ]; then
       stall) seen_stall="$seen_stall $key" ;;
       review) seen_review="$seen_review $key" ;;
       dep) seen_dep="$seen_dep $key" ;;
+      dep-pr) seen_dep_pr="$seen_dep_pr $key" ;;
       flake) seen_flake="$seen_flake $key" ;;
       backlog) seen_backlog="$seen_backlog $key" ;;
       flake-seeded) flake_baseline_seeded=1 ;;
@@ -175,7 +177,7 @@ EOF
     fi
   fi
 
-  # ---- lane D: new dependabot alerts (every DEP_EVERY passes) --------------
+  # ---- lane D: new dependabot alerts and PRs (every DEP_EVERY passes) ------
   if [ $((pass % DEP_EVERY)) -eq 0 ] && command -v gh >/dev/null 2>&1; then
     known="$(jq -r '(.knownDependabotAlerts // []) | join(" ")' "$STATE" 2>/dev/null)"
     alerts="$(gh api repos/crowi/crowi/dependabot/alerts --paginate -X GET -f state=open \
@@ -186,6 +188,14 @@ EOF
       has "$num" "$seen_dep" || { emit "NEW_DEPENDABOT: #$num $sev $pkg"; seen_dep="$seen_dep $num"; remember dep "$num"; }
     done <<EOF
 $alerts
+EOF
+    dep_prs="$(gh pr list --repo crowi/crowi --author app/dependabot --state open --json number,title \
+      --jq '.[] | "\(.number)\t\(.title)"' 2>/dev/null)"
+    while IFS=$'\t' read -r num title; do
+      [ -n "$num" ] || continue
+      has "$num" "$seen_dep_pr" || { emit "NEW_DEPENDABOT_PR: #$num $title"; seen_dep_pr="$seen_dep_pr $num"; remember dep-pr "$num"; }
+    done <<EOF
+$dep_prs
 EOF
   fi
 

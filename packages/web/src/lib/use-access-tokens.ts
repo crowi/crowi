@@ -14,6 +14,14 @@ export const accessTokenKeys = {
   all: ['access-tokens'] as const,
 };
 
+/** The account protects itself with a second factor, and its sign-in is no longer recent enough to make a token. */
+export class AccessTokenRecentAuthError extends Error {
+  constructor() {
+    super('A recent sign-in is required to create an access token');
+    this.name = 'AccessTokenRecentAuthError';
+  }
+}
+
 export function useAccessTokens() {
   return useQuery({
     queryKey: accessTokenKeys.all,
@@ -35,6 +43,10 @@ export function useCreateAccessToken() {
       const response = await apiClient.me['access-tokens'].$post({ json: data });
       if (response.status === 201) {
         return response.json();
+      }
+      if (response.status === 409) {
+        const body = (await response.json()) as { error?: { code?: string } };
+        if (body.error?.code === 'PASSKEY_RECENT_AUTH_REQUIRED') throw new AccessTokenRecentAuthError();
       }
       if (response.status === 400) {
         const body = (await response.json()) as { error?: { message?: string } };

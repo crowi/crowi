@@ -77,6 +77,18 @@ const confirmUnlink = () => {
 };
 
 describe('LinkedAccountsSection', () => {
+  it('keeps a connected provider that cannot be used now, offering only to disconnect it', () => {
+    useAuthProviders.mockReturnValue({ data: [] });
+    useLinkedAuthProviders.mockReturnValue({ data: [{ provider: 'google', label: 'Google' }] });
+    render(<LinkedAccountsSection />);
+
+    expect(screen.getByText('Google')).toBeInTheDocument();
+    expect(screen.getByText('今は使えません')).toBeInTheDocument();
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    confirmUnlink();
+    expect(unlinkMutate).toHaveBeenCalledWith('google');
+  });
+
   it('renders nothing when the instance has no federated providers', () => {
     useAuthProviders.mockReturnValue({ data: [] });
     const { container } = render(<LinkedAccountsSection />);
@@ -93,7 +105,7 @@ describe('LinkedAccountsSection', () => {
   });
 
   it('offers Unlink for a connected provider', () => {
-    useLinkedAuthProviders.mockReturnValue({ data: ['google'] });
+    useLinkedAuthProviders.mockReturnValue({ data: [{ provider: 'google', label: 'Google' }] });
     render(<LinkedAccountsSection />);
 
     expect(screen.getByText('連携済み')).toBeInTheDocument();
@@ -173,7 +185,7 @@ describe('LinkedAccountsSection', () => {
   });
 
   it('only unlinks after the confirmation is accepted', () => {
-    useLinkedAuthProviders.mockReturnValue({ data: ['google'] });
+    useLinkedAuthProviders.mockReturnValue({ data: [{ provider: 'google', label: 'Google' }] });
     render(<LinkedAccountsSection />);
 
     fireEvent.click(screen.getByRole('button', { name: /連携を解除/ }));
@@ -184,7 +196,7 @@ describe('LinkedAccountsSection', () => {
   });
 
   it('unlinks the confirmed provider', () => {
-    useLinkedAuthProviders.mockReturnValue({ data: ['google'] });
+    useLinkedAuthProviders.mockReturnValue({ data: [{ provider: 'google', label: 'Google' }] });
     render(<LinkedAccountsSection />);
 
     confirmUnlink();
@@ -196,7 +208,7 @@ describe('LinkedAccountsSection', () => {
   // message is shown verbatim and the row stays as it was — no optimistic
   // flip to "not linked".
   it('shows the server refusal and keeps the provider linked', () => {
-    useLinkedAuthProviders.mockReturnValue({ data: ['google'] });
+    useLinkedAuthProviders.mockReturnValue({ data: [{ provider: 'google', label: 'Google' }] });
     useUnlinkAuthProvider.mockReturnValue({
       mutate: unlinkMutate,
       isPending: false,

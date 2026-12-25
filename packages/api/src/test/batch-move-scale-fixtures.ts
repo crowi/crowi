@@ -9,7 +9,7 @@ import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
 import request from 'supertest';
 
-/** A loaded machine takes minutes to seal and move 500 Pages. */
+/** A loaded machine takes minutes to seal and move Pages by the hundred. */
 export const SCALE_TIMEOUT_MS = 600_000;
 
 /** The shared setup of the size-limit suites of `/pages/batch-moves*`. Call inside a `describe`. */

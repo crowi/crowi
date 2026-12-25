@@ -1,5 +1,17 @@
 import type { MailCatalog } from './index';
 
+const twoFactorRemoved = {
+  subject: 'Two-step verification was removed from your {{ appTitle }} account',
+  preheader: 'Two-step verification was removed',
+  heading: 'Two-step verification was removed',
+  intro:
+    'An administrator removed every authenticator app, backup code and passkey from your account. You were signed out on every device, and your personal access tokens and authorized apps no longer work. Password reset links already sent no longer work. This did not change your password. If you cannot sign in, reset your password from the sign-in page. After you sign in, set up two-step verification again in your settings.',
+  ignoreNote: 'If you did not ask for this, reset your password right away and contact your administrator.',
+};
+
+const passkeyNote =
+  'Your passkeys no longer work. Do not pick them even if the sign-in screen suggests them; sign in with your password or an external account. You can delete the passkeys left on your devices.';
+
 export const en: MailCatalog = {
   invite: {
     subject: "You're invited to {{ appTitle }}",
@@ -65,6 +77,8 @@ export const en: MailCatalog = {
     intro: 'A passkey can no longer be used to sign in to your account.',
     ignoreNote: "If you didn't expect this, contact your administrator.",
   },
+  twoFactorRemoved,
+  twoFactorRemovedWithPasskeys: { ...twoFactorRemoved, intro: `${twoFactorRemoved.intro} ${passkeyNote}` },
   adminApprovalPending: {
     subject: 'A new user is awaiting approval on {{ appTitle }}',
     preheader: 'A self-registered user needs your approval.',

@@ -494,7 +494,7 @@ describe('/me/passkeys', () => {
       expect(sendNotice).toHaveBeenCalledWith(user.email, expect.anything(), 'added');
 
       const listed = await list(added.accessToken);
-      expect(listed.body).toMatchObject({ hasPassword: true, localSignInAllowed: true, totpEnabled: false, capability: { available: true } });
+      expect(listed.body).toMatchObject({ hasPassword: true, totpEnabled: false, capability: { available: true } });
       const [summary] = listed.body.passkeys;
       expect(Object.keys(summary).sort()).toEqual(['createdAt', 'id', 'lastUsedAt', 'name', 'rpId', 'usableHere']);
       expect(JSON.stringify(listed.body)).not.toContain(added.key.credentialId);
@@ -552,7 +552,7 @@ describe('/me/passkeys', () => {
       expect((await webCall('delete', `/me/passkeys/${id}`, passkeySession.accessToken)).status).toBe(200);
     });
 
-    it('keeps another public URL’s key listed and removable, and refuses changes once local sign-in is off', async () => {
+    it('keeps another public URL’s key listed and removable, and ignores the retired v1 sign-in keys', async () => {
       const user = await createPasskeyUser();
       const added = await registerPasskey(user.accessToken);
       await crowi.model('User').collection.updateOne({ _id: user.id }, { $set: { 'mfa.passkeys.0.rpId': 'old.example.com' } });
@@ -561,15 +561,18 @@ describe('/me/passkeys', () => {
       expect((await signInWithPasskey(added.key)).status).toBe(401);
 
       crowi.getConfig().crowi['auth:disablePasswordAuth'] = true;
+      crowi.getConfig().crowi['auth:requireThirdPartyAuth'] = true;
       try {
-        const off = await list(added.accessToken);
-        expect(off.body).toMatchObject({ localSignInAllowed: false, capability: { available: true }, passkeys: [{ id: summary.id }] });
-        expect(codeOf(await webCall('delete', `/me/passkeys/${summary.id}`, added.accessToken))).toBe('PASSKEY_NOT_ELIGIBLE');
-        expect(codeOf(await startRegistration(added.accessToken))).toBe('PASSKEY_NOT_ELIGIBLE');
+        const listed = await list(added.accessToken);
+        expect(listed.body).not.toHaveProperty('localSignInAllowed');
+        expect(listed.body).toMatchObject({ capability: { available: true }, passkeys: [{ id: summary.id }] });
+        expect((await webCall('patch', `/me/passkeys/${summary.id}`, added.accessToken).send({ name: 'Kept' })).status).toBe(200);
+        expect((await startRegistration(added.accessToken)).status).toBe(200);
+        expect((await webCall('delete', `/me/passkeys/${summary.id}`, added.accessToken)).status).toBe(200);
       } finally {
-        crowi.getConfig().crowi['auth:disablePasswordAuth'] = false;
+        delete crowi.getConfig().crowi['auth:disablePasswordAuth'];
+        delete crowi.getConfig().crowi['auth:requireThirdPartyAuth'];
       }
-      expect((await webCall('delete', `/me/passkeys/${summary.id}`, added.accessToken)).status).toBe(200);
     });
 
     it('keeps the keys through a password change, a logout and a failed reset (R1 to R3, R7)', async () => {

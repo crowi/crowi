@@ -56,10 +56,13 @@ describe('/me/two-factor', () => {
   const currentCode = (secret: string) => totpCodeForTest(secret, new Date());
   const codeOf = (res: request.Response) => res.body.error?.code;
 
-  async function issuePat(token: string): Promise<string> {
+  async function issuePat(userId: Types.ObjectId): Promise<string> {
+    // An enrolled account makes a token only from a session that just signed in with its second factor.
+    const user = (await crowi.model('User').findById(userId))!;
+    const { accessToken } = createJwtUtil(crowi).generateTokens(user, { amr: ['pwd', 'otp'], authTime: Math.floor(Date.now() / 1000) });
     const res = await request(app)
       .post('/api/me/access-tokens')
-      .set(authHeaders(token))
+      .set(authHeaders(accessToken))
       .send({ name: 'pat', scopes: ['profile:read', 'profile:write'] });
     expect(res.status).toBe(201);
     return res.body.token;
@@ -135,7 +138,7 @@ describe('/me/two-factor', () => {
 
     it('is only for a web session sent in the Authorization header', async () => {
       const user = await newUser();
-      const pat = await issuePat(user.token);
+      const pat = await issuePat(user.id);
       for (const token of [pat, await issueOAuth(user.id)]) {
         const res = await status(token);
         expect([res.status, codeOf(res)]).toEqual([403, 'FORBIDDEN']);
@@ -359,7 +362,7 @@ describe('/me/two-factor', () => {
 
   it('regenerate replaces the codes, keeps the session assurance and leaves API credentials alive', async () => {
     const user = await newUser({ enrolled: true });
-    const pat = await issuePat(user.token);
+    const pat = await issuePat(user.id);
     const oauth = await issueOAuth(user.id);
     const session = createJwtUtil(crowi).generateTokens((await crowi.model('User').findById(user.id))!, {
       amr: ['pwd', 'otp'],
@@ -388,7 +391,7 @@ describe('/me/two-factor', () => {
 
   it('disable removes the secret, returns no token and leaves API credentials alive', async () => {
     const user = await newUser({ enrolled: true });
-    const pat = await issuePat(user.token);
+    const pat = await issuePat(user.id);
     const oauth = await issueOAuth(user.id);
     const before = await userRow(user.id);
 
@@ -509,7 +512,7 @@ describe('/me/two-factor', () => {
     it('bounds the code checking routes per user and counts nothing else', async () => {
       const user = await newUser({ enrolled: true });
       const other = await newUser({ enrolled: true });
-      const pat = await issuePat(user.token);
+      const pat = await issuePat(user.id);
 
       for (let i = 0; i < 11; i++) {
         expect((await attempt(pat)).status).toBe(403);

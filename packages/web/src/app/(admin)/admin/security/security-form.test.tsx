@@ -30,6 +30,7 @@ const BASE_SETTINGS: SecuritySettings = {
   linkCardEnabled: true,
   htmlSanitizationEnabled: true,
   trustedProxyCidrs: [],
+  registrationMethods: 'all',
 };
 
 afterEach(() => {

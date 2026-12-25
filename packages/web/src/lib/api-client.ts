@@ -1,6 +1,6 @@
 import { createClient } from '@crowi/api-contract';
 import { clearTokens, storeTokens } from './auth-token';
-import { allowEditorToken, getEditorOwner, mayClearEditorTokens, readUserId } from './editor-reauth-account';
+import { allowEditorToken, getEditorOwner, mayClearEditorTokens, readClaims, readUserId } from './editor-reauth-account';
 import { API_TIMEOUT_MS, fetchWithTimeout } from './fetch-timeout';
 import { env } from './runtime-env';
 import { notifyTokenRefreshed } from './token-refresh-notifier';
@@ -271,10 +271,12 @@ const PREAUTH_COOKIE_PATHS = [
 const PREAUTH_COOKIE_PATH_SET = new Set(PREAUTH_COOKIE_PATHS.flatMap((path) => [path, `/api${path}`]));
 
 /**
- * The second-factor and passkey sign-in requests are never authenticated by the ambient session: a refresh-and-resend
- * after their 401 would spend a second attempt (or challenge) for one try.
+ * The sign-in requests are never authenticated by the ambient session: a refresh-and-resend after their 401 would
+ * spend a second attempt (or challenge) for one try.
  */
-const CREDENTIALLESS_PATH_SET = new Set([TWO_FACTOR_VERIFY_PATH, PASSKEY_OPTIONS_PATH, PASSKEY_VERIFY_PATH].flatMap((path) => [path, `/api${path}`]));
+const CREDENTIALLESS_PATH_SET = new Set(
+  ['/auth/login', '/auth/passkeys/capability', TWO_FACTOR_VERIFY_PATH, PASSKEY_OPTIONS_PATH, PASSKEY_VERIFY_PATH].flatMap((path) => [path, `/api${path}`]),
+);
 
 /**
  * Normalises a bare relative path (same-origin, `resolveApiUrl` returns it
@@ -342,11 +344,30 @@ export const apiFetchWithTimeout =
   (input, init) =>
     authenticatedFetch(input, init, timeoutMs);
 
-type FetchArgs = Parameters<typeof fetch>;
+/**
+ * A request of the passkey settings, bound to the account that started it: the
+ * first send and the resend after a refresh both check the stored pair and the
+ * bearer that goes on the wire, and send nothing for anyone else.
+ */
+export const apiFetchForPasskeys =
+  (ownerId: string, isActive: () => boolean): typeof fetch =>
+  (input, init) =>
+    authenticatedFetch(input, init, API_TIMEOUT_MS, (bearer) => {
+      if (!isActive()) return false;
+      const access = readClaims(bearer);
+      if (access?.userId !== ownerId || access.type !== 'access') return false;
+      const refreshToken = localStorage.getItem('refreshToken');
+      if (!refreshToken) return true;
+      const refresh = readClaims(refreshToken);
+      return refresh?.userId === ownerId && refresh.type === 'refresh';
+    });
 
-const authenticatedFetch = async (input: FetchArgs[0], init: FetchArgs[1], timeoutMs: number): Promise<Response> => {
+type FetchArgs = Parameters<typeof fetch>;
+type AllowBearer = (bearer: string) => boolean;
+
+const authenticatedFetch = async (input: FetchArgs[0], init: FetchArgs[1], timeoutMs: number, allowBearer?: AllowBearer): Promise<Response> => {
   try {
-    return await fetchWithSession(input, init, timeoutMs);
+    return await fetchWithSession(input, init, timeoutMs, allowBearer);
   } catch (error) {
     // Always a 5xx: callers drop the session on a 4xx from the auth endpoints.
     if (error instanceof RefreshUnavailableError) {
@@ -356,7 +377,7 @@ const authenticatedFetch = async (input: FetchArgs[0], init: FetchArgs[1], timeo
   }
 };
 
-const fetchWithSession = async (input: FetchArgs[0], init: FetchArgs[1], timeoutMs: number): Promise<Response> => {
+const fetchWithSession = async (input: FetchArgs[0], init: FetchArgs[1], timeoutMs: number, allowBearer?: AllowBearer): Promise<Response> => {
   // `apiClient` is created with a RELATIVE base (`/api`). Resolve
   // through `resolveApiUrl` here — at call time, after the root layout's
   // inline env script has set `window.__ENV` — so a cross-origin
@@ -372,10 +393,9 @@ const fetchWithSession = async (input: FetchArgs[0], init: FetchArgs[1], timeout
   const isRefreshEndpoint = pathname === REFRESH_PATH || pathname === `/api${REFRESH_PATH}`;
   // A request that starts inside an editor stays bound to that account, even if the editor is gone before it is resent.
   const ownerAtStart = getEditorOwner();
-  // The editor's own sign-in must not carry, refresh or retry with whatever session is stored.
-  const isEditorLogin = ownerAtStart !== undefined && (pathname === '/auth/login' || pathname === '/api/auth/login');
-  const isCredentialless = CREDENTIALLESS_PATH_SET.has(pathname) || isEditorLogin;
-  const mayUse = (token: string) => allowEditorToken(token) && (ownerAtStart === undefined || readUserId(token) === ownerAtStart);
+  const isCredentialless = CREDENTIALLESS_PATH_SET.has(pathname);
+  const mayUseSession = (token: string) => allowEditorToken(token) && (ownerAtStart === undefined || readUserId(token) === ownerAtStart);
+  const mayUse = (token: string) => mayUseSession(token) && (allowBearer?.(token) ?? true);
   const requestInit = PREAUTH_COOKIE_PATH_SET.has(pathname) ? { ...init, credentials: init?.credentials ?? 'include' } : init;
 
   const headers = new Headers(init?.headers);
@@ -442,7 +462,7 @@ const fetchWithSession = async (input: FetchArgs[0], init: FetchArgs[1], timeout
     const refreshToken = localStorage.getItem('refreshToken');
     if (!refreshToken) {
       if (getEditorOwner() !== undefined && !isPublicPath(pathname)) allowEditorToken(null);
-    } else if (ownerAtStart === undefined || mayUse(refreshToken)) {
+    } else if (ownerAtStart === undefined || mayUseSession(refreshToken)) {
       const newAccessToken = await acquireRefreshedToken();
       if (newAccessToken && mayUse(newAccessToken)) {
         headers.set('authorization', `Bearer ${newAccessToken}`);

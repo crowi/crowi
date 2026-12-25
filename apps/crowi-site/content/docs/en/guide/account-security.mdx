@@ -1,6 +1,6 @@
 ---
 title: Account and security
-description: Changing your password, two-step verification, personal access tokens, authorized apps and linked accounts
+description: Changing your password, two-step verification, passkeys, personal access tokens, authorized apps and linked accounts
 ---
 
 import { Callout } from 'fumadocs-ui/components/callout';
@@ -45,9 +45,25 @@ When you don't have your authenticator app, choose **Use a backup code** on the 
 
 ### If you lost your device
 
-If you have **at least two** backup codes left, sign in with one, turn two-step verification off with another, and set it up again on the new device. The code you signed in with is used up, so turning it off takes a second one. With only one code left you can still sign in, but you can neither turn two-step verification off nor make new codes. In that case, or with no codes at all, ask your administrator: they can [remove it from your account](/docs/en/reference/admin-cli).
+If you have **at least two** backup codes left, sign in with one, turn two-step verification off with another, and set it up again on the new device. The code you signed in with is used up, so turning it off takes a second one. With only one code left you can still sign in, but you can neither turn two-step verification off nor make new codes. In that case, or with no codes at all, ask your administrator: they can [remove it from your account in the admin panel](/docs/en/operations/admin#users). That removes your passkeys too. A removed passkey stays on your device or in your password manager and may still be suggested by the email field's autofill, but it no longer works, so delete it there.
 
 The server needs HTTPS in production and an encryption key. If the screen says two-step verification can't be turned on, pass the message on to your administrator.
+
+## Passkeys
+
+A passkey lets you sign in by verifying yourself on your device (screen lock, fingerprint, a security key and so on) instead of typing a password. You manage them in the **Passkeys** card on the Security & integrations tab, up to ten per account. A passkey works only at the address it was added at.
+
+- **Adding one asks who you are every time.** Enter your password (and a verification code or backup code when two-step verification is on), or verify with a passkey you already have. You then create the passkey in the browser's prompt and give it a name (you can rename it later). You need a password on this wiki to add one.
+- **Signing in** uses the **Sign in with a passkey** button on the sign-in screen, without an email address. It is also offered when your session expires while you are editing; only the account that opened the editor can continue it. In browsers that support it, you can also pick a passkey from the autofill suggestions of the email field.
+- **Two-step verification.** A passkey signs you in on its own: no verification code is asked for, even with two-step verification on.
+- **Removing** a passkey stops it from working for this wiki. A copy left on your device or in your password manager has to be removed there. Renaming or removing may ask you to sign in again with the same account first.
+- Adding or removing a passkey **signs out your other web sessions**. Personal access tokens and authorized apps keep working.
+- Changing your password, turning two-step verification on and signing out keep your passkeys.
+- **Completing a password reset from the emailed link removes every passkey** of the account, whatever address it was added at. Asking for the email alone does not.
+
+If you lose the device that holds your passkey, sign in with your password (and a verification code or backup code) or with another passkey, then remove the lost one.
+
+If the wiki moves to another host name, passkeys added at the old one can't be used. Sign in the way you did before, remove the ones you no longer need and add new ones. The card shows which keys belong to another address.
 
 ## Personal access tokens
 
@@ -60,6 +76,7 @@ For [Using Crowi from AI tools (MCP)](./mcp), tools on your computer such as Cla
 - The token itself (`crowi_pat_…`) is shown **once, at creation**. The server stores only a hash, so it can never be shown again — copy it before closing the dialog.
 - The list shows each token's scopes, expiry and last use, so you can spot one nothing uses and revoke it. Revoking one token does not affect the others.
 - Admin-only scopes cannot be attached to a token.
+- An account with two-step verification or a passkey needs a sign-in within the last 5 minutes to create a token; otherwise you sign in again inside the dialog. Nothing changes for accounts that use neither.
 
 <Callout type="warn">
   A token is as powerful as your password. If one might have leaked, revoke it and issue a new one. **Changing your password does not revoke tokens** (resetting it through the emailed link does) — and revoking a token does not touch your login sessions.
@@ -105,7 +122,9 @@ If you leave the flow part-way it expires within a few minutes; start again from
 
 ### Unlinking
 
-To unlink, you must be able to sign in with a password. Unlinking is refused when you have no password set, or when password sign-in is disabled for the whole instance. Only the presence of a password counts: having another provider linked does not qualify.
+To unlink, you must be able to sign in with a password. Unlinking is refused when you have no password set. Only the presence of a password counts: having another provider linked does not qualify.
+
+An external account that an administrator switched off is shown as "Not available right now". It cannot be used to sign in or to link, but you can still unlink it.
 
 If you cannot unlink because you have no password, ask an administrator. An administrator can also unlink an account that has no password; a link to set one is then mailed to your address.
 

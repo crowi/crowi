@@ -2,7 +2,7 @@ import type Crowi from 'src/crowi';
 import { crowi } from 'src/test/setup';
 import * as loggerModule from 'src/util/logger';
 
-import { reportPasskeyCapabilityAtBoot, resolvePasskeyCapability, resolvePublicPasskeyCapability } from './passkey-capability';
+import { reportPasskeyCapabilityAtBoot, resolvePasskeyCapability } from './passkey-capability';
 
 const resolve = (webUrl: string | null, nodeEnv = 'production') =>
   resolvePasskeyCapability({
@@ -37,19 +37,6 @@ describe('passkey capability', () => {
     ['https://wiki_team.example.com', 'INVALID_RP_ID'],
   ])('refuses %s', (url, reason) => {
     expect(resolve(url)).toEqual({ available: false, reason });
-  });
-
-  it('reports the sign-in settings only to the public function', () => {
-    const previous = crowi.federatedAuthPublicUrls;
-    crowi.federatedAuthPublicUrls = { webUrl: 'https://wiki.example.com', apiUrl: 'https://wiki.example.com' };
-    crowi.getConfig().crowi['auth:disablePasswordAuth'] = true;
-    try {
-      expect(resolvePasskeyCapability(crowi)).toMatchObject({ available: true });
-      expect(resolvePublicPasskeyCapability(crowi)).toEqual({ available: false, reason: 'LOCAL_SIGN_IN_DISABLED' });
-    } finally {
-      crowi.getConfig().crowi['auth:disablePasswordAuth'] = false;
-      crowi.federatedAuthPublicUrls = previous;
-    }
   });
 
   it('logs the outcome at boot, warns how many accounts hold keys of another RP, and never throws', async () => {

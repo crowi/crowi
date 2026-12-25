@@ -100,6 +100,10 @@ components:
         - INVALID_CREDENTIALS
         - REFRESH_TOKEN_REQUIRED
         - REGISTRATION_CLOSED
+        - REGISTRATION_EXTERNAL_ONLY
+        - PROVIDER_DISABLED
+        - NO_USABLE_PROVIDER
+        - WOULD_LOCK_OUT_SELF
         - FEDERATED_HANDOFF_INVALID
         - FEDERATED_HANDOFF_CONSUMED
         - FEDERATED_IDENTITY_IN_USE
@@ -1029,7 +1033,6 @@ components:
                 - PUBLIC_URL_UNAVAILABLE
                 - INSECURE_ORIGIN
                 - INVALID_RP_ID
-                - LOCAL_SIGN_IN_DISABLED
           required:
             - available
             - reason
@@ -1064,7 +1067,6 @@ components:
                     - PUBLIC_URL_UNAVAILABLE
                     - INSECURE_ORIGIN
                     - INVALID_RP_ID
-                    - LOCAL_SIGN_IN_DISABLED
               required:
                 - available
                 - reason
@@ -1096,15 +1098,12 @@ components:
               - lastUsedAt
         hasPassword:
           type: boolean
-        localSignInAllowed:
-          type: boolean
         totpEnabled:
           type: boolean
       required:
         - capability
         - passkeys
         - hasPassword
-        - localSignInAllowed
         - totpEnabled
     PasskeySummary:
       type: object
@@ -5947,6 +5946,22 @@ components:
                 required:
                   - state
                   - code
+              twoFactor:
+                type: object
+                properties:
+                  enabled:
+                    type: boolean
+                  passkeyCount:
+                    type: integer
+                    minimum: 0
+                  backupCodesSaved:
+                    type:
+                      - boolean
+                      - 'null'
+                required:
+                  - enabled
+                  - passkeyCount
+                  - backupCodesSaved
             required:
               - _id
               - username
@@ -5955,6 +5970,7 @@ components:
               - createdAt
               - linkedProviders
               - home
+              - twoFactor
         pager:
           type: object
           properties:
@@ -18212,6 +18228,12 @@ paths:
                       $ref: '#/components/schemas/Capability'
                   canSelfRegister:
                     type: boolean
+                  registration:
+                    type: string
+                    enum:
+                      - open
+                      - external-only
+                      - closed
                   rendererStylesheets:
                     type: array
                     items:
@@ -18242,6 +18264,7 @@ paths:
                   - apiVersion
                   - capabilities
                   - canSelfRegister
+                  - registration
                   - rendererStylesheets
                   - artifactDelivery
                   - authorityMode
@@ -18672,7 +18695,9 @@ paths:
                 required:
                   - error
         '403':
-          description: Registration is closed by the admin
+          description: >-
+            Registration is closed by the admin, the address is not allowed, or
+            only external accounts may register (REGISTRATION_EXTERNAL_ONLY)
           content:
             application/json:
               schema:
@@ -19687,6 +19712,8 @@ paths:
                       properties:
                         provider:
                           type: string
+                        label:
+                          type: string
                       required:
                         - provider
                 required:
@@ -20497,7 +20524,6 @@ paths:
                       code:
                         type: string
                         enum:
-                          - FEDERATED_UNLINK_DISABLED
                           - PASSWORD_REQUIRED
                       message:
                         type: string
@@ -20709,8 +20735,8 @@ paths:
                   - error
         '409':
           description: >-
-            Username/email already taken, or the identity is already linked to a
-            different user
+            Username/email already taken, the identity is already linked to a
+            different user, or the provider was switched off (PROVIDER_DISABLED)
           content:
             application/json:
               schema:
@@ -22508,6 +22534,34 @@ paths:
                           - FORBIDDEN
                       message:
                         type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '409':
+          description: >-
+            The account uses two-factor authentication or a passkey and has not
+            signed in within the last five minutes
+            (PASSKEY_RECENT_AUTH_REQUIRED)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        anyOf:
+                          - $ref: '#/components/schemas/ErrorCode'
+                          - type: string
+                            enum:
+                              - FORBIDDEN
+                              - PAYLOAD_TOO_LARGE
+                      message:
+                        type: string
+                      details: {}
                     required:
                       - code
                       - message
@@ -24439,7 +24493,6 @@ paths:
                           - PUBLIC_URL_UNAVAILABLE
                           - INSECURE_ORIGIN
                           - INVALID_RP_ID
-                          - LOCAL_SIGN_IN_DISABLED
                     required:
                       - available
                       - reason
@@ -24839,7 +24892,6 @@ paths:
                               - PUBLIC_URL_UNAVAILABLE
                               - INSECURE_ORIGIN
                               - INVALID_RP_ID
-                              - LOCAL_SIGN_IN_DISABLED
                         required:
                           - available
                           - reason
@@ -24871,15 +24923,12 @@ paths:
                         - lastUsedAt
                   hasPassword:
                     type: boolean
-                  localSignInAllowed:
-                    type: boolean
                   totpEnabled:
                     type: boolean
                 required:
                   - capability
                   - passkeys
                   - hasPassword
-                  - localSignInAllowed
                   - totpEnabled
         '401':
           description: Authentication required
@@ -98724,6 +98773,392 @@ paths:
                       - message
                 required:
                   - error
+  /pages/{pageId}/embedded-artifacts:
+    post:
+      tags:
+        - attachment
+      security:
+        - bearerAuth: []
+      summary: Add an HTML component to a page from its source text
+      description: >-
+        Checks the HTML with the artifact rules and stores it as an attachment
+        of the page. The page body is not changed: write the returned `markdown`
+        into it as its own paragraph to show the component. Requires the
+        `attachments:write` scope.
+      parameters:
+        - schema:
+            type: string
+            description: Page id (24-char hex ObjectId)
+            example: 507f1f77bcf86cd799439011
+          required: true
+          description: Page id (24-char hex ObjectId)
+          name: pageId
+          in: path
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+                  pattern: ^[^\u0000-\u001f\u007f]+$
+                  description: The title of the frame shown in the page.
+                html:
+                  type: string
+                  minLength: 1
+                  description: 'The HTML itself: a fragment or a complete document.'
+              required:
+                - title
+                - html
+      responses:
+        '201':
+          description: Attachment created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  attachment:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      originalName:
+                        type: string
+                      fileFormat:
+                        type: string
+                      fileSize:
+                        type: integer
+                      url:
+                        type: string
+                      createdAt:
+                        type: string
+                    required:
+                      - id
+                      - originalName
+                      - fileFormat
+                      - fileSize
+                      - url
+                      - createdAt
+                  url:
+                    type: string
+                  markdown:
+                    type: string
+                required:
+                  - attachment
+                  - url
+                  - markdown
+        '400':
+          description: >-
+            Invalid page id (`INVALID_PAGE_ID`) or invalid request body
+            (`VALIDATION_ERROR`)
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - INVALID_PAGE_ID
+                              - PAGE_NOT_FOUND
+                              - FILE_TOO_LARGE
+                              - DISALLOWED_MIME
+                              - UPLOAD_FAILED
+                              - UPLOAD_URL_INVALID
+                              - UPLOAD_FORBIDDEN
+                              - CONTENT_LENGTH_REQUIRED
+                              - SIZE_MISMATCH
+                              - EMPTY_BODY
+                              - PUBLIC_ORIGIN_UNSET
+                              - ARTIFACT_MIME_INVALID
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - VALIDATION_ERROR
+                          message:
+                            type: string
+                          details:
+                            type: object
+                            properties:
+                              fieldErrors:
+                                type: object
+                                additionalProperties:
+                                  type: array
+                                  items:
+                                    type: string
+                              formErrors:
+                                type: array
+                                items:
+                                  type: string
+                            required:
+                              - fieldErrors
+                              - formErrors
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: The credential lacks the `attachments:write` scope
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INSUFFICIENT_SCOPE
+                      message:
+                        type: string
+                      details:
+                        type: object
+                        properties:
+                          requiredScope:
+                            type: string
+                        required:
+                          - requiredScope
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '404':
+          description: Page not found or not granted (`PAGE_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INVALID_PAGE_ID
+                          - PAGE_NOT_FOUND
+                          - FILE_TOO_LARGE
+                          - DISALLOWED_MIME
+                          - UPLOAD_FAILED
+                          - UPLOAD_URL_INVALID
+                          - UPLOAD_FORBIDDEN
+                          - CONTENT_LENGTH_REQUIRED
+                          - SIZE_MISMATCH
+                          - EMPTY_BODY
+                          - PUBLIC_ORIGIN_UNSET
+                          - ARTIFACT_MIME_INVALID
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '413':
+          description: The HTML exceeds the upload size limit (`FILE_TOO_LARGE`)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INVALID_PAGE_ID
+                          - PAGE_NOT_FOUND
+                          - FILE_TOO_LARGE
+                          - DISALLOWED_MIME
+                          - UPLOAD_FAILED
+                          - UPLOAD_URL_INVALID
+                          - UPLOAD_FORBIDDEN
+                          - CONTENT_LENGTH_REQUIRED
+                          - SIZE_MISMATCH
+                          - EMPTY_BODY
+                          - PUBLIC_ORIGIN_UNSET
+                          - ARTIFACT_MIME_INVALID
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '422':
+          description: >-
+            The artifact upload was refused: ingest rule violation, HTML
+            artifact delivery not configured, or over the artifact size limit
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - ARTIFACT_WRITE_REJECTED
+                      reason:
+                        type: string
+                        enum:
+                          - BODY_TOO_LARGE
+                          - DOM_LIMIT_EXCEEDED
+                          - HTML_PARSE_ERROR
+                          - DOCTYPE_INVALID
+                          - DOCUMENT_STRUCTURE_INVALID
+                          - ELEMENT_FORBIDDEN
+                          - INLINE_CODE_CONTENT_INVALID
+                          - ATTRIBUTE_FORBIDDEN
+                          - META_FORBIDDEN
+                          - EXTERNAL_REFERENCE
+                          - FONT_REFERENCE_FORBIDDEN
+                          - SCRIPT_TYPE_FORBIDDEN
+                          - MODULE_SPECIFIER_FORBIDDEN
+                          - CSS_PARSE_ERROR
+                          - CSS_AT_RULE_FORBIDDEN
+                          - CSS_FUNCTION_FORBIDDEN
+                          - CSS_STRING_ARGUMENT_FORBIDDEN
+                          - URL_FORBIDDEN
+                          - CSS_VALUE_NODE_LIMIT_EXCEEDED
+                          - CSS_VALUE_DEPTH_EXCEEDED
+                          - CSS_SOURCE_TOO_LARGE
+                          - NORMALIZER_MARKER_INVALID
+                          - NORMALIZATION_NOT_IDEMPOTENT
+                          - CONTENT_TYPE_INVALID
+                          - CONTENT_TYPE_CONFLICT
+                          - ARTIFACT_DELIVERY_NOT_CONFIGURED
+                      ruleId:
+                        type: string
+                        pattern: ^AI-(R\d{2}[a-c]?|D0[1-3])$
+                      diagnosticCode:
+                        type: string
+                        enum:
+                          - PAGE_LINK_QUERY
+                          - PAGE_LINK_PERCENT_ENCODING
+                          - PAGE_LINK_RESERVED_ROUTE
+                          - PAGE_LINK_INVALID
+                          - PAGE_LINK_CONTEXT_FORBIDDEN
+                          - RESOURCE_REFERENCE_FORBIDDEN
+                      message:
+                        type: string
+                      target:
+                        type: string
+                    required:
+                      - code
+                      - reason
+                      - ruleId
+                      - message
+                required:
+                  - error
+        '429':
+          description: Per-user rate limit exceeded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    enum:
+                      - too_large
+                      - disallowed_type
+                      - DISALLOWED_MIME
+                      - rate_limited
+                      - no_permission
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: {}
+                required:
+                  - error
+                  - message
+        '500':
+          description: Storage failure (`UPLOAD_FAILED`)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INVALID_PAGE_ID
+                          - PAGE_NOT_FOUND
+                          - FILE_TOO_LARGE
+                          - DISALLOWED_MIME
+                          - UPLOAD_FAILED
+                          - UPLOAD_URL_INVALID
+                          - UPLOAD_FORBIDDEN
+                          - CONTENT_LENGTH_REQUIRED
+                          - SIZE_MISMATCH
+                          - EMPTY_BODY
+                          - PUBLIC_ORIGIN_UNSET
+                          - ARTIFACT_MIME_INVALID
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
   /search:
     get:
       tags:
@@ -108156,232 +108591,6 @@ paths:
                       - message
                 required:
                   - error
-  /admin/auth:
-    get:
-      tags:
-        - admin.auth
-      security:
-        - bearerAuth: []
-      summary: Get the current auth:* settings
-      responses:
-        '200':
-          description: Current authentication settings
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  requireThirdPartyAuth:
-                    type: boolean
-                  disablePasswordAuth:
-                    type: boolean
-                required:
-                  - requireThirdPartyAuth
-                  - disablePasswordAuth
-        '401':
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  error:
-                    type: object
-                    properties:
-                      code:
-                        type: string
-                        enum:
-                          - AUTHENTICATION_REQUIRED
-                      message:
-                        type: string
-                        enum:
-                          - Authentication is required
-                      redirectTo:
-                        type: string
-                    required:
-                      - code
-                      - message
-                required:
-                  - error
-        '403':
-          description: Admin permission required
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  error:
-                    type: object
-                    properties:
-                      code:
-                        type: string
-                        enum:
-                          - ADMIN_REQUIRED
-                      message:
-                        type: string
-                        enum:
-                          - Admin permission required
-                      redirectTo:
-                        type: string
-                    required:
-                      - code
-                      - message
-                required:
-                  - error
-        '500':
-          description: Internal server error
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  error:
-                    type: object
-                    properties:
-                      code:
-                        type: string
-                        enum:
-                          - INTERNAL_ERROR
-                      message:
-                        type: string
-                        enum:
-                          - Internal server error
-                    required:
-                      - code
-                      - message
-                required:
-                  - error
-    put:
-      tags:
-        - admin.auth
-      security:
-        - bearerAuth: []
-      summary: Update auth:* settings (requireThirdPartyAuth / disablePasswordAuth)
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                requireThirdPartyAuth:
-                  type: boolean
-                disablePasswordAuth:
-                  type: boolean
-              required:
-                - requireThirdPartyAuth
-                - disablePasswordAuth
-      responses:
-        '200':
-          description: Updated settings (re-read from in-memory cache)
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  requireThirdPartyAuth:
-                    type: boolean
-                  disablePasswordAuth:
-                    type: boolean
-                required:
-                  - requireThirdPartyAuth
-                  - disablePasswordAuth
-        '400':
-          description: >-
-            Enabling a third-party-dependent setting (requireThirdPartyAuth /
-            disablePasswordAuth) is rejected because third-party sign-in was
-            removed from core
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  error:
-                    type: object
-                    properties:
-                      code:
-                        type: string
-                        enum:
-                          - THIRD_PARTY_AUTH_UNAVAILABLE
-                      message:
-                        type: string
-                    required:
-                      - code
-                      - message
-                required:
-                  - error
-        '401':
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  error:
-                    type: object
-                    properties:
-                      code:
-                        type: string
-                        enum:
-                          - AUTHENTICATION_REQUIRED
-                      message:
-                        type: string
-                        enum:
-                          - Authentication is required
-                      redirectTo:
-                        type: string
-                    required:
-                      - code
-                      - message
-                required:
-                  - error
-        '403':
-          description: Admin permission required
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  error:
-                    type: object
-                    properties:
-                      code:
-                        type: string
-                        enum:
-                          - ADMIN_REQUIRED
-                      message:
-                        type: string
-                        enum:
-                          - Admin permission required
-                      redirectTo:
-                        type: string
-                    required:
-                      - code
-                      - message
-                required:
-                  - error
-        '500':
-          description: Internal server error
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  error:
-                    type: object
-                    properties:
-                      code:
-                        type: string
-                        enum:
-                          - INTERNAL_ERROR
-                      message:
-                        type: string
-                        enum:
-                          - Internal server error
-                    required:
-                      - code
-                      - message
-                required:
-                  - error
   /admin/auth/providers:
     get:
       tags:
@@ -108423,6 +108632,14 @@ paths:
                             - absent
                             - unconfigured
                             - configured
+                        enabled:
+                          type: boolean
+                        linkedUsers:
+                          type: integer
+                          minimum: 0
+                        usersWithoutOtherSignIn:
+                          type: integer
+                          minimum: 0
                       required:
                         - name
                         - plugin
@@ -108431,8 +108648,14 @@ paths:
                         - configured
                         - syncsExternalRoles
                         - directory
+                        - enabled
+                        - linkedUsers
+                        - usersWithoutOtherSignIn
+                  canSendPasswordReset:
+                    type: boolean
                 required:
                   - items
+                  - canSendPasswordReset
         '401':
           description: Authentication required
           content:
@@ -108478,6 +108701,235 @@ paths:
                           - Admin permission required
                       redirectTo:
                         type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+  /admin/auth/providers/{name}:
+    patch:
+      tags:
+        - admin.auth-providers
+      security:
+        - bearerAuth: []
+      summary: Switch a sign-in provider on or off
+      description: >-
+        Switching off keeps the client settings and the linked accounts, so
+        switching on again restores sign-in.
+      parameters:
+        - schema:
+            type: string
+          required: true
+          name: name
+          in: path
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+              required:
+                - enabled
+      responses:
+        '200':
+          description: The provider after the change
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  name:
+                    type: string
+                  plugin:
+                    type: string
+                  kind:
+                    type: string
+                    enum:
+                      - oauth2
+                      - oidc
+                  buttonLabel:
+                    type: string
+                  configured:
+                    type: boolean
+                  syncsExternalRoles:
+                    type: boolean
+                  directory:
+                    type: string
+                    enum:
+                      - absent
+                      - unconfigured
+                      - configured
+                  enabled:
+                    type: boolean
+                  linkedUsers:
+                    type: integer
+                    minimum: 0
+                  usersWithoutOtherSignIn:
+                    type: integer
+                    minimum: 0
+                required:
+                  - name
+                  - plugin
+                  - kind
+                  - buttonLabel
+                  - configured
+                  - syncsExternalRoles
+                  - directory
+                  - enabled
+                  - linkedUsers
+                  - usersWithoutOtherSignIn
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - VALIDATION_ERROR
+                      message:
+                        type: string
+                      details:
+                        type: object
+                        properties:
+                          fieldErrors:
+                            type: object
+                            additionalProperties:
+                              type: array
+                              items:
+                                type: string
+                          formErrors:
+                            type: array
+                            items:
+                              type: string
+                        required:
+                          - fieldErrors
+                          - formErrors
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: Admin web session required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - ADMIN_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Admin permission required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '404':
+          description: NOT_FOUND (no such sign-in provider)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - NOT_FOUND
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '409':
+          description: >-
+            WOULD_LOCK_OUT_SELF (you could no longer sign in) or
+            NO_USABLE_PROVIDER (registration is external-only and no provider
+            would be left); nothing was saved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        $ref: '#/components/schemas/ErrorCode'
+                      message:
+                        type: string
+                      details: {}
                     required:
                       - code
                       - message
@@ -109515,12 +109967,18 @@ paths:
                     type: array
                     items:
                       type: string
+                  registrationMethods:
+                    type: string
+                    enum:
+                      - all
+                      - external-only
                 required:
                   - registrationMode
                   - registrationWhiteList
                   - linkCardEnabled
                   - htmlSanitizationEnabled
                   - trustedProxyCidrs
+                  - registrationMethods
         '401':
           description: Authentication required
           content:
@@ -109603,9 +110061,9 @@ paths:
       description: >-
         Writes only the fields present in the body; an omitted field keeps its
         stored value. `{}` is a no-op 200. The saves run in order
-        (linkCardEnabled, registrationMode / registrationWhiteList,
-        htmlSanitizationEnabled, trustedProxyCidrs) and are not transactional: a
-        500 may leave earlier fields saved.
+        (linkCardEnabled, registrationMode / registrationWhiteList /
+        registrationMethods, htmlSanitizationEnabled, trustedProxyCidrs) and are
+        not transactional: a 500 may leave earlier fields saved.
       requestBody:
         content:
           application/json:
@@ -109630,6 +110088,11 @@ paths:
                   type: array
                   items:
                     type: string
+                registrationMethods:
+                  type: string
+                  enum:
+                    - all
+                    - external-only
       responses:
         '200':
           description: Updated settings (re-read from in-memory cache)
@@ -109656,12 +110119,18 @@ paths:
                     type: array
                     items:
                       type: string
+                  registrationMethods:
+                    type: string
+                    enum:
+                      - all
+                      - external-only
                 required:
                   - registrationMode
                   - registrationWhiteList
                   - linkCardEnabled
                   - htmlSanitizationEnabled
                   - trustedProxyCidrs
+                  - registrationMethods
         '400':
           description: >-
             Validation failed (an entry of trustedProxyCidrs is not an IP
@@ -109746,6 +110215,28 @@ paths:
                           - Admin permission required
                       redirectTo:
                         type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '409':
+          description: >-
+            NO_USABLE_PROVIDER (registrationMethods external-only needs a usable
+            sign-in provider; nothing was saved)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        $ref: '#/components/schemas/ErrorCode'
+                      message:
+                        type: string
+                      details: {}
                     required:
                       - code
                       - message
@@ -112129,6 +112620,22 @@ paths:
                           required:
                             - state
                             - code
+                        twoFactor:
+                          type: object
+                          properties:
+                            enabled:
+                              type: boolean
+                            passkeyCount:
+                              type: integer
+                              minimum: 0
+                            backupCodesSaved:
+                              type:
+                                - boolean
+                                - 'null'
+                          required:
+                            - enabled
+                            - passkeyCount
+                            - backupCodesSaved
                       required:
                         - _id
                         - username
@@ -112137,6 +112644,7 @@ paths:
                         - createdAt
                         - linkedProviders
                         - home
+                        - twoFactor
                   pager:
                     type: object
                     properties:
@@ -114291,6 +114799,252 @@ paths:
                       - message
                 required:
                   - error
+  /admin/users/{id}/reset-two-factor:
+    post:
+      tags:
+        - admin.users
+      security:
+        - bearerAuth: []
+      summary: Remove a user's two-factor authentication and passkeys
+      description: >-
+        Needs a sign-in of the administrator within the last five minutes. The
+        user is signed out everywhere, their personal access tokens and
+        authorized apps stop working, and they are mailed a notice. The password
+        and the account status stay as they are.
+      parameters:
+        - schema:
+            type: string
+          required: true
+          name: id
+          in: path
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+                  minLength: 1
+                  maxLength: 500
+              required:
+                - reason
+      responses:
+        '200':
+          description: 'Removed, or nothing to remove (`removed: false`)'
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      removed:
+                        type: boolean
+                        enum:
+                          - true
+                      auditRecorded:
+                        type: boolean
+                      mail:
+                        type: string
+                        enum:
+                          - sent
+                          - failed
+                      linkedProviders:
+                        type:
+                          - array
+                          - 'null'
+                        items:
+                          type: string
+                    required:
+                      - removed
+                      - auditRecorded
+                      - mail
+                      - linkedProviders
+                  - type: object
+                    properties:
+                      removed:
+                        type: boolean
+                        enum:
+                          - false
+                    required:
+                      - removed
+        '400':
+          description: Invalid id or reason
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - VALIDATION_ERROR
+                      message:
+                        type: string
+                      details:
+                        type: object
+                        properties:
+                          fieldErrors:
+                            type: object
+                            additionalProperties:
+                              type: array
+                              items:
+                                type: string
+                          formErrors:
+                            type: array
+                            items:
+                              type: string
+                        required:
+                          - fieldErrors
+                          - formErrors
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: Admin permission required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - ADMIN_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Admin permission required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '404':
+          description: User not found
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - NOT_FOUND
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '409':
+          description: >-
+            Refused: the target is the operating admin themself
+            (CANNOT_RESET_SELF), or the admin has to sign in again
+            (PASSKEY_RECENT_AUTH_REQUIRED)
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - CANNOT_RESET_SELF
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            anyOf:
+                              - $ref: '#/components/schemas/ErrorCode'
+                              - type: string
+                                enum:
+                                  - FORBIDDEN
+                                  - PAYLOAD_TOO_LARGE
+                          message:
+                            type: string
+                          details: {}
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
   /admin/users/{id}/resend-invite:
     post:
       tags:
@@ -114996,7 +115750,6 @@ paths:
                             type: string
                             enum:
                               - CANNOT_UNLINK_SELF
-                              - PASSWORD_AUTH_DISABLED
                           message:
                             type: string
                         required:

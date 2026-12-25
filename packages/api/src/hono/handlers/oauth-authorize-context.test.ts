@@ -23,7 +23,7 @@ const PAGE_PREFIX = '/oauth-authorize-context-test/';
 const CLI_REDIRECT = 'http://127.0.0.1:51234/callback';
 const CLAUDE = claudeAi.client_id;
 const CLAUDE_REDIRECT = claudeAi.redirect_uris[0];
-const BOTH = ['pages:read', 'pages:write'];
+const BOTH = ['pages:read', 'pages:write', 'attachments:write'];
 const READ_CHOICE = [...EXTERNAL_SCOPE_CHOICES.read];
 const READ_WRITE_CHOICE = [...EXTERNAL_SCOPE_CHOICES.read_write];
 const OPEN: ExternalOAuthPolicy = { enabled: true, allowedHosts: ['claude.ai'], scopeCap: 'read_write' };
@@ -153,7 +153,7 @@ describe('OAuth authorization context (/api/oauth/authorize)', () => {
       redirectTarget: 'http://127.0.0.1:51234',
       resource: null,
       account: { name: 'OAuth Context', username: 'oauth-context' },
-      scopes: BOTH,
+      scopes: ['pages:read', 'pages:write'],
       scopeChoice: null,
     });
     const setCookie = ([] as string[]).concat(res.headers['set-cookie'] ?? []).find((header) => header.startsWith(BINDING_COOKIE)) as string;
@@ -284,7 +284,7 @@ describe('OAuth authorization context (/api/oauth/authorize)', () => {
     expect((await approve(retried.handle, retried.cookie, READ_WRITE_CHOICE.join(' '))).status).toBe(200);
 
     const writeRequest = await open(claudeRequest({ scope: 'pages:write' }));
-    expect(writeRequest.res.body.scopes).toEqual(['pages:read', 'pages:write', 'feeds:read']);
+    expect(writeRequest.res.body.scopes).toEqual(['pages:read', 'pages:write', 'attachments:write', 'feeds:read']);
     expect((await approve(writeRequest.handle, writeRequest.cookie, READ_CHOICE.join(' '))).status).toBe(200);
 
     await savePolicy({ scopeCap: 'read' });

@@ -132,6 +132,9 @@ describe('oauth client resolver', () => {
         mcpOnly: true,
       },
     });
+    // Recorded with page scopes only, before adding files was part of writing.
+    await Client().collection.updateOne({ clientId: CIMD }, { $set: { allowedScopes: ['pages:read', 'pages:write'] } });
+    expect(await resolveOAuthClient(crowi, CIMD)).toMatchObject({ client: { allowedScopes: ['pages:read', 'pages:write', 'attachments:write'] } });
     await Client().collection.updateOne({ clientId: CIMD }, { $set: { approvedName: 'ChatGPT' } });
     expect(await resolveOAuthClient(crowi, CIMD)).toMatchObject({ ok: true, client: { displayName: 'ChatGPT' } });
 
@@ -152,7 +155,7 @@ describe('oauth client resolver', () => {
       ok: true,
       client: {
         redirectUris: ['http://127.0.0.1', 'http://localhost'],
-        allowedScopes: ['pages:read', 'pages:write', 'feeds:read', 'feeds:write'],
+        allowedScopes: ['pages:read', 'pages:write', 'attachments:write', 'feeds:read', 'feeds:write'],
         trusted: false,
         firstParty: true,
         mcpOnly: true,
@@ -165,7 +168,9 @@ describe('oauth client resolver', () => {
       const admission = await resolveAdmittedOAuthClient(crowi, 'crowi-mcp', path);
       expect([path, admission]).toEqual([
         path,
-        path === 'device' ? { ok: false } : expect.objectContaining({ ok: true, permittedScopes: ['pages:read', 'pages:write', 'feeds:read', 'feeds:write'] }),
+        path === 'device'
+          ? { ok: false }
+          : expect.objectContaining({ ok: true, permittedScopes: ['pages:read', 'pages:write', 'attachments:write', 'feeds:read', 'feeds:write'] }),
       ]);
       expect([path, await resolveAdmittedOAuthClient(crowi, 'crowi-cli', path)]).toEqual([path, expect.objectContaining({ ok: true, permittedScopes: null })]);
     }

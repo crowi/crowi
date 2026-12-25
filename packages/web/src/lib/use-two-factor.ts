@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiClient } from './api-client';
 import { storeTokens } from './auth-token';
 import { errorMessage } from './error-message';
+import { passkeyKeys } from './passkey-keys';
 import { encodeProviderOrThrow } from './use-auth-providers';
 
 export const twoFactorKeys = {
@@ -84,6 +85,7 @@ function useInvalidateStatus() {
   const queryClient = useQueryClient();
   return () => {
     queryClient.invalidateQueries({ queryKey: twoFactorKeys.status() });
+    queryClient.invalidateQueries({ queryKey: passkeyKeys.statuses() });
   };
 }
 

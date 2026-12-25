@@ -9,7 +9,7 @@
  *
  * PUT is a partial update: only fields the body carries (`false` and `[]`
  * included) are written, in a fixed order — `linkCardEnabled`, the batched
- * registration keys, `htmlSanitizationEnabled`, then `trustedProxyCidrs`.
+ * registration keys (methods included), `htmlSanitizationEnabled`, then `trustedProxyCidrs`.
  * The saves are not one transaction: a failure returns 500 but earlier saves
  * stay persisted, and a failure at one stage prevents the later stages from
  * running. `{}` writes nothing and notifies nobody.
@@ -18,6 +18,7 @@ import type { SecuritySettings } from '@crowi/api-contract';
 import { adminSecurityRoutes } from '@crowi/api-contract';
 import Debug from 'debug';
 
+import { hasUsableProvider, REGISTRATION_METHODS_KEY, readRegistrationMethods } from 'src/auth/sign-in-policy';
 import type Crowi from 'src/crowi';
 import { coerceStringArray, getCrowiConfigNamespace, isHtmlSanitizationEnabled, isLinkCardEnabled, readRegistrationMode } from 'src/util/admin-config';
 import { parseTrustedRange } from 'src/util/client-ip';
@@ -48,6 +49,7 @@ const readSecuritySettings = (crowi: Crowi): SecuritySettings => {
     linkCardEnabled: isLinkCardEnabled(crowi),
     htmlSanitizationEnabled: isHtmlSanitizationEnabled(crowi),
     trustedProxyCidrs: coerceStringArray(ns['security:trustedProxyCidrs']),
+    registrationMethods: readRegistrationMethods(crowi),
   };
 };
 
@@ -84,6 +86,13 @@ export const registerAdminSecurityRoutes = (app: CrowiRouteApp, crowi: Crowi) =>
         );
       }
 
+      if (body.registrationMethods === 'external-only' && !hasUsableProvider(crowi)) {
+        return c.json(
+          { error: { code: 'NO_USABLE_PROVIDER' as const, message: 'No sign-in provider is usable, so registration cannot be limited to external accounts' } },
+          409,
+        );
+      }
+
       try {
         if (body.linkCardEnabled !== undefined) {
           await configService.saveConfigValue('crowi', 'security:linkCardEnabled', body.linkCardEnabled);
@@ -92,6 +101,7 @@ export const registerAdminSecurityRoutes = (app: CrowiRouteApp, crowi: Crowi) =>
         const registration: Record<string, unknown> = {};
         if (body.registrationMode !== undefined) registration['security:registrationMode'] = body.registrationMode;
         if (body.registrationWhiteList !== undefined) registration['security:registrationWhiteList'] = sanitizeWhiteList(body.registrationWhiteList);
+        if (body.registrationMethods !== undefined) registration[REGISTRATION_METHODS_KEY] = body.registrationMethods;
         if (Object.keys(registration).length > 0) {
           await configService.saveConfig('crowi', registration);
         }

@@ -340,6 +340,7 @@ describe('GET /api/app/info (Hono)', () => {
           'artifactDelivery',
           'authorityMode',
           'canSelfRegister',
+          'registration',
           'capabilities',
           'confidential',
           'htmlSanitizationEnabled',

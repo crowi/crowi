@@ -38,7 +38,6 @@ import {
   adminAccessRoutes,
   adminAppRoutes,
   adminArtifactRoutes,
-  adminAuthRoutes,
   adminAuthProvidersRoutes,
   adminAuthTestSignInRoutes,
   adminCryptoRoutes,
@@ -595,7 +594,6 @@ const routeGroups = [
   // / storage / search / users / plugins). Spec ordering
   // mirrors the buildHonoApp chain.
   adminAppRoutes,
-  adminAuthRoutes,
   adminAuthProvidersRoutes,
   adminAuthTestSignInRoutes,
   adminSecurityRoutes,

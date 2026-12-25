@@ -334,6 +334,7 @@ describe('buildArtifactContentSecurityPolicy', () => {
         "default-src 'none'",
         scriptSrc,
         styleSrc,
+        "style-src-attr 'unsafe-inline'",
         'img-src data: blob:',
         ...(font ? [`font-src ${GOOGLE_FONTS_FONT_ORIGIN}`] : []),
         "connect-src 'none'",
@@ -361,7 +362,7 @@ describe('buildArtifactContentSecurityPolicy', () => {
     if (!result.ok) return;
 
     const scriptDirective = result.header.split('; ').find((d) => d.startsWith('script-src'));
-    const styleDirective = result.header.split('; ').find((d) => d.startsWith('style-src'));
+    const styleDirective = result.header.split('; ').find((d) => d.startsWith('style-src '));
     expect(scriptDirective).toContain(sha256Token(scriptText));
     expect(scriptDirective).not.toContain(sha256Token(styleText));
     expect(styleDirective).toContain(sha256Token(styleText));

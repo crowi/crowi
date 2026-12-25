@@ -12,7 +12,13 @@
 import { createRoute } from '@hono/zod-openapi';
 
 import { GetSecuritySettingsResponseSchema, UpdateSecuritySettingsRequestSchema, UpdateSecuritySettingsResponseSchema } from '../../schemas/admin/security';
-import { AdminRequiredErrorSchema, AuthenticationRequiredErrorSchema, InternalServerErrorSchema, ValidationErrorSchema } from '../../schemas/common';
+import {
+  AdminRequiredErrorSchema,
+  ApiErrorSchema,
+  AuthenticationRequiredErrorSchema,
+  InternalServerErrorSchema,
+  ValidationErrorSchema,
+} from '../../schemas/common';
 
 export const getSecuritySettingsRoute = createRoute({
   method: 'get',
@@ -47,7 +53,7 @@ export const updateSecuritySettingsRoute = createRoute({
   security: [{ bearerAuth: [] }],
   summary: 'Partially update security:* settings',
   description:
-    'Writes only the fields present in the body; an omitted field keeps its stored value. `{}` is a no-op 200. The saves run in order (linkCardEnabled, registrationMode / registrationWhiteList, htmlSanitizationEnabled, trustedProxyCidrs) and are not transactional: a 500 may leave earlier fields saved.',
+    'Writes only the fields present in the body; an omitted field keeps its stored value. `{}` is a no-op 200. The saves run in order (linkCardEnabled, registrationMode / registrationWhiteList / registrationMethods, htmlSanitizationEnabled, trustedProxyCidrs) and are not transactional: a 500 may leave earlier fields saved.',
   request: {
     body: {
       content: { 'application/json': { schema: UpdateSecuritySettingsRequestSchema } },
@@ -70,6 +76,10 @@ export const updateSecuritySettingsRoute = createRoute({
       description: 'Admin permission required',
       content: { 'application/json': { schema: AdminRequiredErrorSchema } },
     },
+    409: {
+      description: 'NO_USABLE_PROVIDER (registrationMethods external-only needs a usable sign-in provider; nothing was saved)',
+      content: { 'application/json': { schema: ApiErrorSchema } },
+    },
     500: {
       description: 'Internal server error',
       content: { 'application/json': { schema: InternalServerErrorSchema } },
@@ -84,6 +94,7 @@ export const adminSecurityRoutes = {
 
 export type {
   GetSecuritySettingsResponse,
+  RegistrationMethods,
   RegistrationMode,
   SecuritySettings,
   UpdateSecuritySettingsRequest,

@@ -102,6 +102,7 @@ Behaviour related to the port:
 - For other ports (e.g. `587`), `secure` stays `false` and a STARTTLS
   upgrade is attempted.
 - Over TLS, the server's certificate is verified. Mail is not sent to a server with a self-signed, expired or mismatched certificate, and the API log says why.
+- When `host` is `localhost`, `127.0.0.1` or `::1`, the certificate is not verified, because the connection never leaves the machine. `localhost` connects to `127.0.0.1`. A Docker container name or a server on your LAN is verified. If something on `localhost` forwards the connection to another machine, that machine's certificate is not verified either.
 - For a certificate issued by your own CA, put the CA certificate in the api container and point the `NODE_EXTRA_CA_CERTS` environment variable at it.
 - If you have to use a self-signed certificate, turn on `allowInvalidCertificate` ("Skip certificate verification" in the admin screen). While it is on, someone between Crowi and the server can impersonate it and read password reset links and the SMTP password. Use it only inside a network you trust.
 - A server that does not answer a connection is given up on after 30 seconds, and one that falls silent afterwards after 2 minutes.

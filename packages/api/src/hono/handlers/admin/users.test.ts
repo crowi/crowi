@@ -1172,29 +1172,6 @@ describe('Routes /api/admin/users (Hono)', () => {
         expect(reloaded?.isPasswordValid('AdminOwnPassw0rd!')).toBe(true);
         expect(await auditRowsAbout(admin._id)).toHaveLength(0);
       });
-
-      it('AC-7: refuses when password auth is disabled instance-wide with 409 PASSWORD_AUTH_DISABLED, changing nothing (no identity removed, no password issued)', async () => {
-        const UserIdentity = crowi.model('UserIdentity');
-        const Config = crowi.model('Config');
-        expect((await target.populateSecrets()).isPasswordSet()).toBe(false);
-        await UserIdentity.create({ userId: target._id, provider: 'google', providerUserId: 'sub-ac7' });
-        await Config.updateConfig('crowi', 'auth:disablePasswordAuth', true);
-        await crowi.getConfigService().load();
-
-        try {
-          const res = await request(app).delete(`/api/admin/users/${target._id}/identities/google`).set(authHeaders(adminToken));
-
-          expect(res.status).toBe(409);
-          expect(res.body.error.code).toBe('PASSWORD_AUTH_DISABLED');
-          expect(await UserIdentity.countDocuments({ userId: target._id, provider: 'google' })).toBe(1);
-          const reloaded = await crowi.model('User').findById(target._id).select('+password');
-          expect(reloaded?.isPasswordSet()).toBe(false);
-          expect(await auditRowsAbout(target._id)).toHaveLength(0);
-        } finally {
-          await Config.updateConfig('crowi', 'auth:disablePasswordAuth', false);
-          await crowi.getConfigService().load();
-        }
-      });
     });
   });
 

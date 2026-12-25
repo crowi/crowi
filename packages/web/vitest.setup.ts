@@ -8,7 +8,7 @@
 
 import '@testing-library/jest-dom/vitest';
 import { cleanup } from '@testing-library/react';
-import { afterEach, beforeAll } from 'vitest';
+import { afterAll, afterEach, beforeAll, vi } from 'vitest';
 
 // React 19 prints "The current testing environment is not configured to
 // support act(...)" on EVERY act-driven update unless this global flag is
@@ -59,6 +59,14 @@ console.error = (...args: Parameters<typeof console.error>) => {
 // boilerplate is out of scope) double-call it harmlessly.
 afterEach(() => {
   cleanup();
+});
+
+// Radix's focus scope finishes its unmount in a `setTimeout(0)` that builds a DOM event. When the last test of a file
+// ends with a dialog open, that timer can run after jsdom is gone, and vitest fails the run with an unhandled error.
+// Timers of equal delay run in order, so one more `setTimeout(0)` waits for it.
+afterAll(async () => {
+  vi.useRealTimers();
+  await new Promise((resolve) => setTimeout(resolve, 0));
 });
 
 // jsdom does not implement `window.matchMedia`. Provide a no-op stub that

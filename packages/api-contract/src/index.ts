@@ -7,7 +7,6 @@ export * from './schemas/admin/access';
 export * from './schemas/admin/app';
 export * from './schemas/wiki-guidelines';
 export * from './schemas/admin/artifact';
-export * from './schemas/admin/auth';
 export * from './schemas/admin/auth-providers';
 export * from './schemas/admin/auth-test-sign-in';
 export * from './schemas/admin/mail';

@@ -233,6 +233,7 @@ feed は、条件の定義を保存したものです。読む人ごとに、そ
 | `crowi_apply_access_change_plan` | 変更案の実行を要求する (承認はしない) | 同上 |
 | `crowi_preview_policy_restore` | 完了したページの権限の変更を元に戻す変更を、保存せずに確認する | `pages:read` と `page-access:propose` |
 | `crowi_propose_policy_restore` | 完了したページの権限の変更を元に戻す変更案を保存する (承認は人が Web で行う) | `pages:read` と `page-access:propose` |
+| `crowi_embed_html` | ページに埋め込む HTML を保存する | `attachments:write` |
 | `crowi_begin_attachment_upload` | 添付ファイル用の一時アップロード URL を発行する | `attachments:write` |
 | `crowi_describe_feed_schema` | feed の定義の文法と、このサーバで使える条件を返す | `feeds:read` |
 | `crowi_preview_feed` | 定義を保存せずに評価する | `feeds:read` と `pages:read` |
@@ -249,6 +250,10 @@ feed は、条件の定義を保存したものです。読む人ごとに、そ
 
 - `POST /api/pages/{pageId}/attachment-uploads` — 本文 `{ filename, size_bytes, mime_type? }` を受け取り、`{ upload_url, method, headers, expires_at, max_bytes, instructions }` を返します。通常の認証と `attachments:write`、そのページの編集権限 (`edit`) が要ります。何も保存しません。
 - `PUT /api/attachment-uploads/{token}` — `upload_url` そのものです。本文はファイルの生のバイト列で、`Authorization` は見ません (URL が資格です)。`Content-Length` は必須で `size_bytes` と一致しなければならず、`Content-Type` は無視されます。成功すると 201 で `{ attachment, url, markdown }` を返します。URL は 10 分で失効し、使い捨てではありません。ユーザーあたり 1 分に 20 回までです。
+
+### 埋め込む HTML の保存
+
+`crowi_embed_html` は `POST /api/pages/{pageId}/embedded-artifacts` を使います。本文 `{ title, html }` を受け取り、HTML を検証して添付として保存し、201 で `{ attachment, url, markdown }` を返します。ページの本文は変えません。通常の認証と `attachments:write`、そのページの編集権限 (`edit`) が要ります。回数の上限は、上のアップロードと合わせて数えます。
 
 PUT のエラーは次のとおりです (`{ error: { code, message } }`。429 だけは `{ error: 'rate_limited', message, details }`)。
 

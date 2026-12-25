@@ -1122,7 +1122,7 @@ describe('Routes /api/oauth (Hono)', () => {
       expect(res.body.code_challenge_methods_supported).toEqual(['S256']);
       expect(res.body.grant_types_supported).toEqual(expect.arrayContaining(['authorization_code', 'refresh_token', DEVICE_GRANT]));
       expect(res.body.response_types_supported).toEqual(['code']);
-      expect(res.body.scopes_supported).toEqual(expect.arrayContaining(['pages:read', 'pages:write', 'feeds:read', 'feeds:write']));
+      expect(res.body.scopes_supported).toEqual(expect.arrayContaining(['pages:read', 'pages:write', 'attachments:write', 'feeds:read', 'feeds:write']));
       expect(res.body.scopes_supported).not.toContain('admin:read');
       expect(res.body.token_endpoint_auth_methods_supported).toContain('none');
       expect(res.body.authorization_response_iss_parameter_supported).toBe(true);
@@ -1172,7 +1172,7 @@ describe('Routes /api/oauth (Hono)', () => {
       expect(root.body).toEqual({
         resource: buildMcpResource(crowi),
         authorization_servers: [issuer],
-        scopes_supported: ['pages:read', 'pages:write', 'feeds:read', 'feeds:write'],
+        scopes_supported: ['pages:read', 'pages:write', 'attachments:write', 'feeds:read', 'feeds:write'],
         bearer_methods_supported: ['header'],
         resource_name: 'Crowi MCP',
       });
@@ -1198,10 +1198,10 @@ describe('Routes /api/oauth (Hono)', () => {
         expect((await request(app).get(SUFFIXED)).status).toBe(404);
         const anonymous = await mcp().send(rpc);
         expect(anonymous.status).toBe(401);
-        expect(anonymous.headers['www-authenticate']).toBe('Bearer scope="pages:read pages:write feeds:read feeds:write"');
+        expect(anonymous.headers['www-authenticate']).toBe('Bearer scope="pages:read pages:write attachments:write feeds:read feeds:write"');
         const rejected = await mcp().set('Authorization', 'Bearer nope').send(rpc);
         expect(rejected.headers['www-authenticate']).toBe(
-          'Bearer scope="pages:read pages:write feeds:read feeds:write", error="invalid_token", error_description="The access token is invalid"',
+          'Bearer scope="pages:read pages:write attachments:write feeds:read feeds:write", error="invalid_token", error_description="The access token is invalid"',
         );
         expect((await mcp().set('Authorization', `Bearer ${pat}`).send(rpc)).status).toBe(200);
       } finally {
