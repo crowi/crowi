@@ -775,9 +775,16 @@ describe('実repoのsource scanでPage view receiverの全member呼出しがread
   jest.setTimeout(180_000);
   const forwarded = () => new Set([...boundary.PAGE_MODEL_READ_STATICS, ...deriveLiveCommandStatics()]);
 
+  const repoRoot = nodePath.resolve(__dirname, '../../../..');
+  let scannedCalls: ReturnType<typeof scan.scanPageViewMemberCalls> | undefined;
+  /** The Page view calls of the real repository. Building its program takes tens of seconds on a CI runner, so the cases share one scan. */
+  const realRepositoryCalls = () => {
+    scannedCalls ??= scan.scanPageViewMemberCalls(scan.createRepoProgram(repoRoot), { repoRoot });
+    return scannedCalls;
+  };
+
   it('finds every member call on the view in the real repository among the reads and the live command statics', () => {
-    const repoRoot = nodePath.resolve(__dirname, '../../../..');
-    const calls = scan.scanPageViewMemberCalls(scan.createRepoProgram(repoRoot), { repoRoot });
+    const calls = realRepositoryCalls();
     // The scan sees the view everywhere it is used, not a handful of sites.
     expect(calls.length).toBeGreaterThan(100);
     expect(calls.filter((call) => call.file === 'packages/api/src/service/page-access/hierarchy-creation.ts').map((call) => call.member)).toContain(
@@ -788,18 +795,16 @@ describe('実repoのsource scanでPage view receiverの全member呼出しがread
   });
 
   it('lists the direct-read statics of the page view and of the path list among the reads, calls them from the real repository, and no longer lists the replaced portal read', () => {
-    const repoRoot = nodePath.resolve(__dirname, '../../../..');
     const names = ['locatePageForRead', 'authorizeLocatedPageRead', 'completeLocatedPageRead', 'findReadableList', 'locateListPortalForRead'];
     expect(boundary.PAGE_MODEL_READ_STATICS.has('findPortalPage')).toBe(false);
     expect(boundary.PAGE_MODEL_READ_STATICS.has('findChildSegments')).toBe(false);
     for (const name of names) expect(boundary.PAGE_MODEL_READ_STATICS.has(name)).toBe(true);
-    const called = new Set(scan.scanPageViewMemberCalls(scan.createRepoProgram(repoRoot), { repoRoot }).map((call) => call.member));
+    const called = new Set(realRepositoryCalls().map((call) => call.member));
     for (const name of names) expect(called.has(name)).toBe(true);
   });
 
   it('calls no static of the old sidebar read, and reads the Page rows of the sidebar and the completion only in the repository and the access adapter', () => {
-    const repoRoot = nodePath.resolve(__dirname, '../../../..');
-    const calls = scan.scanPageViewMemberCalls(scan.createRepoProgram(repoRoot), { repoRoot });
+    const calls = realRepositoryCalls();
     expect(calls.filter((call) => call.member === 'findChildSegments')).toEqual([]);
     const reads = (file: string) => calls.filter((call) => call.file === file && call.member === 'find').map((call) => call.symbol);
     expect(reads('packages/api/src/repository/mongoose/page-repository.ts').sort()).toEqual(
@@ -810,14 +815,13 @@ describe('実repoのsource scanでPage view receiverの全member呼出しがread
   });
 
   it('keeps the children branch of the page routes free of Page model calls', () => {
-    const repoRoot = nodePath.resolve(__dirname, '../../../..');
     const file = 'packages/api/src/hono/handlers/page.ts';
     const lines = readFileSync(nodePath.join(repoRoot, file), 'utf8').split('\n');
     const start = lines.findIndex((line) => line.includes('.openapi(listPageChildrenRoute, async')) + 1;
     const end = lines.findIndex((line) => line.includes('.openapi(createPageRoute, async')) + 1;
     expect(start).toBeGreaterThan(0);
     expect(end).toBeGreaterThan(start);
-    const calls = scan.scanPageViewMemberCalls(scan.createRepoProgram(repoRoot), { repoRoot });
+    const calls = realRepositoryCalls();
     // The scan sees this file's other branches, so an empty answer here is about the branch and not a blind scan.
     expect(calls.filter((call) => call.file === file).length).toBeGreaterThan(0);
     expect(calls.filter((call) => call.file === file && call.line >= start && call.line < end)).toEqual([]);
@@ -842,14 +846,13 @@ describe('実repoのsource scanでPage view receiverの全member呼出しがread
   });
 
   it('keeps the backlink list off the Page view: no Page call from its handler, service or adapter, and findPageByIdAndGrantedUser stays a read static', () => {
-    const repoRoot = nodePath.resolve(__dirname, '../../../..');
     expect(boundary.PAGE_MODEL_READ_STATICS.has('findPageByIdAndGrantedUser')).toBe(true);
     const backlinkFiles = new Set([
       'packages/api/src/hono/handlers/backlink.ts',
       'packages/api/src/service/backlink-list.ts',
       'packages/api/src/repository/mongoose/backlink-repository.ts',
     ]);
-    const calls = scan.scanPageViewMemberCalls(scan.createRepoProgram(repoRoot), { repoRoot });
+    const calls = realRepositoryCalls();
     expect(calls.filter((call) => backlinkFiles.has(call.file))).toEqual([]);
   });
 
