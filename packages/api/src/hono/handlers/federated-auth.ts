@@ -48,7 +48,14 @@ import {
 } from 'src/auth/auth-provider-linking';
 import { classifyExternalRoles } from 'src/auth/external-roles';
 import { createUnavailableFederatedProfileTerminal, type FederatedProfileTerminal } from 'src/auth/federated-profile-terminal';
-import { type FederatedRouteDriver, getConfiguredFederatedDriver, getEnabledFederatedDriver, isProviderDisabled } from 'src/auth/sign-in-policy';
+import {
+  type FederatedRouteDriver,
+  getConfiguredFederatedDriver,
+  getEnabledFederatedDriver,
+  isFederatedDriver,
+  isProviderDisabled,
+  listUsableProviderNames,
+} from 'src/auth/sign-in-policy';
 import type Crowi from 'src/crowi';
 import { isTotpEnabled } from 'src/models/user-authentication-state';
 import { type AuthTestResultStore, createAuthTestResultStoreGetter } from 'src/service/auth-test-sign-in-store';
@@ -1082,13 +1089,7 @@ export const registerFederatedAuthRoutes = (app: CrowiRouteApp, crowi: Crowi, op
 
   return app
     .openapi(listFederatedProvidersRoute, async (c) => {
-      const urls = crowi.getFederatedAuthPublicUrls();
-      if (!urls) return c.json({ providers: [] }, 200);
-
-      const providers = crowi
-        .getPlugins()
-        .auth.list()
-        .map(({ driverName }) => driverName)
+      const providers = listUsableProviderNames(crowi)
         .sort((a, b) => a.localeCompare(b))
         .map((name) => ({ name, driver: getEnabledDriver(name) }))
         .filter((entry): entry is { name: string; driver: FederatedRouteDriver } => entry.driver != null)
@@ -1177,7 +1178,7 @@ export const registerFederatedAuthRoutes = (app: CrowiRouteApp, crowi: Crowi, op
         const identities = rows
           .map(({ provider }) => {
             const driver = crowi.getPlugins().auth.get(provider);
-            return driver && driver.kind !== 'credential' ? { provider, label: driver.buttonLabel } : { provider };
+            return isFederatedDriver(driver) ? { provider, label: driver.buttonLabel } : { provider };
           })
           .sort((a, b) => a.provider.localeCompare(b.provider));
         return c.json({ identities }, 200);

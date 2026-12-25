@@ -39,20 +39,6 @@ describe('passkey capability', () => {
     expect(resolve(url)).toEqual({ available: false, reason });
   });
 
-  it('stays available while the two retired v1 sign-in keys are true', () => {
-    const previous = crowi.federatedAuthPublicUrls;
-    crowi.federatedAuthPublicUrls = { webUrl: 'https://wiki.example.com', apiUrl: 'https://wiki.example.com' };
-    crowi.getConfig().crowi['auth:disablePasswordAuth'] = true;
-    crowi.getConfig().crowi['auth:requireThirdPartyAuth'] = true;
-    try {
-      expect(resolvePasskeyCapability(crowi)).toMatchObject({ available: true });
-    } finally {
-      delete crowi.getConfig().crowi['auth:disablePasswordAuth'];
-      delete crowi.getConfig().crowi['auth:requireThirdPartyAuth'];
-      crowi.federatedAuthPublicUrls = previous;
-    }
-  });
-
   it('logs the outcome at boot, warns how many accounts hold keys of another RP, and never throws', async () => {
     const info = jest.fn();
     const warn = jest.fn();

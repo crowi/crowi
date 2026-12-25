@@ -81,14 +81,33 @@ describe('sign-in provider switches and external-only registration', () => {
       broken: fakeAuthDriver({ getClientConfig: () => null }),
     });
     globalThis.fetch = jest.fn(async () => new Response(JSON.stringify({ access_token: 'tok' }), { status: 200 }));
-    await save('auth:disabledProviders', []);
-    await save('security:registrationMethods', 'all');
-    await save('security:registrationMode', 'Open');
+    await crowi
+      .getConfigService()
+      .saveConfig('crowi', { 'auth:disabledProviders': [], 'security:registrationMethods': 'all', 'security:registrationMode': 'Open' });
   });
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
     jest.restoreAllMocks();
+  });
+
+  it('keeps the list and the switch working while a plugin throws reading its settings', async () => {
+    const throwing = fakeAuthDriver({
+      getClientConfig: () => {
+        throw new Error('unreadable');
+      },
+    });
+    useAuthRegistry(crowi, { alpha: driverFor(() => subject), throwing });
+
+    const list = await request(app).get('/api/admin/auth/providers').set(authHeaders(admin.accessToken));
+    expect(list.status).toBe(200);
+    expect(list.body.items).toMatchObject([
+      { name: 'alpha', configured: true },
+      { name: 'throwing', configured: false },
+    ]);
+    expect((await setEnabled(false, 'throwing')).status).toBe(200);
+    const visitors = await request(app).get('/api/auth/providers');
+    expect(visitors.body.providers).toMatchObject([{ name: 'alpha' }]);
   });
 
   /** A member with a password and a linked `alpha` account whose subject is `subject`. */

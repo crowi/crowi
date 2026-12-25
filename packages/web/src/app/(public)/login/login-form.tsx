@@ -78,11 +78,8 @@ export function LoginForm() {
   // On an external-only wiki the password fields stay folded until asked for.
   const [passwordOpened, setPasswordOpened] = useState(false);
   const emailRef = useRef<HTMLInputElement>(null);
-  const focusEmailRef = useRef(false);
   useEffect(() => {
-    if (!passwordOpened || !focusEmailRef.current) return;
-    focusEmailRef.current = false;
-    emailRef.current?.focus();
+    if (passwordOpened) emailRef.current?.focus();
   }, [passwordOpened]);
 
   // A federated sign-in that failed anywhere between `/start` and the
@@ -295,15 +292,7 @@ export function LoginForm() {
               {passwordOpened ? (
                 passwordForm
               ) : (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  className="h-auto min-h-10 w-full whitespace-normal py-2"
-                  onClick={() => {
-                    focusEmailRef.current = true;
-                    setPasswordOpened(true);
-                  }}
-                >
+                <Button type="button" variant="ghost" className="h-auto min-h-10 w-full whitespace-normal py-2" onClick={() => setPasswordOpened(true)}>
                   {m['auth.login.password_toggle']()}
                 </Button>
               )}

@@ -15,7 +15,16 @@ export const REGISTRATION_METHODS_KEY = 'security:registrationMethods';
 
 export type FederatedRouteDriver = OAuth2AuthDriver | OidcAuthDriver;
 
-const isFederatedDriver = (driver: AuthDriver): driver is FederatedRouteDriver => driver.kind === 'oauth2' || driver.kind === 'oidc';
+export const isFederatedDriver = (driver: AuthDriver | undefined): driver is FederatedRouteDriver => driver?.kind === 'oauth2' || driver?.kind === 'oidc';
+
+/** A plugin that throws while its settings are read counts as not set up, so it cannot take the other providers down with it. */
+export function hasClientConfig(driver: FederatedRouteDriver): boolean {
+  try {
+    return driver.getClientConfig() != null;
+  } catch {
+    return false;
+  }
+}
 
 /** Names stay listed after their plugin is removed, so installing it again does not switch the provider back on. */
 export function readDisabledProviders(crowi: Crowi): string[] {
@@ -33,9 +42,7 @@ export function readRegistrationMethods(crowi: Crowi): RegistrationMethods {
 /** Registered, oauth2/oidc and with client settings, whether or not it is switched off. Starting a sign-in or a link must use the enabled one below. */
 export function getConfiguredFederatedDriver(crowi: Crowi, name: string): FederatedRouteDriver | null {
   const driver = crowi.getPlugins().auth.get(name);
-  if (!driver || !isFederatedDriver(driver)) return null;
-  if (driver.getClientConfig() == null) return null;
-  return driver;
+  return isFederatedDriver(driver) && hasClientConfig(driver) ? driver : null;
 }
 
 /** The provider people may sign in, register or link with. */

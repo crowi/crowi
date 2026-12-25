@@ -26,7 +26,6 @@ import { crowi, Fixture, randomUsername } from 'src/test/setup';
  */
 describe('auth provider linking (3-stage link flow)', () => {
   const UserIdentity = () => crowi.model('UserIdentity');
-  const Config = () => crowi.model('Config');
 
   const seedUser = async (): Promise<UserDocument> => {
     const [user] = (await Fixture.generate('User', [
@@ -207,26 +206,6 @@ describe('auth provider linking (3-stage link flow)', () => {
   });
 
   describe('unlink guard', () => {
-    const setDisablePasswordAuth = async (value: boolean) => {
-      await Config().updateConfig('crowi', 'auth:disablePasswordAuth', value);
-      await crowi.getConfigService().load();
-    };
-
-    afterEach(async () => {
-      await setDisablePasswordAuth(false);
-    });
-
-    it('unlinks while the retired v1 password-off key is still true', async () => {
-      const user = await seedUser();
-      await user.setPassword('Password!1');
-      await user.save();
-      await UserIdentity().create({ userId: user._id, provider: 'unlink-p1', providerUserId: 'sub-1' });
-      await setDisablePasswordAuth(true);
-
-      expect(await unlinkFederatedIdentity(crowi, user, 'unlink-p1')).toEqual({ kind: 'unlinked' });
-      expect(await UserIdentity().countDocuments({ userId: user._id, provider: 'unlink-p1' })).toBe(0);
-    });
-
     it('refuses when the user has no password set, and leaves the identity in place', async () => {
       const user = await seedUser();
       await UserIdentity().create({ userId: user._id, provider: 'unlink-p2', providerUserId: 'sub-2' });

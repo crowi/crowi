@@ -284,7 +284,7 @@ export function LinkedAccountsSection() {
           {rows.map(({ name, label, available, isLinked }) => (
             <li key={name} className="flex items-center justify-between gap-4 p-3">
               <div className="min-w-0">
-                <div className="truncate font-medium">{label}</div>
+                <div className="font-medium wrap-anywhere">{label}</div>
                 <div className="text-sm text-muted-foreground">{isLinked ? m['me.linked_accounts.linked']() : m['me.linked_accounts.not_linked']()}</div>
                 {!available && <div className="text-sm text-muted-foreground">{m['me.linked_accounts.unavailable']()}</div>}
               </div>

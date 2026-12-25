@@ -118,7 +118,7 @@ export function LoginMethods() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>{m['admin.auth.disable_cancel']()}</AlertDialogCancel>
+            <AlertDialogCancel>{m['common.cancel']()}</AlertDialogCancel>
             <AlertDialogAction onClick={() => confirming && setEnabled.mutate({ name: confirming.name, enabled: false })}>
               {m['admin.auth.disable_confirm']()}
             </AlertDialogAction>

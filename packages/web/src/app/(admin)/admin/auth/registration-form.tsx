@@ -148,7 +148,7 @@ export function RegistrationForm({ settings }: { settings: SecuritySettings }) {
             name="registrationMethods"
             disabled={isPending}
           >
-            <SelectTrigger id="registrationMethods" className="w-full whitespace-normal data-[size=default]:h-auto data-[size=default]:min-h-9">
+            <SelectTrigger id="registrationMethods" className="w-full text-left whitespace-normal data-[size=default]:h-auto data-[size=default]:min-h-9">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

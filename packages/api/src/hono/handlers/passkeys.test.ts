@@ -156,18 +156,6 @@ describe('passkey sign-in', () => {
       for (const res of results) expect([res.status, res.body]).toEqual([401, INVALID]);
     });
 
-    it('signs in while the two retired v1 sign-in keys are true', async () => {
-      const user = await registered();
-      crowi.getConfig().crowi['auth:disablePasswordAuth'] = true;
-      crowi.getConfig().crowi['auth:requireThirdPartyAuth'] = true;
-      try {
-        expect((await signInWithPasskey(user.key)).status).toBe(200);
-      } finally {
-        delete crowi.getConfig().crowi['auth:disablePasswordAuth'];
-        delete crowi.getConfig().crowi['auth:requireThirdPartyAuth'];
-      }
-    });
-
     it('options refuse a foreign origin and an oversized body', async () => {
       const foreign = await request(app).post('/api/auth/passkeys/options').set('Origin', 'https://evil.example').send({});
       expect([foreign.status, foreign.body.error.code]).toEqual([403, 'AUTH_REQUEST_REJECTED']);

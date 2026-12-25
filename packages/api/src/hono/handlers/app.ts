@@ -85,9 +85,9 @@ export const registerAppRoutes = (app: CrowiRouteApp, crowi: Crowi) =>
     // may fail-open on this flag.
     const registrationMode = config?.crowi?.['security:registrationMode'] as string | undefined;
     const externalOnly = readRegistrationMethods(crowi) === 'external-only';
-    const canSelfRegister = registrationMode !== 'Closed' && !externalOnly;
     let registration: AppInfoResponse['registration'] = externalOnly ? 'external-only' : 'open';
     if (registrationMode === 'Closed') registration = 'closed';
+    const canSelfRegister = registration === 'open';
     // Version-skew / feature-detection signal for the @crowi/cli end-user
     // CLI (and any other client). `crowi.version` is the @crowi/api
     // package.json version read at boot.

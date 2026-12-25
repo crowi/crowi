@@ -154,7 +154,6 @@
   "admin.auth.disable_recoverable": "この人たちは『パスワードを忘れた』からパスワードを設定すると入れます。",
   "admin.auth.disable_stranded": "この人たちは、オンに戻すまで入れません。",
   "admin.auth.disable_confirm": "オフにする",
-  "admin.auth.disable_cancel": "キャンセル",
   "admin.auth.field_registration_methods": "登録の方法",
   "admin.auth.registration_methods_all": "メールアドレスとパスワード、または外部アカウント",
   "admin.auth.registration_methods_external": "外部アカウントだけ",

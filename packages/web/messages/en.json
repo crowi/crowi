@@ -154,7 +154,6 @@
   "admin.auth.disable_recoverable": "They can get in by setting a password from \"Forgot password\".",
   "admin.auth.disable_stranded": "They cannot get in until you switch it on again.",
   "admin.auth.disable_confirm": "Switch off",
-  "admin.auth.disable_cancel": "Cancel",
   "admin.auth.field_registration_methods": "Ways to register",
   "admin.auth.registration_methods_all": "Email and password, or an external account",
   "admin.auth.registration_methods_external": "External accounts only",
