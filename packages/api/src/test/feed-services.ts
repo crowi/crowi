@@ -6,9 +6,11 @@ import { createMongooseLikeRepository } from 'src/repository/mongoose/like-repos
 import { createMongoosePageReadRepository } from 'src/repository/mongoose/page-read-repository';
 import type { PageRepository } from 'src/repository/page-repository';
 import { createMongoosePageRepository } from 'src/repository/mongoose/page-repository';
+import { createMongooseRevisionRepository } from 'src/repository/mongoose/revision-repository';
 import { createMongooseSeenRepository } from 'src/repository/mongoose/seen-repository';
 import { createMongooseUserRepository } from 'src/repository/mongoose/user-repository';
 import { createFeedServices } from 'src/service/feed';
+import { requireRevisionReaderSnapshot } from 'src/service/page-access/revision-reachability';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import { resetCutover, withCutoverSnapshot } from 'src/test/cutover-fixtures';
 import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
@@ -29,6 +31,7 @@ export const buildFeedServices = (
     relations: { likes: createMongooseLikeRepository(crowi.model('Like')), seen: createMongooseSeenRepository(crowi.model('Seen')) },
     roleReader: createFeedRoleReader(crowi),
     reads: createMongoosePageReadRepository(crowi.model('PageRead'), crowi.model('PageReadBaseline')),
+    revisions: createMongooseRevisionRepository(crowi.model('Revision'), () => requireRevisionReaderSnapshot(crowi)),
     search: { getDriver, resolveViewer: createFeedSearchViewer() },
   });
 };

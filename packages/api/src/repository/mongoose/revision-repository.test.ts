@@ -1,8 +1,9 @@
-import { Types } from 'mongoose';
+import mongoose, { Types } from 'mongoose';
 
 import CrowiClass from 'src/crowi';
 import { createPageRevisionReadAuthorizer } from 'src/adapters/mongoose/revision-list-authorizer';
 import { requireRevisionReaderSnapshot } from 'src/service/page-access/revision-reachability';
+import { FEED_EXCERPT_MAX_AST_BYTES } from 'src/util/page-excerpt';
 import { createRevisionListService } from 'src/service/revision-list';
 import { captureNativeCalls, captureQueries, readPreferenceMode } from 'src/test/authorization-fixtures';
 import {
@@ -444,5 +445,34 @@ describe('mongoose revision detail queries', () => {
     } finally {
       await revisions.deleteMany({ _id: { $in: docs.map((doc) => doc._id) } });
     }
+  });
+});
+
+describe('mongoose revision render sources', () => {
+  const { calculateObjectSize } = mongoose.mongo.BSON;
+  /** An AST whose BSON size is exactly `bytes`. */
+  const astOf = (bytes: number) => {
+    const ast = { type: 'root', children: [{ type: 'text', value: '' }] };
+    ast.children[0].value = 'a'.repeat(bytes - calculateObjectSize(ast));
+    return ast;
+  };
+  const ids = [0, 1, 2].map(() => new Types.ObjectId());
+  const [atLimit, overLimit, withoutAst] = ids;
+
+  beforeAll(async () => {
+    await crowi.model('Revision').collection.insertMany([
+      { _id: atLimit, path: '/render-sources/at', body: 'b', contentType: 'markdown', rendererVersion: 'v1', renderedAst: astOf(FEED_EXCERPT_MAX_AST_BYTES) },
+      { _id: overLimit, path: '/render-sources/over', body: 'b', renderedAst: astOf(FEED_EXCERPT_MAX_AST_BYTES + 1) },
+      { _id: withoutAst, path: '/render-sources/none', body: 'b' },
+    ]);
+  });
+  afterAll(async () => {
+    await crowi.model('Revision').collection.deleteMany({ _id: { $in: ids } });
+  });
+
+  it('returns only the revisions whose AST is within the byte limit, without the body', async () => {
+    const found = await repositoryFor().findRenderSources(ids.map((id) => id.toHexString()));
+    expect(found).toEqual([{ id: atLimit.toHexString(), contentType: 'markdown', rendererVersion: 'v1', renderedAst: expect.anything() }]);
+    expect(found[0]).not.toHaveProperty('body');
   });
 });

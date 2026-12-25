@@ -3,6 +3,7 @@ import { Types } from 'mongoose';
 import type { RevisionDocument, RevisionModel } from 'src/models/revision';
 import { guarded, isObjectId } from 'src/models/authorization-model-support';
 import { revisionReachabilityClauseFor } from 'src/service/page-access/revision-reachability';
+import { FEED_EXCERPT_MAX_AST_BYTES } from 'src/util/page-excerpt';
 import { isPopulatedUserRef, type PopulatedUserRef, resolvePageUserSource, toPlainPageUserSource } from 'src/util/ts-rest-helpers';
 
 import type {
@@ -12,9 +13,12 @@ import type {
   RevisionUser,
   RevisionListWindow,
   RevisionReadScope,
+  RevisionRenderSource,
   RevisionRepository,
   RevisionRenderMeta,
 } from '../revision-repository';
+import { RevisionQueryTimeoutError } from '../revision-repository';
+import { FEED_QUERY_MAX_TIME_MS, MAX_TIME_MS_EXPIRED } from './feed-query-filter';
 
 const toRevisionUser = (value: unknown): RevisionUser | undefined => resolvePageUserSource(value) ?? undefined;
 
@@ -130,6 +134,31 @@ const readReachableRevisions = async (
   return found.length === unique.length ? found.map(toRevisionDetailRow) : null;
 };
 
+// A missing or non-object AST counts as oversized, so it is filtered out before `$bsonSize` sees it.
+const renderSourceSizeFilter = {
+  $lte: [
+    { $cond: [{ $eq: [{ $type: '$renderedAst' }, 'object'] }, { $bsonSize: '$renderedAst' }, FEED_EXCERPT_MAX_AST_BYTES + 1] },
+    FEED_EXCERPT_MAX_AST_BYTES,
+  ],
+};
+
+const readRenderSources = async (revisionModel: RevisionModel, ids: readonly string[]): Promise<readonly RevisionRenderSource[]> => {
+  const unique = uniqueIds(ids);
+  if (unique.length === 0) return [];
+  try {
+    const found = await revisionModel
+      .find({ _id: { $in: unique.map((id) => new Types.ObjectId(id)) }, $expr: renderSourceSizeFilter })
+      .select('_id contentType rendererVersion renderedAst')
+      .maxTimeMS(FEED_QUERY_MAX_TIME_MS)
+      .lean<{ _id: Types.ObjectId; contentType?: string | null; rendererVersion?: string; renderedAst?: unknown }[]>()
+      .exec();
+    return found.map(({ _id, contentType, rendererVersion, renderedAst }) => ({ id: _id.toString(), contentType, rendererVersion, renderedAst }));
+  } catch (err) {
+    if ((err as { code?: unknown }).code === MAX_TIME_MS_EXPIRED) throw new RevisionQueryTimeoutError('the revision query timed out');
+    throw err;
+  }
+};
+
 export const createMongooseRevisionRepository = (revisionModel: RevisionModel, requireReaderSnapshot: () => void): RevisionRepository => ({
   listReachable: async (scope, window) => {
     requireReaderSnapshot();
@@ -146,5 +175,9 @@ export const createMongooseRevisionRepository = (revisionModel: RevisionModel, r
   findManyReachable: async (scope, ids) => {
     requireReaderSnapshot();
     return readReachableRevisions(revisionModel, scope, ids);
+  },
+  findRenderSources: async (ids) => {
+    requireReaderSnapshot();
+    return readRenderSources(revisionModel, ids);
   },
 });

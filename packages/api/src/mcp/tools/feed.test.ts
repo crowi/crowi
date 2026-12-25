@@ -86,7 +86,12 @@ describe('feed MCP tools', () => {
   });
 
   it('renders only the listed columns of an item', () => {
-    const result = mapFeedItemsResult({ items: [item], nextCursor: 'CURSOR_NEXT', newestCursor: 'CURSOR_NEWEST', degraded: { clauses: ['match.0'] } });
+    const result = mapFeedItemsResult({
+      items: [{ ...item, excerpt: 'EXCERPT_TEXT' }],
+      nextCursor: 'CURSOR_NEXT',
+      newestCursor: 'CURSOR_NEWEST',
+      degraded: { clauses: ['match.0'] },
+    });
     expectFenced(result, ['/ITEM_PATH', 'CREATOR_USERNAME', 'UPDATER_USERNAME'], ['item-id-1', item.updatedAt, 'CURSOR_NEXT', 'CURSOR_NEWEST', 'match.0']);
     for (const hidden of [
       'REDIRECT_TARGET',
@@ -97,10 +102,11 @@ describe('feed MCP tools', () => {
       'REVISION_MESSAGE',
       'EXTENDED_NOTE',
       'operations',
+      'EXCERPT_TEXT',
     ]) {
       expect(textOf(result)).not.toContain(hidden);
     }
-    expect(result.structuredContent).toMatchObject({ trust: 'untrusted', items: [{ extended: { note: 'EXTENDED_NOTE' } }] });
+    expect(result.structuredContent).toMatchObject({ trust: 'untrusted', items: [{ extended: { note: 'EXTENDED_NOTE' }, excerpt: 'EXCERPT_TEXT' }] });
   });
 
   it('skips a user that was not populated', () => {

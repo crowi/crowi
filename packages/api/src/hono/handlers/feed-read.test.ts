@@ -217,7 +217,10 @@ describe('feed read state', () => {
     const res = await api('get', '/feeds/unread-counts');
     expect(res.status).toBe(200);
     expect(FeedUnreadCountsResponseSchema.safeParse(res.body).success).toBe(true);
-    expect(res.body).toEqual({ counts: [{ feedId: feed, count: 2, truncated: false }], truncated: true });
+    expect(res.body).toEqual({
+      counts: [{ feedId: feed, count: 2, truncated: false, latest: expect.objectContaining({ path: '/fr-count/c' }) }],
+      truncated: true,
+    });
 
     const late = await buildFeedServices().countUnreadForVisibleFeeds({ actorId, hasRolesReadScope: false, now: new Date(Date.now() - 60_000) });
     expect(late).toEqual({ counts: [], truncated: true });
@@ -229,7 +232,9 @@ describe('feed read state', () => {
     const feed = await createFeed('/fr-private');
 
     expect(pathsOf(await itemsOf(feed, '?unread=true'))).toEqual(['/fr-private/open']);
-    expect((await api('get', '/feeds/unread-counts')).body.counts).toEqual([{ feedId: feed, count: 1, truncated: false }]);
+    expect((await api('get', '/feeds/unread-counts')).body.counts).toEqual([
+      { feedId: feed, count: 1, truncated: false, latest: expect.objectContaining({ path: '/fr-private/open' }) },
+    ]);
   });
 
   it('needs reading scopes only', async () => {

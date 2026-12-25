@@ -23,7 +23,16 @@ const KEYWORD: FeedDefinition = { ...DEFINITION, match: [{ field: 'text', query:
 
 /** `n` pages, newest first, all updated after the baseline. */
 const pagesOf = (n: number): FeedRevisionPageRow[] =>
-  Array.from({ length: n }, (_, i) => ({ id: id(100_000 - i), revisionId: id(200_000 - i), updatedAt: new Date(NOW.getTime() - (i + 1) * 1000) }));
+  Array.from({ length: n }, (_, i) => ({
+    id: id(100_000 - i),
+    revisionId: id(200_000 - i),
+    updatedAt: new Date(NOW.getTime() - (i + 1) * 1000),
+    path: `/a/${id(100_000 - i)}`,
+    lastUpdateUserId: null,
+  }));
+
+/** The `latest` of a count over `pagesOf`. */
+const latestOf = (page: FeedRevisionPageRow) => ({ path: page.path, title: id(100_000), updatedBy: null, updatedAt: (page.updatedAt as Date).toISOString() });
 
 const readRow = (page: FeedRevisionPageRow): PageReadRow => ({ pageId: page.id, lastReadRevisionId: page.revisionId, readAt: NOW });
 
@@ -240,7 +249,7 @@ describe('unread items and counts', () => {
     const { services, reads } = setup({ pages: pagesOf(130) });
     const response = await services.countUnreadForVisibleFeeds({ actorId: ACTOR, hasRolesReadScope: false, now: NOW });
 
-    expect(response).toEqual({ counts: [{ feedId: FEED, count: 100, truncated: true }], truncated: false });
+    expect(response).toEqual({ counts: [{ feedId: FEED, count: 100, truncated: true, latest: latestOf(pagesOf(1)[0]) }], truncated: false });
     expect(reads.setReadState).not.toHaveBeenCalled();
     expect(reads.setReadStates).not.toHaveBeenCalled();
   });
@@ -253,7 +262,7 @@ describe('unread items and counts', () => {
     const { services } = setup({ pages, read: pages.slice(0, FEED_READ_SCAN_LIMIT).map(readRow), definition });
     const response = await services.countUnreadForVisibleFeeds({ actorId: ACTOR, hasRolesReadScope: false, now: NOW });
 
-    expect(response).toEqual({ counts: [{ feedId: FEED, count: 0, truncated: false }], truncated: false });
+    expect(response).toEqual({ counts: [{ feedId: FEED, count: 0, truncated: false, latest: latestOf(pages[0]) }], truncated: false });
   });
 
   it('marks a count truncated when the deadline passes inside the window', async () => {
@@ -270,7 +279,7 @@ describe('unread items and counts', () => {
     try {
       const response = await services.countUnreadForVisibleFeeds({ actorId: ACTOR, hasRolesReadScope: false, now: NOW });
 
-      expect(response).toEqual({ counts: [{ feedId: FEED, count: 0, truncated: true }], truncated: false });
+      expect(response).toEqual({ counts: [{ feedId: FEED, count: 0, truncated: true, latest: latestOf(pages[0]) }], truncated: false });
       expect(repository.findFeedPageRevisions).toHaveBeenCalledTimes(1);
     } finally {
       clock.mockRestore();

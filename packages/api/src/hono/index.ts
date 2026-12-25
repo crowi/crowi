@@ -567,6 +567,7 @@ export const buildHonoApp = (crowi: Crowi) => {
     authorizer: pageListReadAuthorizer,
     access: pageListAccessAuthorizer,
     reads: pageReadRepository,
+    revisions: revisionRepository,
     relations: { likes: likeRepository, seen: seenRepository },
     roleReader: createFeedRoleReader(crowi),
     search: { getDriver: () => crowi.getSearcher(), resolveViewer: createFeedSearchViewer() },
