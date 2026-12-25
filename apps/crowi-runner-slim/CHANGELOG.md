@@ -1,5 +1,27 @@
 # @crowi/runner-app-slim
 
+## 2.0.1-rc.0
+
+### Patch Changes
+
+- Updated dependencies [73f3f28]
+- Updated dependencies [6d770cc]
+- Updated dependencies [669321c]
+- Updated dependencies [6412782]
+- Updated dependencies [45322fe]
+- Updated dependencies [b7a4707]
+- Updated dependencies [eb294f6]
+- Updated dependencies [c97bbd4]
+- Updated dependencies [29ec2ba]
+- Updated dependencies [a74b606]
+  - @crowi/api@2.1.0-rc.0
+  - @crowi/plugin-api@2.1.0-rc.0
+  - @crowi/plugin-storage-local@0.2.0-rc.0
+  - @crowi/admin-cli@2.1.0-rc.0
+  - @crowi/plugin-mail-smtp@0.1.2-rc.0
+  - @crowi/plugin-search-mongo@0.1.2-rc.0
+  - @crowi/runner@0.1.1-rc.0
+
 ## 2.0.0
 
 ### Patch Changes

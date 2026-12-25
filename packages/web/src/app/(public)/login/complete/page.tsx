@@ -12,8 +12,8 @@ export async function generateMetadata() {
 
 export default function LoginCompletePage() {
   return (
-    <div className="bg-crowi-login min-h-screen flex flex-col items-center justify-center p-4">
-      <div className="fixed right-4 top-4 flex items-center gap-2">
+    <div className="bg-crowi-login relative min-h-screen flex flex-col items-center justify-center px-4 pt-16 pb-4 sm:pb-16">
+      <div className="absolute right-4 top-4 flex items-center gap-2">
         <ThemeToggle />
         <LocaleSwitcher />
       </div>
