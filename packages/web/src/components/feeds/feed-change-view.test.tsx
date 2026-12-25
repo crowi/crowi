@@ -160,6 +160,28 @@ describe('FeedChangeView', () => {
     expect(added.querySelector('del')).toBeNull();
   });
 
+  it('shows a run of added or removed blocks as one change in both views', () => {
+    const p = (value: string) => f.paragraph(f.text(value));
+    const { container } = renderView([f.added(f.heading('Note')), f.added(p('first')), f.deleted(p('old one')), f.deleted(p('old two'))]);
+    const check = (removedTexts: string[]) => {
+      expect(screen.getByText(count(2))).toBeTruthy();
+      const [added, removed, ...more] = changes(container);
+      expect(more).toEqual([]);
+      expect(added.textContent).toContain('Note');
+      expect(added.textContent).toContain('first');
+      for (const value of removedTexts) expect(removed.textContent).toContain(value);
+    };
+    check(['old one', 'old two']);
+    fireEvent.click(fullButton());
+    check([m['feeds.change.deleted_placeholder']()]);
+  });
+
+  it('falls back when author HTML in one block of a joined change closes its wrapper', () => {
+    const { container } = renderView([f.added(f.paragraph(f.text('a'))), f.added(f.html('</div>tail'))]);
+    expect(screen.getByText(m['feeds.change.unavailable']())).toBeTruthy();
+    expect(body(container).textContent).toContain('the whole page');
+  });
+
   it('shows the current text in the full view, with inserted words marked and removed ones gone', () => {
     const { container } = renderView(page);
     fireEvent.click(fullButton());
@@ -248,9 +270,9 @@ describe('FeedChangeView', () => {
     const code = f.generated('<pre class="shiki"><code><span>const a = 1;</span></code></pre>');
     const card = f.generated('<figure class="crowi-link-card"><a href="https://example.com/">card</a></figure>');
     const { container } = renderView([f.deleted(code), f.deleted(card)]);
-    const [codeBlock, cardBlock] = changes(container);
-    expect(codeBlock.querySelector('del pre')).not.toBeNull();
-    expect(cardBlock.querySelector('del figure')).not.toBeNull();
+    const [removed] = changes(container);
+    expect(removed.querySelector('del pre')).not.toBeNull();
+    expect(removed.querySelector('del figure')).not.toBeNull();
   });
 
   it('leaves old artifacts as links and old diagrams as a placeholder', () => {

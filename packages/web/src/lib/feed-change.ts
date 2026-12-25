@@ -7,11 +7,18 @@ import { CHANGE_VIEW_DEL_NODE_TYPE, CHANGE_VIEW_INS_NODE_TYPE, type ChangeViewBl
 /** The toggle of the change bar; not the `mode` of the API response. */
 export type ChangeDisplayMode = 'changes_only' | 'full';
 
-export interface ChangeDisplayBlock {
-  type: 'block';
+interface ResponseBlock {
   /** Position of the block in the response. */
   index: number;
   block: ChangeViewBlock;
+}
+export interface ChangeDisplayBlock {
+  type: 'block';
+  kind: ChangeViewBlock['kind'];
+  /** Position of the first block in the response. */
+  index: number;
+  /** One block, or a run of added or of removed blocks that is shown as one change. */
+  members: ResponseBlock[];
 }
 /** A run of blocks behind one "show the unchanged part" button; `id` is the index of its first block. */
 export type ChangeDisplayItem = ChangeDisplayBlock | { type: 'fold'; id: string; index: number };
@@ -40,12 +47,26 @@ function isDefinitionBlock(block: ChangeViewBlock): boolean {
   return !!node && isDefinitionType(node.type);
 }
 
-export function buildChangeDisplay({ viewMode, blocks, expandedFolds }: ChangeDisplayInput): { items: ChangeDisplayItem[]; changeCount: number } {
-  const shown: ChangeDisplayBlock[] = blocks.flatMap((block, index) => (isDefinitionBlock(block) ? [] : [{ type: 'block' as const, index, block }]));
-  const changeCount = shown.filter(({ block }) => block.kind !== 'unchanged').length;
-  if (viewMode === 'full') return { items: shown, changeCount };
+const joinsRun = (kind: ChangeViewBlock['kind']) => kind === 'added' || kind === 'deleted';
 
-  const isHeading = ({ block }: ChangeDisplayBlock) => asNode(block.node)?.type === 'heading';
+export function buildChangeDisplay({ viewMode, blocks, expandedFolds }: ChangeDisplayInput): { items: ChangeDisplayItem[]; changeCount: number } {
+  const shown: ResponseBlock[] = blocks.flatMap((block, index) => (isDefinitionBlock(block) ? [] : [{ index, block }]));
+  const continuesRun = ({ block }: ResponseBlock, position: number) => joinsRun(block.kind) && shown[position - 1]?.block.kind === block.kind;
+  const changeCount = shown.filter((item, position) => item.block.kind !== 'unchanged' && !continuesRun(item, position)).length;
+
+  const items: ChangeDisplayItem[] = [];
+  const push = (member: ResponseBlock) => {
+    const { kind } = member.block;
+    const last = items.at(-1);
+    if (joinsRun(kind) && last?.type === 'block' && last.kind === kind) last.members.push(member);
+    else items.push({ type: 'block', kind, index: member.index, members: [member] });
+  };
+  if (viewMode === 'full') {
+    shown.forEach(push);
+    return { items, changeCount };
+  }
+
+  const isHeading = ({ block }: ResponseBlock) => asNode(block.node)?.type === 'heading';
   const kept = new Set<number>();
   let headingAbove: number | null = null;
   shown.forEach((item, position) => {
@@ -57,12 +78,11 @@ export function buildChangeDisplay({ viewMode, blocks, expandedFolds }: ChangeDi
     if (headingAbove !== null && !(item.block.kind === 'added' && isHeading(item))) kept.add(headingAbove);
   });
 
-  const items: ChangeDisplayItem[] = [];
-  let run: ChangeDisplayBlock[] = [];
+  let run: ResponseBlock[] = [];
   const flush = () => {
     if (run.length === 0) return;
     const id = String(run[0].index);
-    if (expandedFolds.has(id)) items.push(...run);
+    if (expandedFolds.has(id)) run.forEach(push);
     else items.push({ type: 'fold', id, index: run[0].index });
     run = [];
   };
@@ -72,7 +92,7 @@ export function buildChangeDisplay({ viewMode, blocks, expandedFolds }: ChangeDi
       return;
     }
     flush();
-    items.push(item);
+    push(item);
   });
   flush();
   return { items, changeCount };
@@ -248,8 +268,11 @@ export function buildChangeTree({ viewMode, blocks, expandedFolds }: ChangeDispl
 
   for (const item of items) {
     if (item.type === 'fold') children.push({ type: 'crowiChangeFold', blockIndex: item.index });
-    else if (item.block.kind === 'unchanged') children.push(item.block.node);
-    else children.push({ type: 'crowiChangeBlock', kind: item.block.kind, blockIndex: item.index, children: changeContent(item.block, item.index) });
+    else if (item.kind === 'unchanged') children.push(...item.members.map(({ block }) => block.node));
+    else {
+      const content = item.members.flatMap(({ block, index }) => changeContent(block, index));
+      children.push({ type: 'crowiChangeBlock', kind: item.kind, blockIndex: item.index, children: content });
+    }
   }
   const { current, old } = collectDefinitions(blocks);
   children.push(

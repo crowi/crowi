@@ -58,6 +58,34 @@ describe('feed change model', () => {
     expect(outline(display([...above, f.added(f.heading('Added'))]).items)).toEqual(['fold:0', 'block:2']);
   });
 
+  it('joins a run of added or of removed blocks into one change, and nothing else', () => {
+    const p = (value: string) => f.paragraph(f.text(value));
+    const changed = f.changed({ node: p('n'), previous: p('o') });
+    const blocks = [f.added(f.heading('New')), f.added(f.definition('d', '/x')), f.added(p('a')), f.deleted(p('x')), f.deleted(p('y')), changed, changed];
+    const joined = (items: ChangeDisplayItem[]) => items.map((item) => (item.type === 'fold' ? `fold:${item.id}` : item.members.map((m) => m.index).join('+')));
+    for (const viewMode of ['changes_only', 'full'] as const) {
+      expect(joined(display(blocks, [], viewMode).items)).toEqual(['0+2', '3+4', '5', '6']);
+      expect(display(blocks, [], viewMode).changeCount).toBe(4);
+    }
+    const split = [f.added(p('a')), f.unchanged(p('same')), f.added(p('b'))];
+    expect(display(split).changeCount).toBe(2);
+    expect(joined(display(split, ['1']).items)).toEqual(['0', '1', '2']);
+  });
+
+  it('puts every block of a joined change into one wrapper, each removed one with its own slot', () => {
+    const p = (value: string) => f.paragraph(f.text(value));
+    const [fresh, removed, ...olds] = tree([f.added(f.heading('New')), f.added(p('a')), f.deleted(p('x')), f.deleted(p('y'))]);
+    expect(fresh.children).toEqual([f.heading('New'), p('a')]);
+    expect(removed.children).toEqual([
+      { type: 'crowiChangeSlot', blockIndex: 2 },
+      { type: 'crowiChangeSlot', blockIndex: 3 },
+    ]);
+    expect(olds.map((node) => [node.type, node.blockIndex])).toEqual([
+      ['crowiChangeOld', 2],
+      ['crowiChangeOld', 3],
+    ]);
+  });
+
   it('draws the full view as the current blocks, with no item for definitions', () => {
     const blocks = [f.unchanged(f.definition('d', '/x')), f.added(f.footnoteDefinition('1', 'note')), f.deleted(f.paragraph(f.text('gone')))];
     expect(outline(display(blocks, [], 'full').items)).toEqual(['block:2']);
