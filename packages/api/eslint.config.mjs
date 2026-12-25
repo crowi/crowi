@@ -618,6 +618,7 @@ export default defineConfig([
     'The feed service',
     [
       '@crowi/plugin-api',
+      'src/repository/feed-notification-repository',
       'src/repository/feed-repository',
       'src/repository/page-read-repository',
       'src/repository/user-repository',

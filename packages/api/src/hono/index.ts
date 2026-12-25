@@ -116,6 +116,7 @@ import { registerFederatedAuthRoutes } from './handlers/federated-auth';
 import { registerFederatedRegistrationRoutes } from './handlers/federated-registration';
 import { registerFeedRoutes } from './handlers/feed';
 import { registerFeedNotificationRoutes } from './handlers/feed-notification';
+import { registerFeedSlackRoutes } from './handlers/feed-slack';
 import { registerHealthRoutes } from './handlers/health';
 import { registerInstallerRoutes } from './handlers/installer';
 import { registerInviteAcceptRoutes } from './handlers/invite-accept';
@@ -570,8 +571,10 @@ export const buildHonoApp = (crowi: Crowi) => {
   const withSearch = registerSearchRoutes(withEmbeddedArtifact, crowi);
   // RFC-0027 — customized feeds. Shares the Page repository instance: caller access finds each row's evidence in it.
   const feedRepository = createMongooseFeedRepository(crowi.model('Feed'));
+  const feedNotificationRepository = createMongooseFeedNotificationRepository(crowi.model('FeedNotification'));
   const feedServices = createFeedServices({
     feeds: feedRepository,
+    feedNotifications: feedNotificationRepository,
     pages: pageRepository,
     users: userRepository,
     authorizer: pageListReadAuthorizer,
@@ -585,7 +588,7 @@ export const buildHonoApp = (crowi: Crowi) => {
   });
   const feedDeliveryShared = {
     feeds: feedRepository,
-    settings: createMongooseFeedNotificationRepository(crowi.model('FeedNotification')),
+    settings: feedNotificationRepository,
     users: userRepository,
     revisions: revisionRepository,
     readUserLang: async (userId: string): Promise<string | null> =>
@@ -617,7 +620,8 @@ export const buildHonoApp = (crowi: Crowi) => {
     leaseOwner: randomUUID(),
   });
   const withFeedRoutes = registerFeedRoutes(withSearch, crowi, feedServices, feedNotificationServices);
-  const withFeed = registerFeedNotificationRoutes(withFeedRoutes, feedNotificationServices);
+  const withFeedNotification = registerFeedNotificationRoutes(withFeedRoutes, feedNotificationServices);
+  const withFeed = registerFeedSlackRoutes(withFeedNotification, crowi, { feedServices });
   // Batch 8 — adminCrypto. Two literal paths under `/admin/crypto/*`,
   // admin-only (first time `createJwtAdminRequired` lands on Hono).
   const withAdminCrypto = registerAdminCryptoRoutes(withFeed, crowi);

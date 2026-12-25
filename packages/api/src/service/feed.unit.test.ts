@@ -122,7 +122,21 @@ const setup = (options: SetupOptions = {}) => {
   };
   const revisions = { findRenderSources: jest.fn(async () => []) };
   const signal = jest.fn<void, Parameters<FeedServiceDependencies['signal']>>();
-  const deps: FeedServiceDependencies = { feeds, users: userRepository, pages, reads, revisions, authorizer, access, relations, roleReader, search, signal };
+  const feedNotifications = { findByFeed: jest.fn(async () => null), findByFeeds: jest.fn(async () => []) };
+  const deps: FeedServiceDependencies = {
+    feeds,
+    users: userRepository,
+    pages,
+    reads,
+    revisions,
+    authorizer,
+    access,
+    relations,
+    roleReader,
+    search,
+    signal,
+    feedNotifications,
+  };
   const setCatalog = (next: FeedRoleCatalog) => {
     catalog = next;
   };

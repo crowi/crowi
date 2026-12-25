@@ -49,6 +49,8 @@ export type FeedNotificationSettingsWrite = Partial<
 
 export type FeedNotificationRepository = Readonly<{
   findByFeed: (feedId: string) => Promise<FeedNotificationRecord | null>;
+  /** The rows of these feeds, in one read. Feeds without one are absent. */
+  findByFeeds: (feedIds: readonly string[]) => Promise<readonly FeedNotificationRecord[]>;
   /** Writes only while `enabled` is still `expectedEnabled`; creates the row if there is none. Null when another write got in first. */
   saveSettings: (input: { feedId: string; expectedEnabled: boolean; set: FeedNotificationSettingsWrite }) => Promise<FeedNotificationRecord | null>;
   /** Enabled, unpaused rows in `_id` order, after `afterId`. */
