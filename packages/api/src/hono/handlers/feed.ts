@@ -28,7 +28,7 @@ import Debug from 'debug';
 import type { Context, TypedResponse } from 'hono';
 import type Crowi from 'src/crowi';
 import type { FeedNotificationServices } from 'src/service/feed-notification';
-import { FEED_ROLES_UNAVAILABLE_REASON, FEED_WORKSPACE_NOTICE, type FeedServices } from 'src/service/feed';
+import { FEED_ROLES_UNAVAILABLE_REASON, FEED_VISIBILITY_DISCLOSURE, type FeedServices } from 'src/service/feed';
 import type { FeedRoleActor, FeedRoleCatalog } from 'src/service/feed-role-reader';
 import { type FeedKeywordAvailability, feedKeywordUnavailableMessage } from 'src/service/feed-search';
 import { createRateLimiter } from 'src/util/rate-limit';
@@ -93,7 +93,7 @@ export const buildFeedSchemaResponse = (catalog: FeedRoleCatalog, availability: 
   sort: { by: 'updatedAt', dir: 'desc' },
   limits: { ...FEED_LIMITS },
   withinUnits: ['h', 'd', 'w'],
-  visibility: { values: ['private', 'workspace'], default: 'private', disclosure: FEED_WORKSPACE_NOTICE },
+  visibility: { values: ['private', 'restricted', 'workspace'], default: 'private', disclosure: FEED_VISIBILITY_DISCLOSURE },
   conditions: [
     conditionDoc('path'),
     conditionDoc('depth'),

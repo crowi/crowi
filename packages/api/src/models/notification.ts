@@ -17,7 +17,7 @@ const STATUS_UNOPENED = 'UNOPENED';
 const STATUS_OPENED = 'OPENED';
 const STATUSES = [STATUS_UNREAD, STATUS_UNOPENED, STATUS_OPENED];
 /** The Feed fields a feed notification is described and redacted by. */
-const NOTIFICATION_FEED_FIELDS = 'name visibility ownerId';
+const NOTIFICATION_FEED_FIELDS = 'name visibility ownerId sharedWith';
 /** The User fields `toUserPublic` reads to describe who acted. */
 const NOTIFICATION_ACTOR_FIELDS = 'username name email image introduction createdAt admin status';
 

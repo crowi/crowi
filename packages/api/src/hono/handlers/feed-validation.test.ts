@@ -91,6 +91,18 @@ describe('feed request validation', () => {
     }
   });
 
+  it('refuses an audience that does not fit the visibility, and a restricted feed that names nobody', async () => {
+    const audience = { users: ['feedValidator'], roles: [] };
+    for (const [extra, message] of [
+      [{ visibility: 'workspace', audience }, 'audience: only for a restricted feed'],
+      [{ audience }, 'audience: only for a restricted feed'],
+      [{ visibility: 'restricted' }, 'audience: needs at least one user or role'],
+      [{ visibility: 'restricted', audience: { users: [], roles: [] } }, 'audience: needs at least one user or role'],
+    ] as const) {
+      expect(invalid(await post('/feeds', { name: 'x', definition, ...extra })).fieldErrors).toEqual({ audience: [message] });
+    }
+  });
+
   it('treats an empty PATCH as a no-op and refuses unknown keys', async () => {
     const created = await post('/feeds', { name: 'kept', definition });
     const url = `/api/feeds/${created.body.feed.id}`;

@@ -1,3 +1,5 @@
+import { buildFeedSchemaResponse } from 'src/hono/handlers/feed';
+
 import { ApiToolError } from '../dispatch';
 import { errorResult, type McpToolResult } from '../result';
 import { buildServerInstructions } from '../server';
@@ -220,6 +222,25 @@ describe('feed MCP tools', () => {
         expect(description).toContain(phrase);
       }
     }
+  });
+
+  it('describes the three visibilities and the restricted disclosure', () => {
+    const schema = buildFeedSchemaResponse({ available: false, roles: [] }, { available: true, indexLagMs: 0 });
+    expect(schema.visibility.values).toEqual(['private', 'restricted', 'workspace']);
+    const text = textOf(mapFeedSchemaResult(schema));
+    expect(splitFences(text).outside).toContain('shared with the people and roles named in its audience');
+    for (const name of ['crowi_create_feed', 'crowi_update_feed']) {
+      const { description } = feedTools.find((tool) => tool.name === name) as (typeof feedTools)[number];
+      for (const phrase of ['`restricted`', '`audience`', 'Naming yourself is dropped']) expect(description).toContain(phrase);
+    }
+  });
+
+  it('shows the audience of a feed only where the route returned one', () => {
+    const audience = { users: [{ id: 'user-id', username: 'AUDIENCE_USERNAME', name: 'n' }], roles: [{ id: 'role-id', name: 'AUDIENCE_ROLE' }] };
+    const restricted = { ...summary, visibility: 'restricted', definition };
+    expectFenced(mapFeedResult({ feed: { ...restricted, audience } }), ['AUDIENCE_USERNAME', 'AUDIENCE_ROLE'], ['restricted']);
+    expect(textOf(mapFeedResult({ feed: restricted }))).not.toContain('audience:');
+    expect(textOf(mapFeedListResult({ feeds: [{ ...restricted, audience }] }))).not.toContain('AUDIENCE_');
   });
 
   it('explains the feed workflow and limits in the server instructions', () => {

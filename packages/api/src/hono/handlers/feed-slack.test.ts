@@ -1,8 +1,8 @@
 import { SlackChannelListResponseSchema } from '@crowi/api-contract';
-import type { FeedChannelDirectory, FeedChannelListResult } from '@crowi/plugin-api';
+import type { FeedChannelDirectory, FeedChannelListResult, FeedDigest } from '@crowi/plugin-api';
 import { DriverRegistry } from 'src/plugin/registries';
 import { app, crowi } from 'src/test/setup';
-import { authHeaders, createTestUser } from 'src/test/test-helpers';
+import { authHeaders, createPageViaApi, createTestUser } from 'src/test/test-helpers';
 import { createJwtUtil } from 'src/util/jwt';
 import request from 'supertest';
 
@@ -86,6 +86,45 @@ describe('Routes /api/feeds/{id}/notify/slack/channels', () => {
       expect([res.status, res.body.error.message]).toEqual([404, 'Feed not found']);
     }
     expect(listChannels).not.toHaveBeenCalled();
+  });
+
+  it('sends the same digest whatever the visibility of the feed', async () => {
+    await createPageViaApi(owner.accessToken, '/feed-slack/one', 'An opening sentence.');
+    const sent: FeedDigest[] = [];
+    const feedDigest = new DriverRegistry<{ sendDigest: (digest: FeedDigest) => Promise<{ ok: true }> }>('feed digest');
+    feedDigest.register(
+      'slack',
+      {
+        sendDigest: async (digest) => {
+          sent.push(digest);
+          return { ok: true };
+        },
+      },
+      'test',
+    );
+    crowi.pluginRegistries = { ...(crowi.pluginRegistries as NonNullable<typeof originalRegistries>), feedDigest: feedDigest as never };
+
+    for (const extra of [
+      { visibility: 'private' },
+      { visibility: 'workspace' },
+      { visibility: 'restricted', audience: { users: [other.user.username], roles: [] } },
+    ]) {
+      const created = await request(app)
+        .post('/api/feeds')
+        .set(authHeaders(owner.accessToken))
+        .send({ name: 'Channels', definition, ...extra });
+      const url = `/api/feeds/${created.body.feed.id}/notify/slack`;
+      expect(
+        (
+          await request(app)
+            .patch(url)
+            .set(authHeaders(owner.accessToken))
+            .send({ channel: { id: 'C0123456', name: 'daily' } })
+        ).status,
+      ).toBe(200);
+      expect((await request(app).post(`${url}/test`).set(authHeaders(owner.accessToken))).status).toBe(200);
+    }
+    expect(sent.map((digest) => digest.items.map((item) => item.path))).toEqual(Array(3).fill(['/feed-slack/one']));
   });
 
   it('needs both feeds:write and pages:read', async () => {

@@ -667,7 +667,7 @@ export const buildHonoApp = (crowi: Crowi) => {
   // The Web approval of those plans shares their auth and body limit and runs on the same dispatcher as the admin routes.
   const withAccessChangeApproval = registerAccessChangeApprovalRoutes(withAccessChangePlans, crowi, adminAuthorizationDispatcher);
   const withAccessChangeRestore = registerAccessChangeRestoreRoutes(withAccessChangeApproval, crowi);
-  const withNotification = registerNotificationRoutes(withAccessChangeRestore, crowi);
+  const withNotification = registerNotificationRoutes(withAccessChangeRestore, crowi, feedDeliveryShared.roleReader);
 
   // RFC-0011 — built-in MCP server. `/mcp` is a normal Hono route (not a
   // WS upgrade), so it is attached here alongside the other handler

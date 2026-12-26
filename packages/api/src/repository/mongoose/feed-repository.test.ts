@@ -40,3 +40,34 @@ it('reads a row written without a version as version 0, and the first update mak
   expect(await update(0)).toMatchObject({ kind: 'updated', record: { version: 1 } });
   expect(await update(0)).toMatchObject({ kind: 'conflict', record: { version: 1 } });
 });
+
+it('reads rows written without sharedWith as shared with nobody, and lists shared feeds by scope', async () => {
+  const feeds = crowi.model('Feed');
+  const repository = createMongooseFeedRepository(feeds);
+  await feeds.deleteMany({});
+  const actor = new Types.ObjectId();
+  const other = new Types.ObjectId();
+  const role = new Types.ObjectId();
+  const at = new Date('2026-01-01T00:00:00Z');
+  const definition = { schemaVersion: 1, match: [{ field: 'depth', max: 2 }], sort: { by: 'updatedAt', dir: 'desc' } };
+  const insert = async (name: string, ownerId: Types.ObjectId, visibility: string, sharedWith?: Record<string, Types.ObjectId[]>) => {
+    const _id = new Types.ObjectId();
+    await feeds.collection.insertOne({ _id, ownerId, name, visibility, definition, createdAt: at, updatedAt: at, ...(sharedWith ? { sharedWith } : {}) });
+    return _id.toHexString();
+  };
+  const old = [await insert('mine-private', actor, 'private'), await insert('their-workspace', other, 'workspace')];
+  await insert('their-private', other, 'private');
+  await insert('mine-restricted', actor, 'restricted', { userIds: [other], roleIds: [] });
+  await insert('to-me', other, 'restricted', { userIds: [actor], roleIds: [] });
+  await insert('to-my-role', other, 'restricted', { userIds: [], roleIds: [role] });
+  await insert('to-others', other, 'restricted', { userIds: [other], roleIds: [] });
+
+  for (const id of old) {
+    expect((await repository.findById(id))?.sharedWith).toEqual({ userIds: [], roleIds: [] });
+  }
+  const list = async (scope: 'mine' | 'shared' | 'all') =>
+    (await repository.listVisible({ actorId: actor.toHexString(), scope, limit: 20, roleIds: [role.toHexString()] })).rows.map((row) => row.name).sort();
+  expect(await list('mine')).toEqual(['mine-private', 'mine-restricted']);
+  expect(await list('shared')).toEqual(['mine-restricted', 'their-workspace', 'to-me', 'to-my-role']);
+  expect(await list('all')).toEqual(['mine-private', 'mine-restricted', 'their-workspace', 'to-me', 'to-my-role']);
+});

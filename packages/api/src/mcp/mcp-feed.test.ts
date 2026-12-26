@@ -4,6 +4,7 @@
 import type { FeedChannelDirectory, SearchDriver } from '@crowi/plugin-api';
 import type { UserDocument } from 'src/models/user';
 import { DriverRegistry } from 'src/plugin/registries';
+import { collectionOf, joinRole, makeRole } from 'src/test/authorization-fixtures';
 import { asModelAuthority, withSearchDriver } from 'src/test/feed-services';
 import { app, crowi } from 'src/test/setup';
 import { createPageViaApi, createTestUser } from 'src/test/test-helpers';
@@ -135,6 +136,37 @@ describe('feed tools over /api/mcp', () => {
     expect(result.content[0].text).toContain('definition.match.0');
     expect(outsideFences(result.content[0].text)).not.toContain('nobodyHere');
     expect(result.structuredContent).toMatchObject({ status: 400, trust: 'untrusted' });
+  });
+
+  it('saves and reads a restricted feed, without the caller in its audience', async () => {
+    const third = await createTestUser({ name: 'Mcp Feed Third', username: 'mcpFeedThird', email: 'mcp-feed-third@example.com' });
+    const thirdToken = await issueToken(third.user, ['pages:read', 'feeds:write']);
+    const sharedIds = async (id: string) => (await crowi.model('Feed').findById(id).lean())?.sharedWith?.userIds.map(String);
+    const audience = { users: ['mcpFeedOwner', 'mcpFeedOther'], roles: [] };
+
+    const id = await created(ownerToken, { name: 'restricted', visibility: 'restricted', audience, definition });
+    expect(await sharedIds(id)).toEqual([String(other._id)]);
+    const updated = await callMcp(ownerToken, 'crowi_update_feed', { feed_id: id, audience });
+    expect(updated.isError).toBeFalsy();
+    expect(updated.content[0].text).toContain('mcpFeedOther');
+    expect(await sharedIds(id)).toEqual([String(other._id)]);
+
+    const shared = await callMcp(otherToken, 'crowi_get_feed', { feed_id: id });
+    expect(shared.isError).toBeFalsy();
+    expect(shared.content[0].text).not.toContain('audience:');
+    expect((await callMcp(otherToken, 'crowi_read_feed', { feed_id: id })).isError).toBeFalsy();
+    expect((await callMcp(thirdToken, 'crowi_get_feed', { feed_id: id })).structuredContent).toMatchObject({ status: 404 });
+
+    const role = await makeRole(crowi, 'mcp-feed-readers');
+    const roleName = (await collectionOf('roles').findOne({ _id: role }))?.displayName as string;
+    await joinRole(crowi, role, owner._id);
+    await joinRole(crowi, role, third.user._id);
+    await asModelAuthority(async () => {
+      const byRole = await created(ownerToken, { name: 'by role', visibility: 'restricted', audience: { users: [], roles: [roleName] }, definition });
+      expect((await callMcp(thirdToken, 'crowi_get_feed', { feed_id: byRole })).isError).toBeFalsy();
+      expect((await callMcp(thirdToken, 'crowi_read_feed', { feed_id: byRole })).isError).toBeFalsy();
+      expect((await callMcp(otherToken, 'crowi_get_feed', { feed_id: byRole })).structuredContent).toMatchObject({ status: 404 });
+    });
   });
 
   describe('keyword conditions', () => {

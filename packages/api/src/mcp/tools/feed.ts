@@ -44,6 +44,11 @@ const KEYWORD_EVALUATION =
 const WORKSPACE_DISCLOSURE =
   'A `workspace` feed is shared: its name, description, and the path values, keyword and usernames in its definition are visible to every active user, whatever pages they can read. Role names are visible only to readers who can select those roles; other role entries are hidden and their conditions may be only partially evaluated. Each reader sees only pages they can read, and may infer role membership from the authors of matching pages. Read crowi_describe_feed_schema first to see whether role conditions are available. Use `private` (the default) unless the user wants to share the feed.';
 
+const RESTRICTED_DISCLOSURE =
+  'A `restricted` feed is shared with the users and roles named in `audience` (`{ users, roles }`, usernames and role names, at least one of them), and everyone who can open it sees the same as for a `workspace` feed: its name, description, and the path values, keyword and usernames in its definition. `audience` is accepted only with `restricted`, replaces the whole saved audience, and is shown only to the owner. Naming yourself is dropped, since the owner always sees the feed.';
+
+const SHARING_DISCLOSURE = `${WORKSPACE_DISCLOSURE} ${RESTRICTED_DISCLOSURE}`;
+
 const NOTIFY_SETTINGS =
   "`notify` (alone, without other fields) changes notifications instead: exactly one of `notify.slack` and `notify.crowi`; changing Slack settings needs the feed owner and `pages:read`. Name the channel; the channel can also be picked in the Web notification settings screen. timeOfDay is read in timeZone, which is UTC until set: pass timeZone (an IANA name, ask the user if unknown) when enabling Slack or changing the time. `pageScope: 'owner_readable'` sends every page the feed owner can read to everyone in the channel, including pages channel members cannot read, and a send cannot be undone: leave it at `everyone` unless the user accepts that. `notify.crowi` is the caller's own Crowi notification and works on any feed you can read, owned or not.";
 
@@ -88,6 +93,7 @@ export const mapFeedResult = (body: unknown): McpToolResult => {
     `updatedAt: ${feed.updatedAt}`,
     `definition: ${fence(JSON.stringify(feed.definition))}`,
     ...degradedLine(feed.degraded),
+    ...(feed.audience ? [`audience: ${fence(JSON.stringify(feed.audience))}`] : []),
     ...(notice ? [`notice: ${notice}`] : []),
   ];
   return okResult(lines.join('\n'), { ...(body as Record<string, unknown>), trust: 'untrusted' });
@@ -501,7 +507,7 @@ export const feedTools: ToolDescriptor[] = [
   {
     name: 'crowi_describe_feed_schema',
     description:
-      'Describe the feed definition grammar: conditions and whether each is available on this server (`text`, the keyword condition, depends on the search driver: the default one matches the path or current body literally and case-insensitively, a search engine reads its own search syntax), limits, visibility and how `since` polling works. `roles` lists the roles you can name in an `author` condition; when you pick from it, send `expectedRoleIds` (the ids, in the same order) with `roles`. Role conditions need page access policies. A token without `roles:read` (every external connector) lists only your own roles, so a role condition saved on the Web may be hidden and reported as `degraded`. Read this first, before writing a definition.',
+      'Describe the feed definition grammar: conditions and whether each is available on this server (`text`, the keyword condition, depends on the search driver: the default one matches the path or current body literally and case-insensitively, a search engine reads its own search syntax), limits, visibility (`private`, `restricted` with an `audience` of users and roles, or `workspace`) and how `since` polling works. `roles` lists the roles you can name in an `author` condition; when you pick from it, send `expectedRoleIds` (the ids, in the same order) with `roles`. Role conditions need page access policies. A token without `roles:read` (every external connector) lists only your own roles, so a role condition saved on the Web may be hidden and reported as `degraded`. Read this first, before writing a definition.',
     method: 'GET',
     path: '/feeds/schema',
     schema: {},
@@ -523,7 +529,7 @@ export const feedTools: ToolDescriptor[] = [
   },
   {
     name: 'crowi_create_feed',
-    description: `Save a feed definition. A definition with a \`text\` condition is refused when this server cannot evaluate it. ${WORKSPACE_DISCLOSURE}`,
+    description: `Save a feed definition. A definition with a \`text\` condition is refused when this server cannot evaluate it. ${SHARING_DISCLOSURE}`,
     method: 'POST',
     path: '/feeds',
     schema: CreateFeedRequestSchema,
@@ -534,7 +540,7 @@ export const feedTools: ToolDescriptor[] = [
   },
   {
     name: 'crowi_update_feed',
-    description: `Change a feed you own. Omitted fields stay as they are, \`description: null\` removes it, and a given \`definition\` replaces the whole one, including conditions hidden from you. A new definition with a \`text\` condition is refused when this server cannot evaluate it. Without \`visibility\` a shared feed stays shared, so what you add is shown to everyone at once. ${WORKSPACE_DISCLOSURE} ${NOTIFY_SETTINGS}`,
+    description: `Change a feed you own. Omitted fields stay as they are, \`description: null\` removes it, and a given \`definition\` replaces the whole one, including conditions hidden from you. A new definition with a \`text\` condition is refused when this server cannot evaluate it. Without \`visibility\` a shared feed stays shared, so what you add is shown at once to everyone it is shared with. ${SHARING_DISCLOSURE} ${NOTIFY_SETTINGS}`,
     method: 'PATCH',
     path: '/feeds/{feed_id}',
     schema: FeedUpdateInputSchema,
@@ -559,7 +565,8 @@ export const feedTools: ToolDescriptor[] = [
   },
   {
     name: 'crowi_list_feeds',
-    description: 'List feeds: your own (`scope: mine`), workspace feeds shared by others (`shared`) or both (`all`, the default).',
+    description:
+      'List feeds: your own (`scope: mine`), the `workspace` feeds and the `restricted` feeds you can open, your own included (`shared`), or both (`all`, the default).',
     method: 'GET',
     path: '/feeds',
     schema: ListFeedsRequestSchema.shape,
