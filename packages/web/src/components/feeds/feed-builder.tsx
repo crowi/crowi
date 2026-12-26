@@ -2,7 +2,6 @@
 
 import type { Feed, FeedSchemaResponse } from '@crowi/api-contract';
 import * as m from '@paraglide/messages.js';
-import { getLocale } from '@paraglide/runtime.js';
 import { ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -194,7 +193,7 @@ function FeedBuilderForm({
     description: useId(),
     visibility: useId(),
     disclosure: useId(),
-    help: useId(),
+    rolesDisclosure: useId(),
     nameError: useId(),
     descriptionError: useId(),
     visibilityError: useId(),
@@ -582,22 +581,12 @@ function FeedBuilderForm({
     );
 
   const rolesDisclosed = fields.visibility !== 'private' && feedFormHasRoles(form);
-  // Japanese sentences are written without a space between them.
-  const sentences = (...parts: string[]) => parts.join(getLocale() === 'ja' ? '' : ' ');
   const visibilityOptions = [
     { value: 'private' as const, label: m['feeds.builder.visibility_private']() },
-    {
-      value: 'restricted' as const,
-      label: m['feeds.builder.visibility_restricted'](),
-      help: sentences(m['feeds.builder.visibility_restricted_help'](), m['feeds.builder.disclosure_restricted']()),
-    },
-    {
-      value: 'workspace' as const,
-      label: m['feeds.builder.visibility_workspace'](),
-      help: sentences(m['feeds.builder.visibility_workspace_help'](), m['feeds.builder.disclosure']()),
-    },
+    { value: 'restricted' as const, label: m['feeds.builder.visibility_restricted']() },
+    { value: 'workspace' as const, label: m['feeds.builder.visibility_workspace']() },
   ];
-
+  const shared = fields.visibility !== 'private';
   const audienceError = fieldErrors.audience;
   const audienceUnsendable = hasUnsendableAudience(fields.audience, catalog);
   const audienceFields = (
@@ -738,8 +727,12 @@ function FeedBuilderForm({
           <fieldset className="min-w-0">
             <legend className={cn(HEADING, 'mb-2.5')}>{m['feeds.builder.visibility']()}</legend>
             {visibilityOptions.map((option) => {
-              const disclosesRoles = option.value === fields.visibility && rolesDisclosed;
-              const helpId = `${ids.help}-${option.value}`;
+              const checked = fields.visibility === option.value;
+              const describedBy = [
+                checked && shared ? ids.disclosure : '',
+                checked && rolesDisclosed ? ids.rolesDisclosure : '',
+                fieldErrors.visibility ? ids.visibilityError : '',
+              ];
               return (
                 <Fragment key={option.value}>
                   <label className="flex items-start gap-[9px] py-[3px] text-sm">
@@ -748,34 +741,27 @@ function FeedBuilderForm({
                       name={ids.visibility}
                       className="mt-0.5 size-4 shrink-0 accent-primary"
                       value={option.value}
-                      checked={fields.visibility === option.value}
+                      checked={checked}
                       onChange={() => changeFields({ visibility: option.value })}
-                      aria-label={option.label}
                       aria-invalid={fieldErrors.visibility ? true : undefined}
-                      aria-describedby={
-                        [option.help ? helpId : '', disclosesRoles ? ids.disclosure : '', fieldErrors.visibility ? ids.visibilityError : '']
-                          .filter(Boolean)
-                          .join(' ') || undefined
-                      }
+                      aria-describedby={describedBy.filter(Boolean).join(' ') || undefined}
                     />
-                    <span className="min-w-0">
-                      <span className="block">{option.label}</span>
-                      {option.help && (
-                        <span id={helpId} className="block text-xs leading-[21px] text-muted-foreground">
-                          {option.help}
-                        </span>
-                      )}
-                      {disclosesRoles && (
-                        <span role="note" id={ids.disclosure} className="mt-1 block text-xs leading-[21px] text-muted-foreground">
-                          {m['feeds.builder.disclosure_roles']()}
-                        </span>
-                      )}
-                    </span>
+                    <span className="min-w-0">{option.label}</span>
                   </label>
-                  {option.value === 'restricted' && fields.visibility === 'restricted' && audienceFields}
+                  {option.value === 'restricted' && checked && audienceFields}
                 </Fragment>
               );
             })}
+            {shared && (
+              <p id={ids.disclosure} className="mt-2 text-xs leading-[21px] text-muted-foreground">
+                {m['feeds.builder.disclosure']()}
+              </p>
+            )}
+            {rolesDisclosed && (
+              <p role="note" id={ids.rolesDisclosure} className="mt-1 text-xs leading-[21px] text-muted-foreground">
+                {m['feeds.builder.disclosure_roles']()}
+              </p>
+            )}
             {fieldError(ids.visibilityError, fieldErrors.visibility)}
           </fieldset>
 

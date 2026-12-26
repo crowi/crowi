@@ -1,6 +1,6 @@
 'use client';
 
-import type { FeedResponseDefinition, FeedVisibility } from '@crowi/api-contract';
+import type { Feed, FeedResponseDefinition, FeedVisibility } from '@crowi/api-contract';
 import * as m from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
 import { Fragment, type ReactNode } from 'react';
@@ -11,6 +11,8 @@ import { displayUserName } from '@/lib/page-display-user';
 export interface FeedDefinitionPanelProps {
   definition: FeedResponseDefinition;
   visibility: FeedVisibility;
+  /** Who a restricted feed is shared with; the server sends it to the owner only. */
+  audience?: Feed['audience'];
   /** Where the feed is delivered; the row is left out without it. */
   notification?: string;
 }
@@ -97,6 +99,21 @@ function ConditionValue({ row }: { row: FeedDefinitionViewRow }) {
   }
 }
 
+function AudienceValue({ audience }: { audience: NonNullable<Feed['audience']> }) {
+  return (
+    <Run
+      items={[
+        ...audience.roles.map((role, index) => (
+          <span key={`role-${index}`}>{'name' in role ? m['feeds.builder.role_chip']({ name: displayRoleName(role.name) }) : m['feeds.roles.hidden']()}</span>
+        )),
+        ...audience.users.map((user) => (
+          <span key={user.id}>{user.deleted ? m['feeds.builder.deleted_user_chip']() : displayUserName(user, user.username)}</span>
+        )),
+      ]}
+    />
+  );
+}
+
 const ROW_CLASSNAME = 'grid grid-cols-[8rem_minmax(0,1fr)] gap-x-3 py-[5px]';
 
 function ConditionList({ rows }: { rows: FeedDefinitionViewRow[] }) {
@@ -115,7 +132,7 @@ function ConditionList({ rows }: { rows: FeedDefinitionViewRow[] }) {
   );
 }
 
-export function FeedDefinitionPanel({ definition, visibility, notification }: FeedDefinitionPanelProps) {
+export function FeedDefinitionPanel({ definition, visibility, audience, notification }: FeedDefinitionPanelProps) {
   const view = describeFeedDefinition(definition);
 
   return (
@@ -136,7 +153,7 @@ export function FeedDefinitionPanel({ definition, visibility, notification }: Fe
       <dl>
         <div className={ROW_CLASSNAME}>
           <dt className="text-muted-foreground">{m['feeds.builder.visibility']()}</dt>
-          <dd className="min-w-0">{VISIBILITY_LABELS[visibility]()}</dd>
+          <dd className="min-w-0">{visibility === 'restricted' && audience ? <AudienceValue audience={audience} /> : VISIBILITY_LABELS[visibility]()}</dd>
         </div>
         {notification !== undefined && (
           <div className={ROW_CLASSNAME}>

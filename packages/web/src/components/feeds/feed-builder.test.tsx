@@ -256,13 +256,15 @@ describe('FeedBuilder visibility', () => {
   const [DESIGN] = FEED_ROLES;
   const radio = (name: 'private' | 'restricted' | 'workspace') => screen.getByRole('radio', { name: m[`feeds.builder.visibility_${name}`]() });
 
-  it('says what sharing means under its choice, in short, and nothing under private', async () => {
+  it('says what sharing means in one line below the choices, and nothing under private', async () => {
     renderBuilder();
     await ready();
 
     expect(radio('private')).not.toHaveAttribute('aria-describedby');
+    expect(screen.queryByText(m['feeds.builder.disclosure']())).toBeNull();
+
+    fireEvent.click(radio('workspace'));
     const help = document.getElementById(radio('workspace').getAttribute('aria-describedby') ?? '');
-    expect(help).toHaveTextContent(m['feeds.builder.visibility_workspace_help']());
     expect(help).toHaveTextContent(m['feeds.builder.disclosure']());
     expect(screen.queryByRole('note')).not.toBeInTheDocument();
     expect(document.body.textContent).not.toContain('server disclosure');
@@ -1564,9 +1566,10 @@ describe('FeedBuilder audience', () => {
     renderBuilder({ mode: 'edit', feed: makeFeed({ definition: makeFeedResponseDefinition({ match }) }) });
     await ready();
 
-    expect(description(radio('restricted'))).toContain(m['feeds.builder.disclosure_restricted']());
-    expect(description(radio('restricted'))).not.toContain(m['feeds.builder.disclosure']());
+    expect(screen.queryByText(m['feeds.builder.disclosure']())).toBeNull();
     expect(screen.queryByText(m['feeds.builder.disclosure_roles']())).toBeNull();
+    choose('restricted');
+    expect(description(radio('restricted'))).toContain(m['feeds.builder.disclosure']());
 
     for (const name of ['restricted', 'workspace'] as const) {
       choose(name);

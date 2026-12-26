@@ -515,6 +515,17 @@ describe('FeedConditionRow', () => {
     expect(openRoles()).toBeDisabled();
   });
 
+  it('returns the focus to the add button after a role is picked', async () => {
+    renderRow(authorRow([]), undefined, choices());
+
+    fireEvent.keyDown(openRoles(), { key: 'Enter' });
+    await act(async () => fireEvent.keyDown(screen.getByRole('option', { name: PLATFORM.name }), { key: 'Enter' }));
+    // The select hands the focus back on a timer of its own.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+
+    expect(screen.getByRole('button', { name: m['feeds.builder.people_roles_add']() })).toHaveFocus();
+  });
+
   it('stops at the cap', () => {
     renderRow(authorRow(Array.from({ length: FEED_LIMITS.maxValuesPerCondition }, (_, i) => ({ id: `r${i}`, name: `R${i}` }))), undefined, choices());
 

@@ -537,12 +537,18 @@ export function FeedPeopleChips({
 
   useEffect(() => {
     if (!open) {
-      // Adding the last value that fits disables the add button, so the chip just added takes the focus.
-      if (closed.current && addRef.current?.disabled) {
-        focusLastRemove(listRef.current);
-      }
+      const picked = closed.current;
       closed.current = false;
-      return;
+      if (!picked) return;
+      // Adding the last value that fits disables the add button, so the chip just added takes the focus.
+      if (addRef.current?.disabled) {
+        focusLastRemove(listRef.current);
+        return;
+      }
+      // Focused again after the panel is gone, because an open role list traps the focus until then, and only after the
+      // key that picked the role is done, or its Enter would press the add button and open the panel again.
+      const timer = setTimeout(() => addRef.current?.focus());
+      return () => clearTimeout(timer);
     }
     (panelRef.current?.querySelector<HTMLElement>('input[role="combobox"]') ?? panelRef.current?.querySelector<HTMLElement>('button:not(:disabled)'))?.focus();
   }, [open, listRef]);

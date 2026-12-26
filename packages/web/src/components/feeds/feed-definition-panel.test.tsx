@@ -30,4 +30,17 @@ describe('FeedDefinitionPanel condition values', () => {
   it('writes a relative period as one phrase', () => {
     expect(values([{ field: 'updatedAt', after: { within: '14d' } }])).toEqual([m['feeds.view.within']({ period: `14 ${m['feeds.builder.time_unit_d']()}` })]);
   });
+
+  it('names who a restricted feed is shared with when the server says, and only the choice otherwise', () => {
+    const audience = { users: [{ id: 'u1', username: 'ito', name: '伊藤 大輔' }], roles: [{ id: 'r1', name: '開発チーム' }, { hidden: true as const }] };
+    const definition = { schemaVersion: 1, match: [], exclude: [], sort: { by: 'updatedAt', dir: 'desc' } } as unknown as FeedResponseDefinition;
+    const owner = render(<FeedDefinitionPanel definition={definition} visibility="restricted" audience={audience} />);
+    for (const text of [m['feeds.builder.role_chip']({ name: '開発チーム' }), m['feeds.roles.hidden'](), '伊藤 大輔']) {
+      expect(owner.container).toHaveTextContent(text);
+    }
+    owner.unmount();
+
+    const reader = render(<FeedDefinitionPanel definition={definition} visibility="restricted" />);
+    expect(reader.container).toHaveTextContent(m['feeds.builder.visibility_restricted']());
+  });
 });
