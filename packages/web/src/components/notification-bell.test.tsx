@@ -9,7 +9,7 @@ const { push, scrollToSectionWhenReady, mutateAsync, listState } = vi.hoisted(()
   push: vi.fn(),
   scrollToSectionWhenReady: vi.fn(),
   mutateAsync: vi.fn(),
-  listState: { notifications: [] as Notification[] },
+  listState: { notifications: [] as Notification[], unreadCount: 1 },
 }));
 
 vi.mock('next/navigation', () => nextNavigationMockModule({ push }));
@@ -18,7 +18,7 @@ vi.mock('@/lib/scroll-to-section', async (importOriginal) => ({
   scrollToSectionWhenReady,
 }));
 vi.mock('@/lib/use-notifications', () => ({
-  useUnreadCount: () => ({ data: 1 }),
+  useUnreadCount: () => ({ data: listState.unreadCount }),
   useNotifications: () => ({ data: { notifications: listState.notifications }, isLoading: false }),
   useMarkAllAsRead: () => ({ mutate: vi.fn(), isPending: false }),
   useOpenNotification: () => ({ mutateAsync }),
@@ -44,6 +44,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  listState.unreadCount = 1;
 });
 
 /**
@@ -103,5 +104,22 @@ describe('NotificationBell — opening a notification', () => {
 
     expect(push).toHaveBeenCalledWith(`/docs/guide#${SCROLL_TARGETS.COMMENTS}`, { scroll: false });
     expect(scrollToSectionWhenReady).toHaveBeenCalledWith(SCROLL_TARGETS.COMMENTS);
+  });
+});
+
+describe('NotificationBell — mark all as read', () => {
+  it('is available while a listed row still shows the dot, even with nothing unread', async () => {
+    listState.unreadCount = 0;
+    for (const [status, disabled] of [
+      ['UNOPENED', false],
+      ['OPENED', true],
+    ] as const) {
+      listState.notifications = [makeNotification({ status })];
+      render(<NotificationBell />);
+      fireEvent.pointerDown(screen.getByLabelText(m['header.notifications_aria']()), { button: 0, ctrlKey: false, pointerType: 'mouse' });
+      const button = await screen.findByText<HTMLButtonElement>(m['notifications.mark_all_read']());
+      expect(button.disabled, status).toBe(disabled);
+      cleanup();
+    }
   });
 });
