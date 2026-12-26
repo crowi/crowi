@@ -171,6 +171,7 @@ cd "$INTEG"   # ゲートは統合先の checkout で回す (main なら main wo
 grep -qE '(^|/)(package\.json|pnpm-lock\.yaml)$' <(git diff --cached --name-only) \
   && pnpm install   # 依存追加を含む merge のときだけ
 pnpm --filter @crowi/api-contract build  # contract 編集を含む場合
+pnpm --filter @crowi/api-contract type-check  # 毎回。テストの型も見る (build と api / web の type-check では見えない)
 pnpm --filter @crowi/api type-check
 pnpm --filter @crowi/web type-check
 pnpm --filter @crowi/api test
