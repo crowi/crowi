@@ -904,9 +904,11 @@ describe('Routes /api/admin/users (Hono)', () => {
 
     describe('PUT /api/admin/users/:id/email', () => {
       it('updates the email', async () => {
+        await crowi.model('User').updateOne({ _id: target._id }, { $set: { emailConfirmedAt: new Date() } });
         const res = await request(app).put(`/api/admin/users/${target._id}/email`).set(authHeaders(adminToken)).send({ email: 'updated@example.com' });
         expect(res.status).toBe(200);
         expect(res.body.user.email).toBe('updated@example.com');
+        expect((await crowi.model('User').findById(target._id))?.emailConfirmedAt).toBeNull();
       });
 
       it('returns 409 when the email collides with another user', async () => {

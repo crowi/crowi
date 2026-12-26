@@ -159,7 +159,8 @@ export const registerEmailChangeRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
             status: User.STATUS_ACTIVE,
           },
           // A reset link mailed to the old address, or a challenge made from it, must not outlive the move.
-          { $set: { email: payload.email }, $inc: { passwordResetGeneration: 1, mfaFenceVersion: 1 } },
+          // The link was opened at the new address, which confirms it.
+          { $set: { email: payload.email, emailConfirmedAt: new Date() }, $inc: { passwordResetGeneration: 1, mfaFenceVersion: 1 } },
           { returnDocument: 'after' },
         );
         if (!applied) {

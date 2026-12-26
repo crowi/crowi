@@ -67,7 +67,7 @@ export const registerTwoFactorRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
       const isPasswordReset = challenge.purpose === 'password_reset';
       if (isPasswordReset && challenge.stagedPasswordHash === null) return c.json(TWO_FACTOR_INVALID_BODY, 401);
       // Decided before the method branch: both factors must carry the staged password.
-      const commit = isPasswordReset ? { passwordHash: challenge.stagedPasswordHash as string } : undefined;
+      const commit = isPasswordReset ? { passwordHash: challenge.stagedPasswordHash as string, emailConfirmedAt: now } : undefined;
       const consumeInput = { userId: spent.userId, tokenHash: challenge.tokenHash, fenceVersion: challenge.fenceVersion, commit, now };
 
       let consumed;
