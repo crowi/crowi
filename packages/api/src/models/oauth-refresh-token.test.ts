@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import mongoose from 'mongoose';
 
 import { crowi } from 'src/test/setup';
+import { suspendTtlIndex } from 'src/test/ttl-index';
 import type { OAuthRefreshTokenModel } from 'src/models/oauth-refresh-token';
 
 /**
@@ -303,16 +304,20 @@ describe('OAuthRefreshToken', () => {
       expect(rows.map((r) => r._id.toString())).toEqual([tip.doc._id.toString()]);
     });
 
-    it('filters expiresAt against the SAME now instant passed by the caller (not a freshly generated one)', async () => {
-      const userId = new ObjectId();
-      // A row that is active as of `past` but already expired as of `Date.now()`.
-      const past = new Date(Date.now() - 120_000);
-      const expiresSoonAfterPast = new Date(past.getTime() + 60_000);
-      await create({ userId, expiresAt: expiresSoonAfterPast });
+    describe('a row already past its expiry', () => {
+      suspendTtlIndex('OAuthRefreshToken');
 
-      // Using the caller-supplied `past` as `now`, the row is still active.
-      const rows = await OAuthRefreshToken.listActiveByUser(userId, past);
-      expect(rows).toHaveLength(1);
+      it('filters expiresAt against the SAME now instant passed by the caller (not a freshly generated one)', async () => {
+        const userId = new ObjectId();
+        // A row that is active as of `past` but already expired as of `Date.now()`.
+        const past = new Date(Date.now() - 120_000);
+        const expiresSoonAfterPast = new Date(past.getTime() + 60_000);
+        await create({ userId, expiresAt: expiresSoonAfterPast });
+
+        // Using the caller-supplied `past` as `now`, the row is still active.
+        const rows = await OAuthRefreshToken.listActiveByUser(userId, past);
+        expect(rows).toHaveLength(1);
+      });
     });
 
     describe('index use (explain)', () => {

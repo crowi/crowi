@@ -81,11 +81,12 @@ describe('resolveBootOrder', () => {
 });
 
 describe('ALL_BOOT_STEPS', () => {
-  it('declares each of the 16 runInitLayers steps exactly once', () => {
+  it('declares each of the 17 runInitLayers steps exactly once', () => {
     const names = ALL_BOOT_STEPS.map((s) => s.name);
     expect(names).toEqual([
       'encryption',
       'database',
+      'renderCacheRetention',
       'models',
       'activationState',
       'cutoverState',
@@ -132,6 +133,7 @@ describe('ALL_BOOT_STEPS', () => {
     expect(labels).toEqual({
       encryption: 'setupEncryption',
       database: 'setupDatabase',
+      renderCacheRetention: 'ensureRenderCacheRetention',
       models: 'setupModels',
       activationState: 'loadActivationSnapshot',
       cutoverState: 'loadCutoverSnapshot',
