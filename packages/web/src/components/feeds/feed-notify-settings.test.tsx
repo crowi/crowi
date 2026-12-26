@@ -400,6 +400,20 @@ describe('FeedNotifySettings', () => {
     expect(toasts).toEqual([]);
   });
 
+  it('starts the wait at the seconds the answer gave, however the clock moves while it is read', async () => {
+    serve({ slack: configured });
+    api.test.mockResolvedValue(makeApiResponse(429, { error: { details: { retryAfterSeconds: 7 } } }));
+    await renderScreen();
+    let clock = Date.now();
+    const now = vi.spyOn(Date, 'now').mockImplementation(() => ++clock);
+    try {
+      await act(async () => fireEvent.click(testButton()));
+      expect(testButton()).toHaveAccessibleDescription(m['feeds.notify.test_wait']({ seconds: 7 }));
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it.each([
     [400, { error: { details: { fieldErrors: {} } } }, () => m['feeds.notify.test_failed']()],
     [

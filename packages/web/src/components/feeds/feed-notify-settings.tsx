@@ -159,8 +159,9 @@ function useCooldown() {
     return () => clearTimeout(timer);
   }, [until, now]);
   const start = (seconds: number) => {
-    setNow(Date.now());
-    setUntil(Date.now() + seconds * 1000);
+    const startedAt = Date.now();
+    setNow(startedAt);
+    setUntil(startedAt + seconds * 1000);
   };
   return { seconds: Math.max(0, Math.ceil((until - now) / 1000)), start };
 }
