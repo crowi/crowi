@@ -29,6 +29,8 @@ export const FEED_LIMITS = {
   maxDefinitionBytes: 16 * 1024,
   maxTextQueryLength: 200,
   maxFeedsPerOwner: 50,
+  /** The most users and roles together a restricted feed can be shared with. */
+  maxAudience: 50,
   maxLimit: 100,
   maxCursorLength: 128,
   /** The most pages a preview counts. */
@@ -40,7 +42,7 @@ export const FEED_DEFAULT_LIMIT = 50;
 /** Version tag of the cursor payload `f1|<epoch ms|u>|<24 hex>`, base64url without padding. */
 export const FEED_CURSOR_PREFIX = 'f1';
 
-export const FeedVisibilitySchema = z.enum(['private', 'workspace']);
+export const FeedVisibilitySchema = z.enum(['private', 'restricted', 'workspace']);
 export type FeedVisibility = z.infer<typeof FeedVisibilitySchema>;
 
 export const FeedCursorSchema = z
@@ -282,6 +284,10 @@ export type FeedUserRef = z.infer<typeof FeedUserRefSchema>;
 export const FeedRoleRefSchema = z.union([z.object({ id: z.string(), name: z.string() }).strict(), z.object({ hidden: z.literal(true) }).strict()]);
 export type FeedRoleRef = z.infer<typeof FeedRoleRefSchema>;
 
+/** Who a restricted feed is shared with. Returned to the owner only. */
+export const FeedAudienceSchema = z.object({ users: z.array(FeedUserRefSchema), roles: z.array(FeedRoleRefSchema) }).strict();
+export type FeedAudience = z.infer<typeof FeedAudienceSchema>;
+
 export const FeedOwnerSchema = FeedUserRefSchema;
 export type FeedOwner = z.infer<typeof FeedOwnerSchema>;
 
@@ -335,6 +341,7 @@ export const FeedSchema = FeedSummarySchema.extend({
   version: z.number().int().min(0).describe('Counts the updates of the feed. Send it back on an update to be refused when the feed has changed since.'),
   definition: FeedResponseDefinitionSchema,
   degraded: FeedDegradedSchema.optional(),
+  audience: FeedAudienceSchema.optional().describe('Present on a restricted feed only in the response to its owner.'),
 });
 export type Feed = z.infer<typeof FeedSchema>;
 
@@ -350,23 +357,47 @@ export const FeedListResponseSchema = z.object({
 });
 export type FeedListResponse = z.infer<typeof FeedListResponseSchema>;
 
+/** The users and roles a restricted feed is shared with, by name. */
+export const FeedAudienceRequestSchema = z
+  .object({
+    users: z.array(FeedUsernameRefSchema),
+    roles: z.array(FeedRoleNameSchema),
+    expectedRoleIds: z
+      .array(FeedRoleIdSchema)
+      .min(1)
+      .optional()
+      .describe('The id of each entry of `roles`, in the same order. The request is refused when a name no longer resolves to that id.'),
+  })
+  .strict()
+  .superRefine((audience, ctx) => {
+    if (audience.users.length + audience.roles.length > FEED_LIMITS.maxAudience) {
+      ctx.addIssue({ code: 'custom', path: [], message: `at most ${FEED_LIMITS.maxAudience} users and roles together` });
+    }
+    if (audience.expectedRoleIds !== undefined && audience.expectedRoleIds.length !== audience.roles.length) {
+      ctx.addIssue({ code: 'custom', path: ['expectedRoleIds'], message: 'needs one id for each entry of roles' });
+    }
+  });
+export type FeedAudienceRequest = z.infer<typeof FeedAudienceRequestSchema>;
+
 export const CreateFeedRequestSchema = z
   .object({
     name: FeedNameSchema,
     description: FeedDescriptionSchema.optional(),
     visibility: FeedVisibilitySchema.default('private'),
     definition: FeedDefinitionSchema,
+    audience: FeedAudienceRequestSchema.optional().describe('Only with `visibility: "restricted"`, which needs at least one user or role.'),
   })
   .strict();
 export type CreateFeedRequest = z.infer<typeof CreateFeedRequestSchema>;
 
-/** An omitted field is left as it is; `description: null` removes it; a given `definition` replaces the whole one. */
+/** An omitted field is left as it is; `description: null` removes it; a given `definition` or `audience` replaces the whole one. */
 export const UpdateFeedRequestSchema = z
   .object({
     name: FeedNameSchema.optional(),
     description: FeedDescriptionSchema.nullable().optional(),
     visibility: FeedVisibilitySchema.optional(),
     definition: FeedDefinitionSchema.optional(),
+    audience: FeedAudienceRequestSchema.optional().describe('Only for a restricted feed. Leaving `restricted` empties the audience.'),
     version: z
       .number()
       .int()
@@ -598,6 +629,7 @@ export const FeedSchemaResponseSchema = z
       maxDefinitionBytes: z.number().int(),
       maxTextQueryLength: z.number().int(),
       maxFeedsPerOwner: z.number().int(),
+      maxAudience: z.number().int(),
       maxLimit: z.number().int(),
       maxCursorLength: z.number().int(),
       maxCount: z.number().int().describe('The most pages a preview counts.'),

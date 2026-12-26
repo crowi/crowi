@@ -5,6 +5,7 @@ import {
   CreateFeedRequestSchema,
   FEED_DEFAULT_LIMIT,
   FEED_LIMITS,
+  FeedAudienceRequestSchema,
   FeedCursorSchema,
   FeedDefinitionSchema,
   FeedItemSchema,
@@ -23,7 +24,9 @@ import {
   FeedSchemaConditionDocSchema,
   FeedSchema,
   FeedSchemaResponseSchema,
+  FeedSummarySchema,
   FeedVersionConflictErrorSchema,
+  FeedVisibilitySchema,
   ListFeedsRequestSchema,
   UpdateFeedRequestSchema,
   feedValidationDetails,
@@ -340,7 +343,7 @@ describe('schemas/feed requests and responses', () => {
       sort: SORT,
       limits: { ...FEED_LIMITS },
       withinUnits: ['h', 'd', 'w'],
-      visibility: { values: ['private', 'workspace'], default: 'private', disclosure: 'x' },
+      visibility: { values: ['private', 'restricted', 'workspace'], default: 'private', disclosure: 'x' },
       conditions: fields.map((field) => ({ field, available: true })),
       roles: [],
       createdAtMeaning: 'm',
@@ -360,6 +363,43 @@ describe('schemas/feed requests and responses', () => {
     const error = { code: 'RATE_LIMITED', message: 'slow down', details: { retryAfterSeconds: 3 } };
     assert.equal(FeedRateLimitedErrorSchema.safeParse({ error }).success, true);
     assert.equal(FeedRateLimitedErrorSchema.safeParse({ error: { ...error, details: { retryAfterSeconds: 0 } } }).success, false);
+  });
+});
+
+describe('schemas/feed audience', () => {
+  const create = (extra: Record<string, unknown>) => CreateFeedRequestSchema.safeParse({ name: 'f', definition: definition(), ...extra });
+  const names = (count: number) => Array.from({ length: count }, (_, i) => `u${i}`);
+  const audienceErrors = (audience: unknown) => {
+    const result = create({ visibility: 'restricted', audience });
+    assert.ok(result.error);
+    return feedValidationDetails(result.error).fieldErrors.audience;
+  };
+
+  it('has three visibilities and defaults to private', () => {
+    assert.deepEqual(FeedVisibilitySchema.options, ['private', 'restricted', 'workspace']);
+    assert.equal(create({}).data?.visibility, 'private');
+  });
+
+  it('accepts an audience of users and roles on create and update', () => {
+    const audience = { users: ['bob'], roles: ['Design'], expectedRoleIds: ['0123456789abcdef01234567'] };
+    assert.deepEqual(create({ visibility: 'restricted', audience }).data?.audience, audience);
+    assert.deepEqual(UpdateFeedRequestSchema.parse({ audience }).audience, audience);
+  });
+
+  it('caps users and roles together', () => {
+    const half = FEED_LIMITS.maxAudience / 2;
+    assert.equal(FeedAudienceRequestSchema.safeParse({ users: names(half), roles: names(half) }).success, true);
+    assert.deepEqual(audienceErrors({ users: names(half), roles: names(half + 1) }), ['audience: at most 50 users and roles together']);
+  });
+
+  it('needs one expected role id for each role', () => {
+    assert.deepEqual(audienceErrors({ users: [], roles: ['A', 'B'], expectedRoleIds: ['0123456789abcdef01234567'] }), [
+      'audience.expectedRoleIds: needs one id for each entry of roles',
+    ]);
+  });
+
+  it('keeps the audience out of the summary', () => {
+    assert.equal('audience' in FeedSummarySchema.shape, false);
   });
 });
 

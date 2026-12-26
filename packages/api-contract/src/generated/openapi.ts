@@ -35310,7 +35310,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List own and workspace feeds */
+        /** List own feeds and the feeds shared with the caller (`shared` includes workspace and restricted feeds) */
         get: {
             parameters: {
                 query?: {
@@ -35344,7 +35344,7 @@ export interface paths {
                                 name: string;
                                 description: string | null;
                                 /** @enum {string} */
-                                visibility: "private" | "workspace";
+                                visibility: "private" | "restricted" | "workspace";
                                 createdAt: string;
                                 updatedAt: string;
                                 slack?: {
@@ -35441,7 +35441,7 @@ export interface paths {
             };
         };
         put?: never;
-        /** Create a feed */
+        /** Create a feed, optionally shared with named users and roles */
         post: {
             parameters: {
                 query?: never;
@@ -35458,7 +35458,7 @@ export interface paths {
                          * @default private
                          * @enum {string}
                          */
-                        visibility?: "private" | "workspace";
+                        visibility?: "private" | "restricted" | "workspace";
                         definition: {
                             /** @enum {number} */
                             schemaVersion: 1;
@@ -35563,11 +35563,18 @@ export interface paths {
                                 dir: "desc";
                             };
                         };
+                        /** @description Only with `visibility: "restricted"`, which needs at least one user or role. */
+                        audience?: {
+                            users: string[];
+                            roles: string[];
+                            /** @description The id of each entry of `roles`, in the same order. The request is refused when a name no longer resolves to that id. */
+                            expectedRoleIds?: string[];
+                        };
                     };
                 };
             };
             responses: {
-                /** @description Created feed. Roles the caller cannot select are returned as hidden */
+                /** @description Created feed. Roles the caller cannot select are returned as hidden; `audience` is returned to the owner only */
                 201: {
                     headers: {
                         [name: string]: unknown;
@@ -35586,7 +35593,7 @@ export interface paths {
                                 name: string;
                                 description: string | null;
                                 /** @enum {string} */
-                                visibility: "private" | "workspace";
+                                visibility: "private" | "restricted" | "workspace";
                                 createdAt: string;
                                 updatedAt: string;
                                 slack?: {
@@ -35737,6 +35744,23 @@ export interface paths {
                                     clauses: string[];
                                     /** @enum {boolean} */
                                     roleConditionsUnavailable?: true;
+                                };
+                                /** @description Present on a restricted feed only in the response to its owner. */
+                                audience?: {
+                                    users: {
+                                        id: string;
+                                        username: string;
+                                        name: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
+                                    }[];
+                                    roles: ({
+                                        id: string;
+                                        name: string;
+                                    } | {
+                                        /** @enum {boolean} */
+                                        hidden: true;
+                                    })[];
                                 };
                             };
                             notice?: string;
@@ -35896,6 +35920,7 @@ export interface paths {
                                 maxDefinitionBytes: number;
                                 maxTextQueryLength: number;
                                 maxFeedsPerOwner: number;
+                                maxAudience: number;
                                 maxLimit: number;
                                 maxCursorLength: number;
                                 /** @description The most pages a preview counts. */
@@ -35903,9 +35928,9 @@ export interface paths {
                             };
                             withinUnits: ("h" | "d" | "w")[];
                             visibility: {
-                                values: ("private" | "workspace")[];
+                                values: ("private" | "restricted" | "workspace")[];
                                 /** @enum {string} */
-                                default: "private" | "workspace";
+                                default: "private" | "restricted" | "workspace";
                                 disclosure: string;
                             };
                             conditions: {
@@ -36556,7 +36581,7 @@ export interface paths {
                                 name: string;
                                 description: string | null;
                                 /** @enum {string} */
-                                visibility: "private" | "workspace";
+                                visibility: "private" | "restricted" | "workspace";
                                 createdAt: string;
                                 updatedAt: string;
                                 slack?: {
@@ -36707,6 +36732,23 @@ export interface paths {
                                     clauses: string[];
                                     /** @enum {boolean} */
                                     roleConditionsUnavailable?: true;
+                                };
+                                /** @description Present on a restricted feed only in the response to its owner. */
+                                audience?: {
+                                    users: {
+                                        id: string;
+                                        username: string;
+                                        name: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
+                                    }[];
+                                    roles: ({
+                                        id: string;
+                                        name: string;
+                                    } | {
+                                        /** @enum {boolean} */
+                                        hidden: true;
+                                    })[];
                                 };
                             };
                             notice?: string;
@@ -36897,7 +36939,7 @@ export interface paths {
         };
         options?: never;
         head?: never;
-        /** Update a feed (owner only) */
+        /** Update a feed, including who it is shared with (owner only) */
         patch: {
             parameters: {
                 query?: never;
@@ -36913,7 +36955,7 @@ export interface paths {
                         name?: string;
                         description?: string | null;
                         /** @enum {string} */
-                        visibility?: "private" | "workspace";
+                        visibility?: "private" | "restricted" | "workspace";
                         definition?: {
                             /** @enum {number} */
                             schemaVersion: 1;
@@ -37018,13 +37060,20 @@ export interface paths {
                                 dir: "desc";
                             };
                         };
+                        /** @description Only for a restricted feed. Leaving `restricted` empties the audience. */
+                        audience?: {
+                            users: string[];
+                            roles: string[];
+                            /** @description The id of each entry of `roles`, in the same order. The request is refused when a name no longer resolves to that id. */
+                            expectedRoleIds?: string[];
+                        };
                         /** @description The `version` of the feed the caller read. When given, an update of a feed that has another version is refused with 409 and changes nothing. When omitted, the update applies over whatever is stored. */
                         version?: number;
                     };
                 };
             };
             responses: {
-                /** @description Updated feed. Roles the caller cannot select are returned as hidden */
+                /** @description Updated feed. Roles the caller cannot select are returned as hidden; `audience` is returned to the owner only */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -37043,7 +37092,7 @@ export interface paths {
                                 name: string;
                                 description: string | null;
                                 /** @enum {string} */
-                                visibility: "private" | "workspace";
+                                visibility: "private" | "restricted" | "workspace";
                                 createdAt: string;
                                 updatedAt: string;
                                 slack?: {
@@ -37195,6 +37244,23 @@ export interface paths {
                                     /** @enum {boolean} */
                                     roleConditionsUnavailable?: true;
                                 };
+                                /** @description Present on a restricted feed only in the response to its owner. */
+                                audience?: {
+                                    users: {
+                                        id: string;
+                                        username: string;
+                                        name: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
+                                    }[];
+                                    roles: ({
+                                        id: string;
+                                        name: string;
+                                    } | {
+                                        /** @enum {boolean} */
+                                        hidden: true;
+                                    })[];
+                                };
                             };
                             notice?: string;
                         };
@@ -37310,7 +37376,7 @@ export interface paths {
                                         name: string;
                                         description: string | null;
                                         /** @enum {string} */
-                                        visibility: "private" | "workspace";
+                                        visibility: "private" | "restricted" | "workspace";
                                         createdAt: string;
                                         updatedAt: string;
                                         slack?: {
@@ -37461,6 +37527,23 @@ export interface paths {
                                             clauses: string[];
                                             /** @enum {boolean} */
                                             roleConditionsUnavailable?: true;
+                                        };
+                                        /** @description Present on a restricted feed only in the response to its owner. */
+                                        audience?: {
+                                            users: {
+                                                id: string;
+                                                username: string;
+                                                name: string;
+                                                /** @enum {boolean} */
+                                                deleted?: true;
+                                            }[];
+                                            roles: ({
+                                                id: string;
+                                                name: string;
+                                            } | {
+                                                /** @enum {boolean} */
+                                                hidden: true;
+                                            })[];
                                         };
                                     };
                                 };
@@ -55879,7 +55962,7 @@ export interface components {
             name: string;
             description: string | null;
             /** @enum {string} */
-            visibility: "private" | "workspace";
+            visibility: "private" | "restricted" | "workspace";
             createdAt: string;
             updatedAt: string;
             slack?: {
@@ -56031,6 +56114,23 @@ export interface components {
                 /** @enum {boolean} */
                 roleConditionsUnavailable?: true;
             };
+            /** @description Present on a restricted feed only in the response to its owner. */
+            audience?: {
+                users: {
+                    id: string;
+                    username: string;
+                    name: string;
+                    /** @enum {boolean} */
+                    deleted?: true;
+                }[];
+                roles: ({
+                    id: string;
+                    name: string;
+                } | {
+                    /** @enum {boolean} */
+                    hidden: true;
+                })[];
+            };
         };
         FeedSummary: {
             id: string;
@@ -56044,7 +56144,7 @@ export interface components {
             name: string;
             description: string | null;
             /** @enum {string} */
-            visibility: "private" | "workspace";
+            visibility: "private" | "restricted" | "workspace";
             createdAt: string;
             updatedAt: string;
             slack?: {
@@ -56321,7 +56421,7 @@ export interface components {
             roleConditionsUnavailable?: true;
         };
         /** @enum {string} */
-        FeedVisibility: "private" | "workspace";
+        FeedVisibility: "private" | "restricted" | "workspace";
         /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
         FeedCursor: string;
         FeedResponse: {
@@ -56337,7 +56437,7 @@ export interface components {
                 name: string;
                 description: string | null;
                 /** @enum {string} */
-                visibility: "private" | "workspace";
+                visibility: "private" | "restricted" | "workspace";
                 createdAt: string;
                 updatedAt: string;
                 slack?: {
@@ -56489,6 +56589,23 @@ export interface components {
                     /** @enum {boolean} */
                     roleConditionsUnavailable?: true;
                 };
+                /** @description Present on a restricted feed only in the response to its owner. */
+                audience?: {
+                    users: {
+                        id: string;
+                        username: string;
+                        name: string;
+                        /** @enum {boolean} */
+                        deleted?: true;
+                    }[];
+                    roles: ({
+                        id: string;
+                        name: string;
+                    } | {
+                        /** @enum {boolean} */
+                        hidden: true;
+                    })[];
+                };
             };
             notice?: string;
         };
@@ -56505,7 +56622,7 @@ export interface components {
                 name: string;
                 description: string | null;
                 /** @enum {string} */
-                visibility: "private" | "workspace";
+                visibility: "private" | "restricted" | "workspace";
                 createdAt: string;
                 updatedAt: string;
                 slack?: {
@@ -56659,7 +56776,7 @@ export interface components {
              * @default private
              * @enum {string}
              */
-            visibility: "private" | "workspace";
+            visibility: "private" | "restricted" | "workspace";
             definition: {
                 /** @enum {number} */
                 schemaVersion: 1;
@@ -56764,12 +56881,19 @@ export interface components {
                     dir: "desc";
                 };
             };
+            /** @description Only with `visibility: "restricted"`, which needs at least one user or role. */
+            audience?: {
+                users: string[];
+                roles: string[];
+                /** @description The id of each entry of `roles`, in the same order. The request is refused when a name no longer resolves to that id. */
+                expectedRoleIds?: string[];
+            };
         };
         UpdateFeedRequest: {
             name?: string;
             description?: string | null;
             /** @enum {string} */
-            visibility?: "private" | "workspace";
+            visibility?: "private" | "restricted" | "workspace";
             definition?: {
                 /** @enum {number} */
                 schemaVersion: 1;
@@ -56873,6 +56997,13 @@ export interface components {
                     /** @enum {string} */
                     dir: "desc";
                 };
+            };
+            /** @description Only for a restricted feed. Leaving `restricted` empties the audience. */
+            audience?: {
+                users: string[];
+                roles: string[];
+                /** @description The id of each entry of `roles`, in the same order. The request is refused when a name no longer resolves to that id. */
+                expectedRoleIds?: string[];
             };
             /** @description The `version` of the feed the caller read. When given, an update of a feed that has another version is refused with 409 and changes nothing. When omitted, the update applies over whatever is stored. */
             version?: number;
@@ -57048,6 +57179,7 @@ export interface components {
                 maxDefinitionBytes: number;
                 maxTextQueryLength: number;
                 maxFeedsPerOwner: number;
+                maxAudience: number;
                 maxLimit: number;
                 maxCursorLength: number;
                 /** @description The most pages a preview counts. */
@@ -57055,9 +57187,9 @@ export interface components {
             };
             withinUnits: ("h" | "d" | "w")[];
             visibility: {
-                values: ("private" | "workspace")[];
+                values: ("private" | "restricted" | "workspace")[];
                 /** @enum {string} */
-                default: "private" | "workspace";
+                default: "private" | "restricted" | "workspace";
                 disclosure: string;
             };
             conditions: {

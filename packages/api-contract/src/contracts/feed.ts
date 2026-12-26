@@ -64,7 +64,7 @@ export const listFeedsRoute = createRoute({
   path: '/feeds',
   tags: ['feed'],
   security: [{ bearerAuth: [] }],
-  summary: 'List own and workspace feeds',
+  summary: 'List own feeds and the feeds shared with the caller (`shared` includes workspace and restricted feeds)',
   request: { query: ListFeedsRequestSchema },
   responses: {
     200: json('Feeds, without their definitions', FeedListResponseSchema),
@@ -80,10 +80,10 @@ export const createFeedRoute = createRoute({
   path: '/feeds',
   tags: ['feed'],
   security: [{ bearerAuth: [] }],
-  summary: 'Create a feed',
+  summary: 'Create a feed, optionally shared with named users and roles',
   request: { body: { required: true, content: { 'application/json': { schema: CreateFeedRequestSchema } } } },
   responses: {
-    201: json('Created feed. Roles the caller cannot select are returned as hidden', FeedResponseSchema),
+    201: json('Created feed. Roles the caller cannot select are returned as hidden; `audience` is returned to the owner only', FeedResponseSchema),
     400: definitionInvalid,
     401: unauthorized,
     403: forbidden,
@@ -148,13 +148,13 @@ export const updateFeedRoute = createRoute({
   path: '/feeds/{id}',
   tags: ['feed'],
   security: [{ bearerAuth: [] }],
-  summary: 'Update a feed (owner only)',
+  summary: 'Update a feed, including who it is shared with (owner only)',
   request: {
     params: FeedIdParamSchema,
     body: { required: true, content: { 'application/json': { schema: UpdateFeedRequestSchema } } },
   },
   responses: {
-    200: json('Updated feed. Roles the caller cannot select are returned as hidden', FeedResponseSchema),
+    200: json('Updated feed. Roles the caller cannot select are returned as hidden; `audience` is returned to the owner only', FeedResponseSchema),
     400: definitionInvalid,
     401: unauthorized,
     403: ownerForbidden,
