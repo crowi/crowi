@@ -226,6 +226,22 @@ LOG_FILE="$OUT.log"
 : > "$LOG_FILE"
 rm -f "$STDERR_FILE.nexus" "$LOG_FILE.nexus"
 
+# ---- git inside the sandbox ------------------------------------------------
+# macOS's /usr/bin/git is a shim that looks up the real binary and caches where
+# it is under $TMPDIR. The read-only sandbox blocks that write, so every git
+# call would start xcodebuild and take seconds. Put the real one right before
+# /usr/bin, not first: the same directory holds a python3 that must not win over
+# the caller's. Login shells are turned off in build_cmd, because they would
+# move /usr/bin back ahead (and read the user's shell setup on every command).
+DEVELOPER_ROOT="$(xcode-select -p 2>/dev/null)"
+DEVELOPER_BIN="$DEVELOPER_ROOT/usr/bin"
+if [ -n "$DEVELOPER_ROOT" ] && [ -x "$DEVELOPER_BIN/git" ]; then
+  PATH=":$PATH:"
+  PATH="${PATH/:\/usr\/bin:/:$DEVELOPER_BIN:/usr/bin:}"
+  PATH="${PATH#:}"
+  export PATH="${PATH%:}"
+fi
+
 # ---- command assembly ------------------------------------------------------
 # review mode: `codex exec review` is sandboxed by codex itself (no -s flag),
 # takes no PROMPT with a target flag, and ignores --output-schema (see header) —
@@ -241,6 +257,7 @@ build_cmd() {
     CMD+=(-s "$SANDBOX")
     [ "$NETWORK" -eq 1 ] && CMD+=(-c 'sandbox_workspace_write.network_access=true')
   fi
+  CMD+=(-c allow_login_shell=false)
   [ -n "$MODEL" ] && CMD+=(-m "$MODEL")
   [ -n "$EFFORT" ] && CMD+=(-c "model_reasoning_effort=\"$EFFORT\"")
   [ -n "$SCHEMA_FILE" ] && CMD+=(--output-schema "$SCHEMA_FILE")

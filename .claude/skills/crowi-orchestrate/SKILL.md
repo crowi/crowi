@@ -61,6 +61,8 @@ on-demand 実行する。
 
 ## リリースライン
 
+> **`dev-2.1` と書いた手順は、main 以外のすべてのライン (`$LINE`) に同じように当てはめる。** checkout・lock は `release-line.sh` に `$LINE` を渡して引く。ラインに取り込むのは main ではなく 1 つ前のライン (`dev-2.6` なら `dev-2.5`)。手元だけに置くラインは push しない (CLAUDE.md の「Release lines」)。
+
 worktree の統合先は、ブランチのリリースライン (`main` か `dev-2.1`) で決まる。ラインの正本は CLAUDE.md の「Release lines: main is 2.0, `dev-2.1` is 2.1」節で、ブランチのライン・統合先の checkout・write lock は `.claude/scripts/release-line.sh` だけが知っている (`line <branch>` / `checkout <line>` / `lock <line>` / `drift <line>`)。以下で `<line>` と書いたところはこの値で、記録の無いブランチは main。dev-2.1 の統合用 checkout (ブランチが `dev-2.1` の worktree) はライン自身なので、feature の worktree として扱わない (A の対象・E の停滞・G の送り先のどれにもしない)。
 
 ## A. integrate watcher (行動系)
