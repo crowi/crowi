@@ -54,10 +54,9 @@ export interface MongoCacheStorageDeps {
  *
  * Behaviour quirks worth noting:
  *
- *   - **TTL defence-in-depth.** MongoDB's TTL monitor sweeps every
- *     ~60s, so a row whose `expiresAt` just elapsed may still be on
- *     disk. `get()` checks `expiresAt < now` and treats the hit as a
- *     miss + deletes the row so the next read is fast.
+ *   - **Expired rows stay.** A row outlives its `expiresAt` for as long
+ *     as a stale window can use it (`retention.ts`), then MongoDB's TTL
+ *     monitor removes it. `get()` returns it as it is.
  *
  *   - **`pluginCacheVersion` mismatch = miss.** Plugins bump their
  *     `cacheVersion` to invalidate every cached entry without an
@@ -65,7 +64,8 @@ export interface MongoCacheStorageDeps {
  *     (the TTL eventually does); we just refuse to return them.
  *
  *   - **Size limits.** `set()` rejects entries `> 100KB` and entries
- *     that would push the page over 10MB. Both rejections log a warn
+ *     that would push the page over 10MB; expired rows of the page are
+ *     dropped first when that makes room. Both rejections log a warn
  *     with `pluginName` + `pageId` and surface a `CacheSetReject`
  *     code via the `setOrReject` helper used by the SWR wrapper.
  *     Entries `> 50KB` but `< 100KB` warn but write.
@@ -81,9 +81,8 @@ export class MongoCacheStorage implements CacheStorage {
    * **`expiresAt < now` is NOT treated as a miss here.** The SWR
    * wrapper (`cachedRender`) needs to see expired-but-within-stale-
    * window entries to serve them while a background re-render runs.
-   * Entries past the SWR window are evicted by the wrapper itself
-   * after the blocking re-render; MongoDB's TTL sweep is the
-   * disk-reclaim safety net (RFC §"TTL index of operational note").
+   * An entry past the SWR window is replaced by the blocking re-render;
+   * one nobody reads again is removed by the TTL index.
    */
   async get(key: CacheKey): Promise<CacheEntry | null> {
     const filter = {
@@ -171,53 +170,60 @@ export class MongoCacheStorage implements CacheStorage {
       }
     }
 
-    // Per-page cumulative check. One aggregate computes the page-wide
-    // totals (html + structured, two independent budgets) and the
-    // existing-entry-for-this-key bytes simultaneously, so the
-    // projected totals after the upsert can be checked in one
-    // round-trip (plus the upsert itself). `htmlBytes` /
+    // Per-page cumulative check, over the page's rows other than the one
+    // being replaced: html and structured, two independent budgets, each
+    // with the part held by rows already past their expiry. `htmlBytes` /
     // `structuredBytes` are denormalised on the doc so the sums stay
     // cheap `$sum`s.
     const pageId = new Types.ObjectId(key.pageId);
-    const keyMatchesCond = {
-      $and: [{ $eq: ['$pluginName', key.pluginName] }, { $eq: ['$embedKey', key.embedKey] }, { $eq: ['$pluginCacheVersion', key.pluginCacheVersion] }],
+    const now = new Date();
+    const otherRows = {
+      pageId,
+      $nor: [{ pluginName: key.pluginName, embedKey: key.embedKey, pluginCacheVersion: key.pluginCacheVersion }],
     };
+    const ifExpired = (bytes: unknown) => ({ $sum: { $cond: [{ $lte: ['$expiresAt', now] }, bytes, 0] } });
+    // Pre-RFC-0023 rows have no `structuredBytes` — `$ifNull` keeps the sum defined.
+    const structuredBytesOrZero = { $ifNull: ['$structuredBytes', 0] };
     const cumulative = await this.deps.PluginRenderCache.aggregate<{
-      totalBytes: number;
-      existingBytes: number;
-      totalStructuredBytes: number;
-      existingStructuredBytes: number;
+      otherBytes: number;
+      expiredBytes: number;
+      otherStructuredBytes: number;
+      expiredStructuredBytes: number;
     }>([
-      { $match: { pageId } },
+      { $match: otherRows },
       {
         $group: {
           _id: null,
-          totalBytes: { $sum: '$htmlBytes' },
-          existingBytes: { $sum: { $cond: [keyMatchesCond, '$htmlBytes', 0] } },
-          // Pre-RFC-0023 rows have no `structuredBytes` — `$ifNull` keeps the sum defined.
-          totalStructuredBytes: { $sum: { $ifNull: ['$structuredBytes', 0] } },
-          existingStructuredBytes: { $sum: { $cond: [keyMatchesCond, { $ifNull: ['$structuredBytes', 0] }, 0] } },
+          otherBytes: { $sum: '$htmlBytes' },
+          expiredBytes: ifExpired('$htmlBytes'),
+          otherStructuredBytes: { $sum: structuredBytesOrZero },
+          expiredStructuredBytes: ifExpired(structuredBytesOrZero),
         },
       },
     ]).exec();
-    const { totalBytes = 0, existingBytes = 0, totalStructuredBytes = 0, existingStructuredBytes = 0 } = cumulative[0] ?? {};
-    const projected = totalBytes - existingBytes + htmlBytes;
-    if (projected > PER_PAGE_REJECT_BYTES) {
+    const { otherBytes = 0, expiredBytes = 0, otherStructuredBytes = 0, expiredStructuredBytes = 0 } = cumulative[0] ?? {};
+    const projected = otherBytes + htmlBytes;
+    // Expired rows never cost a live entry its place: only live rows can cause a rejection, and the expired ones are
+    // dropped when the page would go over, so what a page keeps on disk stays within the budgets.
+    const projectedLive = projected - expiredBytes;
+    if (projectedLive > PER_PAGE_REJECT_BYTES) {
       this.deps.log.warn(
-        `[plugin-render-cache] page would exceed cumulative quota; refusing to write. pluginName=${key.pluginName} pageId=${key.pageId} projectedBytes=${projected} (limit=${PER_PAGE_REJECT_BYTES})`,
+        `[plugin-render-cache] page would exceed cumulative quota; refusing to write. pluginName=${key.pluginName} pageId=${key.pageId} projectedBytes=${projectedLive} (limit=${PER_PAGE_REJECT_BYTES})`,
       );
       return { reject: 'page-quota-exceeded', structuredStripped: false };
     }
-    if (structured !== undefined) {
-      const projectedStructured = totalStructuredBytes - existingStructuredBytes + structuredBytes;
-      if (projectedStructured > PER_PAGE_STRUCTURED_REJECT_BYTES) {
-        this.deps.log.warn(
-          `[plugin-render-cache] page would exceed structured quota; stripping structured (html still written). pluginName=${key.pluginName} pageId=${key.pageId} projectedBytes=${projectedStructured} (limit=${PER_PAGE_STRUCTURED_REJECT_BYTES})`,
-        );
-        structured = undefined;
-        structuredBytes = 0;
-        structuredStripped = true;
-      }
+    const projectedStructuredLive = otherStructuredBytes - expiredStructuredBytes + structuredBytes;
+    if (structured !== undefined && projectedStructuredLive > PER_PAGE_STRUCTURED_REJECT_BYTES) {
+      this.deps.log.warn(
+        `[plugin-render-cache] page would exceed structured quota; stripping structured (html still written). pluginName=${key.pluginName} pageId=${key.pageId} projectedBytes=${projectedStructuredLive} (limit=${PER_PAGE_STRUCTURED_REJECT_BYTES})`,
+      );
+      structured = undefined;
+      structuredBytes = 0;
+      structuredStripped = true;
+    }
+    const overStructured = structured !== undefined && otherStructuredBytes + structuredBytes > PER_PAGE_STRUCTURED_REJECT_BYTES;
+    if (projected > PER_PAGE_REJECT_BYTES || overStructured) {
+      await this.deps.PluginRenderCache.deleteMany({ ...otherRows, expiresAt: { $lte: now } }).exec();
     }
 
     // Build the persisted `result` non-destructively: strip `structured`

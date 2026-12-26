@@ -1,6 +1,10 @@
 import type Crowi from 'src/crowi';
-import { type Document, type Model, Schema, type Types, model } from 'mongoose';
+import { type Document, type Model, Schema, type Types, type mongo, model } from 'mongoose';
 import type { RenderResult } from '@crowi/plugin-api';
+import { RETENTION_AFTER_EXPIRY_SEC } from 'src/renderer/cache/retention';
+
+const COLLECTION_NAME = 'pluginrendercaches';
+const TTL_INDEX_NAME = 'pluginRenderCache_ttl';
 
 /**
  * Persisted entry in the renderer plugin cache. One document per
@@ -9,9 +13,10 @@ import type { RenderResult } from '@crowi/plugin-api';
  * Indexes (Phase 4 RFC §"MongoDB collection schema"):
  *   1. compound unique on the 4-tuple — the read/write key. Also
  *      covers `invalidatePage(pageId)` via its `pageId` prefix.
- *   2. TTL on `expiresAt` (`expireAfterSeconds: 0`) — MongoDB sweeps
- *      expired entries ~every 60s. The SWR wrapper handles freshness
- *      itself, so we do not pre-filter `expiresAt < now` on read.
+ *   2. TTL on `expiresAt` — MongoDB removes a row
+ *      `RETENTION_AFTER_EXPIRY_SEC` after it expired. Until then the SWR
+ *      wrapper can still use it, so we do not pre-filter
+ *      `expiresAt < now` on read.
  *   3. `pluginName` — supports `invalidatePlugin(name)`.
  *
  * `result` stores the plugin's full `RenderResult` so a read can
@@ -49,6 +54,23 @@ export interface PluginRenderCacheModel extends Model<PluginRenderCacheDocument>
   readonly modelName: 'PluginRenderCache';
 }
 
+/**
+ * Brings the TTL index an earlier version created to the current retention. Mongoose cannot: creating an index that
+ * exists with another `expireAfterSeconds` is an options conflict, and the old one would keep deleting rows. `collMod`
+ * changes it in place, so there is no moment without a TTL index, rows already stored follow the new retention, and
+ * replicas doing it at the same time all set the same value.
+ *
+ * @returns whether the index was changed
+ */
+export async function ensureRenderCacheRetention(db: mongo.Db): Promise<boolean> {
+  const [exists] = await db.listCollections({ name: COLLECTION_NAME }, { nameOnly: true }).toArray();
+  if (!exists) return false;
+  const ttl = (await db.collection(COLLECTION_NAME).indexes()).find((index) => index.name === TTL_INDEX_NAME);
+  if (!ttl || ttl.expireAfterSeconds === RETENTION_AFTER_EXPIRY_SEC) return false;
+  await db.command({ collMod: COLLECTION_NAME, index: { name: TTL_INDEX_NAME, expireAfterSeconds: RETENTION_AFTER_EXPIRY_SEC } });
+  return true;
+}
+
 export default (_crowi: Crowi) => {
   const PluginRenderCacheSchema = new Schema<PluginRenderCacheDocument, PluginRenderCacheModel>(
     {
@@ -83,9 +105,9 @@ export default (_crowi: Crowi) => {
   // (1) Compound unique on the read/write key.
   PluginRenderCacheSchema.index({ pageId: 1, pluginName: 1, embedKey: 1, pluginCacheVersion: 1 }, { unique: true, name: 'pluginRenderCache_key' });
 
-  // (2) TTL — MongoDB removes docs whose `expiresAt` is in the past.
-  // `expireAfterSeconds: 0` means "expire as soon as the date is past".
-  PluginRenderCacheSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0, name: 'pluginRenderCache_ttl' });
+  // (2) TTL — see `retention.ts`. Changing the number needs nothing else: `ensureRenderCacheRetention` brings an
+  // existing index to it at boot.
+  PluginRenderCacheSchema.index({ expiresAt: 1 }, { expireAfterSeconds: RETENTION_AFTER_EXPIRY_SEC, name: TTL_INDEX_NAME });
 
   // (3) Plugin-scope invalidation lookup.
   PluginRenderCacheSchema.index({ pluginName: 1 }, { name: 'pluginRenderCache_pluginName' });
@@ -94,5 +116,5 @@ export default (_crowi: Crowi) => {
   // — no separate `{ pageId: 1 }` index is needed and the redundant
   // index would only widen write amplification on this hot collection.
 
-  return model<PluginRenderCacheDocument, PluginRenderCacheModel>('PluginRenderCache', PluginRenderCacheSchema);
+  return model<PluginRenderCacheDocument, PluginRenderCacheModel>('PluginRenderCache', PluginRenderCacheSchema, COLLECTION_NAME);
 };

@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 
 import type { MigrationApplicationModel } from 'src/models/migration-application';
 import { crowi } from 'src/test/setup';
+import { suspendTtlIndex } from 'src/test/ttl-index';
 
 import { allMigrations } from './index';
 import { MigrationRegistry } from '../registry';
@@ -14,6 +15,8 @@ import { oauthTokenFamilyId } from './oauth-token-family-id';
 const MigrationApplication = () => crowi.model('MigrationApplication') as MigrationApplicationModel;
 
 describe('migration/oauth-token-family-id', () => {
+  suspendTtlIndex('OAuthRefreshToken');
+
   const ObjectId = mongoose.Types.ObjectId;
   const Refresh = () => crowi.model('OAuthRefreshToken');
 
