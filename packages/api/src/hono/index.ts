@@ -597,6 +597,7 @@ export const buildHonoApp = (crowi: Crowi) => {
     evaluate: feedServices.evaluateFeedForDelivery,
     isReadableByEveryone: (pageId: string) => isPageReadableByEveryone(crowi, pageId),
     getSlackDriver: () => crowi.pluginRegistries?.feedDigest?.get('slack') ?? null,
+    roleReader: createFeedRoleReader(crowi),
     baseUrl: () => crowi.getBaseUrl(),
   };
   const feedDeliveryRepository = createMongooseFeedDeliveryRepository(crowi.model('FeedDelivery'));

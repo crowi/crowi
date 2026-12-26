@@ -34,6 +34,7 @@ const record = (extra: Partial<FeedRecord> = {}): FeedRecord => ({
   name: 'f',
   description: null,
   visibility: 'private',
+  sharedWith: { userIds: [], roleIds: [] },
   definition: DEFINITION,
   createdAt: DATE,
   updatedAt: DATE,
@@ -63,7 +64,9 @@ const setup = (options: SetupOptions = {}) => {
       record: record({ ...(options.found ?? {}), ...patch, version: (options.found?.version ?? 0) + 1 }),
     })),
     deleteByOwner: jest.fn(async () => true),
-    deleteWorkspaceById: jest.fn<ReturnType<FeedRepository['deleteWorkspaceById']>, [string]>(async () => ({ ownerId: OWNER })),
+    deleteVisibleAsAdmin: jest.fn<ReturnType<FeedRepository['deleteVisibleAsAdmin']>, Parameters<FeedRepository['deleteVisibleAsAdmin']>>(async () => ({
+      ownerId: OWNER,
+    })),
     countByOwner: jest.fn(async () => options.count ?? 0),
     listVisible: jest.fn(async () => ({ rows: [record()], hasMore: false })),
     listVisibleWithDefinition: jest.fn(async () => ({ rows: [record()], hasMore: false })),
@@ -118,6 +121,7 @@ const setup = (options: SetupOptions = {}) => {
   let catalog: FeedRoleCatalog = options.catalog ?? { available: true, roles: [] };
   const roleReader = {
     readCatalog: jest.fn(async (_actor: FeedRoleActor) => catalog),
+    readViewerRoleIds: jest.fn(async (_userId: string) => [] as string[]),
     readMembers: jest.fn(async (ids: readonly string[]) => new Map(ids.map((roleId) => [roleId, options.members?.[roleId] ?? []]))),
   };
   const revisions = { findRenderSources: jest.fn(async () => []) };
@@ -275,11 +279,11 @@ describe('get / update / delete', () => {
 
   it('answers not-found for a malformed or missed admin deletion', async () => {
     const { services, feeds } = setup();
-    expect(await services.deleteWorkspaceFeed({ feedId: 'nope' })).toEqual({ kind: 'not-found' });
-    expect(feeds.deleteWorkspaceById).not.toHaveBeenCalled();
-    feeds.deleteWorkspaceById.mockResolvedValueOnce(null);
-    expect(await services.deleteWorkspaceFeed({ feedId: FEED })).toEqual({ kind: 'not-found' });
-    expect(await services.deleteWorkspaceFeed({ feedId: FEED })).toEqual({ kind: 'ok' });
+    expect(await services.deleteFeedAsAdmin({ actorId: OTHER, feedId: 'nope' })).toEqual({ kind: 'not-found' });
+    expect(feeds.deleteVisibleAsAdmin).not.toHaveBeenCalled();
+    feeds.deleteVisibleAsAdmin.mockResolvedValueOnce(null);
+    expect(await services.deleteFeedAsAdmin({ actorId: OTHER, feedId: FEED })).toEqual({ kind: 'not-found' });
+    expect(await services.deleteFeedAsAdmin({ actorId: OTHER, feedId: FEED })).toEqual({ kind: 'ok' });
   });
 });
 
@@ -303,8 +307,8 @@ describe('versions and change signals', () => {
     const s = setup();
     await update(s, { name: 'n' });
     await s.services.deleteFeed({ actorId: OWNER, feedId: FEED });
-    s.feeds.deleteWorkspaceById.mockResolvedValueOnce({ ownerId: OTHER });
-    await s.services.deleteWorkspaceFeed({ feedId: FEED });
+    s.feeds.deleteVisibleAsAdmin.mockResolvedValueOnce({ ownerId: OTHER });
+    await s.services.deleteFeedAsAdmin({ actorId: OTHER, feedId: FEED });
     expect(s.signal.mock.calls).toEqual([[{ ownerId: OWNER, feedId: FEED }], [{ ownerId: OWNER, feedId: FEED }], [{ ownerId: OTHER, feedId: FEED }]]);
   });
 
@@ -318,8 +322,8 @@ describe('versions and change signals', () => {
     await update(s, { name: 'n' });
     s.feeds.deleteByOwner.mockResolvedValueOnce(false);
     await s.services.deleteFeed({ actorId: OWNER, feedId: FEED });
-    s.feeds.deleteWorkspaceById.mockResolvedValueOnce(null);
-    await s.services.deleteWorkspaceFeed({ feedId: FEED });
+    s.feeds.deleteVisibleAsAdmin.mockResolvedValueOnce(null);
+    await s.services.deleteFeedAsAdmin({ actorId: OTHER, feedId: FEED });
     expect(s.signal).not.toHaveBeenCalled();
     expect(s.feeds.updateByOwner).toHaveBeenCalledTimes(1);
   });
@@ -462,7 +466,7 @@ describe('listFeeds and responses', () => {
     userRepository.findByIds.mockClear();
     const cursor = encodeFeedCursor({ updatedAt: DATE, id: FEED });
     const result = await services.listFeeds({ actorId: OWNER, query: { scope: 'all', limit: 2, cursor } });
-    expect(feeds.listVisible).toHaveBeenLastCalledWith({ actorId: OWNER, scope: 'all', limit: 2, position: { updatedAt: DATE, id: FEED } });
+    expect(feeds.listVisible).toHaveBeenLastCalledWith({ actorId: OWNER, scope: 'all', limit: 2, position: { updatedAt: DATE, id: FEED }, roleIds: [] });
     expect(userRepository.findByIds).toHaveBeenCalledTimes(1);
     const response = (result as { response: { feeds: object[]; nextCursor: string } }).response;
     expect(response.feeds[0]).not.toHaveProperty('definition');

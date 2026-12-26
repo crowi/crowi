@@ -26,6 +26,11 @@ export const createFeedRoleReader = (crowi: Crowi): FeedRoleReader => ({
     const roles = seesEveryRole ? await readAllSelectableRoles(crowi) : await readOwnRoleNames(crowi, userId);
     return { available: true, roles: roles.sort(byNameThenId) };
   },
+  readViewerRoleIds: async (userId) => {
+    // Without the policy model a stored Role matches nobody, as it cannot be selected either.
+    if (readRequestAuthority(crowi).mode !== 'model') return [];
+    return (await readOwnRoleNames(crowi, new Types.ObjectId(userId))).map((role) => role.id);
+  },
   readMembers: async (roleIds) => {
     const members = new Map<string, string[]>(roleIds.map((id) => [id, []]));
     const rows = await readRoleMembersByRoleIdsPrimary(

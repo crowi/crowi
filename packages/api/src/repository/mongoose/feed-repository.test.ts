@@ -18,7 +18,7 @@ it('lists without reading definition from the database', async () => {
   const repository = createMongooseFeedRepository(crowi.model('Feed'));
   const capture = captureQueries();
   try {
-    await repository.listVisible({ actorId: new Types.ObjectId().toHexString(), scope: 'all', limit: 10 });
+    await repository.listVisible({ actorId: new Types.ObjectId().toHexString(), scope: 'all', limit: 10, roleIds: [] });
   } finally {
     capture.restore();
   }

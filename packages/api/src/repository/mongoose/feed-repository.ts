@@ -3,7 +3,7 @@ import { type Document, Types } from 'mongoose';
 import type { FeedDocument, FeedModel } from 'src/models/feed';
 import { isValidObjectId } from 'src/util/object-id';
 
-import type { FeedListReadInput, FeedRecord, FeedRepository, FeedSummaryRecord } from '../feed-repository';
+import type { FeedListReadInput, FeedRecord, FeedRepository, FeedSummaryRecord, FeedViewer } from '../feed-repository';
 import { positionBoundFilter } from './position-bound';
 
 type FeedRow = Omit<FeedDocument, keyof Document | 'definition'> & { _id: Types.ObjectId };
@@ -15,6 +15,10 @@ const toSummaryRecord = (row: FeedRow): FeedSummaryRecord => ({
   name: row.name,
   description: row.description ?? null,
   visibility: row.visibility,
+  sharedWith: {
+    userIds: row.sharedWith?.userIds?.map((id) => id.toHexString()) ?? [],
+    roleIds: row.sharedWith?.roleIds?.map((id) => id.toHexString()) ?? [],
+  },
   version: row.version ?? 0,
   createdAt: row.createdAt,
   updatedAt: row.updatedAt,
@@ -29,10 +33,18 @@ const ownedBy = (id: string, ownerId: string) =>
 const atVersion = (expected: number | undefined) =>
   expected === undefined ? {} : expected === 0 ? { $or: [{ version: 0 }, { version: { $exists: false } }] } : { version: expected };
 
-/** One more than `limit` is read, to know whether there are more. */
-const visibleFeeds = (feeds: FeedModel, { actorId, scope, position, limit }: FeedListReadInput) => {
+/** The clauses of a restricted feed that name `viewer`, directly or through a Role. */
+const sharedWithClauses = ({ userId, roleIds }: FeedViewer): Record<string, unknown>[] => [
+  { 'sharedWith.userIds': new Types.ObjectId(userId) },
+  ...(roleIds.length > 0 ? [{ 'sharedWith.roleIds': { $in: roleIds.map((id) => new Types.ObjectId(id)) } }] : []),
+];
+
+/** One more than `limit` is read, to know whether there are more. The same decision as `canViewFeed`, as a query. */
+const visibleFeeds = (feeds: FeedModel, { actorId, scope, position, limit, roleIds }: FeedListReadInput) => {
   const mine = { ownerId: new Types.ObjectId(actorId) };
-  const shared = { visibility: 'workspace' };
+  const shared = {
+    $or: [{ visibility: 'workspace' }, { visibility: 'restricted', $or: [mine, ...sharedWithClauses({ userId: actorId, roleIds })] }],
+  };
   const clauses: Record<string, unknown>[] = [scope === 'mine' ? mine : scope === 'shared' ? shared : { $or: [mine, shared] }];
   if (position) clauses.push(positionBoundFilter(position, 'older'));
   return feeds
@@ -42,8 +54,12 @@ const visibleFeeds = (feeds: FeedModel, { actorId, scope, position, limit }: Fee
 };
 
 export const createMongooseFeedRepository = (feeds: FeedModel): FeedRepository => ({
-  create: async (input) => {
-    const created = await feeds.create({ ...input, ownerId: new Types.ObjectId(input.ownerId) });
+  create: async ({ sharedWith, ...input }) => {
+    const created = await feeds.create({
+      ...input,
+      ownerId: new Types.ObjectId(input.ownerId),
+      ...(sharedWith ? { sharedWith: { userIds: [...sharedWith.userIds], roleIds: [...sharedWith.roleIds] } } : {}),
+    });
     return toRecord(created.toObject() as unknown as FeedRowWithDefinition);
   },
   findById: async (id) => {
@@ -69,10 +85,13 @@ export const createMongooseFeedRepository = (feeds: FeedModel): FeedRepository =
     const filter = ownedBy(id, ownerId);
     return filter ? (await feeds.deleteOne(filter).exec()).deletedCount > 0 : false;
   },
-  deleteWorkspaceById: async (id) => {
+  deleteVisibleAsAdmin: async (id, viewer) => {
     if (!isValidObjectId(id)) return null;
     const row = await feeds
-      .findOneAndDelete({ _id: new Types.ObjectId(id), visibility: 'workspace' })
+      .findOneAndDelete({
+        _id: new Types.ObjectId(id),
+        $or: [{ visibility: 'workspace' }, { visibility: 'restricted', $or: sharedWithClauses(viewer) }],
+      })
       .select('ownerId')
       .lean<{ ownerId: Types.ObjectId }>()
       .exec();

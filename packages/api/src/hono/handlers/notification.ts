@@ -132,7 +132,7 @@ const REDACTED_PAGE_REF: PageRef = { _id: '', path: '', status: null };
 const REDACTED_FEED_REF: FeedRef = { _id: '', name: '' };
 
 const toFeedRef = (target: unknown, recipientId: string): FeedRef =>
-  isPopulatedFeed(target) && canViewFeed({ visibility: target.visibility, ownerId: toStringId(target.ownerId) }, recipientId)
+  isPopulatedFeed(target) && canViewFeed({ visibility: target.visibility, ownerId: toStringId(target.ownerId) }, { userId: recipientId, roleIds: [] })
     ? { _id: toStringId(target._id), name: target.name }
     : REDACTED_FEED_REF;
 

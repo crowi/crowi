@@ -6,10 +6,11 @@ import type { FeedDeliveryRepository } from 'src/repository/feed-delivery-reposi
 import type { FeedNotificationPrefRepository } from 'src/repository/feed-notification-pref-repository';
 import type { FeedNotificationRecord, FeedNotificationRepository, FeedNotificationSettingsWrite } from 'src/repository/feed-notification-repository';
 import type { FeedRecord, FeedRepository } from 'src/repository/feed-repository';
-import { canViewFeed, type FeedValidationDetails } from 'src/service/feed';
+import { canViewFeedWithRoles, type FeedValidationDetails } from 'src/service/feed';
 import { composeFeedDigest, type FeedDeliveryEvaluator, type FeedDigestContentDependencies, sendDigestWithDeadline } from 'src/service/feed-delivery';
 import { FEED_DELIVERY_MAX_SCAN_ROWS } from 'src/service/feed-delivery-constants';
 import { digestLocaleOf } from 'src/service/feed-delivery-digest';
+import type { FeedRoleReader } from 'src/service/feed-role-reader';
 import { isValidObjectId } from 'src/util/object-id';
 import { isDeletedUserStatus } from 'src/util/response-fields';
 
@@ -22,6 +23,7 @@ export type FeedNotificationDependencies = FeedDigestContentDependencies &
     evaluate: FeedDeliveryEvaluator;
     isReadableByEveryone: (pageId: string) => Promise<boolean>;
     getSlackDriver: () => FeedDigestDriver | null;
+    roleReader: Pick<FeedRoleReader, 'readViewerRoleIds'>;
   }>;
 
 export type FeedNotificationGetResult = Readonly<{ kind: 'ok'; response: FeedNotificationSettingsResponse }> | Readonly<{ kind: 'not-found' }>;
@@ -93,11 +95,11 @@ const writeOf = (
 };
 
 export const createFeedNotificationServices = (deps: FeedNotificationDependencies): FeedNotificationServices => {
-  /** Same visibility as the feed itself: a private feed of someone else reads as missing. */
+  /** Same visibility as the feed itself: a feed the actor may not see reads as missing. */
   const findVisible = async (actorId: string, feedId: string): Promise<FeedRecord | null> => {
     if (!isValidObjectId(feedId)) return null;
     const record = await deps.feeds.findById(feedId);
-    if (record === null || !canViewFeed(record, actorId)) return null;
+    if (record === null || !(await canViewFeedWithRoles(record, actorId, () => deps.roleReader.readViewerRoleIds(actorId)))) return null;
     return record;
   };
 

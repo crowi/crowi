@@ -25,6 +25,7 @@ const feed: FeedRecord = {
   name: 'Daily',
   description: null,
   visibility: 'private',
+  sharedWith: { userIds: [], roleIds: [] },
   definition: { schemaVersion: 1, match: [], sort: { by: 'updatedAt', dir: 'desc' } } as never,
   createdAt: START,
   updatedAt: START,
@@ -245,6 +246,7 @@ const setup = (options: SetupOptions = {}) => {
     evaluate,
     isReadableByEveryone,
     getSlackDriver: () => (options.driver === false ? null : driver),
+    roleReader: { readViewerRoleIds: async () => [] },
     now: () => now,
     leaseOwner: 'me',
   });
