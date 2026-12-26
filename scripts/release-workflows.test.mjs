@@ -164,6 +164,19 @@ describe('docker.yml', () => {
     }
   });
 
+  test('resolve accepts only a successful Release that a push or a manual run started in this repository', () => {
+    const resolve = jobBlock(readWorkflow('docker.yml'), 'resolve');
+    const condition = /^ {4}if: >-\n((?: {6}.*\n)+)/m.exec(resolve)?.[1].replace(/\s+/g, ' ').trim();
+    assert.equal(
+      condition,
+      "github.event_name == 'workflow_dispatch' || " +
+        "(github.event.workflow_run.conclusion == 'success' && " +
+        "(github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && " +
+        'github.event.workflow_run.head_repository.id == github.event.repository.id)',
+    );
+    assert.doesNotMatch(readWorkflow('docker.yml'), /allow-unsafe-pr-checkout/);
+  });
+
   test('resolve tells "no artifact" from a failed listing or download: only a listing without it skips the build', () => {
     const resolve = jobBlock(readWorkflow('docker.yml'), 'resolve');
     assert.doesNotMatch(activeLines(resolve).join('\n'), /continue-on-error/);
