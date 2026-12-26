@@ -8,12 +8,16 @@ import {
   buildUpdateFeedPayload,
   describeDegradedClauses,
   describeFeedDefinition,
-  feedFormKey,
-  isUnsendableFeedRow,
-  feedFormHasRoles,
   type FeedFormCondition,
   type FeedFormDefinition,
+  feedFormHasRoles,
+  feedFormKey,
   fromLocalDateTimeInput,
+  hasUnsendableAudience,
+  isUnsendableFeedRow,
+  keywordFailureMessage,
+  keywordStateOf,
+  keywordUnavailableReason,
   localizeFeedValidationErrors,
   newConditionId,
   parseFeedValidationDetails,
@@ -22,9 +26,6 @@ import {
   toFeedRequestDefinition,
   toLocalDateTimeInput,
   validateFeedForm,
-  keywordFailureMessage,
-  keywordStateOf,
-  keywordUnavailableReason,
 } from './feed-definition';
 import {
   DELETED_FEED_USER,
@@ -39,12 +40,19 @@ const catalog = makeRoleSchemaResponse();
 const { limits, conditions } = catalog;
 const [DESIGN, PLATFORM] = FEED_ROLES;
 const PATH = { field: 'path', op: 'prefix', values: ['/projects'] } as const;
-const FIELDS = { name: 'Daily', description: '', visibility: 'private' as const };
+const NO_AUDIENCE = { users: [], roles: [] };
+const FIELDS = { name: 'Daily', description: '', visibility: 'private' as const, audience: NO_AUDIENCE };
 
 const definitionOf = (match: unknown[], rest: Partial<FeedResponseDefinition> = {}) =>
   makeFeedResponseDefinition({ match: match as FeedResponseDefinition['match'], ...rest });
 const formOf = (match: unknown[], rest: Partial<FeedResponseDefinition> = {}) => toFeedFormDefinition(definitionOf(match, rest)).definition;
-const initialOf = (definition: FeedResponseDefinition) => ({ name: 'Daily', description: null, visibility: 'private' as const, definition });
+const initialOf = (definition: FeedResponseDefinition) => ({
+  name: 'Daily',
+  description: null,
+  visibility: 'private' as const,
+  audience: NO_AUDIENCE,
+  definition,
+});
 const check = (form: FeedFormDefinition) => validateFeedForm(form, limits, conditions, catalog);
 
 const pathRow = (values: string[], op: 'prefix' | 'exact' | 'glob' = 'prefix'): FeedFormCondition => ({ id: newConditionId(), kind: 'path', op, values });
@@ -601,5 +609,80 @@ describe('feedFormHasRoles', () => {
     const rawDefinition = { schemaVersion: 2, exclude: [{ field: 'author', roles: ['x'] }] };
     expect(feedFormHasRoles(form({ lockedDefinition: true, rawDefinition }))).toBe(true);
     expect(feedFormHasRoles(form({ lockedDefinition: true, rawDefinition: { match: [{ field: 'path' }] } }))).toBe(false);
+  });
+});
+
+describe('the audience of a restricted feed', () => {
+  const form = formWith([pathRow(['/a'])]);
+  const alice = { users: [{ id: 's1', user: FEED_OWNER }], roles: [] };
+  const both = { users: alice.users, roles: [DESIGN] };
+  const restricted = { ...FIELDS, visibility: 'restricted' as const, audience: both };
+  const saved = (audience: typeof both | typeof alice, visibility: 'restricted' | 'workspace' | 'private' = 'restricted') => ({
+    ...initialOf(definitionOf([{ ...PATH, values: ['/a'] }])),
+    visibility,
+    audience,
+  });
+
+  it('is sent with the role ids it was picked by, and only for a restricted feed', () => {
+    const audience = { users: ['alice'], roles: [DESIGN.name], expectedRoleIds: [DESIGN.id] };
+
+    expect(buildCreateFeedPayload(form, restricted, limits, catalog).audience).toEqual(audience);
+    expect(buildCreateFeedPayload(form, { ...restricted, audience: alice }, limits, catalog).audience).toEqual({ users: ['alice'], roles: [] });
+    for (const visibility of ['private', 'workspace'] as const) {
+      expect(buildCreateFeedPayload(form, { ...restricted, visibility }, limits, catalog)).not.toHaveProperty('audience');
+      expect(buildOverwriteFeedPayload(form, { ...restricted, visibility }, limits, catalog)).not.toHaveProperty('audience');
+    }
+    expect(buildOverwriteFeedPayload(form, restricted, limits, catalog).audience).toEqual(audience);
+  });
+
+  it('is sent by an update only when it changed or the feed becomes restricted', () => {
+    expect(buildUpdateFeedPayload(saved(both), form, restricted, limits, catalog)).toBeNull();
+    expect(buildUpdateFeedPayload(saved(alice), form, restricted, limits, catalog)).toEqual({ audience: expect.objectContaining({ roles: [DESIGN.name] }) });
+    expect(buildUpdateFeedPayload(saved(both, 'workspace'), form, restricted, limits, catalog)).toEqual({
+      visibility: 'restricted',
+      audience: expect.objectContaining({ users: ['alice'] }),
+    });
+    for (const visibility of ['private', 'workspace'] as const) {
+      expect(buildUpdateFeedPayload(saved(alice), form, { ...restricted, visibility }, limits, catalog)).toEqual({ visibility });
+    }
+  });
+
+  it('changes what the form sends only while the feed is restricted, whatever the order', () => {
+    const other = { users: [], roles: [DESIGN, PLATFORM] };
+    const keyOf = (visibility: 'private' | 'restricted', audience: typeof other | typeof alice) => feedFormKey({ ...FIELDS, visibility, audience }, form);
+
+    expect(keyOf('restricted', alice)).not.toBe(keyOf('restricted', other));
+    expect(keyOf('restricted', other)).toBe(keyOf('restricted', { users: [], roles: [PLATFORM, DESIGN] }));
+    expect(keyOf('private', alice)).toBe(keyOf('private', other));
+  });
+
+  it('needs someone, and no more than the limit', () => {
+    const errorsOf = (audience: typeof both | typeof NO_AUDIENCE) =>
+      validateFeedForm(form, limits, conditions, catalog, { fields: { ...restricted, audience } }).fieldErrors;
+    const many = { users: Array.from({ length: limits.maxAudience + 1 }, (_, i) => ({ id: `s${i}`, user: { ...FEED_OWNER, id: `u${i}` } })), roles: [] };
+
+    expect(errorsOf(NO_AUDIENCE)).toEqual({ audience: m['feeds.validation.audience_required']() });
+    expect(errorsOf(many)).toEqual({ audience: m['feeds.validation.audience_too_many']({ max: limits.maxAudience }) });
+    expect(errorsOf(both)).toEqual({});
+  });
+
+  it('finds a deleted person or a role that cannot be selected', () => {
+    expect(hasUnsendableAudience(both, catalog)).toBe(false);
+    expect(hasUnsendableAudience({ users: [{ id: 's', user: DELETED_FEED_USER }], roles: [] }, catalog)).toBe(true);
+    expect(hasUnsendableAudience({ users: [], roles: [{ hidden: true }] }, catalog)).toBe(true);
+    expect(hasUnsendableAudience(both, makeFeedSchemaResponse())).toBe(true);
+  });
+
+  it.each([
+    ['audience: needs at least one user or role', () => m['feeds.validation.audience_required']()],
+    ['audience: only for a restricted feed', () => m['feeds.validation.audience_only_restricted']()],
+    ['audience: at most 50 users and roles together', () => m['feeds.validation.audience_too_many']({ max: limits.maxAudience })],
+    ['audience.users.0: no user named "bob"', () => m['feeds.validation.people']()],
+    ['audience.roles.0: Role is not available to the caller.', () => m['feeds.validation.role_unavailable']()],
+    ['audience.roles.0: Role conditions require page access policies.', () => m['feeds.view.degraded_role_legacy']()],
+  ])('words the refusal %s', (line, message) => {
+    const issues = parseFeedValidationDetails({ fieldErrors: { audience: [line] }, formErrors: [] });
+
+    expect(localizeFeedValidationErrors(issues, form, limits, 0, catalog).fieldErrors.audience).toBe(message());
   });
 });

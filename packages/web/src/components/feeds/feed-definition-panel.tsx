@@ -5,7 +5,7 @@ import * as m from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
 import { Fragment, type ReactNode } from 'react';
 import { describeFeedDefinition, displayRoleName, type FeedDefinitionViewRow, toLocalDateTimeInput } from '@/lib/feed-definition';
-import { FIELD_LABELS, TYPE_LABELS, UNIT_LABELS } from '@/lib/feed-labels';
+import { FIELD_LABELS, TYPE_LABELS, UNIT_LABELS, VISIBILITY_LABELS } from '@/lib/feed-labels';
 import { displayUserName } from '@/lib/page-display-user';
 
 export interface FeedDefinitionPanelProps {
@@ -136,7 +136,7 @@ export function FeedDefinitionPanel({ definition, visibility, notification }: Fe
       <dl>
         <div className={ROW_CLASSNAME}>
           <dt className="text-muted-foreground">{m['feeds.builder.visibility']()}</dt>
-          <dd className="min-w-0">{visibility === 'workspace' ? m['feeds.list.badge_shared']() : m['feeds.list.badge_private']()}</dd>
+          <dd className="min-w-0">{VISIBILITY_LABELS[visibility]()}</dd>
         </div>
         {notification !== undefined && (
           <div className={ROW_CLASSNAME}>
@@ -145,9 +145,9 @@ export function FeedDefinitionPanel({ definition, visibility, notification }: Fe
           </div>
         )}
       </dl>
-      {visibility === 'workspace' && (
+      {visibility !== 'private' && (
         <p role="note" className="py-[5px] text-muted-foreground">
-          {m['feeds.view.conditions_visible']()}
+          {visibility === 'restricted' ? m['feeds.view.conditions_visible_restricted']() : m['feeds.view.conditions_visible']()}
         </p>
       )}
     </div>

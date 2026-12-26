@@ -11,8 +11,8 @@ vi.mock('@/lib/api-client', () => ({ apiClient: { pages: { autocomplete: { $get:
 vi.mock('@/lib/use-app-info', () => ({ useAppInfo: () => ({ data: undefined }) }));
 
 import * as m from '@paraglide/messages.js';
-import { type FeedFormCondition, type FeedFormDefinition, toFeedRequestDefinition } from '@/lib/feed-definition';
-import { FeedConditionRow, type FeedRoleChoices } from './feed-condition-row';
+import { type FeedFormCondition, type FeedFormDefinition, type FeedFormUserSlot, toFeedRequestDefinition } from '@/lib/feed-definition';
+import { FeedConditionRow, FeedPeopleChips, type FeedRoleChoices } from './feed-condition-row';
 
 const onRemove = vi.fn();
 const changes = vi.fn();
@@ -609,5 +609,69 @@ describe('FeedConditionRow', () => {
     addPeople();
 
     expect(screen.queryByRole('combobox', { name: m['feeds.roles.add']() })).not.toBeInTheDocument();
+  });
+});
+
+describe('FeedPeopleChips with a total limit', () => {
+  const longName = 'n'.repeat(200);
+  const slot = (n: number) => ({ id: `slot-${n}`, user: { id: `u${n}`, username: `user${n}`, name: n === 0 ? longName : `User ${n}` } });
+
+  function Chips({ count, roleChoices = NO_ROLES }: { count: number; roleChoices?: FeedRoleChoices }) {
+    const [users, setUsers] = useState<FeedFormUserSlot[]>(() => Array.from({ length: count }, (_, i) => slot(i)));
+    return (
+      <div style={{ width: 320 }}>
+        <FeedPeopleChips
+          users={users}
+          roles={[]}
+          limits={{ ...FEED_LIMITS }}
+          totalLimit={FEED_LIMITS.maxAudience}
+          addLabel={m['feeds.builder.people_roles_add']()}
+          aria={{}}
+          resolve={(id) => {
+            const user = users.find((s) => s.user?.id === id)?.user;
+            return { state: 'found', user: { _id: id, username: user?.username ?? id, name: user?.name ?? id } };
+          }}
+          remember={() => {}}
+          roleChoices={roleChoices}
+          onUsersChange={setUsers}
+          onRolesChange={() => {}}
+        />
+      </div>
+    );
+  }
+  const renderChips = (count: number, roleChoices?: FeedRoleChoices) =>
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <Chips count={count} roleChoices={roleChoices} />
+      </QueryClientProvider>,
+    );
+  const add = () => screen.getByRole('button', { name: m['feeds.builder.people_roles_add']() });
+
+  it('stops adding at the limit, keeps long names inside their chip and takes one out by keyboard', () => {
+    renderChips(FEED_LIMITS.maxAudience);
+    expect(add()).toBeDisabled();
+    expect(screen.getByTitle(longName)).toHaveClass('min-w-0', 'truncate');
+    expect(screen.getByTitle(longName).parentElement).toHaveClass('min-w-0', 'max-w-full');
+
+    const remove = removeValue('User 2');
+    remove.focus();
+    expect(remove.tagName).toBe('BUTTON');
+    fireEvent.click(remove);
+
+    expect(add()).toBeEnabled();
+    expect(removeValue('User 1')).toHaveFocus();
+  });
+
+  it('opens on a wiki without roles, says why, and closes on Escape', () => {
+    renderChips(1, { catalog: makeFeedSchemaResponse(), pending: false, failed: false, retry: () => {} });
+    expect(screen.getByText(m['feeds.roles.unavailable']())).toBeInTheDocument();
+
+    addAuthors();
+    const panel = screen.getByRole('group', { name: m['feeds.builder.people_roles_add']() });
+    expect(screen.getByRole('combobox', { name: m['feeds.roles.add']() })).toBeDisabled();
+    fireEvent.keyDown(panel, { key: 'Escape' });
+
+    expect(screen.queryByRole('group', { name: m['feeds.builder.people_roles_add']() })).toBeNull();
+    expect(add()).toHaveFocus();
   });
 });

@@ -86,6 +86,15 @@ describe('feeds.* copy', () => {
     expect(ja).not.toHaveProperty(['feeds.view.role_degraded']);
   });
 
+  it('says that a restricted feed is seen by those who can open it, not by everyone', () => {
+    for (const key of ['feeds.view.conditions_visible_restricted', 'feeds.builder.disclosure_restricted'] as const) {
+      expect(ja[key]).toContain('開ける人');
+      expect(ja[key]).not.toMatch(/すべてのメンバー|全員/);
+      expect(en[key]).toContain('who can open it');
+      expect(en[key]).not.toMatch(/every member|everyone(?! who)/);
+    }
+  });
+
   it('keeps what concerns roles apart: who sees role names and what can be inferred', () => {
     for (const phrase of ['ロール名はそのロールを選べる人にだけ表示', '推測']) expect(ja['feeds.builder.disclosure_roles']).toContain(phrase);
     for (const phrase of ['only to readers who can select those roles', 'infer role membership']) {

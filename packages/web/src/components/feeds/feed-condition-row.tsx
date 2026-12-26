@@ -14,6 +14,7 @@ import { type ResolvedUser, UserPicker, userText } from '@/components/user-picke
 import {
   displayRoleName,
   type FeedFormCondition,
+  type FeedFormRole,
   type FeedFormUserSlot,
   type FeedRoleCatalogInput,
   fromLocalDateTimeInput,
@@ -461,6 +462,263 @@ function PathFields({ row, limits, aria, onChange }: { row: RowOf<'path'>; limit
   );
 }
 
+/**
+ * The people and roles chosen for something: their chips, and the panel that adds more. `roles` is absent where only
+ * people can be chosen.
+ */
+export function FeedPeopleChips({
+  users,
+  roles,
+  limits,
+  totalLimit,
+  addLabel,
+  aria,
+  resolve,
+  remember,
+  roleChoices,
+  invalidRole = false,
+  invalidPerson = false,
+  onUsersChange,
+  onRolesChange,
+  lead,
+  panelChoice,
+  trailing,
+  footer,
+}: {
+  users: FeedFormUserSlot[];
+  roles?: FeedFormRole[];
+  limits: Limits;
+  /** Caps people and roles together; without it each kind has its own limit of values per condition. */
+  totalLimit?: number;
+  addLabel: string;
+  aria: ErrorAria;
+  resolve: (id: string) => ResolvedUser;
+  remember: (user: PickerUser) => void;
+  roleChoices: FeedRoleChoices;
+  /** The error is about the roles, so a role chip takes its focus. */
+  invalidRole?: boolean;
+  /** The error is about the people, so a deleted person's chip takes its focus. */
+  invalidPerson?: boolean;
+  onUsersChange: (users: FeedFormUserSlot[]) => void;
+  onRolesChange?: (roles: FeedFormRole[]) => void;
+  /** A chip before all the others, for a value that is neither a person nor a role. */
+  lead?: { label: string; onRemove: () => void };
+  /** A choice at the top of the panel that is neither a person nor a role; picking it closes the panel. */
+  panelChoice?: { label: string; help: string; onPick: () => void };
+  trailing?: ReactNode;
+  footer?: ReactNode;
+}) {
+  const panelId = useId();
+  const choiceHelpId = useId();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const addRef = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const closed = useRef(false);
+  const { listRef, removing } = useFocusAfterRemove();
+  const { catalog, pending, failed, retry } = roleChoices;
+
+  const chosen = users.filter((slot) => slot.user !== null);
+  const taken = new Set(chosen.flatMap((slot) => (slot.user ? [slot.user.id] : [])));
+  const chosenRoles = roles ?? [];
+  const selected = new Set(chosenRoles.flatMap((ref) => ('id' in ref ? [ref.id] : [])));
+  const available = rolesAvailable(catalog);
+  const options = available
+    ? (catalog?.roles ?? []).filter((role) => !selected.has(role.id)).map((role) => ({ value: role.id, label: displayRoleName(role.name) }))
+    : [];
+  const totalFull = totalLimit !== undefined && chosen.length + chosenRoles.length >= totalLimit;
+  const peopleFull = totalLimit === undefined ? chosen.length >= limits.maxValuesPerCondition : totalFull;
+  const rolesFull = totalLimit === undefined ? chosenRoles.length >= limits.maxValuesPerCondition : totalFull;
+  const full = peopleFull && (roles === undefined || rolesFull);
+  const rolesDisabled = pending || failed || rolesFull || options.length === 0;
+  const unselectable = chosenRoles.findIndex((ref) => !selectableRole(catalog, ref));
+  const roleToFix = invalidRole && chosenRoles.length > 0 ? Math.max(unselectable, 0) : -1;
+  const personToFix = roleToFix === -1 && invalidPerson ? chosen.findIndex((slot) => slot.user !== null && isGoneUser(slot.user)) : -1;
+  const errorOnAdd = aria['aria-describedby'] !== undefined && roleToFix === -1 && personToFix === -1;
+
+  useEffect(() => {
+    if (!open) {
+      // Adding the last value that fits disables the add button, so the chip just added takes the focus.
+      if (closed.current && addRef.current?.disabled) {
+        focusLastRemove(listRef.current);
+      }
+      closed.current = false;
+      return;
+    }
+    (panelRef.current?.querySelector<HTMLElement>('input[role="combobox"]') ?? panelRef.current?.querySelector<HTMLElement>('button:not(:disabled)'))?.focus();
+  }, [open, listRef]);
+
+  const close = () => {
+    addRef.current?.focus();
+    closed.current = true;
+    setOpen(false);
+  };
+  const pick = (user: PickerUser) => {
+    remember(user);
+    const value = { id: user._id, username: user.username, name: user.name, ...(user.deleted ? { deleted: true as const } : {}) };
+    const empty = users.findIndex((slot) => slot.user === null);
+    close();
+    onUsersChange(empty < 0 ? [...users, { id: newConditionId(), user: value }] : users.map((slot, i) => (i === empty ? { ...slot, user: value } : slot)));
+  };
+  const onPanelKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    // A list open inside the panel takes the Escape that closes it.
+    if (event.key !== 'Escape' || event.defaultPrevented) return;
+    // The Escape that cancels a conversion is not the one that closes the panel.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    close();
+  };
+
+  // The position of each chip among the remove buttons of this list.
+  const leadChips = lead ? 1 : 0;
+
+  return (
+    <div ref={listRef} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
+      {lead && (
+        <Chip
+          label={lead.label}
+          removeLabel={m['feeds.builder.remove_value']({ name: lead.label })}
+          onRemove={() => {
+            removing(0);
+            lead.onRemove();
+          }}
+        />
+      )}
+      {chosenRoles.map((ref, index) => {
+        const current = selectableRole(catalog, ref);
+        // Without a list to check against, the name the feed was read with is all there is to show.
+        const stored = catalog === undefined && 'name' in ref ? ref.name : undefined;
+        const name = current?.name ?? stored;
+        const label = name === undefined ? m['feeds.roles.hidden']() : displayRoleName(name);
+        return (
+          <Chip
+            // A stored condition may repeat a role, so the id alone is not a key.
+            key={`${index}-${'id' in ref ? ref.id : 'hidden'}`}
+            label={name === undefined ? label : m['feeds.builder.role_chip']({ name: label })}
+            removeLabel={m['feeds.roles.remove']({ name: label })}
+            errorFocus={index === roleToFix}
+            describedBy={aria['aria-describedby']}
+            onRemove={() => {
+              removing(leadChips + index);
+              onRolesChange?.(chosenRoles.filter((_, i) => i !== index));
+            }}
+          />
+        );
+      })}
+      {chosen.map((slot, index) => {
+        if (!slot.user) return null;
+        const gone = isGoneUser(slot.user);
+        const resolved = resolve(slot.user.id);
+        let label = userText(resolved, slot.user.id);
+        if (resolved.state === 'found') label = displayUserName(resolved.user);
+        if (gone) label = m['feeds.builder.deleted_user_chip']();
+        return (
+          <Chip
+            key={slot.id}
+            label={label}
+            invalid={gone}
+            icon={
+              !gone && resolved.state === 'found' ? (
+                <UserAvatar
+                  size="2xs"
+                  user={{ name: resolved.user.name, username: resolved.user.username, image: resolved.user.image ?? null, deleted: resolved.user.deleted }}
+                />
+              ) : undefined
+            }
+            removeLabel={m['feeds.builder.remove_value']({ name: label })}
+            errorFocus={index === personToFix}
+            describedBy={aria['aria-describedby']}
+            onRemove={() => {
+              removing(leadChips + chosenRoles.length + index);
+              onUsersChange(users.filter((other) => other.id !== slot.id));
+            }}
+          />
+        );
+      })}
+      <AddValueButton
+        ref={addRef}
+        label={addLabel}
+        disabled={full}
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        {...(errorOnAdd ? { 'data-error-focus': true, 'aria-describedby': aria['aria-describedby'] } : {})}
+        onClick={() => setOpen((current) => !current)}
+      />
+      {trailing}
+      {open && !full && (
+        <div
+          ref={panelRef}
+          id={panelId}
+          role="group"
+          aria-label={addLabel}
+          className="flex w-full min-w-0 flex-col items-start gap-2 rounded-md border bg-background p-2"
+          onKeyDown={onPanelKeyDown}
+        >
+          {panelChoice && (
+            <div className="min-w-0 space-y-1">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                aria-describedby={choiceHelpId}
+                onClick={() => {
+                  close();
+                  panelChoice.onPick();
+                }}
+              >
+                {panelChoice.label}
+              </Button>
+              <p id={choiceHelpId} className="text-xs leading-normal text-muted-foreground">
+                {panelChoice.help}
+              </p>
+            </div>
+          )}
+          {!peopleFull && (
+            <div className="w-full max-w-xs min-w-0">
+              <UserPicker
+                source={memberDirectorySource}
+                value=""
+                resolve={resolve}
+                takenIds={taken}
+                ariaLabel={m['feeds.builder.people_add']()}
+                onChange={(user) => user && pick(user)}
+              />
+            </div>
+          )}
+          {roles !== undefined && (
+            <OptionSelect
+              label={m['feeds.roles.add']()}
+              placeholder={m['feeds.roles.add']()}
+              value=""
+              options={options}
+              disabled={rolesDisabled}
+              className="w-full max-w-xs data-[size=default]:h-8"
+              onChange={(id) => {
+                const role = catalog?.roles.find((candidate) => candidate.id === id);
+                if (!role || selected.has(id)) return;
+                close();
+                onRolesChange?.([...chosenRoles, { id: role.id, name: role.name }]);
+              }}
+            />
+          )}
+        </div>
+      )}
+      {roles !== undefined && failed && (
+        <div className="flex w-full flex-wrap items-center gap-2">
+          <p role="status" className="text-sm text-destructive">
+            {m['feeds.roles.load_error']()}
+          </p>
+          <Button type="button" variant="outline" size="sm" disabled={pending} onClick={retry}>
+            {m['common.retry']()}
+          </Button>
+        </div>
+      )}
+      {roles !== undefined && !failed && catalog && !available && <p className={HINT}>{m['feeds.roles.unavailable']()}</p>}
+      {roles !== undefined && !failed && available && catalog?.roles.length === 0 && <p className={HINT}>{m['feeds.roles.empty']()}</p>}
+      {footer}
+    </div>
+  );
+}
+
 export function FeedPeopleFields({
   row,
   limits,
@@ -483,213 +741,28 @@ export function FeedPeopleFields({
   excluding?: boolean;
   onChange: (row: FeedFormCondition) => void;
 }) {
-  const viewerHelpId = useId();
-  const panelId = useId();
-  const panelRef = useRef<HTMLDivElement>(null);
-  const addRef = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
-  const closed = useRef(false);
-  const { listRef, removing } = useFocusAfterRemove();
-  const { catalog, pending, failed, retry } = roleChoices;
-
-  const chosen = row.users.filter((slot) => slot.user !== null);
-  const taken = new Set(chosen.flatMap((slot) => (slot.user ? [slot.user.id] : [])));
-  const roles = row.kind === 'author' ? row.roles : [];
-  const selected = new Set(roles.flatMap((ref) => ('id' in ref ? [ref.id] : [])));
-  const available = rolesAvailable(catalog);
-  const options = available
-    ? (catalog?.roles ?? []).filter((role) => !selected.has(role.id)).map((role) => ({ value: role.id, label: displayRoleName(role.name) }))
-    : [];
-  const peopleFull = chosen.length >= limits.maxValuesPerCondition;
-  const rolesFull = roles.length >= limits.maxValuesPerCondition;
-  const full = peopleFull && (row.kind !== 'author' || rolesFull);
-  const rolesDisabled = pending || failed || rolesFull || options.length === 0;
-  const unselectable = roles.findIndex((ref) => !selectableRole(catalog, ref));
-  const chipToFix = invalidRole && roles.length > 0 ? Math.max(unselectable, 0) : -1;
-  const errorOnAdd = aria['aria-describedby'] !== undefined && chipToFix === -1;
-
-  useEffect(() => {
-    if (!open) {
-      // Adding the last value the condition takes disables the add button, so the chip just added takes the focus.
-      if (closed.current && addRef.current?.disabled) {
-        focusLastRemove(listRef.current);
-      }
-      closed.current = false;
-      return;
-    }
-    (panelRef.current?.querySelector<HTMLElement>('input[role="combobox"]') ?? panelRef.current?.querySelector<HTMLElement>('button:not(:disabled)'))?.focus();
-  }, [open, listRef]);
-
-  const close = () => {
-    addRef.current?.focus();
-    closed.current = true;
-    setOpen(false);
-  };
-  const setSlots = (users: FeedFormUserSlot[]) => onChange({ ...row, users });
-  const pick = (user: PickerUser) => {
-    remember(user);
-    const value = { id: user._id, username: user.username, name: user.name, ...(user.deleted ? { deleted: true as const } : {}) };
-    const empty = row.users.findIndex((slot) => slot.user === null);
-    close();
-    setSlots(empty < 0 ? [...row.users, { id: newConditionId(), user: value }] : row.users.map((slot, i) => (i === empty ? { ...slot, user: value } : slot)));
-  };
-  const onPanelKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    // A list open inside the panel takes the Escape that closes it.
-    if (event.key !== 'Escape' || event.defaultPrevented) return;
-    // The Escape that cancels a conversion is not the one that closes the panel.
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    event.preventDefault();
-    close();
-  };
-
-  // The position of each chip among the remove buttons of this row.
-  const viewerChips = row.viewer ? 1 : 0;
-  const addLabel = row.kind === 'author' ? m['feeds.builder.people_roles_add']() : m['feeds.builder.people_add']();
-
   return (
-    <div ref={listRef} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
-      {row.viewer && (
-        <Chip
-          label={m['feeds.builder.viewer']()}
-          removeLabel={m['feeds.builder.remove_value']({ name: m['feeds.builder.viewer']() })}
-          onRemove={() => {
-            removing(0);
-            onChange({ ...row, viewer: false });
-          }}
-        />
-      )}
-      {row.kind === 'author' &&
-        row.roles.map((ref, index) => {
-          const current = selectableRole(catalog, ref);
-          // Without a list to check against, the name the feed was read with is all there is to show.
-          const stored = catalog === undefined && 'name' in ref ? ref.name : undefined;
-          const name = current?.name ?? stored;
-          const label = name === undefined ? m['feeds.roles.hidden']() : displayRoleName(name);
-          return (
-            <Chip
-              // A stored condition may repeat a role, so the id alone is not a key.
-              key={`${index}-${'id' in ref ? ref.id : 'hidden'}`}
-              label={name === undefined ? label : m['feeds.builder.role_chip']({ name: label })}
-              removeLabel={m['feeds.roles.remove']({ name: label })}
-              errorFocus={index === chipToFix}
-              describedBy={aria['aria-describedby']}
-              onRemove={() => {
-                removing(viewerChips + index);
-                onChange({ ...row, roles: row.roles.filter((_, i) => i !== index) });
-              }}
-            />
-          );
-        })}
-      {chosen.map((slot, index) => {
-        if (!slot.user) return null;
-        const gone = isGoneUser(slot.user);
-        const resolved = resolve(slot.user.id);
-        let label = userText(resolved, slot.user.id);
-        if (resolved.state === 'found') label = displayUserName(resolved.user);
-        if (gone) label = m['feeds.builder.deleted_user_chip']();
-        return (
-          <Chip
-            key={slot.id}
-            label={label}
-            invalid={gone}
-            icon={
-              !gone && resolved.state === 'found' ? (
-                <UserAvatar
-                  size="2xs"
-                  user={{ name: resolved.user.name, username: resolved.user.username, image: resolved.user.image ?? null, deleted: resolved.user.deleted }}
-                />
-              ) : undefined
-            }
-            removeLabel={m['feeds.builder.remove_value']({ name: label })}
-            onRemove={() => {
-              removing(viewerChips + roles.length + index);
-              setSlots(row.users.filter((other) => other.id !== slot.id));
-            }}
-          />
-        );
-      })}
-      <AddValueButton
-        ref={addRef}
-        label={addLabel}
-        disabled={full}
-        aria-expanded={open}
-        aria-controls={open ? panelId : undefined}
-        {...(errorOnAdd ? { 'data-error-focus': true, 'aria-describedby': aria['aria-describedby'] } : {})}
-        onClick={() => setOpen((current) => !current)}
-      />
-      {!excluding && <span className="text-sm">{m['feeds.builder.people_any']()}</span>}
-      {open && !full && (
-        <div
-          ref={panelRef}
-          id={panelId}
-          role="group"
-          aria-label={addLabel}
-          className="flex w-full min-w-0 flex-col items-start gap-2 rounded-md border bg-background p-2"
-          onKeyDown={onPanelKeyDown}
-        >
-          {!row.viewer && (
-            <div className="min-w-0 space-y-1">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                aria-describedby={viewerHelpId}
-                onClick={() => {
-                  close();
-                  onChange({ ...row, viewer: true });
-                }}
-              >
-                {m['feeds.builder.viewer']()}
-              </Button>
-              <p id={viewerHelpId} className="text-xs leading-normal text-muted-foreground">
-                {m['feeds.builder.viewer_help']()}
-              </p>
-            </div>
-          )}
-          {!peopleFull && (
-            <div className="w-full max-w-xs min-w-0">
-              <UserPicker
-                source={memberDirectorySource}
-                value=""
-                resolve={resolve}
-                takenIds={taken}
-                ariaLabel={m['feeds.builder.people_add']()}
-                onChange={(user) => user && pick(user)}
-              />
-            </div>
-          )}
-          {row.kind === 'author' && (
-            <OptionSelect
-              label={m['feeds.roles.add']()}
-              placeholder={m['feeds.roles.add']()}
-              value=""
-              options={options}
-              disabled={rolesDisabled}
-              className="w-full max-w-xs data-[size=default]:h-8"
-              onChange={(id) => {
-                const role = catalog?.roles.find((candidate) => candidate.id === id);
-                if (!role || selected.has(id)) return;
-                close();
-                onChange({ ...row, roles: [...row.roles, { id: role.id, name: role.name }] });
-              }}
-            />
-          )}
-        </div>
-      )}
-      {row.kind === 'author' && failed && (
-        <div className="flex w-full flex-wrap items-center gap-2">
-          <p role="status" className="text-sm text-destructive">
-            {m['feeds.roles.load_error']()}
-          </p>
-          <Button type="button" variant="outline" size="sm" disabled={pending} onClick={retry}>
-            {m['common.retry']()}
-          </Button>
-        </div>
-      )}
-      {row.kind === 'author' && !failed && catalog && !available && <p className={HINT}>{m['feeds.roles.unavailable']()}</p>}
-      {row.kind === 'author' && !failed && available && catalog?.roles.length === 0 && <p className={HINT}>{m['feeds.roles.empty']()}</p>}
-      {excluding && row.viewer && <p className={HINT}>{m['feeds.builder.viewer_exclude_help']()}</p>}
-    </div>
+    <FeedPeopleChips
+      users={row.users}
+      roles={row.kind === 'author' ? row.roles : undefined}
+      limits={limits}
+      addLabel={row.kind === 'author' ? m['feeds.builder.people_roles_add']() : m['feeds.builder.people_add']()}
+      aria={aria}
+      resolve={resolve}
+      remember={remember}
+      roleChoices={roleChoices}
+      invalidRole={invalidRole}
+      onUsersChange={(users) => onChange({ ...row, users })}
+      onRolesChange={row.kind === 'author' ? (roles) => onChange({ ...row, roles }) : undefined}
+      lead={row.viewer ? { label: m['feeds.builder.viewer'](), onRemove: () => onChange({ ...row, viewer: false }) } : undefined}
+      panelChoice={
+        row.viewer
+          ? undefined
+          : { label: m['feeds.builder.viewer'](), help: m['feeds.builder.viewer_help'](), onPick: () => onChange({ ...row, viewer: true }) }
+      }
+      trailing={!excluding && <span className="text-sm">{m['feeds.builder.people_any']()}</span>}
+      footer={excluding && row.viewer && <p className={HINT}>{m['feeds.builder.viewer_exclude_help']()}</p>}
+    />
   );
 }
 

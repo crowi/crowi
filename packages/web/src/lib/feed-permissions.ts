@@ -11,7 +11,10 @@ export function canDeleteFeedAsOwner(actor: FeedActor, feed: FeedPermissionTarge
   return actor.id === feed.owner.id;
 }
 
-/** An administrator may only delete someone else's workspace feed; the owner deletes their own as the owner. */
+/**
+ * An administrator may delete someone else's feed that they can see and that is not private; the owner deletes their
+ * own as the owner. Whether a restricted feed includes the administrator is the server's to decide.
+ */
 export function canDeleteFeedAsAdmin(actor: FeedActor, feed: FeedPermissionTarget): boolean {
-  return actor.admin === true && feed.visibility === 'workspace' && feed.owner.id !== actor.id;
+  return actor.admin === true && feed.visibility !== 'private' && feed.owner.id !== actor.id;
 }

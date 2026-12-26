@@ -254,7 +254,7 @@ describe('FeedBuilder conditions', () => {
 
 describe('FeedBuilder visibility', () => {
   const [DESIGN] = FEED_ROLES;
-  const radio = (name: 'private' | 'workspace') => screen.getByRole('radio', { name: m[`feeds.builder.visibility_${name}`]() });
+  const radio = (name: 'private' | 'restricted' | 'workspace') => screen.getByRole('radio', { name: m[`feeds.builder.visibility_${name}`]() });
 
   it('says what sharing means under its choice, in short, and nothing under private', async () => {
     renderBuilder();
@@ -1427,5 +1427,151 @@ describe('FeedBuilder with the worst data', () => {
 
     expect(screen.getByTitle(`/docs/${title}`)).toHaveClass('truncate');
     expectNoBreakAll();
+  });
+});
+
+describe('FeedBuilder audience', () => {
+  const [DESIGN] = FEED_ROLES;
+  const BOB = { id: 'u2', username: 'bob', name: 'Bob' };
+  const radio = (name: 'private' | 'restricted' | 'workspace') => screen.getByRole('radio', { name: m[`feeds.builder.visibility_${name}`]() });
+  const choose = (name: 'private' | 'restricted' | 'workspace') => fireEvent.click(radio(name));
+  const audience = () => screen.getByRole('group', { name: m['feeds.builder.visibility_restricted']() });
+  const queryAudience = () => screen.queryByRole('group', { name: m['feeds.builder.visibility_restricted']() });
+  const addPeopleOrRole = () => within(audience()).getByRole('button', { name: m['feeds.builder.people_roles_add']() });
+  const removeValue = (name: string) => within(audience()).getByRole('button', { name: m['feeds.builder.remove_value']({ name }) });
+  const saved = (value: Feed['audience']) => makeFeed({ visibility: 'restricted', audience: value });
+  const description = (element: HTMLElement) =>
+    (element.getAttribute('aria-describedby') ?? '')
+      .split(' ')
+      .map((id) => document.getElementById(id)?.textContent ?? '')
+      .join(' ');
+  const pickBob = async () => {
+    users.mockResolvedValue(makeApiResponse(200, { users: [{ _id: BOB.id, username: BOB.username, name: BOB.name }] }));
+    fireEvent.click(addPeopleOrRole());
+    fireEvent.change(within(audience()).getByRole('combobox', { name: m['feeds.builder.people_add']() }), { target: { value: 'bob' } });
+    fireEvent.click(await screen.findByRole('option', { name: /Bob/ }, { timeout: 2000 }));
+  };
+
+  it('offers three choices, opens the audience under the chosen one and keeps it while another is chosen', async () => {
+    renderBuilder();
+    await ready();
+    expect(screen.getAllByRole('radio')).toHaveLength(3);
+    expect(queryAudience()).toBeNull();
+
+    choose('restricted');
+    await pickBob();
+    expect(removeValue('Bob')).toBeInTheDocument();
+    choose('workspace');
+    expect(queryAudience()).toBeNull();
+    choose('restricted');
+    expect(removeValue('Bob')).toBeInTheDocument();
+
+    fillValid();
+    await save();
+    expect(create.mock.lastCall?.[0].json).toMatchObject({ visibility: 'restricted', audience: { users: ['bob'], roles: [] } });
+  });
+
+  it('stops an empty audience at the field and focuses it', async () => {
+    renderBuilder();
+    await ready();
+    fillValid();
+    choose('restricted');
+    await save();
+
+    expect(create).not.toHaveBeenCalled();
+    expect(within(audience()).getByText(m['feeds.validation.audience_required']())).toBeInTheDocument();
+    await waitFor(() => expect(addPeopleOrRole()).toHaveFocus());
+  });
+
+  it('names the saved people, a deleted one as such, and leaves an untouched audience out of the save', async () => {
+    renderBuilder({ mode: 'edit', feed: saved({ users: [BOB, DELETED_FEED_USER], roles: [] }) });
+    await ready();
+
+    expect(removeValue('Bob')).toBeInTheDocument();
+    expect(removeValue(m['feeds.builder.deleted_user_chip']())).toBeInTheDocument();
+    type(nameInput(), 'Renamed');
+    await save();
+    expect(patch.mock.lastCall?.[0].json).toEqual({ name: 'Renamed', version: 0 });
+  });
+
+  it('does not save a changed audience while an unavailable role is in it', async () => {
+    schema.mockResolvedValue(makeApiResponse(200, makeRoleSchemaResponse()));
+    renderBuilder({ mode: 'edit', feed: saved({ users: [BOB], roles: [{ hidden: true }] }) });
+    await ready();
+    const hidden = () => within(audience()).getByRole('button', { name: m['feeds.roles.remove']({ name: m['feeds.roles.hidden']() }) });
+
+    fireEvent.click(removeValue('Bob'));
+    await save();
+    expect(patch).not.toHaveBeenCalled();
+    expect(within(audience()).getByText(m['feeds.builder.audience_not_saveable']())).toBeInTheDocument();
+    await waitFor(() => expect(hidden()).toHaveFocus());
+
+    fireEvent.click(hidden());
+    await pickBob();
+    await save();
+    expect(patch.mock.lastCall?.[0].json.audience).toEqual({ users: ['bob'], roles: [] });
+  });
+
+  it('is not unsaved when people were added and the feed went back to private', async () => {
+    renderBuilder({ mode: 'edit', feed: makeFeed() });
+    await ready();
+    choose('restricted');
+    await pickBob();
+    choose('private');
+
+    expect(saveButton()).toBeDisabled();
+    fireEvent.click(cancelLink());
+    expect(dialog()).not.toBeInTheDocument();
+  });
+
+  it('sends an untouched audience when overwriting a newer copy', async () => {
+    const feed = saved({ users: [BOB], roles: [{ id: DESIGN.id, name: DESIGN.name }] });
+    schema.mockResolvedValue(makeApiResponse(200, makeRoleSchemaResponse()));
+    patch.mockResolvedValueOnce(conflictResponse({ ...feed, version: 3 }));
+    renderBuilder({ mode: 'edit', feed });
+    await ready();
+    type(nameInput(), 'Renamed');
+    await save();
+    await act(async () => fireEvent.click(await screen.findByRole('button', { name: m['feeds.sync.overwrite']() })));
+
+    expect(patch.mock.lastCall?.[0].json).toMatchObject({
+      version: 3,
+      audience: { users: ['bob'], roles: [DESIGN.name], expectedRoleIds: [DESIGN.id] },
+    });
+  });
+
+  it('holds an overwrite back until the deleted person is removed', async () => {
+    const feed = saved({ users: [BOB, DELETED_FEED_USER], roles: [] });
+    patch.mockResolvedValueOnce(conflictResponse({ ...feed, version: 3 }));
+    renderBuilder({ mode: 'edit', feed });
+    await ready();
+    type(nameInput(), 'Renamed');
+    await save();
+    await act(async () => fireEvent.click(await screen.findByRole('button', { name: m['feeds.sync.overwrite']() })));
+
+    expect(patch).toHaveBeenCalledTimes(1);
+    expect(within(audience()).getByText(m['feeds.builder.audience_not_saveable']())).toBeInTheDocument();
+    await waitFor(() => expect(removeValue(m['feeds.builder.deleted_user_chip']())).toHaveFocus());
+
+    fireEvent.click(removeValue(m['feeds.builder.deleted_user_chip']()));
+    await save();
+    expect(patch.mock.lastCall?.[0].json.audience).toEqual({ users: ['bob'], roles: [] });
+  });
+
+  it('says who sees a restricted feed, with the role note under the chosen choice only', async () => {
+    const match = [{ field: 'author', roles: [{ id: DESIGN.id, name: DESIGN.name }] }] as Feed['definition']['match'];
+    schema.mockResolvedValue(makeApiResponse(200, makeRoleSchemaResponse()));
+    renderBuilder({ mode: 'edit', feed: makeFeed({ definition: makeFeedResponseDefinition({ match }) }) });
+    await ready();
+
+    expect(description(radio('restricted'))).toContain(m['feeds.builder.disclosure_restricted']());
+    expect(description(radio('restricted'))).not.toContain(m['feeds.builder.disclosure']());
+    expect(screen.queryByText(m['feeds.builder.disclosure_roles']())).toBeNull();
+
+    for (const name of ['restricted', 'workspace'] as const) {
+      choose(name);
+      expect(screen.getAllByText(m['feeds.builder.disclosure_roles']())).toHaveLength(1);
+      expect(description(radio(name))).toContain(m['feeds.builder.disclosure_roles']());
+    }
   });
 });
