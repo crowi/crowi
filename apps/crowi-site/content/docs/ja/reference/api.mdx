@@ -170,14 +170,24 @@ feed は、条件の定義を保存したものです。読む人ごとに、そ
 
 | Route | スコープ | 備考 |
 | --- | --- | --- |
-| `GET /api/feeds` | `feeds:read` | 自分の feed と workspace の feed。`limit` と `cursor` でページ送り |
-| `POST /api/feeds` | `feeds:write` | 作成。`workspace` の feed は、文字列が誰に見えるかを述べる `notice` も返す |
+| `GET /api/feeds` | `feeds:read` | 自分の feed と、自分が開ける `workspace` / `restricted` の feed。`limit` と `cursor` でページ送り |
+| `POST /api/feeds` | `feeds:write` | 作成。`workspace` と `restricted` の feed は、文字列が誰に見えるかを述べる `notice` も返す |
 | `GET /api/feeds/schema` | `feeds:read` | 文法、上限、使える条件と、選べるロール。ロール名はそのロールを選べる人にだけ返る。`roles:read` を持つ管理者のトークンでは全ロールが返る |
 | `POST /api/feeds/preview` | `feeds:read` と `pages:read` | 保存せずに定義を評価する (1 ユーザーあたり毎分 60 回まで) |
 | `GET /api/feeds/{id}` | `feeds:read` | feed 1 件と定義。自分に見えないものは `404` |
 | `PATCH /api/feeds/{id}` | `feeds:write` | 所有者のみ |
 | `DELETE /api/feeds/{id}` | `feeds:write` | 所有者のみ |
 | `GET /api/feeds/{id}/items` | `feeds:read` と `pages:read` | `limit`、`cursor`、`since` |
+
+### 公開範囲 (`visibility`) と共有先 (`audience`)
+
+`visibility` は `private` (既定)、`restricted`、`workspace` のどれかです。`restricted` では、`POST` と `PATCH` の `audience` に `{ "users": [ユーザー名], "roles": [ロールの表示名] }` を渡します。`expectedRoleIds` (`roles` と同じ順の ID) を付けると、名前が別のロールに移っていた場合に拒否します。合わせて 1 件以上 50 件以下で、作成者自身の指定は取り除かれます。
+
+- `audience` は共有先の全体を置き換えます。`restricted` でない feed に送ると `400` です。
+- `restricted` でない feed を `restricted` にする `PATCH` には `audience` が必要です。`restricted` から他の値に変えると、共有先は消えます。
+- 検証エラーは `400` で、`fieldErrors` のキーは `audience` か `visibility` です。
+- 応答の `feed.audience` は作成者にだけ返ります。一覧の要約には含まれません。
+- 開けない人には、どの route も `404` を返します。
 
 ### キーワードの条件 (`text`)
 
@@ -265,7 +275,7 @@ feed が更新または削除されると、api は作った人の通知の接�
 | `crowi_create_feed` | feed を保存する | `feeds:write` |
 | `crowi_update_feed` | 自分の feed を変更する。`notify` で Slack への通知 (作成者のみ) か自分の Crowi の通知を変える | `feeds:write` (Slack の設定には `pages:read` も) |
 | `crowi_delete_feed` | 自分の feed を削除する | `feeds:write` |
-| `crowi_list_feeds` | 自分の feed と workspace の feed の一覧 | `feeds:read` |
+| `crowi_list_feeds` | 自分の feed と、自分が開ける共有の feed の一覧 | `feeds:read` |
 | `crowi_get_feed` | feed 1 件と定義を読む | `feeds:read` |
 | `crowi_read_feed` | feed のページを読む (`cursor` / `since` / `unread` / `body` / `changes`) | `feeds:read` と `pages:read` |
 | `crowi_mark_feed_read` | feed のページを既読にする (`pages` か `all`。`all` の続きは `cursor`) | `feeds:read` と `pages:read` |

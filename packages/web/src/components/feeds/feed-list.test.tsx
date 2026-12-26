@@ -89,6 +89,17 @@ describe('FeedList', () => {
     expect(screen.queryByText(m['feeds.list.loaded']({ count: 2 }))).not.toBeInTheDocument();
   });
 
+  it('badges each of the three visibilities', async () => {
+    const visibilities = ['private', 'restricted', 'workspace'] as const;
+    serve(visibilities.map((visibility, i) => makeFeedSummary({ id: `feed-${i}`, name: visibility, visibility })));
+    renderList();
+
+    await screen.findByRole('link', { name: 'private' });
+    expect(row('private')).toHaveAccessibleDescription(expect.stringContaining(m['feeds.list.badge_private']()));
+    expect(row('restricted')).toHaveAccessibleDescription(expect.stringContaining(m['feeds.list.badge_restricted']()));
+    expect(row('workspace')).toHaveAccessibleDescription(expect.stringContaining(m['feeds.list.badge_shared']()));
+  });
+
   it("keeps the caller's own workspace feed in the shared scope", async () => {
     serve([makeFeedSummary({ visibility: 'workspace' })]);
     renderList('shared');

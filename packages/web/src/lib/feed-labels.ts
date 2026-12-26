@@ -1,3 +1,4 @@
+import type { FeedVisibility } from '@crowi/api-contract';
 import * as m from '@paraglide/messages.js';
 import { Clock, LayoutTemplate, ListFilter, ListTree, Lock, Pencil, Search, User } from 'lucide-react';
 
@@ -42,3 +43,9 @@ export const UNIT_LABELS = {
   d: m['feeds.builder.time_unit_d'],
   w: m['feeds.builder.time_unit_w'],
 } as const;
+
+export const VISIBILITY_LABELS: Record<FeedVisibility, () => string> = {
+  private: m['feeds.list.badge_private'],
+  restricted: m['feeds.list.badge_restricted'],
+  workspace: m['feeds.list.badge_shared'],
+};

@@ -3,6 +3,7 @@ import {
   type CreateFeedRequest,
   FEED_LIMITS,
   FEED_READ_LIMITS,
+  type FeedAudienceRequest,
   type FeedCondition,
   type FeedDefinition,
   FeedDefinitionSchema,
@@ -35,7 +36,7 @@ import {
 import type { SearchDriver } from '@crowi/plugin-api';
 import Debug from 'debug';
 import type { FeedNotificationRecord, FeedNotificationRepository } from 'src/repository/feed-notification-repository';
-import type { FeedRecord, FeedRepository, FeedSummaryRecord, FeedUpdateInput } from 'src/repository/feed-repository';
+import type { FeedRecord, FeedRepository, FeedSharedWith, FeedSummaryRecord, FeedUpdateInput, FeedViewer } from 'src/repository/feed-repository';
 import type { PageReadRepository, PageReadRow } from 'src/repository/page-read-repository';
 import { type FeedCountResult, FeedPageQueryTimeoutError, type PageListRowSource, type PageRepository } from 'src/repository/page-repository';
 import { RevisionQueryTimeoutError, type RevisionRepository } from 'src/repository/revision-repository';
@@ -74,9 +75,33 @@ export const FEED_READ_SCAN_DEADLINE_MS = 3000;
 export const FEED_READ_COUNTS_BUDGET_MS = 3000;
 export const FEED_READ_COUNTS_MAX_FEEDS = FEED_READ_LIMITS.maxCountsFeeds;
 
-/** Who may see a feed: everyone for a workspace feed, only its owner otherwise. */
-export const canViewFeed = (feed: Readonly<{ visibility: string; ownerId: string }>, userId: string): boolean =>
-  feed.visibility === 'workspace' || feed.ownerId === userId;
+export type { FeedViewer };
+
+type FeedViewTarget = Readonly<{ visibility: string; ownerId: string; sharedWith?: FeedSharedWith }>;
+
+/**
+ * Who may see a feed, in order: its owner, everyone for a workspace feed, the users a restricted feed names, then the
+ * members of the Roles it names. `'read-roles'`: only the last can still decide.
+ */
+export const decideFeedView = (feed: FeedViewTarget, userId: string): 'allow' | 'deny' | 'read-roles' => {
+  if (feed.ownerId === userId || feed.visibility === 'workspace') return 'allow';
+  if (feed.visibility !== 'restricted') return 'deny';
+  if (feed.sharedWith?.userIds.includes(userId)) return 'allow';
+  return feed.sharedWith?.roleIds.length ? 'read-roles' : 'deny';
+};
+
+const sharesRole = (feed: FeedViewTarget, roleIds: readonly string[]): boolean => feed.sharedWith?.roleIds.some((id) => roleIds.includes(id)) ?? false;
+
+export const canViewFeed = (feed: FeedViewTarget, viewer: FeedViewer): boolean => {
+  const decision = decideFeedView(feed, viewer.userId);
+  return decision === 'allow' || (decision === 'read-roles' && sharesRole(feed, viewer.roleIds));
+};
+
+/** `canViewFeed`, reading the viewer's Roles only when they decide it. */
+export const canViewFeedWithRoles = async (feed: FeedViewTarget, userId: string, readRoleIds: () => Promise<readonly string[]>): Promise<boolean> => {
+  const decision = decideFeedView(feed, userId);
+  return decision === 'read-roles' ? sharesRole(feed, await readRoleIds()) : decision === 'allow';
+};
 
 export type FeedValidationDetails = Readonly<{ fieldErrors: Record<string, string[]>; formErrors: string[] }>;
 export type CreateFeedServiceInput = FeedRoleActor & Readonly<{ request: CreateFeedRequest }>;
@@ -121,8 +146,15 @@ export type FeedReadUndoResult = Readonly<{ kind: 'ok'; response: FeedReadUndoRe
 export const FEED_WORKSPACE_NOTICE =
   'This feed is shared with the workspace. Its name, description, path values, usernames and keyword are visible to every active user, whatever pages they can read. Role names are visible only to readers who can select those roles. Other role entries are hidden and their conditions may be only partially evaluated. Each reader sees only pages they can read. Readers may infer role membership from the authors of matching pages they can read. Do not share a feed if this disclosure is inappropriate.';
 
+export const FEED_RESTRICTED_NOTICE =
+  'This feed is shared with the people and roles named in its audience. Its name, description, path values, usernames and keyword are visible to everyone who can open it, whatever pages they can read. Role names are visible only to readers who can select those roles. Other role entries are hidden and their conditions may be only partially evaluated. Each reader sees only pages they can read. Readers may infer role membership from the authors of matching pages they can read. Do not share a feed if this disclosure is inappropriate.';
+
+export const FEED_VISIBILITY_DISCLOSURE = `${FEED_WORKSPACE_NOTICE} ${FEED_RESTRICTED_NOTICE}`;
+
 export const FEED_ROLES_UNAVAILABLE_REASON = 'Role conditions require page access policies.';
 const ROLE_NOT_AVAILABLE_MESSAGE = 'Role is not available to the caller.';
+const AUDIENCE_NEEDS_RESTRICTED = 'audience: only for a restricted feed';
+const AUDIENCE_NEEDS_ENTRY = 'audience: needs at least one user or role';
 
 export type FeedServiceDependencies = Readonly<{
   feeds: FeedRepository;
@@ -180,7 +212,8 @@ export type FeedServices = Readonly<{
   listFeeds: (input: ListFeedsServiceInput) => Promise<FeedListResult>;
   updateFeed: (input: UpdateFeedServiceInput) => Promise<FeedUpdateResult>;
   deleteFeed: (input: DeleteFeedServiceInput) => Promise<FeedDeleteResult>;
-  deleteWorkspaceFeed: (input: { feedId: string }) => Promise<FeedAdminDeleteResult>;
+  /** An administrator deletes a workspace feed, or a restricted feed shared with them. */
+  deleteFeedAsAdmin: (input: { actorId: string; feedId: string }) => Promise<FeedAdminDeleteResult>;
   previewFeed: (input: PreviewFeedServiceInput) => Promise<FeedPreviewResult>;
   listFeedItems: (input: ListFeedItemsServiceInput) => Promise<FeedItemsResult>;
   countUnreadForVisibleFeeds: (input: CountUnreadServiceInput) => Promise<FeedUnreadCountsResponse>;
@@ -373,14 +406,16 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
     return () => (read ??= deps.roleReader.readCatalog(actor));
   };
 
-  const toResponse = async (record: FeedRecord, withNotice: boolean, catalog: () => Promise<FeedRoleCatalog>): Promise<FeedResponse> => {
+  const toResponse = async (record: FeedRecord, withNotice: boolean, catalog: () => Promise<FeedRoleCatalog>, viewerId: string): Promise<FeedResponse> => {
+    // Only the owner of a restricted feed is told who it is shared with.
+    const audience = record.visibility === 'restricted' && record.ownerId === viewerId ? record.sharedWith : undefined;
     const [userRef, notification] = await Promise.all([
-      userRefs([record.ownerId, ...clausesOf(record.definition).flatMap(({ condition }) => usersOf(condition))]),
+      userRefs([record.ownerId, ...(audience?.userIds ?? []), ...clausesOf(record.definition).flatMap(({ condition }) => usersOf(condition))]),
       deps.feedNotifications.findByFeed(record.id),
     ]);
     let roleRef = (_id: string): FeedRoleRef => ({ hidden: true });
     let degraded: FeedDegraded | undefined;
-    if (hasRoles(record.definition)) {
+    if (hasRoles(record.definition) || (audience?.roleIds.length ?? 0) > 0) {
       const visible = await catalog();
       const names = new Map(visible.roles.map((role) => [role.id, role.name]));
       roleRef = (id) => {
@@ -390,15 +425,65 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
       const { degraded: clauses } = resolveRoleSelectors(record.definition, visible);
       if (clauses.length > 0) degraded = { clauses, ...(visible.available ? {} : { roleConditionsUnavailable: true }) };
     }
+    const notice = record.visibility === 'workspace' ? FEED_WORKSPACE_NOTICE : record.visibility === 'restricted' ? FEED_RESTRICTED_NOTICE : undefined;
     return {
       feed: {
         ...toSummary(record, userRef(record.ownerId), notification),
         version: record.version,
         definition: toResponseDefinition(record.definition, userRef, roleRef),
         ...(degraded ? { degraded } : {}),
+        ...(audience ? { audience: { users: audience.userIds.map(userRef), roles: audience.roleIds.map(roleRef) } } : {}),
       },
-      ...(withNotice && record.visibility === 'workspace' ? { notice: FEED_WORKSPACE_NOTICE } : {}),
+      ...(withNotice && notice ? { notice } : {}),
     };
+  };
+
+  /** The ids of those `usernames` that name a user who can be chosen. */
+  const userIdsByName = async (usernames: readonly string[]): Promise<Map<string, string>> => {
+    const unique = [...new Set(usernames)];
+    const rows = unique.length === 0 ? [] : await deps.users.findByUsernames(unique);
+    return new Map(rows.filter((row) => isViewableUserStatus(row.status)).map((row) => [row.username as string, row.id]));
+  };
+
+  /**
+   * Replaces the usernames and role names of an audience with their ids, resolved as a definition's authors are. The
+   * owner always sees their feed, so naming them is dropped rather than refused.
+   */
+  const resolveAudience = async (
+    audience: FeedAudienceRequest | undefined,
+    ownerId: string,
+    catalog: () => Promise<FeedRoleCatalog>,
+  ): Promise<Checked<FeedSharedWith>> => {
+    const { users = [], roles = [], expectedRoleIds } = audience ?? {};
+    let roleIds = new Map<string, string>();
+    if (roles.length > 0) {
+      const visible = await catalog();
+      if (!visible.available) {
+        return {
+          ok: false,
+          details: fieldError(
+            'audience',
+            roles.map((_, j) => `audience.roles.${j}: ${FEED_ROLES_UNAVAILABLE_REASON}`),
+          ),
+        };
+      }
+      roleIds = new Map(visible.roles.map((role) => [role.name, role.id]));
+    }
+    const userIds = await userIdsByName(users);
+    const refused = [
+      ...users.flatMap((username, i) => (userIds.has(username) ? [] : [`audience.users.${i}: no user named ${JSON.stringify(username)}`])),
+      ...roles.flatMap((name, j) => {
+        const id = roleIds.get(name);
+        return id !== undefined && (expectedRoleIds === undefined || expectedRoleIds[j] === id) ? [] : [`audience.roles.${j}: ${ROLE_NOT_AVAILABLE_MESSAGE}`];
+      }),
+    ];
+    if (refused.length > 0) return { ok: false, details: fieldError('audience', refused) };
+    const value = {
+      userIds: [...new Set(users.map((username) => userIds.get(username) as string))].filter((id) => id !== ownerId),
+      roleIds: [...new Set(roles.map((name) => roleIds.get(name) as string))],
+    };
+    if (value.userIds.length + value.roleIds.length === 0) return { ok: false, details: fieldError('audience', [AUDIENCE_NEEDS_ENTRY]) };
+    return { ok: true, value };
   };
 
   /** Validates a definition as sent and replaces each username and role name with the id it names for this caller. */
@@ -412,9 +497,7 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
       if (!visible.available) return { ok: false, details: rolesUnavailable(parsed.value) };
       roleIds = new Map(visible.roles.map((role) => [role.name, role.id]));
     }
-    const usernames = [...new Set(clauses.flatMap(({ condition }) => usersOf(condition)))];
-    const rows = usernames.length === 0 ? [] : await deps.users.findByUsernames(usernames);
-    const userIds = new Map(rows.filter((row) => isViewableUserStatus(row.status)).map((row) => [row.username, row.id]));
+    const userIds = await userIdsByName(clauses.flatMap(({ condition }) => usersOf(condition)));
     const refused = clauses.flatMap(({ condition, path }) => {
       const expected = condition.field === 'author' ? condition.expectedRoleIds : undefined;
       return [
@@ -714,7 +797,7 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
   const findVisible = async (actorId: string, feedId: string): Promise<FeedRecord | null> => {
     if (!isValidObjectId(feedId)) return null;
     const record = await deps.feeds.findById(feedId);
-    if (record === null || !canViewFeed(record, actorId)) return null;
+    if (record === null || !(await canViewFeedWithRoles(record, actorId, () => deps.roleReader.readViewerRoleIds(actorId)))) return null;
     return record;
   };
 
@@ -986,7 +1069,8 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
       const actor = { actorId, hasRolesReadScope };
       const baselineAt = await ensureReadBaseline(deps.reads, actorId, now);
       const deadline = now.getTime() + FEED_READ_COUNTS_BUDGET_MS;
-      const { rows, hasMore } = await deps.feeds.listVisibleWithDefinition({ actorId, scope: 'all', limit: FEED_READ_COUNTS_MAX_FEEDS });
+      const roleIds = await deps.roleReader.readViewerRoleIds(actorId);
+      const { rows, hasMore } = await deps.feeds.listVisibleWithDefinition({ actorId, scope: 'all', limit: FEED_READ_COUNTS_MAX_FEEDS, roleIds });
       const scope = await issuePageListScope(deps.authorizer, { actorId, lifecycle: 'live' });
       const catalog = catalogOf(actor);
       let keywordSearch: ReturnType<typeof readKeywordSearch> | undefined;
@@ -1097,6 +1181,15 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
       if (!definition.ok) return { kind: 'validation-error', details: definition.details };
       const keyword = await keywordSearchFor(definition.value);
       if (!keyword.ok) return keyword.refusal;
+      if (request.audience !== undefined && request.visibility !== 'restricted') {
+        return { kind: 'validation-error', details: fieldError('audience', [AUDIENCE_NEEDS_RESTRICTED]) };
+      }
+      let sharedWith: FeedSharedWith = { userIds: [], roleIds: [] };
+      if (request.visibility === 'restricted') {
+        const audience = await resolveAudience(request.audience, actorId, catalog);
+        if (!audience.ok) return { kind: 'validation-error', details: audience.details };
+        sharedWith = audience.value;
+      }
       if ((await deps.feeds.countByOwner(actorId)) >= FEED_LIMITS.maxFeedsPerOwner) {
         return {
           kind: 'validation-error',
@@ -1108,21 +1201,25 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
         name: request.name,
         description: request.description ?? null,
         visibility: request.visibility,
+        sharedWith,
         definition: definition.value,
       });
-      return { kind: 'ok', response: await toResponse(record, true, catalog) };
+      return { kind: 'ok', response: await toResponse(record, true, catalog, actorId) };
     },
 
     getFeed: async ({ actorId, hasRolesReadScope, feedId }) => {
       const record = await findVisible(actorId, feedId);
-      return record === null ? { kind: 'not-found' } : { kind: 'ok', response: await toResponse(record, false, catalogOf({ actorId, hasRolesReadScope })) };
+      if (record === null) return { kind: 'not-found' };
+      return { kind: 'ok', response: await toResponse(record, false, catalogOf({ actorId, hasRolesReadScope }), actorId) };
     },
 
     listFeeds: async ({ actorId, query }) => {
       const positions = decodePositions({ cursor: query.cursor });
       if (!positions.ok) return { kind: 'validation-error', details: positions.details };
+      const roleIds = query.scope === 'mine' ? [] : await deps.roleReader.readViewerRoleIds(actorId);
       const { rows, hasMore } = await deps.feeds.listVisible({
         actorId,
+        roleIds,
         scope: query.scope,
         limit: query.limit,
         ...(positions.value.cursor ? { position: positions.value.cursor } : {}),
@@ -1153,20 +1250,36 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
         if (!keyword.ok) return keyword.refusal;
         definition = resolved.value;
       }
+      const visibility = request.visibility ?? record.visibility;
+      let sharedWith: FeedSharedWith | undefined;
+      if (request.audience !== undefined) {
+        if (visibility !== 'restricted') return { kind: 'validation-error', details: fieldError('audience', [AUDIENCE_NEEDS_RESTRICTED]) };
+        const audience = await resolveAudience(request.audience, actorId, catalog);
+        if (!audience.ok) return { kind: 'validation-error', details: audience.details };
+        sharedWith = audience.value;
+      } else if (visibility === 'restricted' && record.visibility !== 'restricted') {
+        return { kind: 'validation-error', details: fieldError('visibility', ['visibility: restricted needs audience']) };
+      } else if (visibility !== 'restricted' && record.visibility === 'restricted') {
+        sharedWith = { userIds: [], roleIds: [] };
+      }
+      // The two are written together. Naming `restricted` on a restricted feed writes neither: writing the visibility
+      // alone could restore it over a concurrent change that emptied the audience.
+      const visibilityPatch: FeedUpdateInput =
+        sharedWith !== undefined ? { visibility, sharedWith } : visibility !== 'restricted' && request.visibility !== undefined ? { visibility } : {};
       const patch: FeedUpdateInput = {
         ...(request.name !== undefined ? { name: request.name } : {}),
         ...(request.description !== undefined ? { description: request.description } : {}),
-        ...(request.visibility !== undefined ? { visibility: request.visibility } : {}),
+        ...visibilityPatch,
         ...(definition !== undefined ? { definition } : {}),
       };
-      if (Object.keys(patch).length === 0) return { kind: 'ok', response: await toResponse(record, true, catalog) };
-      // A kept definition is described by the catalog read before the write.
-      if (definition === undefined && hasRoles(record.definition)) await catalog();
+      if (Object.keys(patch).length === 0) return { kind: 'ok', response: await toResponse(record, true, catalog, actorId) };
+      // What is kept is described by the catalog read before the write.
+      if ((definition === undefined && hasRoles(record.definition)) || record.sharedWith.roleIds.length > 0) await catalog();
       const written = await deps.feeds.updateByOwner(feedId, actorId, patch, request.version === undefined ? undefined : { expectedVersion: request.version });
       if (written.kind === 'not-found') return { kind: 'not-found' };
-      if (written.kind === 'conflict') return { kind: 'conflict', response: await toResponse(written.record, false, catalog) };
+      if (written.kind === 'conflict') return { kind: 'conflict', response: await toResponse(written.record, false, catalog, actorId) };
       deps.signal({ ownerId: written.record.ownerId, feedId });
-      return { kind: 'ok', response: await toResponse(written.record, true, catalog) };
+      return { kind: 'ok', response: await toResponse(written.record, true, catalog, actorId) };
     },
 
     deleteFeed: async ({ actorId, feedId }) => {
@@ -1178,9 +1291,13 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
       return { kind: 'ok' };
     },
 
-    deleteWorkspaceFeed: async ({ feedId }) => {
+    deleteFeedAsAdmin: async ({ actorId, feedId }) => {
       if (!isValidObjectId(feedId)) return { kind: 'not-found' };
-      const deleted = await deps.feeds.deleteWorkspaceById(feedId);
+      const record = await deps.feeds.findById(feedId);
+      if (record === null) return { kind: 'not-found' };
+      // This read only chooses whether Roles are needed; the deletion decides on the row as it then is.
+      const roleIds = decideFeedView(record, actorId) === 'read-roles' ? await deps.roleReader.readViewerRoleIds(actorId) : [];
+      const deleted = await deps.feeds.deleteVisibleAsAdmin(feedId, { userId: actorId, roleIds });
       if (deleted === null) return { kind: 'not-found' };
       deps.signal({ ownerId: deleted.ownerId, feedId });
       return { kind: 'ok' };

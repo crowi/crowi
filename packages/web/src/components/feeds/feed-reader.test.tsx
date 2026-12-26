@@ -1113,6 +1113,18 @@ describe('the feed itself', () => {
     await coverReady();
 
     expect(screen.queryByText(m['feeds.view.conditions_visible']())).not.toBeInTheDocument();
+    expect(screen.queryByText(m['feeds.view.conditions_visible_restricted']())).not.toBeInTheDocument();
+    expect(within(pane()).getByText(m['feeds.list.badge_private']())).toBeInTheDocument();
+  });
+
+  it('tells a restricted feed apart from one shared with everyone', async () => {
+    serveFeed(makeFeed({ visibility: 'restricted' }));
+    renderReader();
+    await coverReady();
+
+    expect(within(pane()).getByText(m['feeds.list.badge_restricted']())).toBeInTheDocument();
+    expect(within(pane()).getByRole('note')).toHaveTextContent(m['feeds.view.conditions_visible_restricted']());
+    expect(screen.queryByText(m['feeds.view.conditions_visible']())).not.toBeInTheDocument();
   });
 
   it('offers the owner edit and delete, and only an administrator the admin delete', async () => {

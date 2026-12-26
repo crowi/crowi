@@ -146,7 +146,7 @@ A feed is a saved set of conditions on page metadata and a keyword, evaluated ag
 | `crowi_create_feed` | Save a feed | `feeds:write` |
 | `crowi_update_feed` | Change a feed you own; change notification settings | `feeds:write` (Slack settings also need `pages:read`) |
 | `crowi_delete_feed` | Delete a feed you own | `feeds:write` |
-| `crowi_list_feeds` | List your own and workspace feeds | `feeds:read` |
+| `crowi_list_feeds` | List your own feeds and the shared feeds you can open | `feeds:read` |
 | `crowi_get_feed` | One feed with its definition | `feeds:read` |
 | `crowi_read_feed` | The pages of a feed; supports `cursor`, `since`, `unread`, `body` and `changes` | `feeds:read` and `pages:read` |
 | `crowi_mark_feed_read` | Mark pages of a feed as read | `feeds:read` and `pages:read` |
@@ -157,8 +157,10 @@ A feed takes one keyword condition (`text`; see [Narrowing by keyword](./search#
 
 An author condition can also name roles ([Narrowing authors by role](./search#narrowing-authors-by-role)). Before previewing or saving, check with `crowi_describe_feed_schema` whether this wiki supports role conditions and which roles you can select. A connection over OAuth (ChatGPT, Claude.ai or a local tool) carries no `roles:read`, so even an administrator sees only their own roles there, and a role saved on the web that they do not belong to is unavailable. Membership changes apply from the next read, so read the feed again from the top.
 
+`visibility` is `private` (only you, the default), `restricted` (specific people) or `workspace` (everyone); see [Visibility and audience](./search#visibility-and-audience). For `restricted`, pass `audience` as `{ "users": [usernames], "roles": [role names] }` to `crowi_create_feed` or `crowi_update_feed`, with 1 to 50 entries in total. `audience` replaces the whole audience. If you name yourself, you are left out of the audience. Only the result shown to the creator includes it.
+
 <Callout type="warn">
-  A `workspace` feed's name, description, path values, usernames and keywords are visible to every active user, whatever pages those users can read. Role names are shown only to readers who can select those roles, but readers may infer role membership from the authors of pages they can read. Keep a feed `private` (the default) unless you want to share it.
+  The name, description, path values, usernames and keywords of a `restricted` or `workspace` feed are visible to everyone who can open it, whatever pages they can read. Role names are shown only to readers who can select those roles, but readers may infer role membership from the authors of pages they can read. Keep a feed `private` (the default) unless you want to share it.
 </Callout>
 
 The strings written by a feed's author (name, description, definition) and the page paths and usernames in the results are fenced as untrusted wiki content, your own feeds included.

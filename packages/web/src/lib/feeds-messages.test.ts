@@ -61,6 +61,9 @@ describe('feeds.* copy', () => {
       'time_end',
       'remove_condition',
       'visibility_private_help',
+      'visibility_restricted_help',
+      'visibility_workspace_help',
+      'disclosure_restricted',
     ];
     for (const key of retired) {
       expect(ja).not.toHaveProperty([`feeds.builder.${key}`]);
@@ -80,10 +83,19 @@ describe('feeds.* copy', () => {
     }
   });
 
-  it('says who sees a shared feed and what each reader gets', () => {
-    for (const phrase of ['全員に見えます', '読めるものだけ']) expect(ja['feeds.builder.disclosure']).toContain(phrase);
-    for (const phrase of ['visible to everyone', 'only the pages they can read']) expect(en['feeds.builder.disclosure']).toContain(phrase);
+  it('says who sees the text of a shared feed and what each reader gets', () => {
+    for (const phrase of ['開ける人には', '読めるものだけ']) expect(ja['feeds.builder.disclosure']).toContain(phrase);
+    for (const phrase of ['who can open the feed', 'only the pages they can read']) expect(en['feeds.builder.disclosure']).toContain(phrase);
     expect(ja).not.toHaveProperty(['feeds.view.role_degraded']);
+  });
+
+  it('says that a restricted feed is seen by those who can open it, not by everyone', () => {
+    for (const key of ['feeds.view.conditions_visible_restricted', 'feeds.builder.disclosure'] as const) {
+      expect(ja[key]).toContain('開ける人');
+      expect(ja[key]).not.toMatch(/すべてのメンバー|全員/);
+      expect(en[key]).toContain('who can open');
+      expect(en[key]).not.toMatch(/every member|everyone(?! who)/);
+    }
   });
 
   it('keeps what concerns roles apart: who sees role names and what can be inferred', () => {

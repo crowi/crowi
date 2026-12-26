@@ -25,6 +25,7 @@ const feed: FeedRecord = {
   name: 'Daily',
   description: null,
   visibility: 'private',
+  sharedWith: { userIds: [], roleIds: [] },
   definition: { schemaVersion: 1, match: [], sort: { by: 'updatedAt', dir: 'desc' } } as never,
   createdAt: START,
   updatedAt: START,
@@ -103,6 +104,8 @@ type SetupOptions = {
   recipients?: readonly string[];
   inactive?: readonly string[];
   visibility?: FeedRecord['visibility'];
+  sharedWith?: FeedRecord['sharedWith'];
+  readViewerRoleIds?: (userId: string) => Promise<readonly string[]>;
 };
 
 const setup = (options: SetupOptions = {}) => {
@@ -190,7 +193,15 @@ const setup = (options: SetupOptions = {}) => {
     }),
   };
   const evaluate = jest.fn(async (_input: EvaluateFeedForDeliveryInput) => okEvaluation(options.rows ?? [row(2), row(1)]));
-  const feeds = { findById: jest.fn(async (): Promise<FeedRecord | null> => ({ ...feed, visibility: options.visibility ?? feed.visibility })) };
+  const feeds = {
+    findById: jest.fn(
+      async (): Promise<FeedRecord | null> => ({
+        ...feed,
+        visibility: options.visibility ?? feed.visibility,
+        sharedWith: options.sharedWith ?? feed.sharedWith,
+      }),
+    ),
+  };
   const prefs = new Map((options.recipients ?? []).map((userId) => [userId, prefRow(userId)]));
   const prefRepository = {
     listEnabledFeedIds: jest.fn(async () => (prefs.size > 0 ? [FEED] : [])),
@@ -245,6 +256,7 @@ const setup = (options: SetupOptions = {}) => {
     evaluate,
     isReadableByEveryone,
     getSlackDriver: () => (options.driver === false ? null : driver),
+    roleReader: { readViewerRoleIds: options.readViewerRoleIds ?? (async () => []) },
     now: () => now,
     leaseOwner: 'me',
   });
@@ -562,6 +574,42 @@ describe('notifying the recipients of a feed', () => {
     await hidden.tick();
     expect(hidden.bells.map((bell) => bell.userId)).toEqual([OWNER]);
     expect(hidden.evaluate).toHaveBeenCalledTimes(1);
+  });
+
+  const ROLE = id(700);
+  const restricted = { visibility: 'restricted', sharedWith: { userIds: [], roleIds: [ROLE] } } as const;
+
+  it('skips a recipient who left the audience, keeps their setting and reaches them again once back', async () => {
+    let member = false;
+    const s = crowi({ ...restricted, recipients: [ALICE], readViewerRoleIds: async () => (member ? [ROLE] : []) });
+    await s.tick();
+    expect(s.bells).toHaveLength(0);
+    expect(s.prefs.get(ALICE)).toMatchObject({ enabled: true, cursor: null });
+
+    member = true;
+    s.advance(minutes(5));
+    await s.tick();
+    expect(s.bells.map((bell) => bell.userId)).toEqual([ALICE]);
+  });
+
+  it('skips only the recipient whose Roles cannot be read, and reaches them on the next run', async () => {
+    let broken = true;
+    const s = crowi({
+      ...restricted,
+      recipients: [ALICE, BOB],
+      readViewerRoleIds: async (userId) => {
+        if (userId === ALICE && broken) throw new Error('boom');
+        return [ROLE];
+      },
+    });
+    await s.tick();
+    expect(s.bells.map((bell) => bell.userId)).toEqual([BOB]);
+    expect(s.prefs.get(ALICE)?.cursor).toBeNull();
+
+    broken = false;
+    s.advance(minutes(5));
+    await s.tick();
+    expect(s.bells.map((bell) => bell.userId)).toContain(ALICE);
   });
 
   it('carries on past a recipient whose evaluation fails', async () => {

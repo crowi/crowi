@@ -1436,6 +1436,7 @@ const stubFeedSchema = {
     maxDefinitionBytes: 0,
     maxTextQueryLength: 0,
     maxFeedsPerOwner: 0,
+    maxAudience: 0,
     maxLimit: 0,
     maxCursorLength: 0,
     maxCount: 0,

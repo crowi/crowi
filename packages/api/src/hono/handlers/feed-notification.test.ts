@@ -2,6 +2,8 @@ import { FeedNotificationSettingsResponseSchema } from '@crowi/api-contract';
 import type { FeedDigest, FeedDigestDriver, FeedDigestSendResult } from '@crowi/plugin-api';
 import { Types } from 'mongoose';
 import { DriverRegistry } from 'src/plugin/registries';
+import { collectionOf, joinRole, makeRole } from 'src/test/authorization-fixtures';
+import { asModelAuthority } from 'src/test/feed-services';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createPageViaApi, createTestUser } from 'src/test/test-helpers';
 import { createJwtUtil } from 'src/util/jwt';
@@ -264,6 +266,30 @@ describe('Routes /api/feeds/{id}/notify', () => {
     // Someone else learns nothing from the scope gate.
     const foreign = createJwtUtil(crowi).signOauthAccessToken({ user: other.user, scopes: ['feeds:write'] as never, clientId: 'crowi-cli' });
     expect((await api('patch', `/feeds/${id}`, foreign).send({ name: 'x' })).body.error.code).toBe('FORBIDDEN');
+  });
+
+  it('does not tell a shared reader that Slack is on through the scope it would ask for', async () => {
+    const role = await makeRole(crowi, 'feed-notify-readers');
+    const roleName = (await collectionOf('roles').findOne({ _id: role }))?.displayName as string;
+    await joinRole(crowi, role, owner.user._id);
+    const reader = await createTestUser({ name: 'Notify Member', username: 'feedNotifyMember', email: 'feed-notify-member@example.com' });
+    await joinRole(crowi, role, reader.user._id);
+    const writeOnly = (user: typeof other.user) => createJwtUtil(crowi).signOauthAccessToken({ user, scopes: ['feeds:write'], clientId: 'crowi-cli' });
+
+    await asModelAuthority(async () => {
+      const created = await api('post', '/feeds', owner.accessToken).send({
+        name: 'Notify',
+        definition,
+        visibility: 'restricted',
+        audience: { users: ['feedNotifyOther'], roles: [roleName] },
+      });
+      expect(created.status).toBe(201);
+      await enable(created.body.feed.id);
+      for (const user of [other.user, reader.user]) {
+        const res = await api('patch', `/feeds/${created.body.feed.id}`, writeOnly(user)).send({ name: 'x' });
+        expect([res.status, res.body.error.code]).toEqual([403, 'FORBIDDEN']);
+      }
+    });
   });
 
   it('removes the notification rows with the feed, and a failing cleanup does not fail the deletion', async () => {

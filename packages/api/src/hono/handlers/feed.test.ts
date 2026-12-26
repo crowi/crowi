@@ -8,7 +8,7 @@ import {
   FeedVersionConflictErrorSchema,
   InsufficientScopeErrorSchema,
 } from '@crowi/api-contract';
-import { FEED_WORKSPACE_NOTICE } from 'src/service/feed';
+import { FEED_VISIBILITY_DISCLOSURE, FEED_WORKSPACE_NOTICE } from 'src/service/feed';
 import { withSearchDriver } from 'src/test/feed-services';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
@@ -105,6 +105,58 @@ describe('Routes /api/feeds (Hono)', () => {
     expect([patched.status, patched.body.feed.name, patched.body.feed.description]).toEqual([200, 'Renamed', null]);
     const removed = await api('delete', `/feeds/${id}`, owner.accessToken);
     expect([removed.status, removed.body]).toEqual([200, { ok: true }]);
+  });
+
+  describe('a restricted feed', () => {
+    let third: Awaited<ReturnType<typeof createTestUser>>;
+    beforeAll(async () => {
+      third = await createTestUser({ name: 'Feed Third Name', username: 'feedRoutesThird', email: 'feed-routes-third@example.com' });
+    });
+    const audienceOf = (...users: string[]) => ({ users, roles: [] });
+    const storedUserIds = async (id: string) => (await crowi.model('Feed').findById(id).lean())?.sharedWith?.userIds.map(String);
+
+    it('stores the named users without duplicates or the owner, on create and on update', async () => {
+      const res = await create(owner.accessToken, {
+        visibility: 'restricted',
+        audience: audienceOf('feedRoutesOther', 'feedRoutesOwner', 'feedRoutesOther'),
+      });
+      const { id, audience } = res.body.feed;
+      expect(audience).toEqual({ users: [{ id: String(other.user._id), username: 'feedRoutesOther', name: 'Feed Other' }], roles: [] });
+      expect(await storedUserIds(id)).toEqual([String(other.user._id)]);
+
+      const updated = await api('patch', `/feeds/${id}`, owner.accessToken).send({
+        visibility: 'restricted',
+        audience: audienceOf('feedRoutesThird', 'feedRoutesOwner'),
+      });
+      expect(updated.status).toBe(200);
+      expect(await storedUserIds(id)).toEqual([String(third.user._id)]);
+
+      for (const send of [
+        () => api('post', '/feeds', owner.accessToken).send({ name: 'x', definition, visibility: 'restricted', audience: audienceOf('feedRoutesOwner') }),
+        () => api('patch', `/feeds/${id}`, owner.accessToken).send({ audience: audienceOf('feedRoutesOwner') }),
+      ]) {
+        const refused = await send();
+        expect([refused.status, refused.body.error.details.fieldErrors]).toEqual([400, { audience: ['audience: needs at least one user or role'] }]);
+      }
+    });
+
+    it('tells nobody but the owner who it is shared with', async () => {
+      const audience = audienceOf('feedRoutesOther', 'feedRoutesThird');
+      const { id } = (await create(owner.accessToken, { visibility: 'restricted', audience })).body.feed;
+
+      const detail = await api('get', `/feeds/${id}`, other.accessToken);
+      const list = await api('get', '/feeds', other.accessToken);
+      const ownList = await api('get', '/feeds', owner.accessToken);
+      const refused = await api('patch', `/feeds/${id}`, other.accessToken).send({ name: 'x', version: 9 });
+      expect([detail.status, list.body.feeds.length, refused.status]).toEqual([200, 1, 403]);
+      for (const res of [detail, list, refused, ownList]) {
+        expect(res.text).not.toContain('"audience"');
+        for (const value of [String(third.user._id), 'feedRoutesThird', 'Feed Third Name']) expect(res.text).not.toContain(value);
+      }
+
+      const conflicted = await api('patch', `/feeds/${id}`, owner.accessToken).send({ name: 'stale', version: 9 });
+      expect([conflicted.status, conflicted.body.error.details.feed.audience.users.length]).toEqual([409, 2]);
+    });
   });
 
   it('adds the disclosure notice exactly when a write leaves the feed shared with the workspace', async () => {
@@ -259,7 +311,7 @@ describe('Routes /api/feeds (Hono)', () => {
     expect(FeedSchemaResponseSchema.shape.limits.shape.maxCount.description).toContain('preview counts');
     expect(res.body.withinUnits).toEqual(['h', 'd', 'w']);
     expect(res.body.roles).toEqual([]);
-    expect(res.body.visibility).toEqual({ values: ['private', 'workspace'], default: 'private', disclosure: FEED_WORKSPACE_NOTICE });
+    expect(res.body.visibility).toEqual({ values: ['private', 'restricted', 'workspace'], default: 'private', disclosure: FEED_VISIBILITY_DISCLOSURE });
     for (const phrase of ['Role names are visible only to readers who can select those roles', 'infer role membership', 'only pages they can read']) {
       expect(FEED_WORKSPACE_NOTICE).toContain(phrase);
     }

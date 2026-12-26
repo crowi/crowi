@@ -8,6 +8,7 @@ import { useId, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { formatDistanceToNow } from '@/lib/date-utils';
+import { VISIBILITY_LABELS } from '@/lib/feed-labels';
 import { slackSummaryText } from '@/lib/feed-notify';
 import { canDeleteFeedAsAdmin, canDeleteFeedAsOwner, canEditFeed, type FeedActor } from '@/lib/feed-permissions';
 import { type FeedCount, feedEntryHref } from '@/lib/feed-unread';
@@ -66,7 +67,7 @@ export function FeedListItem({ feed, actor, count, latest, onDelete }: FeedListI
               {feed.name}
             </span>
             <span id={`${id}badge`} className={badgeClass}>
-              {feed.visibility === 'workspace' ? m['feeds.list.badge_shared']() : m['feeds.list.badge_private']()}
+              {VISIBILITY_LABELS[feed.visibility]()}
             </span>
           </span>
           {latest !== undefined && (

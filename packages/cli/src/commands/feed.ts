@@ -167,11 +167,37 @@ const withDefinitionOptions = (command: Command): Command =>
     .option('--text <query>', 'match pages by keyword (once); how it matches depends on the search driver', collect);
 
 const SHARING_HELP = `
-A workspace feed shows its name, description, path values, usernames and keyword to every active user.
-Role names are shown only to readers who can select those roles; other role entries are hidden and may be
+Visibility: private (only you), restricted (the users and roles you share it with) or workspace (every active user).
+A restricted feed needs at least one --share-with-user or --share-with-role. Only you can see who it is shared with,
+and naming yourself is dropped, since you always see your feed.
+A restricted or workspace feed shows its name, description, path values, usernames and keyword to everyone who can
+open it. Role names are shown only to readers who can select those roles; other role entries are hidden and may be
 only partially evaluated. Each reader sees only pages they can read, and may infer role membership from the
 authors of matching pages. "crowi feed schema" lists the roles you can select: without roles:read, only your
-own, so a role saved on the Web can be hidden from you. --author-role needs page access policies.`;
+own, so a role saved on the Web can be hidden from you. --author-role and --share-with-role need page access policies.`;
+
+/** Flags shared by the commands that set who a restricted feed is shared with. */
+interface AudienceOptions {
+  shareWithUser?: string[];
+  shareWithRole?: string[];
+}
+
+const withAudienceOptions = (command: Command): Command =>
+  command
+    .option('--share-with-user <username>', 'share a restricted feed with this user (repeatable)', collect)
+    .option('--share-with-role <name>', 'share a restricted feed with the members of this role (repeatable)', collect);
+
+/**
+ * The audience the share flags describe, or `undefined` when none was given. `visibility` is the value the request will
+ * have, or `undefined` when it leaves the saved one, which only the server knows.
+ */
+function buildAudience(options: AudienceOptions, visibility: string | undefined): { users: string[]; roles: string[] } | undefined {
+  if (!options.shareWithUser && !options.shareWithRole) return undefined;
+  if (visibility !== undefined && visibility !== 'restricted') {
+    throw invalid('--share-with-user and --share-with-role need --visibility restricted');
+  }
+  return { users: options.shareWithUser ?? [], roles: options.shareWithRole ?? [] };
+}
 
 /** DEL and C1 are the control characters JSON leaves raw; escaped, the text parses to the same value. */
 const printableJson = (value: unknown): string =>
@@ -204,6 +230,7 @@ const feedLines = (feed: Feed): string[] => [
   ...(feed.description === null ? [] : [`description: ${feed.description}`]),
   `owner: ${userLabel(feed.owner)}`,
   `visibility: ${feed.visibility}`,
+  ...(feed.audience ? [`audience: ${printableJson(feed.audience)}`] : []),
   `createdAt: ${feed.createdAt}`,
   `updatedAt: ${feed.updatedAt}`,
   `definition: ${printableJson(feed.definition)}`,
@@ -507,7 +534,7 @@ function notifyLines({ owner, slack, slackState, crowi }: FeedNotificationSettin
 export function registerFeed(program: Command): void {
   const feed = program.command('feed').description('Work with saved feeds (needs feeds:read / feeds:write)');
 
-  withFormatOptions(feed.command('list').description('List your own and workspace feeds'))
+  withFormatOptions(feed.command('list').description('List your own feeds and the ones shared with you'))
     .option('--scope <scope>', 'mine | shared | all (default all)')
     .option('--limit <n>', 'max feeds (1-100, default 50)')
     .option('--cursor <c>', 'continue from a previous nextCursor')
@@ -734,17 +761,19 @@ export function registerFeed(program: Command): void {
       }
     });
 
-  withDefinitionOptions(feed.command('create').description('Save a feed'))
+  withAudienceOptions(withDefinitionOptions(feed.command('create').description('Save a feed')))
     .requiredOption('--name <name>', 'feed name')
     .option('--description <text>', 'feed description')
-    .option('--visibility <visibility>', 'private | workspace (default private)')
+    .option('--visibility <visibility>', 'private | restricted | workspace (default private)')
     .addHelpText('after', SHARING_HELP)
-    .action(async (options: DefinitionOptions & { name: string; description?: string; visibility?: string }, command: Command) => {
+    .action(async (options: DefinitionOptions & AudienceOptions & { name: string; description?: string; visibility?: string }, command: Command) => {
       const { profile, globals } = requireProfile(command);
+      const audience = buildAudience(options, options.visibility ?? 'private');
       const request = preflight(CreateFeedRequestSchema, {
         name: options.name,
         description: options.description,
         visibility: options.visibility,
+        audience,
         definition: await requireDefinition(options),
       });
       let body: FeedResponse;
@@ -757,33 +786,39 @@ export function registerFeed(program: Command): void {
       renderFeedValue(body, () => savedText('Created', body), globals);
     });
 
-  withDefinitionOptions(
-    feed
-      .command('edit <id>')
-      .description('Change a feed you own. The name, description and visibility you do not give stay; any condition option replaces the whole definition'),
+  withAudienceOptions(
+    withDefinitionOptions(
+      feed
+        .command('edit <id>')
+        .description(
+          'Change a feed you own. What you do not give stays; any condition option replaces the whole definition, any share option the whole audience',
+        ),
+    ),
   )
     .option('--name <name>', 'new name')
     .option('--description <text>', 'new description')
     .option('--clear-description', 'remove the description')
-    .option('--visibility <visibility>', 'private | workspace')
+    .option('--visibility <visibility>', 'private | restricted | workspace')
     .addHelpText(
       'after',
-      `\nConditions are not merged: give every condition the feed should keep, or edit the definition "crowi feed show" prints\nand pass it with --file. A condition hidden from you is lost when you replace the definition.\n${SHARING_HELP}`,
+      `\nConditions are not merged: give every condition the feed should keep, or edit the definition "crowi feed show" prints\nand pass it with --file. A condition hidden from you is lost when you replace the definition.\nThe audience is not merged either: give every user and role it should keep. A role hidden from you is lost.\n${SHARING_HELP}`,
     )
     .action(
       async (
         id: string,
-        options: DefinitionOptions & { name?: string; description?: string; clearDescription?: boolean; visibility?: string },
+        options: DefinitionOptions & AudienceOptions & { name?: string; description?: string; clearDescription?: boolean; visibility?: string },
         command: Command,
       ) => {
         const { profile, globals } = requireProfile(command);
         if (options.clearDescription && options.description !== undefined) {
           throw invalid('choose only one of --description or --clear-description');
         }
+        const audience = buildAudience(options, options.visibility);
         const request = preflight(UpdateFeedRequestSchema, {
           name: options.name,
           description: options.clearDescription ? null : options.description,
           visibility: options.visibility,
+          audience,
           definition: await readDefinition(options),
         });
         let body: FeedResponse;

@@ -17,7 +17,7 @@ import type { FeedRecord, FeedRepository } from 'src/repository/feed-repository'
 import type { PageListRowSource } from 'src/repository/page-repository';
 import type { RevisionRepository } from 'src/repository/revision-repository';
 import type { UserRepository } from 'src/repository/user-repository';
-import { canViewFeed, type FeedServices, readRevisionExcerpts } from 'src/service/feed';
+import { canViewFeedWithRoles, type FeedServices, readRevisionExcerpts } from 'src/service/feed';
 import type { FeedPosition } from 'src/service/feed-cursor';
 import {
   CROWI_DELIVERY_TARGET,
@@ -43,6 +43,7 @@ import {
   scheduleHashOfSlotKey,
   slackDueSlot,
 } from 'src/service/feed-delivery-schedule';
+import type { FeedRoleReader } from 'src/service/feed-role-reader';
 import { isDeletedUserStatus } from 'src/util/response-fields';
 
 export * from 'src/service/feed-delivery-constants';
@@ -79,6 +80,7 @@ export type FeedDeliveryDependencies = FeedDigestContentDependencies &
     evaluate: FeedDeliveryEvaluator;
     isReadableByEveryone: (pageId: string) => Promise<boolean>;
     getSlackDriver: () => FeedDigestDriver | null;
+    roleReader: Pick<FeedRoleReader, 'readViewerRoleIds'>;
     now: () => Date;
     /** One per process. */
     leaseOwner: string;
@@ -285,7 +287,7 @@ export const createFeedDeliveryServices = (deps: FeedDeliveryDependencies): Feed
     const { userId } = pref;
     const [recipient] = await deps.users.findByIds([userId]);
     if (recipient?.status !== UserPublicStatus.ACTIVE) return false;
-    if (!canViewFeed(feed, userId)) return false;
+    if (!(await canViewFeedWithRoles(feed, userId, () => deps.roleReader.readViewerRoleIds(userId)))) return false;
 
     const evaluation = await deps.evaluate({
       feed,

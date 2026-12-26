@@ -25,6 +25,8 @@ export const describeFeedRepositoryContract = (name: string, harness: FeedReposi
       ...extra,
     });
 
+    const viewer = () => ({ userId: harness.newUserId(), roleIds: [] });
+
     beforeEach(() => harness.clear());
 
     it('creates, finds and updates a feed of its owner only', async () => {
@@ -75,11 +77,11 @@ export const describeFeedRepositoryContract = (name: string, harness: FeedReposi
       const shared = await repository.create(input(owner, { visibility: 'workspace' }));
 
       expect(await repository.deleteByOwner(own.id, harness.newUserId())).toBe(false);
-      expect(await repository.deleteWorkspaceById(own.id)).toBeNull();
+      expect(await repository.deleteVisibleAsAdmin(own.id, viewer())).toBeNull();
       expect(await repository.deleteByOwner(own.id, owner)).toBe(true);
       expect(await repository.findById(own.id)).toBeNull();
-      expect(await repository.deleteWorkspaceById(shared.id)).toEqual({ ownerId: owner });
-      expect(await repository.deleteWorkspaceById(shared.id)).toBeNull();
+      expect(await repository.deleteVisibleAsAdmin(shared.id, viewer())).toEqual({ ownerId: owner });
+      expect(await repository.deleteVisibleAsAdmin(shared.id, viewer())).toBeNull();
     });
 
     it('treats a malformed id as a miss', async () => {
@@ -89,7 +91,7 @@ export const describeFeedRepositoryContract = (name: string, harness: FeedReposi
         expect(await repository.findById(id)).toBeNull();
         expect(await repository.updateByOwner(id, owner, { name: 'x' })).toEqual({ kind: 'not-found' });
         expect(await repository.deleteByOwner(id, owner)).toBe(false);
-        expect(await repository.deleteWorkspaceById(id)).toBeNull();
+        expect(await repository.deleteVisibleAsAdmin(id, viewer())).toBeNull();
       }
     });
 
@@ -105,7 +107,8 @@ export const describeFeedRepositoryContract = (name: string, harness: FeedReposi
       expect(await repository.countByOwner(owner)).toBe(2);
       expect(await repository.countByOwner(harness.newUserId())).toBe(0);
 
-      const list = async (scope: 'mine' | 'shared' | 'all') => (await repository.listVisible({ actorId: owner, scope, limit: 10 })).rows.map((r) => r.name);
+      const list = async (scope: 'mine' | 'shared' | 'all') =>
+        (await repository.listVisible({ actorId: owner, scope, limit: 10, roleIds: [] })).rows.map((r) => r.name);
       expect((await list('mine')).sort()).toEqual(['mine', 'mine-shared']);
       expect((await list('shared')).sort()).toEqual(['mine-shared', 'theirs-shared']);
       expect((await list('all')).sort()).toEqual(['mine', 'mine-shared', 'theirs-shared']);
@@ -113,7 +116,7 @@ export const describeFeedRepositoryContract = (name: string, harness: FeedReposi
       const seen: string[] = [];
       let position: { updatedAt: Date; id: string } | undefined;
       for (;;) {
-        const page = await repository.listVisible({ actorId: owner, scope: 'all', position, limit: 1 });
+        const page = await repository.listVisible({ actorId: owner, scope: 'all', position, limit: 1, roleIds: [] });
         expect(page.rows.length).toBe(1);
         expect(page.rows[0]).not.toHaveProperty('definition');
         seen.push(page.rows[0].id);

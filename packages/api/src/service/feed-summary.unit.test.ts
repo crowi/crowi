@@ -25,6 +25,7 @@ const record = (n: number, definition: FeedDefinition = DEFINITION): FeedRecord 
   name: 'f',
   description: null,
   visibility: 'private',
+  sharedWith: { userIds: [], roleIds: [] },
   definition,
   createdAt: DATE,
   updatedAt: DATE,
@@ -74,7 +75,7 @@ const setup = (options: Options = {}) => {
     create: jest.fn(),
     updateByOwner: jest.fn(),
     deleteByOwner: jest.fn(),
-    deleteWorkspaceById: jest.fn(),
+    deleteVisibleAsAdmin: jest.fn(),
   };
   const reads = {
     findByUserAndPageIds: jest.fn(async () => new Map()),
@@ -115,7 +116,7 @@ const setup = (options: Options = {}) => {
       ({ kind: 'legacy', authority: 'legacy', actorId, lifecycle }) as unknown as PageListReadScope,
     access: { projectCallerAccess: async () => [new Map()] },
     relations: { likes: { countByPageIds: async () => new Map(), findLikedPageIds: async () => new Set() }, seen: { countByPageIds: async () => new Map() } },
-    roleReader: {},
+    roleReader: { readViewerRoleIds: async () => [] },
     search: { getDriver: () => driver, resolveViewer: () => ({ viewer: { id: ACTOR, username: 'actor' }, authorization: {} }) },
   } as unknown as FeedServiceDependencies;
   return { services: createFeedServices(deps), feeds, reads, pages, users, revisions };

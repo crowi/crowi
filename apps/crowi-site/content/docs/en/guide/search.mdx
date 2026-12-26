@@ -69,6 +69,28 @@ A feed is a saved set of conditions on page metadata (path, depth, author, last 
 
 You can use feeds on the Feeds screen of the web app, from AI clients ([Using Crowi from AI tools (MCP)](./mcp)) and from the command line with `crowi feed` ([CLI](./cli#saved-feeds-crowi-feed)).
 
+### Visibility and audience
+
+The create and edit screen of a feed offers three choices under "Who can see this feed". The API, the CLI and AI clients use the value in parentheses.
+
+| Visibility | Who can open the feed |
+| --- | --- |
+| Only me (`private`, the default) | Its creator |
+| Specific people (`restricted`) | Its creator, the people you choose and the members of the roles you choose |
+| Everyone (`workspace`) | Every active user |
+
+With "Specific people", the ones you chose and the button to add more appear right below. You can mix people and roles, up to 50 in total, and a feed cannot be saved with none. You can always open your own feed, so choosing yourself does not add you to the audience. Saving the feed with another visibility removes the audience.
+
+People who can open a feed read its page list and pages, keep their own read state and can turn on their own Crowi notification. To everyone else, administrators outside the audience included, the feed does not exist. Only its creator can edit it, delete it and set up its Slack notification. An administrator can delete another person's feed that is for everyone, or for specific people including that administrator.
+
+Only the creator sees who a feed is shared with. Others learn only that its visibility is "Specific people".
+
+Sharing with a role needs a wiki that uses page access policies, and you can choose the same roles as in an [author condition](#narrowing-authors-by-role). Membership is checked on every read: someone removed from a role cannot open the feed from their next request and gets no more Crowi notifications, and both come back if they rejoin. A deactivated or deleted role matches nobody. A role the creator can no longer select is shown as "Unavailable role", and a deleted person as "Deleted user"; remove them before saving a change to the audience.
+
+<Callout type="warn">
+  The name, description, paths, usernames and keywords of a feed for specific people or for everyone are visible to everyone who can open it, whatever pages they can read. Role names are shown only to people who can select those roles. Each reader sees only pages they can read, but may infer role membership from the authors of those pages. Check that this is appropriate to show before sharing.
+</Callout>
+
 ### Reading a feed
 
 Opening a feed in the web app shows its pages in a list next to the page you are reading. Select a row and the page appears on the right, so you can read on without leaving the feed. A row shows the title, the author, how long ago it was updated and the start of the text. A narrow screen shows either the list or the page, and the browser's Back returns from the page to the list. The open page and the filter are part of the URL, so reloading brings you back to the same place.
@@ -126,10 +148,6 @@ You can select the active roles you belong to. An administrator on the web can s
 A feed stores the role itself, not its name, so renaming a role keeps the feed pointing at it. Adding or removing members applies from the next read. It covers pages written before the change too, so read the feed again from the top: following a cursor or using `since` can miss older pages that became part of the feed when a member was added.
 
 A role the reader cannot select (including a deactivated or deleted one) is shown as "Unavailable role". It is treated as a role with no members: users and "the person viewing this feed" in the same author condition still match. If the role is all a match condition names, the feed returns nothing; if it is all an exclusion names, nothing is excluded. The result says the pages shown may differ.
-
-<Callout type="warn">
-  A shared feed's name, description, paths, usernames and keywords are visible to every active user, whatever pages they can read. Role names are shown only to people who can select those roles. Each reader sees only pages they can read, but may infer role membership from the authors of those pages. Check that this is appropriate to share before sharing.
-</Callout>
 
 ## When search is unavailable
 

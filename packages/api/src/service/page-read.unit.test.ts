@@ -52,6 +52,7 @@ const setup = ({ pages, read = [], definition = DEFINITION }: { pages: FeedRevis
     name: 'f',
     description: null,
     visibility: 'private',
+    sharedWith: { userIds: [], roleIds: [] },
     definition,
     createdAt: NOW,
     updatedAt: NOW,
@@ -102,7 +103,7 @@ const setup = ({ pages, read = [], definition = DEFINITION }: { pages: FeedRevis
       ({ kind: 'legacy', authority: 'legacy', actorId, lifecycle }) as unknown as PageListReadScope,
     access: { projectCallerAccess: async () => [new Map()] },
     relations: { likes: { countByPageIds: async () => new Map(), findLikedPageIds: async () => new Set() }, seen: { countByPageIds: async () => new Map() } },
-    roleReader: {},
+    roleReader: { readViewerRoleIds: async () => [] },
     search: { getDriver: () => driver, resolveViewer: () => ({ viewer: { id: ACTOR, username: 'actor' }, authorization: {} }) },
   } as unknown as FeedServiceDependencies;
   return { services: createFeedServices(deps), reads, repository, driver };

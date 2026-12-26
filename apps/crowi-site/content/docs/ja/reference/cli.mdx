@@ -66,14 +66,14 @@ description: crowi コマンドのサブコマンド・フラグ・終了コー�
 | `roles list` / `roles show <roleId>` / `roles usage <roleId>` / `roles members <roleId>` / `roles user <userId>` | Role とその利用先・メンバー・ユーザーの所属を読む (管理者のトークン) | `--after <id>` / `--limit <n>` (`list` / `usage` / `members`) | `roles:read` |
 | `roles plan create\|update\|delete\|member-add\|member-remove` | Role と所属の変更案を保存する (承認は Web) | `--file <json>` (`-` で標準入力) / `--dry-run` / `--idempotency-key <key>` / `--preview-digest <digest>` | `pages:read` / `roles:read` / `roles:propose` |
 | `me roles` | 自分が属する Role (明示と暗黙) を表示する | — | `pages:read` |
-| `feed list` | 自分の feed と workspace の feed の一覧 | `--scope <mine\|shared\|all>` / `--limit <n>` / `--cursor <c>` / `--format <mode>` / `--template <tpl>` | `feeds:read` |
+| `feed list` | 自分の feed と、自分が開ける共有の feed の一覧 | `--scope <mine\|shared\|all>` / `--limit <n>` / `--cursor <c>` / `--format <mode>` / `--template <tpl>` | `feeds:read` |
 | `feed show <id>` | feed と定義を表示する | — | `feeds:read` |
 | `feed read <id>` | feed のページを読む | `--since <cursor>` / `--cursor <c>` / `--limit <n>` / `--unread` / `--body` / `--changes` / `--format <mode>` / `--template <tpl>` | `feeds:read` / `pages:read` |
 | `feed mark-read <id> [page...]` | feed のページを既読にする。`page` は `<page-id>` か `<page-id>@<revision-id>` | `--all` / `--cursor <c>` | `feeds:read` / `pages:read` |
 | `feed notify <id>` | 通知の設定を表示・変更する | `--crowi on\|off` / `--slack on\|off` / `--channel <name>` / `--timing daily\|weekly\|on-update` / `--time <HH:MM>` / `--timezone <IANA>` / `--content title-and-excerpt\|title-only` / `--page-scope everyone\|owner-readable` | 表示と `--crowi` は `feeds:read`、Slack の変更は `feeds:write` / `pages:read` |
 | `feed preview` | 定義を保存せずに評価する | 定義の指定 / `--limit <n>` / `--cursor <c>` / `--format <mode>` / `--template <tpl>` | `feeds:read` / `pages:read` |
-| `feed create` | feed を保存する | `--name <name>` (必須) / `--description <text>` / `--visibility private\|workspace` / 定義の指定 | `feeds:write` |
-| `feed edit <id>` | 自分の feed を変更する | `--name` / `--description` / `--clear-description` / `--visibility` / 定義の指定 | `feeds:write` |
+| `feed create` | feed を保存する | `--name <name>` (必須) / `--description <text>` / `--visibility private\|restricted\|workspace` / `--share-with-user <username>` / `--share-with-role <name>` / 定義の指定 | `feeds:write` |
+| `feed edit <id>` | 自分の feed を変更する | `--name` / `--description` / `--clear-description` / `--visibility` / `--share-with-user` / `--share-with-role` / 定義の指定 | `feeds:write` |
 | `feed delete <id>` | 自分の feed を削除する | — | `feeds:write` |
 | `feed schema` | 文法、上限、使える条件を表示する | — | `feeds:read` |
 
@@ -110,6 +110,8 @@ feed のスコープは既定のログインに含まれません。足りない
 
 `--text` を 2 回指定すると終了コード `6` です。キーワードは前後の空白を除いた 1〜200 文字で、制御文字は使えません。サーバがキーワードの条件を使えないときは、`preview`、`create`、定義を置き換える `edit` は理由を表示して終了コード `6` になります。保存済み feed の `read` は、その条件を評価できなかったという警告 (`not evaluated`) を表示します。検索エンジンに接続できないときは `503` のメッセージを表示して失敗します。ページが 0 件でも `Continue:` の行があれば続きがあります。
 
+`--visibility` は `private` (既定)、`restricted`、`workspace` のどれかです。`restricted` の共有先は `--share-with-user <username>` と `--share-with-role <name>` (どちらも繰り返し指定可、合わせて 50 件まで) で指定します。`edit` でどちらかを渡すと共有先の全体を置き換えます。`restricted` 以外の `--visibility` と併用すると、送る前に終了コード `6` になります。相手を指定せずに `restricted` にする場合や、解決できない名前を指定した場合も、サーバが拒否して終了コード `6` になります。
+
 `--author-role <name>` はロールの表示名です。`--author` と併用すると、同じ作成者の条件にまとめて「どちらか」になります。ロールの除外と、ID の照合 (`expectedRoleIds`。`roles` と同じ順の ID で、名前が別のロールに移っていたら拒否します) は JSON で指定します。
 
 ```json
@@ -125,7 +127,7 @@ feed のスコープは既定のログインに含まれません。足りない
 
 `list` と `read` は `ls` と同じく `--format` / `--template` を指定できます。`read` は人向けの出力に `Continue:` と `Newest:` の行を足し、評価できなかった条件があるときは標準エラーに警告を出します。`--json` はサーバの応答をそのまま出力します。`read` に `--body` か `--changes` を付けたときだけは、各項目に `body` と `changes` を足し、`enrichment` (付けた件数と付けなかった件数) を加えて出力します。
 
-`404` の意味は 2 つあります。`show`、`read`、`edit`、`delete`、`mark-read`、`notify` では、見えない feed (存在しない、削除済み、他人の private) なので `feed not found: <id>` を表示して終了コード `4` です (`mark-read` と `notify` のメッセージには、インスタンスが対応していない可能性も書きます)。`schema`、`list`、`preview`、`create` では feed に対応していないサーバなので、このインスタンスはコマンドに対応していない可能性があると表示します (こちらも終了コード `4`)。自分が所有していない workspace の feed を変更、削除しようとすると、サーバのメッセージのまま終了コード `3` になります。
+`404` の意味は 2 つあります。`show`、`read`、`edit`、`delete`、`mark-read`、`notify` では、見えない feed (存在しない、削除済み、他人の private、共有先に入っていない restricted) なので `feed not found: <id>` を表示して終了コード `4` です (`mark-read` と `notify` のメッセージには、インスタンスが対応していない可能性も書きます)。`schema`、`list`、`preview`、`create` では feed に対応していないサーバなので、このインスタンスはコマンドに対応していない可能性があると表示します (こちらも終了コード `4`)。自分が所有していない、開ける feed を変更、削除しようとすると、サーバのメッセージのまま終了コード `3` になります。
 
 ## ページの権限の JSON
 

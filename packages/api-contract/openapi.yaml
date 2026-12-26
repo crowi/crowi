@@ -13142,6 +13142,7 @@ components:
           type: string
           enum:
             - private
+            - restricted
             - workspace
         createdAt:
           type: string
@@ -13631,6 +13632,56 @@ components:
                 - true
           required:
             - clauses
+        audience:
+          type: object
+          properties:
+            users:
+              type: array
+              items:
+                type: object
+                properties:
+                  id:
+                    type: string
+                  username:
+                    type: string
+                  name:
+                    type: string
+                  deleted:
+                    type: boolean
+                    enum:
+                      - true
+                required:
+                  - id
+                  - username
+                  - name
+            roles:
+              type: array
+              items:
+                anyOf:
+                  - type: object
+                    properties:
+                      id:
+                        type: string
+                      name:
+                        type: string
+                    required:
+                      - id
+                      - name
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      hidden:
+                        type: boolean
+                        enum:
+                          - true
+                    required:
+                      - hidden
+                    additionalProperties: false
+          required:
+            - users
+            - roles
+          additionalProperties: false
+          description: Present on a restricted feed only in the response to its owner.
       required:
         - id
         - owner
@@ -13673,6 +13724,7 @@ components:
           type: string
           enum:
             - private
+            - restricted
             - workspace
         createdAt:
           type: string
@@ -14606,6 +14658,7 @@ components:
       type: string
       enum:
         - private
+        - restricted
         - workspace
     FeedCursor:
       type: string
@@ -14656,6 +14709,7 @@ components:
               type: string
               enum:
                 - private
+                - restricted
                 - workspace
             createdAt:
               type: string
@@ -15145,6 +15199,56 @@ components:
                     - true
               required:
                 - clauses
+            audience:
+              type: object
+              properties:
+                users:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      username:
+                        type: string
+                      name:
+                        type: string
+                      deleted:
+                        type: boolean
+                        enum:
+                          - true
+                    required:
+                      - id
+                      - username
+                      - name
+                roles:
+                  type: array
+                  items:
+                    anyOf:
+                      - type: object
+                        properties:
+                          id:
+                            type: string
+                          name:
+                            type: string
+                        required:
+                          - id
+                          - name
+                        additionalProperties: false
+                      - type: object
+                        properties:
+                          hidden:
+                            type: boolean
+                            enum:
+                              - true
+                        required:
+                          - hidden
+                        additionalProperties: false
+              required:
+                - users
+                - roles
+              additionalProperties: false
+              description: Present on a restricted feed only in the response to its owner.
           required:
             - id
             - owner
@@ -15196,6 +15300,7 @@ components:
                 type: string
                 enum:
                   - private
+                  - restricted
                   - workspace
               createdAt:
                 type: string
@@ -15699,6 +15804,7 @@ components:
           type: string
           enum:
             - private
+            - restricted
             - workspace
           default: private
         definition:
@@ -16086,6 +16192,38 @@ components:
             - match
             - sort
           additionalProperties: false
+        audience:
+          type: object
+          properties:
+            users:
+              type: array
+              items:
+                type: string
+                minLength: 1
+                maxLength: 64
+                pattern: ^[^\u0000-\u001f\u007f-\u009f]*$
+            roles:
+              type: array
+              items:
+                type: string
+                minLength: 1
+                maxLength: 16384
+            expectedRoleIds:
+              type: array
+              items:
+                type: string
+                pattern: ^[0-9a-f]{24}$
+              minItems: 1
+              description: >-
+                The id of each entry of `roles`, in the same order. The request
+                is refused when a name no longer resolves to that id.
+          required:
+            - users
+            - roles
+          additionalProperties: false
+          description: >-
+            Only with `visibility: "restricted"`, which needs at least one user
+            or role.
       required:
         - name
         - definition
@@ -16109,6 +16247,7 @@ components:
           type: string
           enum:
             - private
+            - restricted
             - workspace
         definition:
           type: object
@@ -16495,6 +16634,38 @@ components:
             - match
             - sort
           additionalProperties: false
+        audience:
+          type: object
+          properties:
+            users:
+              type: array
+              items:
+                type: string
+                minLength: 1
+                maxLength: 64
+                pattern: ^[^\u0000-\u001f\u007f-\u009f]*$
+            roles:
+              type: array
+              items:
+                type: string
+                minLength: 1
+                maxLength: 16384
+            expectedRoleIds:
+              type: array
+              items:
+                type: string
+                pattern: ^[0-9a-f]{24}$
+              minItems: 1
+              description: >-
+                The id of each entry of `roles`, in the same order. The request
+                is refused when a name no longer resolves to that id.
+          required:
+            - users
+            - roles
+          additionalProperties: false
+          description: >-
+            Only for a restricted feed. Leaving `restricted` empties the
+            audience.
         version:
           type: integer
           minimum: 0
@@ -17076,6 +17247,8 @@ components:
               type: integer
             maxFeedsPerOwner:
               type: integer
+            maxAudience:
+              type: integer
             maxLimit:
               type: integer
             maxCursorLength:
@@ -17095,6 +17268,7 @@ components:
             - maxDefinitionBytes
             - maxTextQueryLength
             - maxFeedsPerOwner
+            - maxAudience
             - maxLimit
             - maxCursorLength
             - maxCount
@@ -17115,11 +17289,13 @@ components:
                 type: string
                 enum:
                   - private
+                  - restricted
                   - workspace
             default:
               type: string
               enum:
                 - private
+                - restricted
                 - workspace
             disclosure:
               type: string
@@ -100112,7 +100288,9 @@ paths:
         - feed
       security:
         - bearerAuth: []
-      summary: List own and workspace feeds
+      summary: >-
+        List own feeds and the feeds shared with the caller (`shared` includes
+        workspace and restricted feeds)
       parameters:
         - schema:
             type: string
@@ -100201,6 +100379,7 @@ paths:
                           type: string
                           enum:
                             - private
+                            - restricted
                             - workspace
                         createdAt:
                           type: string
@@ -100394,7 +100573,7 @@ paths:
         - feed
       security:
         - bearerAuth: []
-      summary: Create a feed
+      summary: Create a feed, optionally shared with named users and roles
       requestBody:
         required: true
         content:
@@ -100416,6 +100595,7 @@ paths:
                   type: string
                   enum:
                     - private
+                    - restricted
                     - workspace
                   default: private
                 definition:
@@ -100803,13 +100983,48 @@ paths:
                     - match
                     - sort
                   additionalProperties: false
+                audience:
+                  type: object
+                  properties:
+                    users:
+                      type: array
+                      items:
+                        type: string
+                        minLength: 1
+                        maxLength: 64
+                        pattern: ^[^\u0000-\u001f\u007f-\u009f]*$
+                    roles:
+                      type: array
+                      items:
+                        type: string
+                        minLength: 1
+                        maxLength: 16384
+                    expectedRoleIds:
+                      type: array
+                      items:
+                        type: string
+                        pattern: ^[0-9a-f]{24}$
+                      minItems: 1
+                      description: >-
+                        The id of each entry of `roles`, in the same order. The
+                        request is refused when a name no longer resolves to
+                        that id.
+                  required:
+                    - users
+                    - roles
+                  additionalProperties: false
+                  description: >-
+                    Only with `visibility: "restricted"`, which needs at least
+                    one user or role.
               required:
                 - name
                 - definition
               additionalProperties: false
       responses:
         '201':
-          description: Created feed. Roles the caller cannot select are returned as hidden
+          description: >-
+            Created feed. Roles the caller cannot select are returned as hidden;
+            `audience` is returned to the owner only
           content:
             application/json:
               schema:
@@ -100847,6 +101062,7 @@ paths:
                         type: string
                         enum:
                           - private
+                          - restricted
                           - workspace
                       createdAt:
                         type: string
@@ -101338,6 +101554,58 @@ paths:
                               - true
                         required:
                           - clauses
+                      audience:
+                        type: object
+                        properties:
+                          users:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                id:
+                                  type: string
+                                username:
+                                  type: string
+                                name:
+                                  type: string
+                                deleted:
+                                  type: boolean
+                                  enum:
+                                    - true
+                              required:
+                                - id
+                                - username
+                                - name
+                          roles:
+                            type: array
+                            items:
+                              anyOf:
+                                - type: object
+                                  properties:
+                                    id:
+                                      type: string
+                                    name:
+                                      type: string
+                                  required:
+                                    - id
+                                    - name
+                                  additionalProperties: false
+                                - type: object
+                                  properties:
+                                    hidden:
+                                      type: boolean
+                                      enum:
+                                        - true
+                                  required:
+                                    - hidden
+                                  additionalProperties: false
+                        required:
+                          - users
+                          - roles
+                        additionalProperties: false
+                        description: >-
+                          Present on a restricted feed only in the response to
+                          its owner.
                     required:
                       - id
                       - owner
@@ -101598,6 +101866,8 @@ paths:
                         type: integer
                       maxFeedsPerOwner:
                         type: integer
+                      maxAudience:
+                        type: integer
                       maxLimit:
                         type: integer
                       maxCursorLength:
@@ -101617,6 +101887,7 @@ paths:
                       - maxDefinitionBytes
                       - maxTextQueryLength
                       - maxFeedsPerOwner
+                      - maxAudience
                       - maxLimit
                       - maxCursorLength
                       - maxCount
@@ -101637,11 +101908,13 @@ paths:
                           type: string
                           enum:
                             - private
+                            - restricted
                             - workspace
                       default:
                         type: string
                         enum:
                           - private
+                          - restricted
                           - workspace
                       disclosure:
                         type: string
@@ -103141,6 +103414,7 @@ paths:
                         type: string
                         enum:
                           - private
+                          - restricted
                           - workspace
                       createdAt:
                         type: string
@@ -103632,6 +103906,58 @@ paths:
                               - true
                         required:
                           - clauses
+                      audience:
+                        type: object
+                        properties:
+                          users:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                id:
+                                  type: string
+                                username:
+                                  type: string
+                                name:
+                                  type: string
+                                deleted:
+                                  type: boolean
+                                  enum:
+                                    - true
+                              required:
+                                - id
+                                - username
+                                - name
+                          roles:
+                            type: array
+                            items:
+                              anyOf:
+                                - type: object
+                                  properties:
+                                    id:
+                                      type: string
+                                    name:
+                                      type: string
+                                  required:
+                                    - id
+                                    - name
+                                  additionalProperties: false
+                                - type: object
+                                  properties:
+                                    hidden:
+                                      type: boolean
+                                      enum:
+                                        - true
+                                  required:
+                                    - hidden
+                                  additionalProperties: false
+                        required:
+                          - users
+                          - roles
+                        additionalProperties: false
+                        description: >-
+                          Present on a restricted feed only in the response to
+                          its owner.
                     required:
                       - id
                       - owner
@@ -103770,7 +104096,7 @@ paths:
         - feed
       security:
         - bearerAuth: []
-      summary: Update a feed (owner only)
+      summary: Update a feed, including who it is shared with (owner only)
       parameters:
         - schema:
             type: string
@@ -103800,6 +104126,7 @@ paths:
                   type: string
                   enum:
                     - private
+                    - restricted
                     - workspace
                 definition:
                   type: object
@@ -104186,6 +104513,39 @@ paths:
                     - match
                     - sort
                   additionalProperties: false
+                audience:
+                  type: object
+                  properties:
+                    users:
+                      type: array
+                      items:
+                        type: string
+                        minLength: 1
+                        maxLength: 64
+                        pattern: ^[^\u0000-\u001f\u007f-\u009f]*$
+                    roles:
+                      type: array
+                      items:
+                        type: string
+                        minLength: 1
+                        maxLength: 16384
+                    expectedRoleIds:
+                      type: array
+                      items:
+                        type: string
+                        pattern: ^[0-9a-f]{24}$
+                      minItems: 1
+                      description: >-
+                        The id of each entry of `roles`, in the same order. The
+                        request is refused when a name no longer resolves to
+                        that id.
+                  required:
+                    - users
+                    - roles
+                  additionalProperties: false
+                  description: >-
+                    Only for a restricted feed. Leaving `restricted` empties the
+                    audience.
                 version:
                   type: integer
                   minimum: 0
@@ -104197,7 +104557,9 @@ paths:
               additionalProperties: false
       responses:
         '200':
-          description: Updated feed. Roles the caller cannot select are returned as hidden
+          description: >-
+            Updated feed. Roles the caller cannot select are returned as hidden;
+            `audience` is returned to the owner only
           content:
             application/json:
               schema:
@@ -104235,6 +104597,7 @@ paths:
                         type: string
                         enum:
                           - private
+                          - restricted
                           - workspace
                       createdAt:
                         type: string
@@ -104726,6 +105089,58 @@ paths:
                               - true
                         required:
                           - clauses
+                      audience:
+                        type: object
+                        properties:
+                          users:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                id:
+                                  type: string
+                                username:
+                                  type: string
+                                name:
+                                  type: string
+                                deleted:
+                                  type: boolean
+                                  enum:
+                                    - true
+                              required:
+                                - id
+                                - username
+                                - name
+                          roles:
+                            type: array
+                            items:
+                              anyOf:
+                                - type: object
+                                  properties:
+                                    id:
+                                      type: string
+                                    name:
+                                      type: string
+                                  required:
+                                    - id
+                                    - name
+                                  additionalProperties: false
+                                - type: object
+                                  properties:
+                                    hidden:
+                                      type: boolean
+                                      enum:
+                                        - true
+                                  required:
+                                    - hidden
+                                  additionalProperties: false
+                        required:
+                          - users
+                          - roles
+                        additionalProperties: false
+                        description: >-
+                          Present on a restricted feed only in the response to
+                          its owner.
                     required:
                       - id
                       - owner
@@ -104951,6 +105366,7 @@ paths:
                                 type: string
                                 enum:
                                   - private
+                                  - restricted
                                   - workspace
                               createdAt:
                                 type: string
@@ -105443,6 +105859,58 @@ paths:
                                       - true
                                 required:
                                   - clauses
+                              audience:
+                                type: object
+                                properties:
+                                  users:
+                                    type: array
+                                    items:
+                                      type: object
+                                      properties:
+                                        id:
+                                          type: string
+                                        username:
+                                          type: string
+                                        name:
+                                          type: string
+                                        deleted:
+                                          type: boolean
+                                          enum:
+                                            - true
+                                      required:
+                                        - id
+                                        - username
+                                        - name
+                                  roles:
+                                    type: array
+                                    items:
+                                      anyOf:
+                                        - type: object
+                                          properties:
+                                            id:
+                                              type: string
+                                            name:
+                                              type: string
+                                          required:
+                                            - id
+                                            - name
+                                          additionalProperties: false
+                                        - type: object
+                                          properties:
+                                            hidden:
+                                              type: boolean
+                                              enum:
+                                                - true
+                                          required:
+                                            - hidden
+                                          additionalProperties: false
+                                required:
+                                  - users
+                                  - roles
+                                additionalProperties: false
+                                description: >-
+                                  Present on a restricted feed only in the
+                                  response to its owner.
                             required:
                               - id
                               - owner

@@ -9,6 +9,8 @@ export interface FeedDocument extends Document {
   name: string;
   description: string | null;
   visibility: FeedVisibility;
+  /** Who a restricted feed is shared with. Rows written before the field existed lack it and read as empty. */
+  sharedWith?: { userIds: Types.ObjectId[]; roleIds: Types.ObjectId[] };
   definition: FeedDefinition;
   /** Goes up by one on each update. Rows written before the field existed lack it and read as 0. */
   version: number;
@@ -18,12 +20,20 @@ export interface FeedDocument extends Document {
 export type FeedModel = Model<FeedDocument>;
 
 export const createFeedModel = (_crowi: Crowi): FeedModel => {
+  const sharedWithSchema = new Schema(
+    {
+      userIds: [{ type: Schema.Types.ObjectId, ref: 'User' }],
+      roleIds: [{ type: Schema.Types.ObjectId }],
+    },
+    { _id: false },
+  );
   const feedSchema = new Schema<FeedDocument, FeedModel>(
     {
       ownerId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
       name: { type: String, required: true },
       description: { type: String, default: null },
-      visibility: { type: String, enum: ['private', 'workspace'], required: true },
+      visibility: { type: String, enum: ['private', 'restricted', 'workspace'], required: true },
+      sharedWith: { type: sharedWithSchema, default: undefined },
       // Validated by the service against the contract grammar; stored as one JSON value.
       definition: { type: Schema.Types.Mixed, required: true },
       version: { type: Number, default: 0 },

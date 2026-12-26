@@ -311,6 +311,56 @@ describe('Routes /api/feeds with role conditions', () => {
     });
   });
 
+  const audienceErrors = (res: request.Response) => [res.status, res.body.error.details.fieldErrors];
+  const restrictedBody = (audience: object) => ({ name: 'shared', definition: { schemaVersion: 1, match: [under], sort }, visibility: 'restricted', audience });
+
+  it('resolves the names of an audience as it resolves the authors of a condition', async () => {
+    const audience = (users: string[], roleNames: string[], extra: object = {}) => restrictedBody({ users, roles: roleNames, ...extra });
+    const legacy = await post('/feeds', member.accessToken, audience([], [names.alpha]));
+    expect(audienceErrors(legacy)).toEqual([400, { audience: ['audience.roles.0: Role conditions require page access policies.'] }]);
+
+    await asModelAuthority(async () => {
+      for (const [body, message] of [
+        [audience(['no-such-user'], []), 'audience.users.0: no user named "no-such-user"'],
+        [audience([], [names.beta]), `audience.roles.0: ${UNAVAILABLE}`],
+        [audience([], [names.alpha], { expectedRoleIds: [roles.beta] }), `audience.roles.0: ${UNAVAILABLE}`],
+      ] as const) {
+        expect(audienceErrors(await post('/feeds', member.accessToken, body))).toEqual([400, { audience: [message] }]);
+      }
+    });
+  });
+
+  it('names a shared role and a deleted user to the owner only as far as they can be named, and keeps what it hides', async () => {
+    const User = crowi.model('User');
+    await asModelAuthority(async () => {
+      const created = await post('/feeds', admin.accessToken, restrictedBody({ users: ['fxAuthorB'], roles: [names.beta] }));
+      expect(created.status).toBe(201);
+      const id = created.body.feed.id as string;
+      const named = [{ id: roles.beta, name: names.beta }];
+      expect(created.body.feed.audience.roles).toEqual(named);
+      expect((await get(`/feeds/${id}`, admin.accessToken)).body.feed.audience.roles).toEqual(named);
+      expect((await patch(`/feeds/${id}`, admin.accessToken, { name: 'renamed' })).body.feed.audience.roles).toEqual(named);
+      const stale = await patch(`/feeds/${id}`, admin.accessToken, { name: 'x', version: 0 });
+      expect([stale.status, stale.body.error.details.feed.audience.roles]).toEqual([409, named]);
+
+      // Without roles:read an administrator selects only their own Roles.
+      const connector = oauth(admin, ['feeds:read', 'feeds:write']);
+      await collectionOf('users').updateOne({ _id: authorB.user._id }, { $set: { status: User.STATUS_DELETED } });
+      try {
+        const kept = await patch(`/feeds/${id}`, connector, { name: 'kept' });
+        expect(kept.body.feed.audience).toEqual({
+          users: [{ id: String(authorB.user._id), username: '', name: '', deleted: true }],
+          roles: [{ hidden: true }],
+        });
+        expect(kept.body.feed.degraded).toBeUndefined();
+        expect(kept.text).not.toContain(roles.beta);
+        expect((await crowi.model('Feed').findById(id).lean())?.sharedWith?.roleIds.map(String)).toEqual([roles.beta]);
+      } finally {
+        await collectionOf('users').updateOne({ _id: authorB.user._id }, { $set: { status: authorB.user.status } });
+      }
+    });
+  });
+
   it.each([
     ['a driver failure', () => newDriverFailure()],
     ['an expired time limit', () => new mongoose.mongo.MongoServerError({ message: 'exceeded time limit 0123456789abcdef', code: 50 })],

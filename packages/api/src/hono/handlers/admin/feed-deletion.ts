@@ -21,7 +21,7 @@ export const registerAdminFeedDeletionRoutes = (
 
   return app.openapi(adminFeedRoutes.adminDeleteFeedRoute, async (c) => {
     const { id } = c.req.valid('param');
-    const result = await services.deleteWorkspaceFeed({ feedId: id });
+    const result = await services.deleteFeedAsAdmin({ actorId: c.get('user')._id.toString(), feedId: id });
     if (result.kind !== 'ok') return c.json(FEED_NOT_FOUND_BODY, 404);
     crowi.trackSideEffect(
       Promise.resolve()

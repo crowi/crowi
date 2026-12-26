@@ -109,8 +109,9 @@ describe('registration', () => {
     expect(flags['mark-read']).toEqual(['--all', '--cursor']);
     expect(flags.notify).toEqual(['--crowi', '--slack', '--channel', '--timing', '--time', '--timezone', '--content', '--page-scope']);
     expect(flags.preview).toEqual(expect.arrayContaining([...source, '--limit', '--cursor', ...format]));
-    expect(flags.create).toEqual(expect.arrayContaining([...source, '--name', '--description', '--visibility']));
-    expect(flags.edit).toEqual(expect.arrayContaining([...source, '--name', '--description', '--clear-description', '--visibility']));
+    const share = ['--share-with-user', '--share-with-role'];
+    expect(flags.create).toEqual(expect.arrayContaining([...source, ...share, '--name', '--description', '--visibility']));
+    expect(flags.edit).toEqual(expect.arrayContaining([...source, ...share, '--name', '--description', '--clear-description', '--visibility']));
     expect([flags.show, flags.delete, flags.schema]).toEqual([[], [], []]);
   });
 });
@@ -274,6 +275,71 @@ describe('create and edit', () => {
     await run('feed', 'delete', 'f1');
     expect(request()).toMatchObject({ method: 'DELETE' });
     expect(out()).toBe('Deleted feed f1.\n');
+  });
+});
+
+describe('restricted audience', () => {
+  const audience = {
+    users: [{ id: 'u2', username: 'bob', name: 'Bob', deleted: false }],
+    roles: [{ id: 'a'.repeat(24), name: 'Design' }, { hidden: true }],
+  };
+
+  it('sends the repeated share flags as the audience, leaving naming yourself to the server', async () => {
+    answer = () => jsonResponse(201, { feed: feed({ visibility: 'restricted' }) });
+    const users = ['--share-with-user', 'alice', '--share-with-user', 'bob'];
+    await run('feed', 'create', '--name', 'n', '--path-prefix', '/a', '--visibility', 'restricted', ...users, '--share-with-role', 'Design');
+
+    expect(request().body.visibility).toBe('restricted');
+    expect(request().body.audience).toEqual({ users: ['alice', 'bob'], roles: ['Design'] });
+  });
+
+  it('replaces the whole audience on edit, with or without --visibility', async () => {
+    answer = () => jsonResponse(200, { feed: feed({ visibility: 'restricted' }) });
+    await run('feed', 'edit', 'f1', '--share-with-role', 'Design');
+    expect(request().body).toEqual({ audience: { users: [], roles: ['Design'] } });
+
+    fetchMock.mockClear();
+    await run('feed', 'edit', 'f1', '--visibility', 'restricted', '--share-with-user', 'bob');
+    expect(request().body).toEqual({ visibility: 'restricted', audience: { users: ['bob'], roles: [] } });
+  });
+
+  it.each([
+    ['create without --visibility', ['feed', 'create', '--name', 'n', '--path-prefix', '/a', '--share-with-user', 'bob']],
+    ['create as workspace', ['feed', 'create', '--name', 'n', '--path-prefix', '/a', '--visibility', 'workspace', '--share-with-role', 'Design']],
+    ['edit to private', ['feed', 'edit', 'f1', '--visibility', 'private', '--share-with-user', 'bob']],
+  ])('refuses the share flags on %s without a round trip', async (_label, args) => {
+    const e = await fail(...args);
+
+    expect(e.exitCode).toBe(EXIT.INVALID);
+    expect(e.message).toBe('--share-with-user and --share-with-role need --visibility restricted');
+    expect(calls()).toHaveLength(0);
+  });
+
+  it('refuses more than 50 users and roles before the round trip', async () => {
+    const many = Array.from({ length: 51 }, (_, i) => ['--share-with-user', `user${i}`]).flat();
+    const e = await fail('feed', 'edit', 'f1', ...many);
+
+    expect(e.exitCode).toBe(EXIT.INVALID);
+    expect(e.message).toContain('at most 50 users and roles together');
+    expect(calls()).toHaveLength(0);
+  });
+
+  it('shows the audience to the owner', async () => {
+    answer = () => jsonResponse(200, { feed: feed({ visibility: 'restricted', audience }) });
+    await run('feed', 'show', 'f1');
+
+    expect(out()).toContain('visibility: restricted\naudience: {');
+    expect(out()).toContain('"username": "bob"');
+    expect(out()).toContain('"name": "Design"');
+    expect(out()).toContain('"hidden": true');
+  });
+
+  it('shows no audience line when the response carries none', async () => {
+    answer = () => jsonResponse(200, { feed: feed({ visibility: 'restricted' }) });
+    await run('feed', 'show', 'f1');
+
+    expect(out()).toContain('visibility: restricted');
+    expect(out()).not.toContain('audience');
   });
 });
 

@@ -62,6 +62,7 @@ export function FeedCover({ feed, clauses, count, countText, noPages, canEdit, c
         <FeedDefinitionPanel
           definition={feed.definition}
           visibility={feed.visibility}
+          audience={feed.audience}
           notification={feed.slack ? slackSummaryText(feed.slack) : m['feeds.notify.cover_none']()}
         />
         <div className="mb-3 empty:mb-0">

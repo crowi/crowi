@@ -1,6 +1,8 @@
 import {
   type CreateFeedRequest,
   FEED_SCHEMA_VERSION,
+  type FeedAudience,
+  type FeedAudienceRequest,
   type FeedCondition,
   type FeedDefinition,
   FeedDefinitionSchema,
@@ -37,6 +39,9 @@ export type FeedFormUserSlot = {
 };
 
 export type FeedFormRole = FeedRoleRef;
+
+/** Who a restricted feed is shared with, as the form holds it. */
+export type FeedAudienceForm = { users: FeedFormUserSlot[]; roles: FeedFormRole[] };
 
 /** What role refs are resolved against; `undefined` while the schema is not available. */
 export type FeedRoleCatalogInput = Pick<FeedSchemaResponse, 'conditions' | 'roles'> | undefined;
@@ -102,12 +107,12 @@ export type FeedDefinitionView = {
 
 export type FeedLocalizedValidation = {
   formErrors: string[];
-  fieldErrors: { name?: string; description?: string; visibility?: string; definition?: string };
+  fieldErrors: { name?: string; description?: string; visibility?: string; audience?: string; definition?: string };
   rowErrors: Record<string, string>;
 };
 
 type FeedLimits = FeedSchemaResponse['limits'];
-type FieldsInput = { name: string; description: string; visibility: FeedVisibility };
+type FieldsInput = { name: string; description: string; visibility: FeedVisibility; audience: FeedAudienceForm };
 
 const SORT = { by: 'updatedAt', dir: 'desc' } as const;
 const DEFINITION_KEYS = new Set(['schemaVersion', 'match', 'exclude', 'sort']);
@@ -452,9 +457,52 @@ const comparisonKey = (form: FeedFormDefinition): string =>
 
 export type FeedFormFields = FieldsInput;
 
+export function toFeedAudienceForm(audience: FeedAudience | undefined): FeedAudienceForm {
+  return {
+    users: (audience?.users ?? []).map((user) => ({
+      id: newConditionId(),
+      user: { id: user.id, username: user.username, name: user.name, ...(user.deleted ? { deleted: true as const } : {}) },
+    })),
+    roles: [...(audience?.roles ?? [])],
+  };
+}
+
+const audienceUsers = (audience: FeedAudienceForm): FeedFormUser[] => audience.users.flatMap((slot) => (slot.user ? [slot.user] : []));
+
+const audienceSize = (audience: FeedAudienceForm): number => audienceUsers(audience).length + audience.roles.length;
+
+/** Whether the audience names someone or something that cannot be written back: a deleted person or a hidden role. */
+export const hasUnsendableAudience = (audience: FeedAudienceForm, catalog: FeedRoleCatalogInput): boolean =>
+  audienceUsers(audience).some(isGoneUser) || audience.roles.some((ref) => !selectableRole(catalog, ref));
+
+// Ids only, in no order: who the feed is shared with is a set.
+const audienceKey = (audience: FeedAudienceForm) => ({
+  users: audienceUsers(audience)
+    .map((user) => user.id)
+    .sort(),
+  roles: audience.roles.map((ref) => ('id' in ref ? ref.id : 'hidden')).sort(),
+});
+
+/** What is sent for an audience. A save holding an unsendable entry is stopped before this is sent. */
+function audienceRequest(audience: FeedAudienceForm, catalog: FeedRoleCatalogInput): FeedAudienceRequest {
+  const roles = audience.roles.map((ref) => selectableRole(catalog, ref) ?? UNRESOLVED_ROLE);
+  return {
+    users: audienceUsers(audience).map((user) => user.username),
+    roles: roles.map((role) => role.name),
+    ...(roles.length > 0 ? { expectedRoleIds: roles.map((role) => role.id) } : {}),
+  };
+}
+
 /** What makes two states of the form send the same feed. A locked definition is compared as the server sent it. */
 export const feedFormKey = (fields: FeedFormFields, form: FeedFormDefinition): string =>
-  stableStringify([fields.name, descriptionOf(fields.description), fields.visibility, form.lockedDefinition ? form.rawDefinition : comparisonKey(form)]);
+  stableStringify([
+    fields.name,
+    descriptionOf(fields.description),
+    fields.visibility,
+    // Only a restricted feed sends its audience, so under another visibility a changed audience is not a change.
+    fields.visibility === 'restricted' ? audienceKey(fields.audience) : null,
+    form.lockedDefinition ? form.rawDefinition : comparisonKey(form),
+  ]);
 
 /** Whether a row holds something that cannot be written back: a deleted or hidden reference, or a keyword this wiki cannot evaluate. */
 export function isUnsendableFeedRow(row: FeedFormCondition, catalog: FeedRoleCatalogInput, keywordBlocked: boolean): boolean {
@@ -606,11 +654,16 @@ function validateFields(fields: FieldsInput, limits: FeedLimits): FeedLocalizedV
       errors.description = m['feeds.validation.description']({ max: limits.maxDescriptionLength });
     }
   }
+  if (fields.visibility === 'restricted') {
+    const size = audienceSize(fields.audience);
+    if (size === 0) errors.audience = m['feeds.validation.audience_required']();
+    else if (size > limits.maxAudience) errors.audience = m['feeds.validation.audience_too_many']({ max: limits.maxAudience });
+  }
   return errors;
 }
 
 /**
- * `options.fields` carries the name, description and visibility, which the form definition does not hold.
+ * `options.fields` carries the name, description, visibility and audience, which the form definition does not hold.
  * `detailsOnly` checks only those, for a save that leaves the definition alone.
  */
 export function validateFeedForm(
@@ -636,6 +689,7 @@ export function buildCreateFeedPayload(form: FeedFormDefinition, fields: FieldsI
     name: fields.name,
     ...(description !== null ? { description } : {}),
     visibility: fields.visibility,
+    ...(fields.visibility === 'restricted' ? { audience: audienceRequest(fields.audience, catalog) } : {}),
     definition: toFeedRequestDefinition(form, catalog).definition,
   };
 }
@@ -660,12 +714,13 @@ export function buildOverwriteFeedPayload(
     name: fields.name,
     description: descriptionOf(fields.description),
     visibility: fields.visibility,
+    ...(fields.visibility === 'restricted' ? { audience: audienceRequest(fields.audience, catalog) } : {}),
     ...(definition ? { definition } : {}),
   };
 }
 
 export function buildUpdateFeedPayload(
-  initial: { name: string; description: string | null; visibility: FeedVisibility; definition: FeedResponseDefinition },
+  initial: { name: string; description: string | null; visibility: FeedVisibility; audience: FeedAudienceForm; definition: FeedResponseDefinition },
   form: FeedFormDefinition,
   fields: FieldsInput,
   // eslint-disable-next-line @typescript-eslint/no-unused-vars -- `limits` belongs to the public signature
@@ -679,6 +734,12 @@ export function buildUpdateFeedPayload(
   const description = descriptionOf(fields.description);
   if (description !== initial.description) payload.description = description;
   if (fields.visibility !== initial.visibility) payload.visibility = fields.visibility;
+  if (
+    fields.visibility === 'restricted' &&
+    (initial.visibility !== 'restricted' || stableStringify(audienceKey(fields.audience)) !== stableStringify(audienceKey(initial.audience)))
+  ) {
+    payload.audience = audienceRequest(fields.audience, catalog);
+  }
 
   const definition = sendableDefinition(form, catalog, keywordBlocked);
   if (definition && comparisonKey(form) !== comparisonKey(toFeedFormDefinition(initial.definition).definition)) payload.definition = definition;
@@ -701,6 +762,15 @@ const roleIssueCopy = (message: string): string | undefined => {
   if (message === ROLE_NOT_AVAILABLE) return m['feeds.validation.role_unavailable']();
   return message === ROLE_CONDITIONS_UNAVAILABLE ? m['feeds.view.degraded_role_legacy']() : undefined;
 };
+
+// The server's fixed sentences for an audience refused as a whole.
+function audienceIssueCopy(kind: string | undefined, message: string, limits: FeedLimits): string {
+  if (kind === 'users') return m['feeds.validation.people']();
+  if (kind === 'roles') return roleIssueCopy(message) ?? m['feeds.validation.generic']();
+  if (message === 'needs at least one user or role') return m['feeds.validation.audience_required']();
+  if (message === 'only for a restricted feed') return m['feeds.validation.audience_only_restricted']();
+  return m['feeds.validation.audience_too_many']({ max: limits.maxAudience });
+}
 
 /** A preview or save 400 that a fresh role list may resolve. */
 export const hasUnavailableRoleIssue = (issues: readonly FeedValidationIssue[]): boolean => issues.some((issue) => issue.message === ROLE_NOT_AVAILABLE);
@@ -742,6 +812,8 @@ export function localizeFeedValidationErrors(
       fieldErrors.description = m['feeds.validation.description']({ max: limits.maxDescriptionLength });
     } else if (topKey === 'visibility') {
       fieldErrors.visibility = m['feeds.validation.visibility']();
+    } else if (topKey === 'audience') {
+      fieldErrors.audience = audienceIssueCopy(path[1], message, limits);
     } else if (topKey === 'definition') {
       const [, section, index] = path;
       const row = (section === 'match' || section === 'exclude') && /^\d+$/.test(index ?? '') ? form[section][Number(index)] : undefined;

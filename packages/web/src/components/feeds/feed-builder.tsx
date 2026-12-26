@@ -2,11 +2,10 @@
 
 import type { Feed, FeedSchemaResponse } from '@crowi/api-contract';
 import * as m from '@paraglide/messages.js';
-import { getLocale } from '@paraglide/runtime.js';
 import { ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { type ReactNode, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { ErrorAlert } from '@/components/ui/error-alert';
@@ -30,14 +29,18 @@ import {
   feedFormKey,
   hasGoneUser,
   hasUnavailableRoleIssue,
+  hasUnsendableAudience,
   hasUnsendableRole,
+  isGoneUser,
   isUnsendableFeedRow,
   keywordFailureMessage,
   keywordStateOf,
   localizeFeedValidationErrors,
   newConditionId,
   parseFeedValidationDetails,
+  selectableRole,
   serializeFeedDefinition,
+  toFeedAudienceForm,
   toFeedFormDefinition,
   toFeedRequestDefinition,
   validateFeedForm,
@@ -61,7 +64,7 @@ import { usePageTitle } from '@/lib/use-page-title';
 import { cn } from '@/lib/utils';
 import { FeedAddConditionBar, type FeedAddConditionKind } from './feed-add-condition-bar';
 import { FeedAiHint } from './feed-ai-hint';
-import { FeedConditionRow, type FeedRoleChoices } from './feed-condition-row';
+import { FeedConditionRow, FeedPeopleChips, type FeedRoleChoices } from './feed-condition-row';
 import { FeedConflictDialog } from './feed-conflict-dialog';
 import { FeedPreview } from './feed-preview';
 
@@ -111,32 +114,44 @@ const emptyForm = (): FeedFormDefinition => ({
 });
 
 function baselineOf(feed: Feed | undefined): Baseline {
-  if (!feed) return { snapshot: null, version: 0, fields: { name: '', description: '', visibility: 'private' }, form: emptyForm() };
+  if (!feed) {
+    return {
+      snapshot: null,
+      version: 0,
+      fields: { name: '', description: '', visibility: 'private', audience: toFeedAudienceForm(undefined) },
+      form: emptyForm(),
+    };
+  }
+  const audience = toFeedAudienceForm(feed.audience);
   const snapshot: Snapshot = {
     id: feed.id,
     name: feed.name,
     description: descriptionOf(feed.description ?? ''),
     visibility: feed.visibility,
+    audience,
     definition: feed.definition,
   };
   return {
     snapshot,
     version: feed.version,
-    fields: { name: feed.name, description: feed.description ?? '', visibility: feed.visibility },
+    fields: { name: feed.name, description: feed.description ?? '', visibility: feed.visibility, audience },
     form: toFeedFormDefinition(feed.definition).definition,
   };
 }
 
-/** Every user the server named in the definition, so the pickers can show them. */
+/** Every user the server named in the definition and the audience, so the pickers can show them. */
 function namedUsersOf(feed: Feed | undefined): NamedUsers {
   const named: Record<string, NamedUsers[string]> = {};
-  for (const clause of [...(feed?.definition.match ?? []), ...(feed?.definition.exclude ?? [])]) {
-    for (const user of ('users' in clause && clause.users) || []) {
-      named[user.id] = { name: user.name, username: user.username, ...(user.deleted ? { deleted: true as const } : {}) };
-    }
+  const clauses = [...(feed?.definition.match ?? []), ...(feed?.definition.exclude ?? [])];
+  const users = [...clauses.flatMap((clause) => ('users' in clause && clause.users) || []), ...(feed?.audience?.users ?? [])];
+  for (const user of users) {
+    named[user.id] = { name: user.name, username: user.username, ...(user.deleted ? { deleted: true as const } : {}) };
   }
   return named;
 }
+
+/** The control a refused save sends the focus to. */
+const invalidControl = (form: HTMLFormElement | null) => form?.querySelector<HTMLElement>('[aria-invalid="true"], [data-error-focus]');
 
 export function FeedBuilder(props: FeedBuilderProps) {
   const schema = useFeedSchema();
@@ -178,10 +193,11 @@ function FeedBuilderForm({
     description: useId(),
     visibility: useId(),
     disclosure: useId(),
-    help: useId(),
+    rolesDisclosure: useId(),
     nameError: useId(),
     descriptionError: useId(),
     visibilityError: useId(),
+    audienceError: useId(),
     definitionError: useId(),
     blocked: useId(),
   };
@@ -215,7 +231,7 @@ function FeedBuilderForm({
   const formRef = useRef<HTMLFormElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   const saveRef = useRef<HTMLButtonElement>(null);
-  const focusAfterConflict = useRef<'save' | 'name'>('save');
+  const focusAfterConflict = useRef<'save' | 'name' | 'invalid'>('save');
   const rowRefs = useRef(new Map<string, HTMLElement>());
   const addRefs = useRef<Record<Section, HTMLDivElement | null>>({ match: null, exclude: null });
   const touched = useRef(new Set<string>());
@@ -288,8 +304,7 @@ function FeedBuilderForm({
 
   useEffect(() => {
     if (focusInvalid === 0) return;
-    const invalid = formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"], [data-error-focus]');
-    (invalid ?? firstAddButton('match'))?.focus();
+    (invalidControl(formRef.current) ?? firstAddButton('match'))?.focus();
   }, [focusInvalid]);
 
   // Also an effect because a save chosen in the leave dialog runs while the dialog still traps the focus.
@@ -323,6 +338,8 @@ function FeedBuilderForm({
     setErrors((current) => {
       const next = { ...current.fieldErrors };
       for (const key of Object.keys(patch)) delete next[key as keyof FeedFormFields];
+      // What was wrong with the audience says nothing once another visibility is chosen.
+      if ('visibility' in patch) delete next.audience;
       return { ...current, fieldErrors: next, formErrors: [] };
     });
     clearFeedback();
@@ -465,8 +482,14 @@ function FeedBuilderForm({
       return;
     }
     const result = validateFeedForm(form, limits, conditions, catalog, { detailsOnly, fields });
-    if (!result.valid) {
-      showInvalid(result);
+    // An overwrite sends the audience whether or not it changed, and a new feed sends it as a whole.
+    const sendsAudience = fields.visibility === 'restricted' && (!snapshot || overwriteVersion !== undefined || payload?.audience !== undefined);
+    const audienceBlocked = sendsAudience && hasUnsendableAudience(fields.audience, catalog);
+    if (!result.valid || audienceBlocked) {
+      const audienceErrors = audienceBlocked ? { audience: m['feeds.builder.audience_not_saveable']() } : {};
+      // The conflict dialog hands the focus back as it closes, after the errors are on screen.
+      if (overwriteVersion !== undefined) focusAfterConflict.current = 'invalid';
+      showInvalid({ ...result, fieldErrors: { ...result.fieldErrors, ...audienceErrors } });
       return;
     }
     setErrors(NO_ERRORS);
@@ -557,16 +580,40 @@ function FeedBuilderForm({
       </p>
     );
 
-  const rolesDisclosed = fields.visibility === 'workspace' && feedFormHasRoles(form);
+  const rolesDisclosed = fields.visibility !== 'private' && feedFormHasRoles(form);
   const visibilityOptions = [
     { value: 'private' as const, label: m['feeds.builder.visibility_private']() },
-    {
-      value: 'workspace' as const,
-      label: m['feeds.builder.visibility_workspace'](),
-      // Japanese sentences are written without a space between them.
-      help: [m['feeds.builder.visibility_workspace_help'](), m['feeds.builder.disclosure']()].join(getLocale() === 'ja' ? '' : ' '),
-    },
+    { value: 'restricted' as const, label: m['feeds.builder.visibility_restricted']() },
+    { value: 'workspace' as const, label: m['feeds.builder.visibility_workspace']() },
   ];
+  const shared = fields.visibility !== 'private';
+  const audienceError = fieldErrors.audience;
+  const audienceUnsendable = hasUnsendableAudience(fields.audience, catalog);
+  const audienceFields = (
+    <div role="group" aria-label={m['feeds.builder.visibility_restricted']()} className="min-w-0 space-y-1.5 py-1 pl-[25px]">
+      {audienceUnsendable && (
+        <Alert>
+          <AlertDescription>{m['feeds.builder.audience_blocked_banner']()}</AlertDescription>
+        </Alert>
+      )}
+      <FeedPeopleChips
+        users={fields.audience.users}
+        roles={fields.audience.roles}
+        limits={limits}
+        totalLimit={limits.maxAudience}
+        addLabel={m['feeds.builder.people_roles_add']()}
+        aria={audienceError ? { 'aria-invalid': true, 'aria-describedby': ids.audienceError } : {}}
+        resolve={resolve}
+        remember={remember}
+        roleChoices={roleChoices}
+        invalidRole={!!audienceError && fields.audience.roles.some((ref) => !selectableRole(catalog, ref))}
+        invalidPerson={!!audienceError && fields.audience.users.some((slot) => slot.user !== null && isGoneUser(slot.user))}
+        onUsersChange={(users) => changeFields({ audience: { ...fields.audience, users } })}
+        onRolesChange={(roles) => changeFields({ audience: { ...fields.audience, roles } })}
+      />
+      {fieldError(ids.audienceError, audienceError)}
+    </div>
+  );
 
   const feedHref = snapshot ? `/_feeds/${snapshot.id}` : '/_feeds';
 
@@ -679,42 +726,42 @@ function FeedBuilderForm({
 
           <fieldset className="min-w-0">
             <legend className={cn(HEADING, 'mb-2.5')}>{m['feeds.builder.visibility']()}</legend>
-            {visibilityOptions.map((option) => (
-              <label key={option.value} className="flex items-start gap-[9px] py-[3px] text-sm">
-                <input
-                  type="radio"
-                  name={ids.visibility}
-                  className="mt-0.5 size-4 shrink-0 accent-primary"
-                  value={option.value}
-                  checked={fields.visibility === option.value}
-                  onChange={() => changeFields({ visibility: option.value })}
-                  aria-label={option.label}
-                  aria-invalid={fieldErrors.visibility ? true : undefined}
-                  aria-describedby={
-                    [
-                      option.help ? ids.help : '',
-                      option.value === 'workspace' && rolesDisclosed ? ids.disclosure : '',
-                      fieldErrors.visibility ? ids.visibilityError : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' ') || undefined
-                  }
-                />
-                <span className="min-w-0">
-                  <span className="block">{option.label}</span>
-                  {option.help && (
-                    <span id={ids.help} className="block text-xs leading-[21px] text-muted-foreground">
-                      {option.help}
-                    </span>
-                  )}
-                  {option.value === 'workspace' && rolesDisclosed && (
-                    <span role="note" id={ids.disclosure} className="mt-1 block text-xs leading-[21px] text-muted-foreground">
-                      {m['feeds.builder.disclosure_roles']()}
-                    </span>
-                  )}
-                </span>
-              </label>
-            ))}
+            {visibilityOptions.map((option) => {
+              const checked = fields.visibility === option.value;
+              const describedBy = [
+                checked && shared ? ids.disclosure : '',
+                checked && rolesDisclosed ? ids.rolesDisclosure : '',
+                fieldErrors.visibility ? ids.visibilityError : '',
+              ];
+              return (
+                <Fragment key={option.value}>
+                  <label className="flex items-start gap-[9px] py-[3px] text-sm">
+                    <input
+                      type="radio"
+                      name={ids.visibility}
+                      className="mt-0.5 size-4 shrink-0 accent-primary"
+                      value={option.value}
+                      checked={checked}
+                      onChange={() => changeFields({ visibility: option.value })}
+                      aria-invalid={fieldErrors.visibility ? true : undefined}
+                      aria-describedby={describedBy.filter(Boolean).join(' ') || undefined}
+                    />
+                    <span className="min-w-0">{option.label}</span>
+                  </label>
+                  {option.value === 'restricted' && checked && audienceFields}
+                </Fragment>
+              );
+            })}
+            {shared && (
+              <p id={ids.disclosure} className="mt-2 text-xs leading-[21px] text-muted-foreground">
+                {m['feeds.builder.disclosure']()}
+              </p>
+            )}
+            {rolesDisclosed && (
+              <p role="note" id={ids.rolesDisclosure} className="mt-1 text-xs leading-[21px] text-muted-foreground">
+                {m['feeds.builder.disclosure_roles']()}
+              </p>
+            )}
             {fieldError(ids.visibilityError, fieldErrors.visibility)}
           </fieldset>
 
@@ -764,7 +811,8 @@ function FeedBuilderForm({
         onOverwrite={overwrite}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          (focusAfterConflict.current === 'name' ? nameRef : saveRef).current?.focus();
+          if (focusAfterConflict.current === 'invalid') invalidControl(formRef.current)?.focus();
+          else (focusAfterConflict.current === 'name' ? nameRef : saveRef).current?.focus();
         }}
       />
     </>

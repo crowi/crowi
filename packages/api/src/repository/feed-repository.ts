@@ -3,6 +3,11 @@ import type { FeedVisibility } from '@crowi/api-contract';
 import type { FeedPosition } from 'src/service/feed-cursor';
 import type { StoredFeedDefinition } from 'src/service/feed-query-plan';
 
+/** The users and Roles (ids) a restricted feed is shared with. */
+export type FeedSharedWith = Readonly<{ userIds: readonly string[]; roleIds: readonly string[] }>;
+/** Who is looking: a user and the Roles they are an explicit member of. */
+export type FeedViewer = Readonly<{ userId: string; roleIds: readonly string[] }>;
+
 /** A stored feed as plain values. The user references in `definition` are ids. */
 export type FeedRecord = Readonly<{
   id: string;
@@ -10,6 +15,8 @@ export type FeedRecord = Readonly<{
   name: string;
   description: string | null;
   visibility: FeedVisibility;
+  /** Empty for a row written without it. */
+  sharedWith: FeedSharedWith;
   definition: StoredFeedDefinition;
   version: number;
   createdAt: Date;
@@ -21,12 +28,14 @@ export type FeedCreateInput = Readonly<{
   name: string;
   description: string | null;
   visibility: FeedVisibility;
+  sharedWith?: FeedSharedWith;
   definition: StoredFeedDefinition;
 }>;
 export type FeedUpdateInput = Readonly<{
   name?: string;
   description?: string | null;
   visibility?: FeedVisibility;
+  sharedWith?: FeedSharedWith;
   definition?: StoredFeedDefinition;
 }>;
 export type FeedUpdateWriteResult =
@@ -39,6 +48,8 @@ export type FeedListReadInput = Readonly<{
   scope: 'mine' | 'shared' | 'all';
   position?: FeedPosition;
   limit: number;
+  /** The Roles `actorId` is a member of. */
+  roleIds: readonly string[];
 }>;
 export type FeedListReadResult = Readonly<{ rows: readonly FeedSummaryRecord[]; hasMore: boolean }>;
 
@@ -52,8 +63,11 @@ export type FeedRepository = Readonly<{
    */
   updateByOwner: (id: string, ownerId: string, patch: FeedUpdateInput, options?: Readonly<{ expectedVersion?: number }>) => Promise<FeedUpdateWriteResult>;
   deleteByOwner: (id: string, ownerId: string) => Promise<boolean>;
-  /** Deletes only a workspace feed and returns its owner; a private one is left and null is returned. */
-  deleteWorkspaceById: (id: string) => Promise<Readonly<{ ownerId: string }> | null>;
+  /**
+   * Deletes a workspace feed, or a restricted feed shared with `viewer`, in one write and returns its owner. Anything
+   * else is left and null is returned. The owner is not a condition.
+   */
+  deleteVisibleAsAdmin: (id: string, viewer: FeedViewer) => Promise<Readonly<{ ownerId: string }> | null>;
   countByOwner: (ownerId: string) => Promise<number>;
   /** Up to `limit` feeds `actorId` sees under `scope`, newest `updatedAt` then id first, older than `position`. */
   listVisible: (input: FeedListReadInput) => Promise<FeedListReadResult>;
