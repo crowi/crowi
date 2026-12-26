@@ -170,14 +170,24 @@ A feed is a saved definition of conditions, evaluated for each reader over the p
 
 | Route | Scope | Notes |
 | --- | --- | --- |
-| `GET /api/feeds` | `feeds:read` | Your own and workspace feeds, paged with `limit` and `cursor` |
-| `POST /api/feeds` | `feeds:write` | Create; a `workspace` feed also returns a `notice` about who can see its strings |
+| `GET /api/feeds` | `feeds:read` | Your own feeds and the `workspace` / `restricted` feeds you can open, paged with `limit` and `cursor` |
+| `POST /api/feeds` | `feeds:write` | Create; a `workspace` or `restricted` feed also returns a `notice` about who can see its strings |
 | `GET /api/feeds/schema` | `feeds:read` | The grammar, limits, available conditions and the roles you can select. A role's name is returned only to callers who can select it. An administrator's token with `roles:read` gets every role |
 | `POST /api/feeds/preview` | `feeds:read` and `pages:read` | Evaluate a definition without saving (60 requests per minute per user) |
 | `GET /api/feeds/{id}` | `feeds:read` | One feed with its definition; `404` when it is not visible to you |
 | `PATCH /api/feeds/{id}` | `feeds:write` | Owner only |
 | `DELETE /api/feeds/{id}` | `feeds:write` | Owner only |
 | `GET /api/feeds/{id}/items` | `feeds:read` and `pages:read` | `limit`, `cursor`, `since` |
+
+### Visibility (`visibility`) and audience (`audience`)
+
+`visibility` is `private` (the default), `restricted` or `workspace`. For `restricted`, send `audience` as `{ "users": [usernames], "roles": [role display names] }` in `POST` and `PATCH`. With `expectedRoleIds` (IDs in the same order as `roles`), a name that has moved to another role is refused. It takes 1 to 50 entries in total, and the creator's own name is dropped.
+
+- `audience` replaces the whole audience. Sending it for a feed that is not `restricted` answers `400`.
+- A `PATCH` that turns a feed `restricted` needs `audience`. Changing a `restricted` feed to another value removes the audience.
+- A validation failure answers `400`, with `audience` or `visibility` as the `fieldErrors` key.
+- `feed.audience` is returned only to the creator. List summaries do not carry it.
+- To someone who cannot open the feed, every route answers `404`.
 
 ### The keyword condition (`text`)
 
@@ -265,7 +275,7 @@ The tools a client sees after connecting to `/api/mcp`.
 | `crowi_create_feed` | Save a feed | `feeds:write` |
 | `crowi_update_feed` | Change a feed you own; with `notify`, change the Slack notification (owner only) or your own Crowi notification | `feeds:write` (Slack settings also need `pages:read`) |
 | `crowi_delete_feed` | Delete a feed you own | `feeds:write` |
-| `crowi_list_feeds` | List your own and workspace feeds | `feeds:read` |
+| `crowi_list_feeds` | List your own feeds and the shared feeds you can open | `feeds:read` |
 | `crowi_get_feed` | Read one feed with its definition | `feeds:read` |
 | `crowi_read_feed` | Read the pages of a feed (`cursor` / `since` / `unread` / `body` / `changes`) | `feeds:read` and `pages:read` |
 | `crowi_mark_feed_read` | Mark pages of a feed as read (`pages` or `all`; `cursor` continues `all`) | `feeds:read` and `pages:read` |

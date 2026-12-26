@@ -475,7 +475,18 @@ crowi feed preview --author-role "開発" --within 7d
 
 古い権限方式の Wiki ではロールの条件を使えず、ロールを含む定義の `preview` や `create`、ロールを含む保存済み feed の `read` は終了コード `6` になります。自分が選べないロールを含む feed を読むと、そのロールはメンバーのいないロールとして扱い、標準エラーに警告を出します。同じ作成者の条件にあるユーザーや「このフィードを見る人」は引き続き一致します。一致の条件がそのロールだけなら結果は 0 件になり、除外の条件がそのロールだけなら何も除かれません。`roles:read` を付けていないトークンで選べるのは、自分が所属するロールだけです。
 
-`workspace` の feed の名前、説明、パスの値、ユーザー名、キーワードは、その人が読めるページに関係なく、有効なすべてのユーザーに見えます。ロール名はそのロールを選べる人にだけ表示しますが、読めるページの作成者からロールの所属を推測できる場合があります。`create` と `edit` はその注意を表示します。`edit` は指定したものだけを変更し、`--clear-description` は説明を消します。
+`--visibility` は `private` (自分だけ、既定)、`restricted` (指定した人)、`workspace` (全員) のどれかです ([公開範囲と共有先](./search#公開範囲と共有先))。`restricted` の共有先は `--share-with-user <username>` と `--share-with-role <name>` で指定します。どちらも繰り返し指定でき、合わせて 50 件までです。
+
+```bash
+crowi feed create --name "開発の日報" --visibility restricted \
+  --share-with-user alice --share-with-role "開発" --file daily.json
+crowi feed edit <id> --share-with-user alice --share-with-user bob   # 共有先を丸ごと置き換える
+crowi feed edit <id> --visibility private                           # 共有をやめる
+```
+
+`edit` でどちらかのフラグを渡すと、共有先の全体を置き換えます。続けたい相手もすべて指定してください。`private` や `workspace` を指定した `--visibility` とは一緒に使えません。`feed show` が共有先を表示するのは、作った人だけです。
+
+`restricted` と `workspace` の feed の名前、説明、パスの値、ユーザー名、キーワードは、その人が読めるページに関係なく、開ける人すべてに見えます。ロール名はそのロールを選べる人にだけ表示しますが、読めるページの作成者からロールの所属を推測できる場合があります。`create` と `edit` はその注意を表示します。`edit` は指定したものだけを変更し、`--clear-description` は説明を消します。
 
 ### feed を定期的に読む
 

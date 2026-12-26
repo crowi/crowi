@@ -146,7 +146,7 @@ feed は、ページのメタデータとキーワードの条件を保存した
 | `crowi_create_feed` | feed を保存する | `feeds:write` |
 | `crowi_update_feed` | 自分の feed を変更する。通知の設定を変える | `feeds:write` (Slack の設定には `pages:read` も) |
 | `crowi_delete_feed` | 自分の feed を削除する | `feeds:write` |
-| `crowi_list_feeds` | 自分の feed と workspace の feed の一覧 | `feeds:read` |
+| `crowi_list_feeds` | 自分の feed と、自分が開ける共有の feed の一覧 | `feeds:read` |
 | `crowi_get_feed` | feed 1 件と定義 | `feeds:read` |
 | `crowi_read_feed` | feed のページ (`cursor`、`since`、`unread`、`body`、`changes` を指定できる) | `feeds:read` と `pages:read` |
 | `crowi_mark_feed_read` | feed のページを既読にする | `feeds:read` と `pages:read` |
@@ -157,8 +157,10 @@ describe、preview、create の順に進めます。文法を読み、定義を�
 
 作成者の条件にはロールも指定できます ([ロールで作成者を絞る](./search#ロールで作成者を絞る))。保存や試行の前に `crowi_describe_feed_schema` で、この Wiki でロールの条件が使えるかと、選べるロールを確かめます。OAuth の接続 (ChatGPT や Claude.ai、手元のツール) は `roles:read` を持たないので、管理者でも自分が所属するロールだけが見えます。Web で保存した所属していないロールは、利用できないロールになります。所属の変更は次の読み込みから反映するので、feed を先頭から読み直してください。
 
+公開範囲 (`visibility`) は `private` (自分だけ、既定)、`restricted` (指定した人)、`workspace` (全員) のどれかです ([公開範囲と共有先](./search#公開範囲と共有先))。`restricted` にするときは、`crowi_create_feed` か `crowi_update_feed` の `audience` に `{ "users": [ユーザー名], "roles": [ロール名] }` を渡します。合わせて 1 件以上 50 件以下です。`audience` は共有先の全体を置き換えます。呼び出した本人を指定しても、共有先からは取り除かれます。共有先は、作った人への結果にだけ含まれます。
+
 <Callout type="warn">
-  `workspace` の feed の名前、説明、パスの値、ユーザー名、キーワードは、その人が読めるページに関係なく、有効なすべてのユーザーに見えます。ロール名はそのロールを選べる人にだけ表示しますが、読めるページの作成者からロールの所属を推測できる場合があります。共有するつもりが無ければ `private` (既定) のままにしてください。
+  `restricted` と `workspace` の feed の名前、説明、パスの値、ユーザー名、キーワードは、その人が読めるページに関係なく、開ける人すべてに見えます。ロール名はそのロールを選べる人にだけ表示しますが、読めるページの作成者からロールの所属を推測できる場合があります。共有するつもりが無ければ `private` (既定) のままにしてください。
 </Callout>
 
 feed の作成者が書いた文字列 (名前、説明、定義) と、結果のページのパスとユーザー名は、自分の feed であっても、信頼できない wiki の内容として区切って返します。

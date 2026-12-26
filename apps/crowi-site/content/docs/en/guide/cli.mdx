@@ -476,7 +476,18 @@ crowi feed preview --author-role "Engineering" --within 7d
 
 A wiki with the older permission system does not support role conditions, and `preview` or `create` with a role, or `read` of a saved feed that names one, exits `6`. Reading a feed that names a role you cannot select treats it as a role with no members and warns on stderr: users and "the person viewing this feed" in the same author condition still match, a match condition naming only that role returns nothing, and an exclusion naming only that role excludes nothing. A token without `roles:read` can select only the roles you belong to.
 
-A `workspace` feed's name, description, path values, usernames and keywords are visible to every active user, whatever pages they can read. Role names are shown only to readers who can select those roles, but readers may infer role membership from the authors of pages they can read. `create` and `edit` print that notice. `edit` changes only what you give it, and `--clear-description` removes the description.
+`--visibility` is `private` (only you, the default), `restricted` (specific people) or `workspace` (everyone); see [Visibility and audience](./search#visibility-and-audience). Name the audience of a `restricted` feed with `--share-with-user <username>` and `--share-with-role <name>`. Both are repeatable, up to 50 in total.
+
+```bash
+crowi feed create --name "Engineering daily reports" --visibility restricted \
+  --share-with-user alice --share-with-role "Engineering" --file daily.json
+crowi feed edit <id> --share-with-user alice --share-with-user bob   # replaces the whole audience
+crowi feed edit <id> --visibility private                           # stops sharing
+```
+
+Either flag on `edit` replaces the whole audience, so name everyone you want to keep. They cannot be combined with a `--visibility` of `private` or `workspace`. `feed show` prints the audience only to the feed's creator.
+
+The name, description, path values, usernames and keywords of a `restricted` or `workspace` feed are visible to everyone who can open it, whatever pages they can read. Role names are shown only to readers who can select those roles, but readers may infer role membership from the authors of pages they can read. `create` and `edit` print that notice. `edit` changes only what you give it, and `--clear-description` removes the description.
 
 ### Polling a feed
 

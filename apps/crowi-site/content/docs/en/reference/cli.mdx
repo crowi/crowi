@@ -66,14 +66,14 @@ The scope names are the ones in the catalog on [HTTP API](./api). The default lo
 | `roles list` / `roles show <roleId>` / `roles usage <roleId>` / `roles members <roleId>` / `roles user <userId>` | Read Roles, where they are used, their members and a user's memberships (admin token) | `--after <id>` / `--limit <n>` (`list` / `usage` / `members`) | `roles:read` |
 | `roles plan create\|update\|delete\|member-add\|member-remove` | Store a proposal to change Roles and membership (approval is on the Web) | `--file <json>` (`-` for stdin) / `--dry-run` / `--idempotency-key <key>` / `--preview-digest <digest>` | `pages:read` / `roles:read` / `roles:propose` |
 | `me roles` | Show the Roles you belong to (explicit and implicit) | — | `pages:read` |
-| `feed list` | List your own and workspace feeds | `--scope <mine\|shared\|all>` / `--limit <n>` / `--cursor <c>` / `--format <mode>` / `--template <tpl>` | `feeds:read` |
+| `feed list` | List your own feeds and the shared feeds you can open | `--scope <mine\|shared\|all>` / `--limit <n>` / `--cursor <c>` / `--format <mode>` / `--template <tpl>` | `feeds:read` |
 | `feed show <id>` | Show a feed and its definition | — | `feeds:read` |
 | `feed read <id>` | Read the pages of a feed | `--since <cursor>` / `--cursor <c>` / `--limit <n>` / `--unread` / `--body` / `--changes` / `--format <mode>` / `--template <tpl>` | `feeds:read` / `pages:read` |
 | `feed mark-read <id> [page...]` | Mark pages of a feed as read; a `page` is `<page-id>` or `<page-id>@<revision-id>` | `--all` / `--cursor <c>` | `feeds:read` / `pages:read` |
 | `feed notify <id>` | Show or change the notification settings | `--crowi on\|off` / `--slack on\|off` / `--channel <name>` / `--timing daily\|weekly\|on-update` / `--time <HH:MM>` / `--timezone <IANA>` / `--content title-and-excerpt\|title-only` / `--page-scope everyone\|owner-readable` | `feeds:read` to show and for `--crowi`; `feeds:write` / `pages:read` to change Slack |
 | `feed preview` | Evaluate a definition without saving it | definition source / `--limit <n>` / `--cursor <c>` / `--format <mode>` / `--template <tpl>` | `feeds:read` / `pages:read` |
-| `feed create` | Save a feed | `--name <name>` (required) / `--description <text>` / `--visibility private\|workspace` / definition source | `feeds:write` |
-| `feed edit <id>` | Change a feed you own | `--name` / `--description` / `--clear-description` / `--visibility` / definition source | `feeds:write` |
+| `feed create` | Save a feed | `--name <name>` (required) / `--description <text>` / `--visibility private\|restricted\|workspace` / `--share-with-user <username>` / `--share-with-role <name>` / definition source | `feeds:write` |
+| `feed edit <id>` | Change a feed you own | `--name` / `--description` / `--clear-description` / `--visibility` / `--share-with-user` / `--share-with-role` / definition source | `feeds:write` |
 | `feed delete <id>` | Delete a feed you own | — | `feeds:write` |
 | `feed schema` | Print the grammar, limits and available conditions | — | `feeds:read` |
 
@@ -110,6 +110,8 @@ The definition for `preview`, `create` and `edit` comes from exactly one of `--f
 
 A second `--text` exits `6`. The keyword is 1 to 200 characters after trimming, without control characters. When the server cannot use keyword conditions, `preview`, `create` and an `edit` that replaces the definition print the reason and exit `6`; `read` of a saved feed warns that the condition was not evaluated (`not evaluated`). When the search engine cannot be reached, the command fails with the `503` message. A page of results with no pages but a `Continue:` line has more to read.
 
+`--visibility` is `private` (the default), `restricted` or `workspace`. Name the audience of a `restricted` feed with `--share-with-user <username>` and `--share-with-role <name>` (both repeatable, up to 50 in total). Either one on `edit` replaces the whole audience. Combined with a `--visibility` other than `restricted`, they exit `6` before anything is sent. Making a feed `restricted` without naming anyone, or naming someone who cannot be resolved, is refused by the server and also exits `6`.
+
 `--author-role <name>` takes a role's display name. With `--author` they form one author condition that matches either. Excluding a role, and checking IDs (`expectedRoleIds`, IDs in the same order as `roles`, which rejects a name that has moved to another role), need JSON.
 
 ```json
@@ -125,7 +127,7 @@ On a wiki without role conditions, `preview`, `create` and `edit` with a definit
 
 `list` and `read` take `--format` / `--template` like `ls`. `read` adds `Continue:` and `Newest:` lines to human output and warns on stderr when some clauses could not be evaluated. `--json` prints the server response unchanged, except that `read` with `--body` or `--changes` adds `body` and `changes` to the items and an `enrichment` object with the counts of what was and was not added.
 
-A `404` means two things. For `show`, `read`, `edit`, `delete`, `mark-read` and `notify` it is a feed you cannot see (missing, deleted, or someone else's private one): `feed not found: <id>`, exit `4` (for `mark-read` and `notify` the message also says the instance may not support the command). For `schema`, `list`, `preview` and `create` it is a server without feeds, and the message says the instance may not support the command (also exit `4`). Changing or deleting a workspace feed you do not own exits `3` with the server's message.
+A `404` means two things. For `show`, `read`, `edit`, `delete`, `mark-read` and `notify` it is a feed you cannot see (missing, deleted, someone else's private one, or a restricted one not shared with you): `feed not found: <id>`, exit `4` (for `mark-read` and `notify` the message also says the instance may not support the command). For `schema`, `list`, `preview` and `create` it is a server without feeds, and the message says the instance may not support the command (also exit `4`). Changing or deleting a feed you can open but do not own exits `3` with the server's message.
 
 ## Page access in JSON
 
