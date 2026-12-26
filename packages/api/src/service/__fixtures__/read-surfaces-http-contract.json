@@ -127,7 +127,7 @@
   "POST /me/two-factor/backup-codes/regenerate": "7f458a11b53ed886491b74814c39b75448528679c374b4eb1dc5e2be2a020f88",
   "POST /me/two-factor/setup": "3624976455658cd535fb78998c0a63677796c5ac5b3433e1bea22c8ddf3b2f7d",
   "POST /me/two-factor/setup/confirm": "5b1cd51df4ae256675d0124e253cd55911b83690973b06f098c1957bb57a5722",
-  "POST /notifications/read": "87b5fd40800bfe787d5f0804bed2e7f04f3950c0c1c1eaaa22a6290426d2ecc8",
+  "POST /notifications/read": "4253497195863e59ea58ad37972d34ac8797c5e035b19db20f57f319fa37dce8",
   "POST /notifications/{id}/open": "417d3f5591b11d414fede3fed5dcb7a05da845c9120f9d472f8b1d2b6646dbb9",
   "POST /oauth/authorize": "1e11dd9a009b816c9d3a003e8a3dafcb1856be41925afe0092cbffb1ac9431fe",
   "POST /oauth/device/authorize": "9ace2d98083140ca4d91db577773d95bb1063d75f75f63ea7619fb4d81795910",

@@ -22,11 +22,12 @@ Three things create a notification.
 
 ## Notification states
 
-A notification is unread, read, or opened.
+A notification is unread or opened.
 
 - The **unread badge** on the notification bell counts the unread ones.
-- "Mark all as read" in the notification list marks the unread ones read and
-  clears the badge.
+- "Mark all as read" in the notification list marks every notification as
+  opened. The badge and the unread marks on the rows are
+  cleared.
 - Opening an individual notification marks that one as opened.
 
 ## The notification bell
@@ -35,12 +36,12 @@ A **notification bell** is shown in the screen header.
 
 - When there are unread notifications, the bell icon gets a badge with the
   unread count (100 or more is shown as `99+`).
-- The unread count is **refreshed automatically every 30 seconds** while the
-  tab is active.
+- The unread count is refreshed automatically when a notification arrives
+  and when you come back to the tab.
 - Clicking the bell opens a dropdown that lists the latest notifications. The
   notification list is loaded when the dropdown is opened.
-- "Mark all as read" at the top of the dropdown marks unread notifications as
-  read in bulk.
+- "Mark all as read" at the top of the dropdown marks every notification as
+  opened.
 - Clicking an individual notification marks it opened and takes you to the
   page.
 
