@@ -189,7 +189,7 @@ feed の作成者が書いた文字列 (名前、説明、定義) と、結果�
 
 `crowi_update_feed` の `notify` で、feed の[通知](./notifications)を変えます。`notify` はほかの項目と同じ呼び出しに入れられません。`slack` と `crowi` はどちらか一方を指定します。
 
-- `notify.slack` — Slack への通知 (`enabled`、`channel`、`timing`、`timeOfDay`、`timeZone`、`content`、`pageScope`)。変えられるのは feed の作成者だけで、`pages:read` も要ります。`channel` は公開チャンネルの名前で指定します。`timeOfDay` は `timeZone` の時刻で、設定するまでは UTC です。
+- `notify.slack` — Slack への通知 (`enabled`、`channel`、`timing`、`timeOfDay`、`timeZone`、`content`、`pageScope`)。変えられるのは feed の作成者だけで、`pages:read` も要ります。`channel` は公開チャンネル、または自分と Crowi のアプリが入っている非公開チャンネルの名前で指定します。`timeOfDay` は `timeZone` の時刻で、設定するまでは UTC です。
 - `notify.crowi` — 自分への Crowi の通知のオン・オフ。読める feed なら、自分のものでなくても変えられます。
 
 <Callout type="warn">

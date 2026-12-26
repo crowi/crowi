@@ -54,7 +54,13 @@ description: CrowiPlugin / PluginContext / 拡張ポイント / スキーママ�
 - `retryable` は同じ配信をすぐ後にやり直すかを決めます。`not-configured` / `channel-unavailable` / `rejected` / `unsupported` が続くと、コアはそのフィードの通知を停止します。
 - コアは 60 秒で打ち切ります。配信は少なくとも 1 回なので、まれに同じ内容が 2 回届きます。
 
-`registerFeedChannelDirectory` で登録する `FeedChannelDirectory.listChannels()` は、送り先の一覧を返します。例外を投げず、`{ ok: true, channels: [{ id, name, isMember }], truncated }` か `{ ok: false, code }` を返します。`truncated` は、返した件数より多くのチャンネルがあるときに `true` にします。一覧を読めるのはフィードを作った人だけで、認可はコアが行います。
+`registerFeedChannelDirectory` で登録する `FeedChannelDirectory` は、3 つのメソッドを持ちます。どれも例外を投げず、結果を返します。
+
+- `listChannels({ viewerEmail })` — 送り先の一覧。`{ ok: true, channels: [{ id, name, isMember, isPrivate }], truncated, privateChannels }` か `{ ok: false, code }`。`privateChannels` は `included` / `app-update-needed` / `no-email` / `no-slack-user` / `unavailable` のいずれかで、非公開チャンネルを含められたか、含められない理由を表します。`truncated` は、返した件数より多くのチャンネルがあるときに `true` にします。
+- `resolveChannel({ id, viewerEmail })` — 保存するときに名前と `isPrivate` を取り直す。`{ ok: true, channel }` か `{ ok: false, code }`。選べないチャンネルは、理由を区別せず `not-selectable` を返します。
+- `inspectChannel({ id })` — 定期送信の直前に `isPrivate` と名前を確かめる。アーカイブ済みのチャンネルでも返します。
+
+非公開チャンネルは `isMember: true` にします。`viewerEmail` は本人確認の済んだメールアドレス (無ければ `null`) で、`null` のときは非公開チャンネルを返しません。**メールアドレスは、応答・ログ・エラーに書かないでください。** 一覧を読めるのはフィードを作った人だけで、認可はコアが行います。
 
 ### ストレージの条件付き取得と部分取得 (`openRead`)
 

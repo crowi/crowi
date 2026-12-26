@@ -77,6 +77,8 @@ The scope names are the ones in the catalog on [HTTP API](./api). The default lo
 | `feed delete <id>` | Delete a feed you own | — | `feeds:write` |
 | `feed schema` | Print the grammar, limits and available conditions | — | `feeds:read` |
 
+`feed notify --channel` takes a channel name: a public channel, or a private one that both you and the Crowi app are in. The name of a private channel is shown to the feed's creator only; others see `private channel`.
+
 `mv` and `rm` generate a key (an Idempotency-Key) for each run, attach it to the request, and print it to stderr as `Idempotency-Key: <key>` before the request is sent. If the same request reaches the server twice over an unreliable connection it is only applied once. Running the command again without a key is a separate operation: running `rm /some/page` twice attempts two deletes. To continue an operation, run it again with the same arguments and `--idempotency-key <key>` (see "An operation that was accepted but not finished" below).
 
 ### Moving and deleting under page-level permissions

@@ -527,7 +527,7 @@ crowi feed notify <id> --slack on --channel general --timing daily --time 09:00 
 crowi feed notify <id> --crowi off
 ```
 
-Slack の設定のフラグは `--slack on|off`、`--channel <名前>` (公開チャンネル)、`--timing daily|weekly|on-update`、`--time HH:MM`、`--timezone <IANA の名前>`、`--content title-and-excerpt|title-only`、`--page-scope everyone|owner-readable` です。変えられるのは feed の作成者だけです。オフの通知を `--slack on` でオンにするときに `--timezone` を指定せず、保存されているタイムゾーンが UTC のままなら、この端末のタイムゾーンを設定します。`--crowi on|off` は自分への Crowi の通知で、Slack のフラグと同時には指定できません。
+Slack の設定のフラグは `--slack on|off`、`--channel <名前>` (公開チャンネル、または自分と Crowi のアプリが入っている非公開チャンネル)、`--timing daily|weekly|on-update`、`--time HH:MM`、`--timezone <IANA の名前>`、`--content title-and-excerpt|title-only`、`--page-scope everyone|owner-readable` です。変えられるのは feed の作成者だけです。オフの通知を `--slack on` でオンにするときに `--timezone` を指定せず、保存されているタイムゾーンが UTC のままなら、この端末のタイムゾーンを設定します。`--crowi on|off` は自分への Crowi の通知で、Slack のフラグと同時には指定できません。
 
 <Callout type="warn">
   `--page-scope owner-readable` は、feed の作成者が読めるページをすべてそのチャンネルに送ります。チャンネルのメンバーが読めないページも含まれ、送った内容は取り消せません。

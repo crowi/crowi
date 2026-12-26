@@ -528,7 +528,7 @@ crowi feed notify <id> --slack on --channel general --timing daily --time 09:00 
 crowi feed notify <id> --crowi off
 ```
 
-The Slack flags are `--slack on|off`, `--channel <name>` (a public channel), `--timing daily|weekly|on-update`, `--time HH:MM`, `--timezone <IANA name>`, `--content title-and-excerpt|title-only` and `--page-scope everyone|owner-readable`. Only the owner of the feed can change them. When `--slack on` switches the notification on without `--timezone` and the stored time zone is still UTC, the time zone of your machine is set. `--crowi on|off` is your own Crowi notification and cannot be combined with the Slack flags.
+The Slack flags are `--slack on|off`, `--channel <name>` (a public channel, or a private one that you and the Crowi app are in), `--timing daily|weekly|on-update`, `--time HH:MM`, `--timezone <IANA name>`, `--content title-and-excerpt|title-only` and `--page-scope everyone|owner-readable`. Only the owner of the feed can change them. When `--slack on` switches the notification on without `--timezone` and the stored time zone is still UTC, the time zone of your machine is set. `--crowi on|off` is your own Crowi notification and cannot be combined with the Slack flags.
 
 <Callout type="warn">
   `--page-scope owner-readable` sends every page the feed owner can read to the channel, including pages its members cannot read, and what has been sent cannot be taken back.

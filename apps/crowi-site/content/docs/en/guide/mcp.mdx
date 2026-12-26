@@ -189,7 +189,7 @@ A morning summary of unread pages goes like this, for example (to run it at a se
 
 `notify` of `crowi_update_feed` changes the [notifications](./notifications) of a feed. It cannot be sent in the same call as other fields, and takes exactly one of `slack` and `crowi`.
 
-- `notify.slack` — the notification to Slack (`enabled`, `channel`, `timing`, `timeOfDay`, `timeZone`, `content`, `pageScope`). Only the owner of the feed can change it, and it also needs `pages:read`. `channel` is the name of a public channel. `timeOfDay` is read in `timeZone`, which is UTC until set.
+- `notify.slack` — the notification to Slack (`enabled`, `channel`, `timing`, `timeOfDay`, `timeZone`, `content`, `pageScope`). Only the owner of the feed can change it, and it also needs `pages:read`. `channel` is the name of a public channel, or of a private one that you and the Crowi app are in. `timeOfDay` is read in `timeZone`, which is UTC until set.
 - `notify.crowi` — your own Crowi notification, on or off. It works on any feed you can read, yours or not.
 
 <Callout type="warn">

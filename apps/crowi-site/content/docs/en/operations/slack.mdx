@@ -48,7 +48,7 @@ button. The manifest embeds:
 - `event_subscriptions.request_url` = `{CLIENT_URL}/api/plugins/@crowi/plugin-slack/events`
 - subscribed bot events = `link_shared`
 - unfurl domains = this Crowi instance's host
-- OAuth scopes (least-privilege) = `links:read` / `links:write` / `chat:write` / `channels:read`
+- OAuth scopes (least-privilege) = `links:read` / `links:write` / `chat:write` / `channels:read` / `groups:read` / `users:read` / `users:read.email`
 
 ### 3. Create your own Slack App
 
@@ -90,23 +90,33 @@ the title, excerpt, breadcrumb, and last-updated time, you're done. Sharing a fo
 
 The new pages of a saved feed can be sent to a Slack channel, gathered into one message. The settings belong to each feed, and the person who created the feed makes them from "Notifications" on the feed's screen ([Notifications](../guide/notifications)). Administrators have nothing to set per feed.
 
-The scopes involved are `chat:write` for posting and `channels:read` for listing channels.
+| Scope | Used for |
+|---|---|
+| `chat:write` | Posting the digest |
+| `channels:read` | Listing public channels and checking a destination |
+| `groups:read` | Listing and checking the private channels the app is in |
+| `users:read` / `users:read.email` | Finding the Slack account of a feed's creator from their confirmed email address |
 
 ### Adding the scope to the Slack app and reinstalling
 
-Update a Slack app that was created from a manifest without `channels:read`:
+Update a Slack app that was created from a manifest without `channels:read`, or without `groups:read`, `users:read` and `users:read.email` (needed for private channels):
 
 1. In the Slack settings of the admin screen, click **"Generate Slack App manifest"** and copy the JSON.
 2. Open the app in [Your Apps](https://api.slack.com/apps), replace the contents of **"App Manifest"** with the copied JSON, and save.
 3. From **"Install App"**, reinstall the app to the workspace (approving the new permission). If the Bot User OAuth Token changed, enter the new one in the Slack settings of the admin screen.
 
-Until you reinstall, the token already issued keeps its earlier scopes. Link unfurling keeps working; only the channel list is unavailable.
+Until you reinstall, the token already issued keeps its earlier scopes. Link unfurling, and listing, saving and sending to public channels, keep working (an app that also lacks `channels:read` cannot read the channel list). Private channels are not listed and cannot be chosen until you reinstall.
 
 ### Destination channels
 
-- The list holds public channels only (archived ones excluded, up to 5,000). **Private channels are not listed, so they cannot be a destination.** When there are too many channels to read them all, the settings screen says that only some are listed. A destination already saved stays, even if it is not in the list.
+- The list holds public channels (archived ones excluded, up to 5,000) and private channels. A private channel is listed only when **the person who created the feed is in it in Slack and the Crowi app is in it too** (up to 500). Not even an administrator can choose a private channel they are not in. Group and direct messages cannot be chosen.
+- Listing private channels needs the creator's Crowi email address to be confirmed and a Slack account with the same address. A match with the app's own bot account counts as no account. An account on a wiki in use for a while may have an unconfirmed address: resetting the password once confirms it (confirming an email change does too; an address changed by an administrator is unconfirmed again).
+- The name and id of a private channel are shown to the feed's creator only. Everyone else sees "private channel".
+- Sending continues after the creator leaves the channel. To stop it, someone in the channel removes the app in Slack.
+- When a public channel turns private (or the reverse), it is checked just before the next scheduled send and the way it is shown is corrected.
+- When there are too many channels to read them all, the settings screen says that only some are listed. A destination already saved stays, even if it is not in the list.
 - The app cannot post to a channel it has not joined. Add it to the destination channel in Slack (`/invite @app-name` in the channel). The settings screen says so when you choose a channel the app is not in. Sending fails until it is added.
-- Sending to a channel that was made private or archived after it was chosen fails. When a failure that will not go away repeats, the feed's Slack notification is paused and its creator is told in the bell.
+- Sending to a channel that was archived after it was chosen, or that the app was removed from, fails. When a failure that will not go away repeats, the feed's Slack notification is paused and its creator is told in the bell.
 
 ### When the list cannot be read
 
@@ -143,8 +153,8 @@ the reader's own page permissions into account.
 | Slack reports a verification error | Is `request_url` reachable from the internet (dev needs a tunnel)? Is the signing secret entered correctly? |
 | A "No preview available for this link." card appears | Working as intended — no preview could be produced: no page every signed-in user can read exists at that path or below it. Links shaped like a page ID (a single segment of 24 hex digits) are never treated as folders. The same card appears when the folder lookup fails |
 | A folder card appears but the folder listing says it is unavailable | The card only says that pages readable by everyone exist below the folder; a portal that the viewer cannot read makes the listing unavailable |
-| A feed's notification channel cannot be chosen | Does the Slack app have `channels:read` (reinstall as above)? Is the Bot User OAuth Token correct? |
-| A feed notification does not arrive | Has the app been added to the destination channel? Has the channel been made private or archived? See the last failure reason on the settings screen |
+| A feed's notification channel cannot be chosen | Does the Slack app have `channels:read` (reinstall as above)? Is the Bot User OAuth Token correct? A private channel also needs `groups:read`, `users:read`, `users:read.email` and a confirmed email address |
+| A feed notification does not arrive | Has the app been added to the destination channel? Has the channel been archived, or the app removed from it? See the last failure reason on the settings screen |
 | Config changes don't take effect | `reconfigure` runs on save, so changes are normally live. Re-paste the bot token and save again |
 
 ## Related pages
