@@ -1,5 +1,12 @@
 import { FeedNotificationSettingsResponseSchema } from '@crowi/api-contract';
-import type { FeedDigest, FeedDigestDriver, FeedDigestSendResult } from '@crowi/plugin-api';
+import type {
+  FeedChannelDirectory,
+  FeedChannelResolveResult,
+  FeedDigest,
+  FeedDigestDriver,
+  FeedDigestFailureCode,
+  FeedDigestSendResult,
+} from '@crowi/plugin-api';
 import { Types } from 'mongoose';
 import { DriverRegistry } from 'src/plugin/registries';
 import { collectionOf, joinRole, makeRole } from 'src/test/authorization-fixtures';
@@ -10,7 +17,14 @@ import { createJwtUtil } from 'src/util/jwt';
 import request from 'supertest';
 
 const definition = { schemaVersion: 1, match: [{ field: 'path', op: 'prefix', values: ['/feed-notify'] }], sort: { by: 'updatedAt', dir: 'desc' } };
-const channel = { id: 'C0123456', name: 'daily' };
+const channel = { id: 'C0123456' };
+/** What Slack says each id is; an id not listed cannot be chosen. */
+const SLACK: Record<string, { name: string; isPrivate: boolean }> = {
+  C0123456: { name: 'daily', isPrivate: false },
+  C9999999: { name: 'other', isPrivate: false },
+  G0000001: { name: 'dev-leads', isPrivate: true },
+};
+const destination = { id: channel.id, name: 'daily' };
 const NOT_FOUND = { error: { code: 'NOT_FOUND', message: 'Feed not found' } };
 
 describe('Routes /api/feeds/{id}/notify', () => {
@@ -26,10 +40,25 @@ describe('Routes /api/feeds/{id}/notify', () => {
       return reply;
     },
   };
-  const installDriver = (installed: boolean) => {
+  /** A failure for every id while set. */
+  let resolveFailure: FeedDigestFailureCode | null;
+  const resolveFromSlack = async ({ id }: { id: string; viewerEmail: string | null }): Promise<FeedChannelResolveResult> => {
+    if (resolveFailure) return { ok: false, code: resolveFailure };
+    const found = SLACK[id];
+    return found ? { ok: true, channel: { id, isMember: true, ...found } } : { ok: false, code: 'not-selectable' };
+  };
+  const resolveChannel = jest.fn(resolveFromSlack);
+  const directory: FeedChannelDirectory = {
+    listChannels: async () => ({ ok: true, channels: [], truncated: false, privateChannels: 'included' }),
+    resolveChannel,
+    inspectChannel: jest.fn(async () => ({ ok: false as const, code: 'transient' as const })),
+  };
+  const installDriver = (installed: boolean, withDirectory = true) => {
     const feedDigest = new DriverRegistry<FeedDigestDriver>('feed digest');
     if (installed) feedDigest.register('slack', driver, 'test');
-    crowi.pluginRegistries = { ...(originalRegistries as NonNullable<typeof originalRegistries>), feedDigest };
+    const feedChannel = new DriverRegistry<FeedChannelDirectory>('feed channel');
+    if (withDirectory) feedChannel.register('slack', directory, 'test');
+    crowi.pluginRegistries = { ...(originalRegistries as NonNullable<typeof originalRegistries>), feedDigest, feedChannel };
   };
 
   beforeAll(async () => {
@@ -44,6 +73,8 @@ describe('Routes /api/feeds/{id}/notify', () => {
   beforeEach(async () => {
     sent = [];
     reply = { ok: true };
+    resolveFailure = null;
+    resolveChannel.mockClear();
     installDriver(true);
     for (const name of ['Feed', 'FeedNotification', 'FeedNotificationPref', 'FeedDelivery'] as const) await crowi.model(name).deleteMany({});
   });
@@ -128,7 +159,8 @@ describe('Routes /api/feeds/{id}/notify', () => {
     const cases: [object, string][] = [
       [{ timeOfDay: '25:00' }, 'timeOfDay'],
       [{ timeZone: 'Mars/Olympus' }, 'timeZone'],
-      [{ channel: { id: 'x', name: 'n' } }, 'channel'],
+      [{ channel: { id: 'x' } }, 'channel'],
+      [{ channel: { id: 'C0123456', name: 'daily' } }, 'channel'],
       [{ enabled: true }, 'channel'],
     ];
     for (const [body, key] of cases) {
@@ -147,7 +179,7 @@ describe('Routes /api/feeds/{id}/notify', () => {
     expect(enabled).toMatchObject({ enabled: true, cursorId: null });
     // Enabling with a time zone is itself a schedule change.
     await crowi.model('FeedNotification').updateOne({ feed: enabled?.feed }, { $set: { scheduleChangedAt: null } });
-    await patchSlack(id, { channel: { id: 'C9999999', name: 'other' } });
+    await patchSlack(id, { channel: { id: 'C9999999' } });
     expect((await row(id))?.scheduleChangedAt).toBeNull();
     for (const change of [{ timeOfDay: '18:00' }, { timing: 'weekly' }, { timeZone: 'UTC' }]) {
       const before = Date.now();
@@ -177,7 +209,7 @@ describe('Routes /api/feeds/{id}/notify', () => {
 
     await patchSlack(id, { content: 'title_only' });
     expect(await row(id)).toMatchObject({ retryNotBefore, consecutivePermanentFailures: 2 });
-    await patchSlack(id, { channel: { id: 'C9999999', name: 'other' } });
+    await patchSlack(id, { channel: { id: 'C9999999' } });
     expect(await row(id)).toMatchObject({ retryNotBefore: null, consecutivePermanentFailures: 0 });
   });
 
@@ -218,7 +250,7 @@ describe('Routes /api/feeds/{id}/notify', () => {
 
     const ok = await test();
     expect([ok.status, ok.body]).toEqual([200, { ok: true }]);
-    expect(sent[0]).toMatchObject({ test: true, locale: 'ja', slotKey: 'test', destination: channel, totalItems: 1 });
+    expect(sent[0]).toMatchObject({ test: true, locale: 'ja', slotKey: 'test', destination, totalItems: 1 });
     expect(sent[0].items[0]).toMatchObject({ path: '/feed-notify/one', title: 'one', author: 'Notify Owner', excerpt: 'An opening sentence.' });
     const limited = await test();
     expect(limited.status).toBe(429);
@@ -236,6 +268,116 @@ describe('Routes /api/feeds/{id}/notify', () => {
     expect(await row(id)).toMatchObject({ cursorId: null, consecutiveFailures: 0, paused: null });
     expect(await crowi.model('FeedDelivery').countDocuments({})).toBe(0);
     expect(await readState()).toEqual(before);
+    expect(directory.inspectChannel).not.toHaveBeenCalled();
+  });
+
+  it('stores the name and visibility it reads from Slack, asking only when the channel changes or the feed is turned on', async () => {
+    const id = await createFeed();
+    expect((await patchSlack(id, { channel })).status).toBe(200);
+    expect((await row(id))?.channel).toEqual({ id: channel.id, name: 'daily', isPrivate: false });
+    expect(resolveChannel).toHaveBeenCalledTimes(1);
+
+    for (const change of [{ channel }, { timeOfDay: '18:00' }, { content: 'title_only' }, { pageScope: 'owner_readable' }]) {
+      expect((await patchSlack(id, change)).status).toBe(200);
+    }
+    expect(resolveChannel).toHaveBeenCalledTimes(1);
+
+    // Turning it on asks again although the channel is stored as public.
+    SLACK[channel.id] = { name: 'daily', isPrivate: true };
+    try {
+      expect((await patchSlack(id, { enabled: true })).status).toBe(200);
+      expect(resolveChannel).toHaveBeenCalledTimes(2);
+      expect((await row(id))?.channel).toEqual({ id: channel.id, name: 'daily', isPrivate: true });
+    } finally {
+      SLACK[channel.id] = { name: 'daily', isPrivate: false };
+    }
+  });
+
+  it('takes a confirmed address to Slack, never an unconfirmed one', async () => {
+    const id = await createFeed();
+    const User = crowi.model('User');
+    await patchSlack(id, { channel });
+    expect(resolveChannel).toHaveBeenLastCalledWith({ id: channel.id, viewerEmail: null });
+    await User.updateOne({ _id: owner.user._id }, { $set: { emailConfirmedAt: new Date() } });
+    try {
+      await patchSlack(id, { channel: { id: 'C9999999' } });
+      expect(resolveChannel).toHaveBeenLastCalledWith({ id: 'C9999999', viewerEmail: 'feed-notify-owner@example.com' });
+    } finally {
+      await User.updateOne({ _id: owner.user._id }, { $set: { emailConfirmedAt: null } });
+    }
+  });
+
+  it('refuses a channel that cannot be chosen, and a channel Slack cannot be asked about, without saving', async () => {
+    const id = await createFeed();
+    await patchSlack(id, { channel });
+    const before = await row(id);
+    const refused = { error: { code: 'VALIDATION_ERROR', details: { fieldErrors: { channel: ['This channel cannot be chosen.'] } } } };
+    // Unknown, or one the plugin refuses for any reason: one answer for all.
+    for (const unknown of ['C0000000', 'G7777777']) {
+      const res = await patchSlack(id, { channel: { id: unknown } });
+      expect(res.status).toBe(400);
+      expect(res.body).toMatchObject(refused);
+    }
+    const unavailable = { error: { code: 'SERVICE_UNAVAILABLE' } };
+    for (const code of ['not-configured', 'transient', 'rate-limited', 'unsupported'] as const) {
+      resolveFailure = code;
+      const res = await patchSlack(id, { channel: { id: 'C9999999' } });
+      expect(res.status).toBe(503);
+      expect(res.body).toMatchObject(unavailable);
+    }
+    installDriver(true, false);
+    const res = await patchSlack(id, { channel: { id: 'C9999999' } });
+    expect([res.status, res.body.error.code]).toEqual([503, 'SERVICE_UNAVAILABLE']);
+    // Nothing needs asking here, so no directory is needed.
+    expect((await patchSlack(id, { content: 'title_only' })).status).toBe(200);
+    expect((await row(id))?.channel).toEqual(before?.channel);
+  });
+
+  // AC-14: to an app without the private-channel scopes, a private channel does not exist.
+  it('saves and sends to a public channel without the private scopes, and refuses a private id like an unknown one', async () => {
+    const id = await createFeed();
+    resolveChannel.mockImplementation(async ({ id: channelId }) =>
+      channelId === channel.id
+        ? { ok: true, channel: { id: channelId, name: 'daily', isMember: true, isPrivate: false } }
+        : { ok: false, code: 'not-selectable' },
+    );
+    jest.mocked(directory.inspectChannel).mockResolvedValue({ ok: false, code: 'unsupported' });
+    try {
+      expect((await patchSlack(id, { enabled: true, channel })).status).toBe(200);
+      expect((await api('post', `/feeds/${id}/notify/slack/test`, owner.accessToken)).body).toEqual({ ok: true });
+      expect(sent[0]).toMatchObject({ destination });
+
+      const unknown = await patchSlack(id, { channel: { id: 'C0000000' } });
+      const hidden = await patchSlack(id, { channel: { id: 'G0000001' } });
+      expect([hidden.status, hidden.body]).toEqual([400, unknown.body]);
+      expect((await row(id))?.channel).toMatchObject({ id: channel.id });
+    } finally {
+      resolveChannel.mockImplementation(resolveFromSlack);
+      jest.mocked(directory.inspectChannel).mockResolvedValue({ ok: false, code: 'transient' });
+    }
+  });
+
+  it('shows a private channel to the owner only', async () => {
+    const id = await createFeed();
+    expect((await patchSlack(id, { enabled: true, channel: { id: 'G0000001' } })).status).toBe(200);
+
+    const own = await api('get', `/feeds/${id}/notify`, owner.accessToken);
+    expect(own.body.slack.channel).toEqual({ id: 'G0000001', name: 'dev-leads', isPrivate: true });
+    const theirs = await api('get', `/feeds/${id}/notify`, other.accessToken);
+    expect(theirs.body.slack.channel).toEqual({ id: null, name: null, isPrivate: true });
+    expect(FeedNotificationSettingsResponseSchema.safeParse(theirs.body).success).toBe(true);
+    for (const path of [`/feeds/${id}/notify`, `/feeds/${id}`, '/feeds']) {
+      const text = JSON.stringify((await api('get', path, other.accessToken)).body);
+      expect(text).not.toContain('dev-leads');
+      expect(text).not.toContain('G0000001');
+    }
+    expect((await api('get', `/feeds/${id}`, other.accessToken)).body.feed.slack).toMatchObject({ channelName: null, channelPrivate: true });
+    expect((await api('get', `/feeds/${id}`, owner.accessToken)).body.feed.slack).toMatchObject({ channelName: 'dev-leads', channelPrivate: true });
+
+    // A row from before `isPrivate` reads as public.
+    await crowi.model('FeedNotification').updateOne({ feed: new Types.ObjectId(id) }, { $unset: { 'channel.isPrivate': '' } });
+    const legacy = await api('get', `/feeds/${id}/notify`, other.accessToken);
+    expect(legacy.body.slack.channel).toEqual({ id: 'G0000001', name: 'dev-leads', isPrivate: false });
   });
 
   it('requires pages:read to change what is sent', async () => {

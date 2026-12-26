@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { FEED_NOTIFICATION_LIMITS, UpdateFeedCrowiNotificationRequestSchema, UpdateFeedSlackNotificationRequestSchema } from './feed-notification';
+import {
+  FEED_NOTIFICATION_LIMITS,
+  FeedSlackChannelSchema,
+  FeedSlackChannelViewSchema,
+  UpdateFeedCrowiNotificationRequestSchema,
+  UpdateFeedSlackNotificationRequestSchema,
+} from './feed-notification';
 
 const parse = (value: unknown) => UpdateFeedSlackNotificationRequestSchema.safeParse(value);
 const pathsOf = (value: unknown) => {
@@ -9,7 +15,7 @@ const pathsOf = (value: unknown) => {
   assert.equal(result.success, false);
   return result.success ? [] : result.error.issues.map((issue) => issue.path[0]);
 };
-const channel = { id: 'C0123456', name: 'daily' };
+const channel = { id: 'C0123456' };
 
 describe('schemas/feed-notification', () => {
   it('accepts HH:MM only', () => {
@@ -22,18 +28,34 @@ describe('schemas/feed-notification', () => {
     for (const timeZone of ['', 'Mars/Olympus', 'x'.repeat(65)]) assert.ok(pathsOf({ timeZone }).every((key) => key === 'timeZone'));
   });
 
-  it('bounds the channel', () => {
+  it('takes a channel by id only', () => {
     assert.ok(parse({ channel }).success);
     assert.ok(parse({ channel: null }).success);
-    const bad = [
-      { id: 'D0123456', name: 'a' },
-      { id: `C${'A'.repeat(FEED_NOTIFICATION_LIMITS.maxChannelIdLength)}`, name: 'a' },
-      { id: 'C0123456', name: '' },
-      { id: 'C0123456', name: 'a\u0007' },
-      { id: 'C0123456', name: 'a'.repeat(FEED_NOTIFICATION_LIMITS.maxChannelNameLength + 1) },
-      { ...channel, extra: true },
-    ];
+    const bad = [{ id: 'D0123456' }, { id: `C${'A'.repeat(FEED_NOTIFICATION_LIMITS.maxChannelIdLength)}` }, { ...channel, name: 'daily' }];
     for (const value of bad) assert.ok(pathsOf({ channel: value }).every((key) => key === 'channel'));
+  });
+
+  it('bounds the stored channel', () => {
+    const stored = { id: 'C0123456', name: 'daily', isPrivate: false };
+    assert.ok(FeedSlackChannelSchema.safeParse(stored).success);
+    for (const value of [
+      { ...stored, name: '' },
+      { ...stored, name: 'a\u0007' },
+      { ...stored, name: 'a'.repeat(FEED_NOTIFICATION_LIMITS.maxChannelNameLength + 1) },
+      { id: stored.id, name: stored.name },
+      { ...stored, extra: true },
+    ]) {
+      assert.equal(FeedSlackChannelSchema.safeParse(value).success, false);
+    }
+  });
+
+  it('shows a channel with its id and name hidden or not', () => {
+    for (const value of [
+      { id: null, name: null, isPrivate: true },
+      { id: 'C0123456', name: 'daily', isPrivate: false },
+    ]) {
+      assert.ok(FeedSlackChannelViewSchema.safeParse(value).success);
+    }
   });
 
   it('refuses unknown keys, resume, unknown enum values and enabling without a channel', () => {

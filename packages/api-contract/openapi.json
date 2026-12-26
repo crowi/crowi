@@ -19052,6 +19052,9 @@
                   "null"
                 ]
               },
+              "channelPrivate": {
+                "type": "boolean"
+              },
               "timing": {
                 "type": "string",
                 "enum": [
@@ -19900,6 +19903,9 @@
                   "string",
                   "null"
                 ]
+              },
+              "channelPrivate": {
+                "type": "boolean"
               },
               "timing": {
                 "type": "string",
@@ -21302,6 +21308,9 @@
                       "null"
                     ]
                   },
+                  "channelPrivate": {
+                    "type": "boolean"
+                  },
                   "timing": {
                     "type": "string",
                     "enum": [
@@ -22163,6 +22172,9 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "channelPrivate": {
+                      "type": "boolean"
                     },
                     "timing": {
                       "type": "string",
@@ -147368,6 +147380,9 @@
                                   "null"
                                 ]
                               },
+                              "channelPrivate": {
+                                "type": "boolean"
+                              },
                               "timing": {
                                 "type": "string",
                                 "enum": [
@@ -148319,6 +148334,9 @@
                                 "string",
                                 "null"
                               ]
+                            },
+                            "channelPrivate": {
+                              "type": "boolean"
                             },
                             "timing": {
                               "type": "string",
@@ -151693,6 +151711,9 @@
                                 "null"
                               ]
                             },
+                            "channelPrivate": {
+                              "type": "boolean"
+                            },
                             "timing": {
                               "type": "string",
                               "enum": [
@@ -153382,6 +153403,9 @@
                                 "null"
                               ]
                             },
+                            "channelPrivate": {
+                              "type": "boolean"
+                            },
                             "timing": {
                               "type": "string",
                               "enum": [
@@ -154507,6 +154531,9 @@
                                         "string",
                                         "null"
                                       ]
+                                    },
+                                    "channelPrivate": {
+                                      "type": "boolean"
                                     },
                                     "timing": {
                                       "type": "string",
@@ -157818,15 +157845,25 @@
                           ],
                           "properties": {
                             "id": {
-                              "type": "string"
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             },
                             "name": {
-                              "type": "string"
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "isPrivate": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
                             "id",
-                            "name"
+                            "name",
+                            "isPrivate"
                           ]
                         },
                         "timing": {
@@ -158191,17 +158228,10 @@
                         "type": "string",
                         "maxLength": 64,
                         "pattern": "^[CG][A-Z0-9]{6,}$"
-                      },
-                      "name": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": 80,
-                        "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$"
                       }
                     },
                     "required": [
-                      "id",
-                      "name"
+                      "id"
                     ],
                     "additionalProperties": false
                   },
@@ -158294,15 +158324,25 @@
                           ],
                           "properties": {
                             "id": {
-                              "type": "string"
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             },
                             "name": {
-                              "type": "string"
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "isPrivate": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
                             "id",
-                            "name"
+                            "name",
+                            "isPrivate"
                           ]
                         },
                         "timing": {
@@ -158695,6 +158735,43 @@
                       },
                       "required": [
                         "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Slack could not be asked about the channel; nothing was saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "SERVICE_UNAVAILABLE"
+                          ]
+                        },
+                        "feature": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "feature",
                         "message"
                       ]
                     }
@@ -159546,15 +159623,25 @@
                           ],
                           "properties": {
                             "id": {
-                              "type": "string"
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             },
                             "name": {
-                              "type": "string"
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "isPrivate": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
                             "id",
-                            "name"
+                            "name",
+                            "isPrivate"
                           ]
                         },
                         "timing": {
@@ -159914,7 +160001,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "List the Slack public channels the installed app can post to",
+        "summary": "List the Slack channels a feed digest can be addressed to: public ones, and the private ones the owner shares with the app",
         "parameters": [
           {
             "schema": {
@@ -159963,25 +160050,40 @@
                           },
                           "isMember": {
                             "type": "boolean"
+                          },
+                          "isPrivate": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
                           "id",
                           "name",
-                          "isMember"
+                          "isMember",
+                          "isPrivate"
                         ],
                         "additionalProperties": false
                       }
                     },
                     "truncated": {
                       "type": "boolean"
+                    },
+                    "privateChannels": {
+                      "type": "string",
+                      "enum": [
+                        "included",
+                        "app-update-needed",
+                        "no-email",
+                        "no-slack-user",
+                        "unavailable"
+                      ]
                     }
                   },
                   "required": [
                     "available",
                     "reason",
                     "channels",
-                    "truncated"
+                    "truncated",
+                    "privateChannels"
                   ],
                   "additionalProperties": false
                 }

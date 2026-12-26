@@ -63,6 +63,7 @@ export const updateFeedSlackNotificationRoute = createRoute({
     403: ownerForbidden,
     404: notFound,
     500: internal,
+    503: json('Slack could not be asked about the channel; nothing was saved', ServiceUnavailableErrorSchema),
   },
 });
 

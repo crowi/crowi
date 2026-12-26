@@ -22,21 +22,33 @@ export type FeedNotificationContent = z.infer<typeof FeedNotificationContentSche
 export const FeedNotificationPageScopeSchema = z.enum(['everyone', 'owner_readable']);
 export type FeedNotificationPageScope = z.infer<typeof FeedNotificationPageScopeSchema>;
 
+const SlackChannelIdSchema = z
+  .string()
+  .max(FEED_NOTIFICATION_LIMITS.maxChannelIdLength)
+  .regex(/^[CG][A-Z0-9]{6,}$/, 'must be a Slack channel id');
+
+/** The stored channel. */
 export const FeedSlackChannelSchema = z
   .object({
-    id: z
-      .string()
-      .max(FEED_NOTIFICATION_LIMITS.maxChannelIdLength)
-      .regex(/^[CG][A-Z0-9]{6,}$/, 'must be a Slack channel id'),
+    id: SlackChannelIdSchema,
     name: z
       .string()
       .min(1)
       .max(FEED_NOTIFICATION_LIMITS.maxChannelNameLength)
       // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is refused
       .regex(/^[^\u0000-\u001f\u007f-\u009f]+$/, 'must not contain control characters'),
+    isPrivate: z.boolean(),
   })
   .strict();
 export type FeedSlackChannel = z.infer<typeof FeedSlackChannelSchema>;
+
+/** A save names the channel by id; the server reads its name and visibility from Slack. */
+export const FeedSlackChannelRefSchema = z.object({ id: SlackChannelIdSchema }).strict();
+export type FeedSlackChannelRef = z.infer<typeof FeedSlackChannelRefSchema>;
+
+/** The channel as a response shows it: someone other than the feed owner gets no id or name of a private channel. */
+export const FeedSlackChannelViewSchema = z.object({ id: z.string().nullable(), name: z.string().nullable(), isPrivate: z.boolean() });
+export type FeedSlackChannelView = z.infer<typeof FeedSlackChannelViewSchema>;
 
 const isTimeZone = (timeZone: string): boolean => {
   try {
@@ -54,7 +66,7 @@ export const FeedSlackSettingsSchema = z.object({
   /** Whether a plugin that can post digests is installed. */
   available: z.boolean(),
   enabled: z.boolean(),
-  channel: z.object({ id: z.string(), name: z.string() }).nullable(),
+  channel: FeedSlackChannelViewSchema.nullable(),
   timing: FeedNotificationTimingSchema,
   timeOfDay: z.string(),
   timeZone: z.string(),
@@ -101,7 +113,7 @@ export type FeedNotificationSettingsResponse = z.infer<typeof FeedNotificationSe
 export const UpdateFeedSlackNotificationRequestSchema = z
   .object({
     enabled: z.boolean().optional(),
-    channel: FeedSlackChannelSchema.nullable().optional(),
+    channel: FeedSlackChannelRefSchema.nullable().optional(),
     timing: FeedNotificationTimingSchema.optional(),
     timeOfDay: TimeOfDaySchema.optional(),
     timeZone: TimeZoneSchema.optional(),

@@ -1,6 +1,12 @@
 /** RFC-0027 — the notification settings of a saved feed: who may see and change them, and the owner's test send. */
-import { FEED_NOTIFICATION_LIMITS, type FeedNotificationSettingsResponse, type UpdateFeedSlackNotificationRequest } from '@crowi/api-contract';
-import type { FeedDigestDriver, FeedDigestFailureCode } from '@crowi/plugin-api';
+import {
+  FEED_NOTIFICATION_LIMITS,
+  type FeedNotificationSettingsResponse,
+  type FeedSlackChannel,
+  type FeedSlackChannelView,
+  type UpdateFeedSlackNotificationRequest,
+} from '@crowi/api-contract';
+import type { FeedChannelDirectory, FeedDigestDriver, FeedDigestFailureCode } from '@crowi/plugin-api';
 
 import type { FeedDeliveryRepository } from 'src/repository/feed-delivery-repository';
 import type { FeedNotificationPrefRepository } from 'src/repository/feed-notification-pref-repository';
@@ -23,6 +29,7 @@ export type FeedNotificationDependencies = FeedDigestContentDependencies &
     evaluate: FeedDeliveryEvaluator;
     isReadableByEveryone: (pageId: string) => Promise<boolean>;
     getSlackDriver: () => FeedDigestDriver | null;
+    getSlackChannelDirectory: () => FeedChannelDirectory | null;
     roleReader: Pick<FeedRoleReader, 'readViewerRoleIds'>;
   }>;
 
@@ -31,7 +38,9 @@ export type FeedNotificationUpdateResult =
   | Readonly<{ kind: 'ok'; response: FeedNotificationSettingsResponse }>
   | Readonly<{ kind: 'not-found' }>
   | Readonly<{ kind: 'forbidden' }>
-  | Readonly<{ kind: 'validation-error'; details: FeedValidationDetails }>;
+  | Readonly<{ kind: 'validation-error'; details: FeedValidationDetails }>
+  /** Slack could not be asked about the channel. */
+  | Readonly<{ kind: 'unavailable' }>;
 export type FeedNotificationCrowiResult = Readonly<{ kind: 'ok'; response: { enabled: boolean } }> | Readonly<{ kind: 'not-found' }>;
 export type FeedNotificationTestSendResult =
   | Readonly<{ kind: 'ok' }>
@@ -48,6 +57,8 @@ export type FeedNotificationServices = Readonly<{
     actorId: string;
     feedId: string;
     request: UpdateFeedSlackNotificationRequest;
+    /** The actor's confirmed address, or null. */
+    viewerEmail: string | null;
     now: Date;
   }) => Promise<FeedNotificationUpdateResult>;
   resumeSlack: (input: { actorId: string; feedId: string; now: Date }) => Promise<FeedNotificationUpdateResult>;
@@ -68,13 +79,28 @@ const DEFAULT_SETTINGS = {
   pageScope: 'everyone',
 } as const;
 
-/** The settings write of a request against the current row (D-2, D-3, D-7). */
+/** Only a confirmed address is taken to Slack: an unconfirmed one can name someone else's account. */
+export const confirmedEmailOf = (user: { email?: string | null; emailConfirmedAt?: Date | null }): string | null =>
+  user.emailConfirmedAt && user.email ? user.email : null;
+
+/** Said for every channel that cannot be chosen, so that an id cannot be probed for existence. */
+const CHANNEL_NOT_SELECTABLE = 'This channel cannot be chosen.';
+
+const channelViewOf = (channel: FeedSlackChannel | null, isOwner: boolean): FeedSlackChannelView | null => {
+  if (!channel) return null;
+  if (channel.isPrivate && !isOwner) return { id: null, name: null, isPrivate: true };
+  return { id: channel.id, name: channel.name, isPrivate: channel.isPrivate };
+};
+
+/** The settings write of a request against the current row (D-2, D-3, D-7). `channel` is what the request names, read from Slack. */
 const writeOf = (
   current: Pick<FeedNotificationRecord, 'enabled' | 'channel' | 'timing' | 'timeOfDay' | 'timeZone'>,
   request: UpdateFeedSlackNotificationRequest,
+  channel: FeedSlackChannel | null,
   now: Date,
 ): FeedNotificationSettingsWrite => {
-  const set: Record<string, unknown> = { ...request };
+  const { channel: requestedChannel, ...fields } = request;
+  const set: Record<string, unknown> = { ...fields, ...(requestedChannel !== undefined ? { channel } : {}) };
   const reset = {
     cursor: null,
     paused: null,
@@ -85,7 +111,7 @@ const writeOf = (
   };
   const changed = (field: 'timing' | 'timeOfDay' | 'timeZone') => request[field] !== undefined && request[field] !== current[field];
   const scheduleChanged = changed('timing') || changed('timeOfDay') || changed('timeZone');
-  const channelChanged = request.channel !== undefined && request.channel?.id !== current.channel?.id;
+  const channelChanged = requestedChannel !== undefined && (channel?.id ?? null) !== (current.channel?.id ?? null);
   if (scheduleChanged) set.scheduleChangedAt = now;
   if (scheduleChanged || channelChanged) set.retryNotBefore = null;
   if (channelChanged) set.consecutivePermanentFailures = 0;
@@ -129,7 +155,7 @@ export const createFeedNotificationServices = (deps: FeedNotificationDependencie
       slack: {
         available: deps.getSlackDriver() !== null,
         enabled: slack.enabled,
-        channel: slack.channel,
+        channel: channelViewOf(slack.channel, canEdit),
         timing: slack.timing,
         timeOfDay: slack.timeOfDay,
         timeZone: slack.timeZone,
@@ -161,21 +187,44 @@ export const createFeedNotificationServices = (deps: FeedNotificationDependencie
       return feed ? ok(actorId, feed) : { kind: 'not-found' };
     },
 
-    updateSlackSettings: async ({ actorId, feedId, request, now }) => {
+    updateSlackSettings: async ({ actorId, feedId, request, viewerEmail, now }) => {
       const owned = await findOwned(actorId, feedId);
       if (owned.kind !== 'ok') return owned;
-      // A concurrent write that flips `enabled` makes the transition stale; it is worked out again once.
+      // What Slack said, kept across attempts: it is read outside the write.
+      let resolved = null as FeedSlackChannel | null;
+      // A concurrent write that flips `enabled` or the channel makes the transition stale; it is worked out again once.
       for (let attempt = 0; attempt < 2; attempt++) {
         const current = (await deps.settings.findByFeed(feedId)) ?? DEFAULT_SETTINGS;
-        const enabled = request.enabled ?? current.enabled;
-        const channel = request.channel === undefined ? current.channel : request.channel;
-        if (enabled && !channel) {
+        const nextChannelId = request.channel === undefined ? (current.channel?.id ?? null) : (request.channel?.id ?? null);
+        const idChanged = nextChannelId !== (current.channel?.id ?? null);
+        // Turning it on asks again: nothing checks the channel of a feed that is off.
+        const enabling = request.enabled === true && !current.enabled;
+
+        if (nextChannelId !== null && (idChanged || enabling) && resolved?.id !== nextChannelId) {
+          const directory = deps.getSlackChannelDirectory();
+          if (!directory) return { kind: 'unavailable' };
+          const result = await directory.resolveChannel({ id: nextChannelId, viewerEmail }).catch(() => ({ ok: false as const, code: 'transient' as const }));
+          if (!result.ok && result.code === 'not-selectable') {
+            return { kind: 'validation-error', details: { fieldErrors: { channel: [CHANNEL_NOT_SELECTABLE] }, formErrors: [] } };
+          }
+          if (!result.ok) return { kind: 'unavailable' };
+          resolved = { id: result.channel.id, name: result.channel.name, isPrivate: result.channel.isPrivate };
+        }
+
+        const usable = resolved !== null && resolved.id === nextChannelId ? resolved : null;
+        const channel = request.channel === null ? null : (usable ?? current.channel);
+        if ((request.enabled ?? current.enabled) && !channel) {
           return {
             kind: 'validation-error',
             details: { fieldErrors: { channel: ['A channel is required to turn Slack notifications on.'] }, formErrors: [] },
           };
         }
-        const set = writeOf(current, request, now);
+        // A save that names no channel only corrects what the row already points at.
+        if (request.channel === undefined && usable) {
+          const same = await deps.settings.updateChannelPrivacy({ feedId, channelId: usable.id, isPrivate: usable.isPrivate, name: usable.name });
+          if (!same) continue;
+        }
+        const set = writeOf(current, request, channel, now);
         if (Object.keys(set).length === 0) break;
         if (await deps.settings.saveSettings({ feedId, expectedEnabled: current.enabled, set })) break;
       }

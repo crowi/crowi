@@ -38,9 +38,11 @@ afterAll(() => setNotifyBackend(null));
 Element.prototype.scrollIntoView = vi.fn();
 
 const CHANNELS = [
-  { id: 'C0000001', name: 'dev', isMember: true },
-  { id: 'C0000002', name: 'random', isMember: false },
+  { id: 'C0000001', name: 'dev', isMember: true, isPrivate: false },
+  { id: 'C0000002', name: 'random', isMember: false, isPrivate: false },
 ];
+const listOf = (channels: typeof CHANNELS, extra: object = {}) =>
+  makeApiResponse(200, { available: true, reason: null, channels, truncated: false, privateChannels: 'included', ...extra });
 
 type Overrides = Partial<Omit<FeedNotificationSettingsResponse, 'slack'>> & { slack?: Partial<FeedNotificationSettingsResponse['slack']> };
 const makeSettings = ({ slack, ...rest }: Overrides = {}): FeedNotificationSettingsResponse => ({
@@ -62,7 +64,7 @@ const makeSettings = ({ slack, ...rest }: Overrides = {}): FeedNotificationSetti
   crowi: { enabled: false },
   ...rest,
 });
-const configured = { enabled: true, channel: { id: 'C0000001', name: 'dev' }, timeZone: 'Asia/Tokyo' };
+const configured = { enabled: true, channel: { id: 'C0000001', name: 'dev', isPrivate: false }, timeZone: 'Asia/Tokyo' };
 const notOwner: Overrides = { canEdit: false, owner: { id: 'u2', name: 'Bob' }, slack: configured };
 
 function serve(overrides: Overrides = {}) {
@@ -103,7 +105,7 @@ beforeEach(() => {
   toasts.length = 0;
   for (const mock of Object.values(api)) mock.mockReset();
   api.feed.mockResolvedValue(makeApiResponse(200, { feed: makeFeed() }));
-  api.channels.mockResolvedValue(makeApiResponse(200, { available: true, reason: null, channels: CHANNELS }));
+  api.channels.mockResolvedValue(listOf(CHANNELS));
   serve();
 });
 
@@ -224,10 +226,10 @@ describe('FeedNotifySettings', () => {
 
     expect(screen.getByText(m['feeds.notify.channel_not_member']({ channel: '#random' }))).toBeInTheDocument();
     await save();
-    expect(api.slack).toHaveBeenCalledWith({ param: { id: 'feed-1' }, json: { channel: { id: 'C0000002', name: 'random' } } });
+    expect(api.slack).toHaveBeenCalledWith({ param: { id: 'feed-1' }, json: { channel: { id: 'C0000002' } } });
   });
 
-  const truncatedList = (channels: typeof CHANNELS) => makeApiResponse(200, { available: true, reason: null, channels, truncated: true });
+  const truncatedList = (channels: typeof CHANNELS) => listOf(channels, { truncated: true });
 
   it.each([0, CHANNELS.length])('says only part of the channels is listed, with %i to choose from', async (count) => {
     api.channels.mockResolvedValue(truncatedList(CHANNELS.slice(0, count)));
@@ -237,7 +239,7 @@ describe('FeedNotifySettings', () => {
   });
 
   it('keeps a stored channel the partial list lacks, and saves another setting', async () => {
-    serve({ slack: { ...configured, channel: { id: 'C9', name: 'unlisted' } } });
+    serve({ slack: { ...configured, channel: { id: 'C9', name: 'unlisted', isPrivate: false } } });
     api.channels.mockResolvedValue(truncatedList(CHANNELS));
     api.slack.mockResolvedValue(makeApiResponse(200, makeSettings()));
     await renderScreen();
@@ -305,7 +307,7 @@ describe('FeedNotifySettings', () => {
 
     expect(api.slack).toHaveBeenCalledWith({
       param: { id: 'feed-1' },
-      json: { enabled: true, channel: { id: 'C0000001', name: 'dev' }, timeZone: 'Asia/Tokyo' },
+      json: { enabled: true, channel: { id: 'C0000001' }, timeZone: 'Asia/Tokyo' },
     });
     expect(api.crowi.mock.invocationCallOrder[0]).toBeLessThan(api.slack.mock.invocationCallOrder[0]);
     expect(toasts.map((toast) => toast.message)).toEqual([m['feeds.notify.saved']()]);
@@ -497,6 +499,36 @@ describe('FeedNotifySettings', () => {
     expect(screen.queryByText(m['feeds.notify.preview.excerpt_1']({}, { locale: 'en' }))).not.toBeInTheDocument();
   });
 
+  it('says a private name stays with the owner once a private channel is chosen', async () => {
+    api.channels.mockResolvedValue(listOf([...CHANNELS, { id: 'G0000001', name: 'leads', isMember: true, isPrivate: true }]));
+    await renderScreen();
+    expect(screen.queryByText(m['feeds.notify.channel_private_note']())).not.toBeInTheDocument();
+
+    await pickChannel(`#leads${m['feeds.notify.channel_private_badge']()}`);
+
+    expect(channelInput()).toHaveValue('#leads');
+    expect(screen.getByText(m['feeds.notify.channel_private_note']())).toBeInTheDocument();
+    expect(channelInput()).toHaveAccessibleDescription(m['feeds.notify.channel_private_note']());
+  });
+
+  it('shows someone else a private channel without its name or a note', async () => {
+    serve({ ...notOwner, slack: { ...configured, channel: { id: null, name: null, isPrivate: true } } });
+    await renderScreen();
+
+    expect(channelInput()).toHaveValue(m['feeds.notify.channel_private_hidden']());
+    expect(screen.queryByText(m['feeds.notify.channel_private_note']())).not.toBeInTheDocument();
+  });
+
+  it('says a chosen channel cannot be chosen when the save refuses it', async () => {
+    api.slack.mockResolvedValue(makeApiResponse(400, { error: { code: 'VALIDATION_ERROR', details: { fieldErrors: { channel: ['x'] } } } }));
+    await renderScreen();
+    await pickChannel('#dev');
+    await save();
+
+    expect(screen.getByText(m['feeds.notify.channel_not_selectable']())).toBeInTheDocument();
+    expect(screen.queryByText(m['feeds.notify.channel_required']())).not.toBeInTheDocument();
+  });
+
   it.each([0, 1, 3000])('draws %i channels, long names wrapping and nothing animated', async (count) => {
     const long = 'x'.repeat(80);
     api.feed.mockResolvedValue(makeApiResponse(200, { feed: makeFeed({ name: LONG_FEED_NAME }) }));
@@ -504,7 +536,8 @@ describe('FeedNotifySettings', () => {
       makeApiResponse(200, {
         available: true,
         reason: null,
-        channels: Array.from({ length: count }, (_, i) => ({ id: `C${i}`, name: `${long}${i}`, isMember: true })),
+        channels: Array.from({ length: count }, (_, i) => ({ id: `C${i}`, name: `${long}${i}`, isMember: true, isPrivate: i % 2 === 0 })),
+        privateChannels: 'included',
       }),
     );
     serve({ owner: { id: 'u1', name: long } });

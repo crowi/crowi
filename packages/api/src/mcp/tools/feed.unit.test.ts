@@ -286,10 +286,11 @@ describe('crowi_update_feed notify', () => {
     available: true,
     reason: null,
     channels: [
-      { id: 'C0000009', name: 'general-jp', isMember: true },
-      { id: 'C0000001', name: 'general', isMember: false },
+      { id: 'C0000009', name: 'general-jp', isMember: true, isPrivate: false },
+      { id: 'C0000001', name: 'general', isMember: false, isPrivate: false },
     ],
     truncated: false,
+    privateChannels: 'included',
     ...over,
   });
   const notifier =
@@ -297,7 +298,7 @@ describe('crowi_update_feed notify', () => {
     ({ path }) =>
       path.endsWith('/channels') ? list : settings;
 
-  it('resolves a channel by name, sends only its id and name, and warns when the app is not in it', async () => {
+  it('resolves a channel by name, sends only its id, and warns when the app is not in it', async () => {
     const { result, sent } = await run(
       'crowi_update_feed',
       { feed_id: 'f1', notify: { slack: { enabled: true, channel: ' #General ' } } },
@@ -306,9 +307,9 @@ describe('crowi_update_feed notify', () => {
     expect(sent[1]).toMatchObject({
       method: 'PATCH',
       path: '/feeds/f1/notify/slack',
-      init: { json: { enabled: true, channel: { id: 'C0000001', name: 'general' } } },
+      init: { json: { enabled: true, channel: { id: 'C0000001' } } },
     });
-    expect((sent[1].init?.json as { channel: object }).channel).toEqual({ id: 'C0000001', name: 'general' });
+    expect((sent[1].init?.json as { channel: object }).channel).toEqual({ id: 'C0000001' });
     const { inside, outside } = splitFences(textOf(result));
     expect(outside).toContain('note: the Slack app is not in this channel — add the Crowi app to it in Slack, or sends to it will fail.');
     for (const value of ['SECRET_OWNER', 'SECRET_CHANNEL']) {
@@ -316,6 +317,12 @@ describe('crowi_update_feed notify', () => {
       expect(outside).not.toContain(value);
     }
     expect(outside).toContain('timeOfDay: 09:00 (Asia/Tokyo)');
+  });
+
+  it('shows a hidden channel name as a private channel', async () => {
+    const hidden = { ...slackSettings, slack: { ...slackSettings.slack, channel: { id: null, name: null, isPrivate: true } } };
+    const { result } = await run('crowi_update_feed', { feed_id: 'f1', notify: { slack: { enabled: true } } }, () => hidden);
+    expect(textOf(result)).toContain('channel: private channel');
   });
 
   it('sends the Crowi switch to its own route and never mixes notify into the feed PATCH', async () => {
@@ -333,7 +340,8 @@ describe('crowi_update_feed notify', () => {
   });
 
   it.each([
-    [channels(), 'VALIDATION_ERROR', 'No public Slack channel has that name. Only public channels can be chosen.'],
+    [channels(), 'VALIDATION_ERROR', 'No Slack channel that can be chosen has that name.'],
+    [channels({ privateChannels: 'no-slack-user' }), 'VALIDATION_ERROR', 'because no Slack account has your email address.'],
     [channels({ truncated: true }), 'VALIDATION_ERROR', 'The Slack channel list is incomplete, so this channel could not be looked up.'],
     [channels({ available: false, reason: 'unsupported', channels: [] }), 'SERVICE_UNAVAILABLE', 'unsupported'],
   ])('refuses a channel it cannot resolve (%#)', async (list, code, message) => {

@@ -58,7 +58,15 @@ export type {
   FeedDigestRegistry,
   FeedDigestSendResult,
 } from './registries/feed-digest';
-export type { FeedChannel, FeedChannelDirectory, FeedChannelListResult, FeedChannelRegistry } from './registries/feed-channel';
+export type {
+  FeedChannel,
+  FeedChannelDirectory,
+  FeedChannelInspectResult,
+  FeedChannelListResult,
+  FeedChannelPrivateChannels,
+  FeedChannelRegistry,
+  FeedChannelResolveResult,
+} from './registries/feed-channel';
 export type {
   SearchableDoc,
   SearchDriver,

@@ -7,7 +7,10 @@ import { createJwtUtil } from 'src/util/jwt';
 import request from 'supertest';
 
 const definition = { schemaVersion: 1, match: [{ field: 'path', op: 'prefix', values: ['/feed-slack'] }], sort: { by: 'updatedAt', dir: 'desc' } };
-const channels = [{ id: 'C0123456', name: 'daily', isMember: true }];
+const channels = [
+  { id: 'C0123456', name: 'daily', isMember: true, isPrivate: false },
+  { id: 'G0123456', name: 'leads', isMember: true, isPrivate: true },
+];
 
 describe('Routes /api/feeds/{id}/notify/slack/channels', () => {
   let owner: Awaited<ReturnType<typeof createTestUser>>;
@@ -17,7 +20,13 @@ describe('Routes /api/feeds/{id}/notify/slack/channels', () => {
   let hidden: string;
   let originalRegistries: typeof crowi.pluginRegistries;
 
-  const listChannels = jest.fn(async () => reply);
+  const listChannels = jest.fn(async (_input: { viewerEmail: string | null }) => reply);
+  /** A directory whose list is `list`; the other two are not what these cases ask. */
+  const directoryOf = (list: FeedChannelDirectory['listChannels']): FeedChannelDirectory => ({
+    listChannels: list,
+    resolveChannel: async ({ id }) => ({ ok: true, channel: { id, name: 'daily', isMember: true, isPrivate: false } }),
+    inspectChannel: async () => ({ ok: false, code: 'transient' }),
+  });
   const installDirectory = (directory: FeedChannelDirectory | null) => {
     const feedChannel = new DriverRegistry<FeedChannelDirectory>('feed channel');
     if (directory) feedChannel.register('slack', directory, 'test');
@@ -40,9 +49,9 @@ describe('Routes /api/feeds/{id}/notify/slack/channels', () => {
   });
 
   beforeEach(() => {
-    reply = { ok: true, channels, truncated: false };
+    reply = { ok: true, channels, truncated: false, privateChannels: 'included' };
     listChannels.mockClear();
-    installDirectory({ listChannels });
+    installDirectory(directoryOf(listChannels));
   });
 
   afterAll(() => {
@@ -54,27 +63,51 @@ describe('Routes /api/feeds/{id}/notify/slack/channels', () => {
 
     expect(res.status).toBe(200);
     expect(res.headers['cache-control']).toBe('private, no-store');
-    expect(res.body).toEqual({ available: true, reason: null, channels, truncated: false });
+    expect(res.body).toEqual({ available: true, reason: null, channels, truncated: false, privateChannels: 'included' });
     expect(SlackChannelListResponseSchema.safeParse(res.body).success).toBe(true);
   });
 
-  it('passes on nothing but id, name and membership', async () => {
-    reply = { ok: true, channels: [{ ...channels[0], topic: 'secret' } as (typeof channels)[number]], truncated: true };
+  it('passes on nothing but the fields of a channel', async () => {
+    reply = { ok: true, channels: [{ ...channels[0], topic: 'secret' } as (typeof channels)[number]], truncated: true, privateChannels: 'unavailable' };
 
-    expect((await get(shared, owner.accessToken)).body).toEqual({ available: true, reason: null, channels, truncated: true });
+    const expected = { available: true, reason: null, channels: [channels[0]], truncated: true, privateChannels: 'unavailable' };
+    expect((await get(shared, owner.accessToken)).body).toEqual(expected);
+  });
+
+  it('hands the directory a confirmed address only, and keeps it out of the response and the log', async () => {
+    const User = crowi.model('User');
+    reply = { ok: true, channels: [], truncated: false, privateChannels: 'no-email' };
+    const unconfirmed = await get(shared, owner.accessToken);
+    expect(listChannels).toHaveBeenLastCalledWith({ viewerEmail: null });
+    expect(unconfirmed.body.privateChannels).toBe('no-email');
+
+    await User.updateOne({ _id: owner.user._id }, { $set: { emailConfirmedAt: new Date() } });
+    const written: string[] = [];
+    const stderr = jest.spyOn(process.stderr, 'write').mockImplementation((chunk) => written.push(String(chunk)) > 0);
+    const stdout = jest.spyOn(process.stdout, 'write').mockImplementation((chunk) => written.push(String(chunk)) > 0);
+    try {
+      const res = await get(shared, owner.accessToken);
+      expect(listChannels).toHaveBeenLastCalledWith({ viewerEmail: 'feed-slack-owner@example.com' });
+      expect(JSON.stringify(res.body) + written.join('')).not.toContain('feed-slack-owner@example.com');
+    } finally {
+      stderr.mockRestore();
+      stdout.mockRestore();
+      await User.updateOne({ _id: owner.user._id }, { $set: { emailConfirmedAt: null } });
+    }
   });
 
   it('answers 200 with the reason when there is no list', async () => {
     reply = { ok: false, code: 'unsupported' };
     const refused = await get(shared, owner.accessToken);
-    expect([refused.status, refused.body]).toEqual([200, { available: false, reason: 'unsupported', channels: [], truncated: false }]);
+    const none = { available: false, channels: [], truncated: false, privateChannels: 'unavailable' };
+    expect([refused.status, refused.body]).toEqual([200, { ...none, reason: 'unsupported' }]);
 
-    installDirectory({ listChannels: async () => Promise.reject(new Error('broken plugin')) });
-    expect((await get(shared, owner.accessToken)).body).toEqual({ available: false, reason: 'transient', channels: [], truncated: false });
+    installDirectory(directoryOf(async () => Promise.reject(new Error('broken plugin'))));
+    expect((await get(shared, owner.accessToken)).body).toEqual({ ...none, reason: 'transient' });
 
     installDirectory(null);
     const missing = await get(shared, owner.accessToken);
-    expect([missing.status, missing.body]).toEqual([200, { available: false, reason: 'not-configured', channels: [], truncated: false }]);
+    expect([missing.status, missing.body]).toEqual([200, { ...none, reason: 'not-configured' }]);
   });
 
   it('refuses a non-owner with 403 and hides an invisible feed with 404, without asking Slack', async () => {
@@ -119,7 +152,7 @@ describe('Routes /api/feeds/{id}/notify/slack/channels', () => {
           await request(app)
             .patch(url)
             .set(authHeaders(owner.accessToken))
-            .send({ channel: { id: 'C0123456', name: 'daily' } })
+            .send({ channel: { id: 'C0123456' } })
         ).status,
       ).toBe(200);
       expect((await request(app).post(`${url}/test`).set(authHeaders(owner.accessToken))).status).toBe(200);

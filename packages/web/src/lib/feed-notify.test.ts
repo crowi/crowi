@@ -21,7 +21,7 @@ const settings: FeedNotificationSettingsResponse = {
   crowi: { enabled: false },
 };
 const initial = feedNotifyFormOf(settings);
-const channel = { id: 'C0123456', name: 'dev' };
+const channel = { id: 'C0123456', name: 'dev', isPrivate: false };
 const enable = { enabling: true, browserZone: 'Asia/Tokyo' };
 
 describe('buildSlackPatch', () => {
@@ -37,7 +37,18 @@ describe('buildSlackPatch', () => {
   });
 
   it("adds the browser's zone when turning Slack on at the UTC default", () => {
-    expect(buildSlackPatch(initial, { ...initial, enabled: true, channel }, enable)).toEqual({ enabled: true, channel, timeZone: 'Asia/Tokyo' });
+    expect(buildSlackPatch(initial, { ...initial, enabled: true, channel }, enable)).toEqual({
+      enabled: true,
+      channel: { id: channel.id },
+      timeZone: 'Asia/Tokyo',
+    });
+  });
+
+  it('names a channel by id only, and sends none when the id is unchanged', () => {
+    expect(buildSlackPatch(initial, { ...initial, channel: null }, { ...enable, enabling: false })).toBeNull();
+    const stored = { ...initial, channel };
+    expect(buildSlackPatch(stored, { ...stored, channel: { ...channel, name: 'renamed', isPrivate: true } }, { ...enable, enabling: false })).toBeNull();
+    expect(buildSlackPatch(stored, { ...stored, channel: null }, { ...enable, enabling: false })).toEqual({ channel: null });
   });
 
   it.each([
@@ -50,7 +61,7 @@ describe('buildSlackPatch', () => {
 });
 
 describe('filterSlackChannels', () => {
-  const channels = Array.from({ length: 2000 }, (_, i) => ({ id: `C${i}`, name: `team-${i}`, isMember: true }));
+  const channels = Array.from({ length: 2000 }, (_, i) => ({ id: `C${i}`, name: `team-${i}`, isMember: true, isPrivate: false }));
 
   it('matches part of a name, ignoring case and a leading #', () => {
     expect(filterSlackChannels(channels, '#TEAM-1999').options.map((found) => found.name)).toEqual(['team-1999']);
@@ -66,6 +77,13 @@ describe('filterSlackChannels', () => {
 });
 
 describe('slackSummaryText', () => {
+  it('names a private channel to the owner, and only says it is private to others', () => {
+    const timing = m['feeds.notify.summary_on_update']();
+    const slack = { timing: 'on_update', timeOfDay: '09:00', channelPrivate: true } as const;
+    expect(slackSummaryText({ ...slack, channelName: 'leads' })).toBe(m['feeds.notify.summary']({ channel: '#leads', timing }));
+    expect(slackSummaryText({ ...slack, channelName: null })).toBe(m['feeds.notify.summary']({ channel: m['feeds.notify.summary_private_channel'](), timing }));
+  });
+
   it.each([
     ['daily', () => m['feeds.notify.summary_daily']({ time: '9:00' })],
     ['weekly', () => m['feeds.notify.summary_weekly']({ time: '9:00' })],

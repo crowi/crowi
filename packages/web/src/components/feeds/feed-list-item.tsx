@@ -2,7 +2,7 @@
 
 import type { FeedLatestPage, FeedSummary } from '@crowi/api-contract';
 import * as m from '@paraglide/messages.js';
-import { Bell, ChevronRight, Hash, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
+import { Bell, ChevronRight, Hash, Lock, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { useId, useRef } from 'react';
 import { Button } from '@/components/ui/button';
@@ -81,7 +81,7 @@ export function FeedListItem({ feed, actor, count, latest, onDelete }: FeedListI
             </span>
             {feed.slack ? (
               <span className="inline-flex min-w-0 items-center gap-1">
-                <Hash className="size-3.5 shrink-0" aria-hidden />
+                {feed.slack.channelPrivate ? <Lock className="size-3.5 shrink-0" aria-hidden /> : <Hash className="size-3.5 shrink-0" aria-hidden />}
                 <span className="min-w-0 [overflow-wrap:anywhere]">{slackSummaryText(feed.slack)}</span>
               </span>
             ) : (

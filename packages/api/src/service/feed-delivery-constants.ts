@@ -4,6 +4,8 @@ export const FEED_DELIVERY_POLL_MS = 30_000;
 /** Longer than the send deadline, so a running send is never taken over. */
 export const FEED_DELIVERY_LEASE_MS = 120_000;
 export const FEED_DELIVERY_DEADLINE_MS = 60_000;
+/** How long the channel is checked before a send; what it takes comes out of the send deadline. */
+export const FEED_DELIVERY_INSPECT_TIMEOUT_MS = 10_000;
 export const FEED_DELIVERY_MAX_ATTEMPTS = 3;
 export const FEED_DELIVERY_RETRY_BACKOFF_MS = 60_000;
 export const FEED_DELIVERY_MAX_CONSECUTIVE_FAILURES = FEED_NOTIFICATION_LIMITS.maxConsecutiveFailures;

@@ -35349,6 +35349,7 @@ export interface paths {
                                 updatedAt: string;
                                 slack?: {
                                     channelName: string | null;
+                                    channelPrivate?: boolean;
                                     /** @enum {string} */
                                     timing: "daily" | "weekly" | "on_update";
                                     timeOfDay: string;
@@ -35598,6 +35599,7 @@ export interface paths {
                                 updatedAt: string;
                                 slack?: {
                                     channelName: string | null;
+                                    channelPrivate?: boolean;
                                     /** @enum {string} */
                                     timing: "daily" | "weekly" | "on_update";
                                     timeOfDay: string;
@@ -36586,6 +36588,7 @@ export interface paths {
                                 updatedAt: string;
                                 slack?: {
                                     channelName: string | null;
+                                    channelPrivate?: boolean;
                                     /** @enum {string} */
                                     timing: "daily" | "weekly" | "on_update";
                                     timeOfDay: string;
@@ -37097,6 +37100,7 @@ export interface paths {
                                 updatedAt: string;
                                 slack?: {
                                     channelName: string | null;
+                                    channelPrivate?: boolean;
                                     /** @enum {string} */
                                     timing: "daily" | "weekly" | "on_update";
                                     timeOfDay: string;
@@ -37381,6 +37385,7 @@ export interface paths {
                                         updatedAt: string;
                                         slack?: {
                                             channelName: string | null;
+                                            channelPrivate?: boolean;
                                             /** @enum {string} */
                                             timing: "daily" | "weekly" | "on_update";
                                             timeOfDay: string;
@@ -38385,8 +38390,9 @@ export interface paths {
                                 available: boolean;
                                 enabled: boolean;
                                 channel: {
-                                    id: string;
-                                    name: string;
+                                    id: string | null;
+                                    name: string | null;
+                                    isPrivate: boolean;
                                 } | null;
                                 /** @enum {string} */
                                 timing: "daily" | "weekly" | "on_update";
@@ -38526,7 +38532,6 @@ export interface paths {
                         enabled?: boolean;
                         channel?: {
                             id: string;
-                            name: string;
                         } | null;
                         /** @enum {string} */
                         timing?: "daily" | "weekly" | "on_update";
@@ -38559,8 +38564,9 @@ export interface paths {
                                 available: boolean;
                                 enabled: boolean;
                                 channel: {
-                                    id: string;
-                                    name: string;
+                                    id: string | null;
+                                    name: string | null;
+                                    isPrivate: boolean;
                                 } | null;
                                 /** @enum {string} */
                                 timing: "daily" | "weekly" | "on_update";
@@ -38684,6 +38690,22 @@ export interface paths {
                                 code: "INTERNAL_ERROR";
                                 /** @enum {string} */
                                 message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+                /** @description Slack could not be asked about the channel; nothing was saved */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "SERVICE_UNAVAILABLE";
+                                feature: string;
+                                message: string;
                             };
                         };
                     };
@@ -39067,8 +39089,9 @@ export interface paths {
                                 available: boolean;
                                 enabled: boolean;
                                 channel: {
-                                    id: string;
-                                    name: string;
+                                    id: string | null;
+                                    name: string | null;
+                                    isPrivate: boolean;
                                 } | null;
                                 /** @enum {string} */
                                 timing: "daily" | "weekly" | "on_update";
@@ -39190,7 +39213,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List the Slack public channels the installed app can post to */
+        /** List the Slack channels a feed digest can be addressed to: public ones, and the private ones the owner shares with the app */
         get: {
             parameters: {
                 query?: never;
@@ -39216,8 +39239,11 @@ export interface paths {
                                 id: string;
                                 name: string;
                                 isMember: boolean;
+                                isPrivate: boolean;
                             }[];
                             truncated: boolean;
+                            /** @enum {string} */
+                            privateChannels: "included" | "app-update-needed" | "no-email" | "no-slack-user" | "unavailable";
                         };
                     };
                 };
@@ -55967,6 +55993,7 @@ export interface components {
             updatedAt: string;
             slack?: {
                 channelName: string | null;
+                channelPrivate?: boolean;
                 /** @enum {string} */
                 timing: "daily" | "weekly" | "on_update";
                 timeOfDay: string;
@@ -56149,6 +56176,7 @@ export interface components {
             updatedAt: string;
             slack?: {
                 channelName: string | null;
+                channelPrivate?: boolean;
                 /** @enum {string} */
                 timing: "daily" | "weekly" | "on_update";
                 timeOfDay: string;
@@ -56442,6 +56470,7 @@ export interface components {
                 updatedAt: string;
                 slack?: {
                     channelName: string | null;
+                    channelPrivate?: boolean;
                     /** @enum {string} */
                     timing: "daily" | "weekly" | "on_update";
                     timeOfDay: string;
@@ -56627,6 +56656,7 @@ export interface components {
                 updatedAt: string;
                 slack?: {
                     channelName: string | null;
+                    channelPrivate?: boolean;
                     /** @enum {string} */
                     timing: "daily" | "weekly" | "on_update";
                     timeOfDay: string;

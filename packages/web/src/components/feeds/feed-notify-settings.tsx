@@ -62,7 +62,8 @@ const CONTENT_LABELS = {
   title_only: () => m['feeds.notify.content_title'](),
 };
 
-type FieldErrors = { channel?: boolean; timeOfDay?: boolean; timeZone?: boolean };
+/** `channel`: `required` when none is chosen, `not_selectable` when a save refused the chosen one. */
+type FieldErrors = { channel?: 'required' | 'not_selectable'; timeOfDay?: boolean; timeZone?: boolean };
 
 const formatInstant = (iso: string) => new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(iso));
 
@@ -189,15 +190,18 @@ function Form({ feed, settings }: { feed: Feed; settings: FeedNotificationSettin
   const channelList = useSlackChannels(feed.id, { canEdit, available: settings.slack.available });
 
   const listed = settings.slack.available && channelList.data?.available ? channelList.data.channels : null;
+  const privateChannels = listed ? (channelList.data?.privateChannels ?? null) : null;
   const listFailed = canEdit && (!settings.slack.available || channelList.isError || channelList.data?.available === false);
   const outside = listed?.find((channel) => channel.id === form.channel?.id && !channel.isMember);
   const channelNote = listFailed
     ? m['feeds.notify.channel_unavailable']()
     : outside
       ? m['feeds.notify.channel_not_member']({ channel: slackChannelLabel(outside.name) })
-      : listed && channelList.data?.truncated
-        ? m['feeds.notify.channel_truncated']()
-        : null;
+      : canEdit && form.channel?.isPrivate
+        ? m['feeds.notify.channel_private_note']()
+        : listed && channelList.data?.truncated
+          ? m['feeds.notify.channel_truncated']()
+          : null;
 
   const slackDirty = canEdit && isSlackDirty(initial, form);
   const dirty = slackDirty || form.crowiEnabled !== initial.crowiEnabled;
@@ -247,7 +251,8 @@ function Form({ feed, settings }: { feed: Feed; settings: FeedNotificationSettin
           failed = true;
           const fields: FieldErrors = {};
           if (error instanceof FeedValidationError) {
-            for (const key of ['channel', 'timeOfDay', 'timeZone'] as const) if (error.fieldErrors?.[key]) fields[key] = true;
+            if (error.fieldErrors?.channel) fields.channel = form.channel ? 'not_selectable' : 'required';
+            for (const key of ['timeOfDay', 'timeZone'] as const) if (error.fieldErrors?.[key]) fields[key] = true;
           }
           setFieldErrors(fields);
           if (error instanceof FeedForbiddenError) notify.error(m['feeds.notify.save_forbidden']());
@@ -270,7 +275,7 @@ function Form({ feed, settings }: { feed: Feed; settings: FeedNotificationSettin
       if (error instanceof FeedRateLimitError) {
         cooldown.start(error.retryAfterSeconds ?? FEED_NOTIFICATION_LIMITS.testSendCooldownSeconds);
       } else if (error instanceof FeedValidationError && error.fieldErrors?.channel) {
-        setFieldErrors((previous) => ({ ...previous, channel: true }));
+        setFieldErrors((previous) => ({ ...previous, channel: 'required' }));
       } else if (error instanceof FeedUnavailableError) {
         notify.error(m['feeds.notify.test_unavailable']());
       } else {
@@ -370,16 +375,19 @@ function Form({ feed, settings }: { feed: Feed; settings: FeedNotificationSettin
             <Field label={m['feeds.notify.channel']()}>
               <SlackChannelPicker
                 channels={listed ?? []}
+                privateChannels={privateChannels}
                 value={form.channel}
                 onChange={(channel) => change('channel', channel)}
                 disabled={slackDisabled || !listed}
                 describedBy={[noteId, ...errorIds('channel')].join(' ')}
-                invalid={fieldErrors.channel}
+                invalid={fieldErrors.channel !== undefined}
               />
               <p id={noteId} role="status" className="w-full text-sm empty:hidden">
                 {channelNote}
               </p>
-              {fieldError('channel', () => m['feeds.notify.channel_required']())}
+              {fieldError('channel', () =>
+                fieldErrors.channel === 'not_selectable' ? m['feeds.notify.channel_not_selectable']() : m['feeds.notify.channel_required'](),
+              )}
             </Field>
             <Field label={m['feeds.notify.timing']()}>
               <Choice
