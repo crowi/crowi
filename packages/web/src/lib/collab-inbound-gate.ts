@@ -44,6 +44,10 @@ export class CollabInboundGate {
     );
   }
 
+  get hasHeld(): boolean {
+    return this.queue.length > 0;
+  }
+
   /** The held Yjs updates, for reading the document's full text without writing into an editor that is composing. */
   heldUpdates(): Uint8Array[] {
     return this.queue.flatMap((event) => {

@@ -1,6 +1,11 @@
+import { readFileSync } from 'node:fs';
 import mongoose, { Schema, Types } from 'mongoose';
 import { createPluginContext } from 'src/plugin/plugin-context';
 import type Crowi from 'src/crowi';
+import { createMongooseActivityRepository } from 'src/repository/mongoose/activity-repository';
+import { createMongooseCommentEffects } from 'src/adapters/mongoose/comment-effects';
+import { createMongooseCommentRepository } from 'src/repository/mongoose/comment-repository';
+import { createPageCommentDeleteService, startCommentPostEffects } from 'src/service/page-comment-write';
 import { deriveLiveCommandStatics, PAGE_WRITE_COMMANDS, PAGE_WRITE_SITES } from 'src/service/page-access/page-write-registry';
 import { claimWithKey } from 'src/test/authorization-fixtures';
 import { creationFor, updatePageForTest } from 'src/test/page-write-helpers';
@@ -770,9 +775,16 @@ describe('実repoのsource scanでPage view receiverの全member呼出しがread
   jest.setTimeout(180_000);
   const forwarded = () => new Set([...boundary.PAGE_MODEL_READ_STATICS, ...deriveLiveCommandStatics()]);
 
+  const repoRoot = nodePath.resolve(__dirname, '../../../..');
+  let scannedCalls: ReturnType<typeof scan.scanPageViewMemberCalls> | undefined;
+  /** The Page view calls of the real repository. Building its program takes tens of seconds on a CI runner, so the cases share one scan. */
+  const realRepositoryCalls = () => {
+    scannedCalls ??= scan.scanPageViewMemberCalls(scan.createRepoProgram(repoRoot), { repoRoot });
+    return scannedCalls;
+  };
+
   it('finds every member call on the view in the real repository among the reads and the live command statics', () => {
-    const repoRoot = nodePath.resolve(__dirname, '../../../..');
-    const calls = scan.scanPageViewMemberCalls(scan.createRepoProgram(repoRoot), { repoRoot });
+    const calls = realRepositoryCalls();
     // The scan sees the view everywhere it is used, not a handful of sites.
     expect(calls.length).toBeGreaterThan(100);
     expect(calls.filter((call) => call.file === 'packages/api/src/service/page-access/hierarchy-creation.ts').map((call) => call.member)).toContain(
@@ -780,6 +792,68 @@ describe('実repoのsource scanでPage view receiverの全member呼出しがread
     );
     const allowed = forwarded();
     expect(calls.filter((call) => !allowed.has(call.member))).toEqual([]);
+  });
+
+  it('lists the direct-read statics of the page view and of the path list among the reads, calls them from the real repository, and no longer lists the replaced portal read', () => {
+    const names = ['locatePageForRead', 'authorizeLocatedPageRead', 'completeLocatedPageRead', 'findReadableList', 'locateListPortalForRead'];
+    expect(boundary.PAGE_MODEL_READ_STATICS.has('findPortalPage')).toBe(false);
+    expect(boundary.PAGE_MODEL_READ_STATICS.has('findChildSegments')).toBe(false);
+    for (const name of names) expect(boundary.PAGE_MODEL_READ_STATICS.has(name)).toBe(true);
+    const called = new Set(realRepositoryCalls().map((call) => call.member));
+    for (const name of names) expect(called.has(name)).toBe(true);
+  });
+
+  it('calls no static of the old sidebar read, and reads the Page rows of the sidebar and the completion only in the repository and the access adapter', () => {
+    const calls = realRepositoryCalls();
+    expect(calls.filter((call) => call.member === 'findChildSegments')).toEqual([]);
+    const reads = (file: string) => calls.filter((call) => call.file === file && call.member === 'find').map((call) => call.symbol);
+    expect(reads('packages/api/src/repository/mongoose/page-repository.ts').sort()).toEqual(
+      expect.arrayContaining(['createMongoosePageRepository.listChildDescendants', 'createMongoosePageRepository.findAutocompleteCandidates']),
+    );
+    expect(reads('packages/api/src/adapters/mongoose/page-list-read-authorizer.ts')).toHaveLength(1);
+    expect(reads('packages/api/src/hono/handlers/autocomplete.ts')).toEqual([]);
+  });
+
+  it('keeps the children branch of the page routes free of Page model calls', () => {
+    const file = 'packages/api/src/hono/handlers/page.ts';
+    const lines = readFileSync(nodePath.join(repoRoot, file), 'utf8').split('\n');
+    const start = lines.findIndex((line) => line.includes('.openapi(listPageChildrenRoute, async')) + 1;
+    const end = lines.findIndex((line) => line.includes('.openapi(createPageRoute, async')) + 1;
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(start);
+    const calls = realRepositoryCalls();
+    // The scan sees this file's other branches, so an empty answer here is about the branch and not a blind scan.
+    expect(calls.filter((call) => call.file === file).length).toBeGreaterThan(0);
+    expect(calls.filter((call) => call.file === file && call.line >= start && call.line < end)).toEqual([]);
+  });
+
+  it('reports a find in a property arrow a PageModel-typed repository factory returns, with the line of the call', () => {
+    const program = scan.createFixtureProgram({
+      'packages/api/src/models/page.ts': `
+        export interface PageModel { find(...a: any[]): any }
+      `,
+      'packages/api/src/repository/fixture.ts': `
+        import type { PageModel } from '../models/page';
+        export const createRepo = (pages: PageModel) => ({
+          list: async () => {
+            return pages.find({});
+          },
+        });
+      `,
+    });
+    const calls = scan.scanPageViewMemberCalls(program, { repoRoot: '/virtual-repo' });
+    expect(calls).toEqual([{ file: 'packages/api/src/repository/fixture.ts', symbol: 'createRepo.list', member: 'find', line: 5 }]);
+  });
+
+  it('keeps the backlink list off the Page view: no Page call from its handler, service or adapter, and findPageByIdAndGrantedUser stays a read static', () => {
+    expect(boundary.PAGE_MODEL_READ_STATICS.has('findPageByIdAndGrantedUser')).toBe(true);
+    const backlinkFiles = new Set([
+      'packages/api/src/hono/handlers/backlink.ts',
+      'packages/api/src/service/backlink-list.ts',
+      'packages/api/src/repository/mongoose/backlink-repository.ts',
+    ]);
+    const calls = realRepositoryCalls();
+    expect(calls.filter((call) => backlinkFiles.has(call.file))).toEqual([]);
   });
 
   it('reports pushRevision, removePage and deleteOne reached through a binding, a chain, a PageModel argument and crowi.model inside page.ts, and not the raw Model', () => {
@@ -975,6 +1049,52 @@ describe('closedと全arm onでcreatePage/createDraftPage/finish再開/updatePag
     await crowi.drainSideEffects();
     expect((await pages().findOne({ _id: editable._id }))?.commentCount).toBe(1);
 
+    // A comment posted through the service and one removed through the old path recount through the same command.
+    const commentRepository = createMongooseCommentRepository(crowi.model('Comment'));
+    const activityRepository = createMongooseActivityRepository(crowi.model('Activity'));
+    const posted = await commentRepository.insertForPost({
+      pageId: editable._id.toHexString(),
+      revisionId: new Types.ObjectId().toHexString(),
+      actorId: alice._id.toHexString(),
+      comment: 'by service',
+      commentPosition: -1,
+    });
+    startCommentPostEffects(posted, true, createMongooseCommentEffects(crowi, commentRepository.commentStorage, activityRepository.activityStorage), () =>
+      activityRepository.savePageComment(editable._id.toHexString(), alice._id.toHexString(), posted.id),
+    );
+    await crowi.drainSideEffects();
+    expect((await pages().findOne({ _id: editable._id }))?.commentCount).toBe(2);
+    await crowi.model('Comment').removeCommentById(new Types.ObjectId(posted.id));
+    await crowi.drainSideEffects();
+    expect((await pages().findOne({ _id: editable._id }))?.commentCount).toBe(1);
+
+    // A comment removed through the delete service recounts through the same command.
+    const postedAgain = await commentRepository.insertForPost({
+      pageId: editable._id.toHexString(),
+      revisionId: new Types.ObjectId().toHexString(),
+      actorId: alice._id.toHexString(),
+      comment: 'removed by service',
+      commentPosition: -1,
+    });
+    const commentEffects = createMongooseCommentEffects(crowi, commentRepository.commentStorage, activityRepository.activityStorage);
+    startCommentPostEffects(postedAgain, true, commentEffects, () =>
+      activityRepository.savePageComment(editable._id.toHexString(), alice._id.toHexString(), postedAgain.id),
+    );
+    await crowi.drainSideEffects();
+    expect((await pages().findOne({ _id: editable._id }))?.commentCount).toBe(2);
+    const deleteComment = createPageCommentDeleteService({
+      authorizer: {
+        read: async ({ pageId }) => ({ kind: 'allowed', pageId, purpose: 'comment-delete' }),
+        authorizeRemoval: async () => 'allow',
+      },
+      comments: commentRepository,
+      activities: activityRepository,
+      effects: commentEffects,
+    });
+    expect(await deleteComment({ pageId: editable._id.toHexString(), commentId: postedAgain.id, actorId: alice._id.toHexString() })).toEqual({ kind: 'ok' });
+    await crowi.drainSideEffects();
+    expect((await pages().findOne({ _id: editable._id }))?.commentCount).toBe(1);
+
     // A link holder claims the Page through its link.
     const claimed = await claimWithKey(crowi, claimable._id, bobDoc);
     expect(claimed.granted).toBe(true);
@@ -1077,5 +1197,59 @@ describe('deleteOneは_id欠落/operator付き_id/historyTransition欠落/両tra
     expect(() => view.pushRevision({} as never, {} as never)).toThrow(PageWriteBoundaryError);
     expect(() => view.removePage({} as never, {} as never)).toThrow(PageWriteBoundaryError);
     expect(() => view.deleteOne({ _id: free._id })).toThrow(PageWriteBoundaryError);
+  });
+});
+
+describe('the like and unlike relation-write path under the closed Page view', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const { createPageReadAuthorizer } = require('src/adapters/mongoose/page-read-authorizer') as typeof import('src/adapters/mongoose/page-read-authorizer');
+  const { createMongoosePageRepository } = require('src/repository/mongoose/page-repository') as typeof import('src/repository/mongoose/page-repository');
+  const { createPageViaApi, createTestUser } = require('src/test/test-helpers') as typeof import('src/test/test-helpers');
+  const { createMongooseSeenRepository } = require('src/repository/mongoose/seen-repository') as typeof import('src/repository/mongoose/seen-repository');
+  const { createMongooseUserRepository } = require('src/repository/mongoose/user-repository') as typeof import('src/repository/mongoose/user-repository');
+  const { createSeenUsersLister } = require('src/service/page-relations-read') as typeof import('src/service/page-relations-read');
+  const { createPageSeenWriteService } = require('src/service/page-seen-write') as typeof import('src/service/page-seen-write');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+
+  afterEach(() => setPageWriteBoundaryMode(crowi, 'compatibility'));
+
+  it('records a view through the closed Page model', async () => {
+    const stamp = Date.now();
+    const { user, accessToken } = await createTestUser({ name: 'seen', username: `seen-${stamp}`, email: `seen-${stamp}@example.test` });
+    const page = await createPageViaApi(accessToken, `/user/${user.username}/seen-closed`, 'body');
+    const Seen = crowi.model('Seen');
+    const repository = createMongoosePageRepository(crowi.model('Page'));
+    const authorizers = createPageReadAuthorizer(crowi, repository.viewStorage, repository.mutationStorage);
+    const markPageSeen = createPageSeenWriteService({
+      authorizer: authorizers.authorizeRelated,
+      pages: repository,
+      seen: createMongooseSeenRepository(Seen),
+      listSeenUsers: createSeenUsersLister({ users: createMongooseUserRepository(crowi.model('User')) }),
+    });
+
+    try {
+      setPageWriteBoundaryMode(crowi, 'closed');
+      const result = await markPageSeen({ pageId: page._id, actorId: user._id.toString() });
+      expect(result).toMatchObject({ kind: 'ok', count: 1 });
+      expect(result.kind === 'ok' && result.users.map((viewer) => viewer.id)).toEqual([user._id.toString()]);
+      expect(() => crowi.model('Page').updateOne({ _id: page._id }, { $set: { path: '/x' } })).toThrow(PageWriteBoundaryError);
+    } finally {
+      await Seen.removeByPageId(page._id);
+    }
+  });
+
+  it('authorizes, checks existence and reads the response through the real repository while a raw Page write is still refused', async () => {
+    const stamp = Date.now();
+    const { user, accessToken } = await createTestUser({ name: 'rel', username: `rel-${stamp}`, email: `rel-${stamp}@example.test` });
+    const page = await createPageViaApi(accessToken, `/user/${user.username}/relation-closed`, 'body');
+    const repository = createMongoosePageRepository(crowi.model('Page'));
+    const authorizers = createPageReadAuthorizer(crowi, repository.viewStorage, repository.mutationStorage);
+
+    setPageWriteBoundaryMode(crowi, 'closed');
+    const scope = await authorizers.authorizeMutation({ pageId: page._id, actorId: user._id.toString() });
+    if (scope.kind !== 'allowed') throw new Error(`expected allowed, got ${scope.kind}`);
+    expect(await repository.existsForRelationWrite(page._id)).toBe(true);
+    expect((await repository.readMutationResponse(scope)).id).toBe(page._id);
+    expect(() => crowi.model('Page').updateOne({ _id: page._id }, { $set: { path: '/x' } })).toThrow(PageWriteBoundaryError);
   });
 });

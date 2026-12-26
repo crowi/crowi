@@ -1,5 +1,4 @@
 import type { PageUser, UserPublic } from '@crowi/api-contract';
-import { UserEmailSchema, UserPublicStatus } from '@crowi/api-contract';
 import type { RenderActor } from '@crowi/plugin-api';
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
@@ -7,6 +6,10 @@ import type { PageDocument } from 'src/models/page';
 import { isDraftStatusHiddenFrom, pageCreatorId } from 'src/models/page-visibility';
 import type { UserDocument } from 'src/models/user';
 import { INVALID_PAGE_ID_BODY, PAGE_NOT_FOUND_BODY } from 'src/hono/handlers/_helpers/errors';
+import type { BookmarkListMetadata } from 'src/repository/bookmark-repository';
+import { isValidObjectId } from './object-id';
+import { DELETED_USER_PROFILE, isDeletedUserStatus, type NormalizedPageUserSource, toISOStringOrNull, toNormalizedPageUser } from './response-fields';
+import { buildUserPublicResponse, toUserPublicResponse, type UserPublicSource } from './user-public-response';
 
 /**
  * A User row as it appears after populate or a lean/select read. `status` is a required key (it may be
@@ -29,15 +32,7 @@ export type PopulatedUser = PopulatedUserRef & { username: string; name: string;
 
 export type PopulatedUserPublic = PopulatedUserRef;
 
-export const isDeletedUserStatus = (status: number | undefined): boolean => status === UserPublicStatus.DELETED;
-
-/** Blank profile of a logically deleted user. Blank values cannot be mistaken for stored ones. */
-export const DELETED_USER_PROFILE = { name: '', username: '', email: '', image: null, introduction: '', deleted: true as const };
-
-export const toISOStringOrNull = (date: Date | undefined | null): string | null => {
-  if (!date) return null;
-  return date instanceof Date ? date.toISOString() : String(date);
-};
+export { DELETED_USER_PROFILE, isDeletedUserStatus, toISOStringOrNull };
 
 export const toStringId = (id: Types.ObjectId | string): string => {
   return typeof id === 'string' ? id : id.toString();
@@ -46,79 +41,75 @@ export const toStringId = (id: Types.ObjectId | string): string => {
 /** Build the `RenderActor` every authenticated call site passes to the renderer (feature-plugin-renderer-mermaid spec §6). */
 export const actorFromUser = (user: { _id: Types.ObjectId | string }): RenderActor => ({ kind: 'user', userId: toStringId(user._id) });
 
-/** A stored email that is not email-shaped (a legacy suspend wrote `-`) would fail the response schema, so it is blanked on the wire. */
-const publicEmail = (email: string | undefined): string => (email !== undefined && UserEmailSchema.safeParse(email).success ? email : '');
-
-export const toPageUser = (user: PopulatedUserRef): PageUser => {
-  const createdAt = toISOStringOrNull(user.createdAt) || new Date().toISOString();
-  const id = toStringId(user._id);
-  if (isDeletedUserStatus(user.status)) {
-    const { name, username, email, image, deleted } = DELETED_USER_PROFILE;
-    return { _id: id, id, name, username, email, image, createdAt, deleted };
-  }
-  return {
-    _id: id,
-    id,
-    username: user.username ?? '',
-    name: user.name ?? '',
-    email: publicEmail(user.email),
-    image: user.image || null,
-    createdAt,
-  };
-};
-
-type UserPublicStatusValue = (typeof UserPublicStatus)[keyof typeof UserPublicStatus];
-const KNOWN_USER_STATUSES = new Set<number>(Object.values(UserPublicStatus));
-
-/**
- * Narrow Mongo's `status: number` to the typed enum on the wire. Hand-edited
- * rows or pre-migration data outside 1..5 collapse to `undefined` so the
- * response still satisfies the schema instead of 500-ing in the response
- * validator.
- */
-const toUserStatus = (status: number | undefined): UserPublicStatusValue | undefined => {
-  return status !== undefined && KNOWN_USER_STATUSES.has(status) ? (status as UserPublicStatusValue) : undefined;
-};
-
-const toUserPublicWith = (user: UserDocument | PopulatedUserRef, email: (stored: string | undefined) => string): UserPublic => ({
-  _id: toStringId(user._id),
+/** The plain values of a populated User row, for `toNormalizedPageUser`; the ObjectId is turned into a string here. */
+export const toPlainPageUserSource = (user: PopulatedUserRef): NormalizedPageUserSource => ({
   id: toStringId(user._id),
-  username: user.username ?? '',
-  name: user.name ?? '',
-  email: email(user.email),
-  image: user.image ?? null,
-  introduction: user.introduction ?? '',
-  createdAt: toISOStringOrNull(user.createdAt) ?? new Date().toISOString(),
-  admin: user.admin ?? false,
-  status: toUserStatus(user.status),
+  username: user.username,
+  name: user.name,
+  email: user.email,
+  image: user.image,
+  createdAt: user.createdAt,
+  status: user.status,
 });
 
-export const toUserPublic = (user: UserDocument | PopulatedUserRef): UserPublic => {
-  const base = toUserPublicWith(user, publicEmail);
-  return isDeletedUserStatus(user.status) ? { ...base, ...DELETED_USER_PROFILE } : base;
-};
+export const toPageUser = (user: PopulatedUserRef): PageUser => toNormalizedPageUser(toPlainPageUserSource(user));
+
+const toUserPublicSource = (user: UserDocument | PopulatedUserRef): UserPublicSource => ({
+  id: toStringId(user._id),
+  username: user.username,
+  name: user.name,
+  email: user.email,
+  image: user.image,
+  introduction: user.introduction,
+  createdAt: user.createdAt,
+  admin: user.admin,
+  status: user.status,
+});
+
+export const toUserPublic = (user: UserDocument | PopulatedUserRef): UserPublic => toUserPublicResponse(toUserPublicSource(user));
 
 /** Admin screens show the stored identity of every account, deleted ones included, so nothing is blanked. */
-export const toAdminUserPublic = (user: UserDocument | PopulatedUserRef): UserPublic => toUserPublicWith(user, (stored) => stored ?? '');
+export const toAdminUserPublic = (user: UserDocument | PopulatedUserRef): UserPublic =>
+  buildUserPublicResponse(toUserPublicSource(user), (stored) => stored ?? '');
 
 /** A deleted user, or a populated one with the profile a response needs, as a PageUser; `null` when the reference is not a populated User row. */
 export const resolvePageUser = (value: unknown): PageUser | null => {
+  const source = resolvePageUserSource(value);
+  return source ? toNormalizedPageUser(source) : null;
+};
+
+/** `resolvePageUser`'s decision (what counts as a populated User) with the user left as plain values, not yet a response. */
+export const resolvePageUserSource = (value: unknown): NormalizedPageUserSource | null => {
   if (!isPopulatedUserRef(value)) return null;
-  return isDeletedUserStatus(value.status) || isPopulatedUser(value) ? toPageUser(value) : null;
+  return isDeletedUserStatus(value.status) || isPopulatedUser(value) ? toPlainPageUserSource(value) : null;
+};
+
+/**
+ * A stored bookmark's `_id`, user and time as plain values. A populated user stays a user; any other value is kept as
+ * the string reference the stored id would have been (a value that cannot be turned into one throws).
+ */
+export const toBookmarkListMetadata = (source: Readonly<{ _id: Types.ObjectId | string; user: unknown; createdAt?: Date | null }>): BookmarkListMetadata => {
+  const user = resolvePageUserSource(source.user);
+  return {
+    id: toStringId(source._id),
+    user: user ? { kind: 'user', user } : { kind: 'reference', value: toStringId(source.user as Types.ObjectId | string) },
+    createdAt: source.createdAt instanceof Date ? source.createdAt : null,
+  };
 };
 
 /** `resolvePageUser`'s counterpart for responses that carry a UserPublic. */
 export const resolveUserPublic = (value: unknown): UserPublic | null => {
-  if (!isPopulatedUserRef(value)) return null;
-  return isDeletedUserStatus(value.status) || isPopulatedUser(value) ? toUserPublic(value) : null;
+  const source = resolveUserPublicSource(value);
+  return source ? toUserPublicResponse(source) : null;
 };
 
-/**
- * Strict 24-character hex string check for Mongo ObjectId.
- * `Types.ObjectId.isValid()` accepts 12-byte buffers and other formats; we
- * only accept the canonical hex string used in URLs and request bodies.
- */
-export const isValidObjectId = (id: string | undefined | null): id is string => typeof id === 'string' && /^[0-9a-f]{24}$/.test(id);
+/** `resolveUserPublic`'s decision (what counts as a populated User) with the user left as plain values, not yet a response. */
+export const resolveUserPublicSource = (value: unknown): UserPublicSource | null => {
+  if (!isPopulatedUserRef(value)) return null;
+  return isDeletedUserStatus(value.status) || isPopulatedUser(value) ? toUserPublicSource(value) : null;
+};
+
+export { isValidObjectId };
 
 /**
  * Heuristic for "this is a populated user document, not just an ObjectId".

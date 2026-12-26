@@ -1,5 +1,42 @@
 # @crowi/api
 
+## 2.1.0-rc.1
+
+### Patch Changes
+
+- 0496c77: Includes the changes released in 2.0.5: rendered diagrams and link cards stay on screen when the service behind them is briefly down, and each screen downloads only its own texts, so the first load is smaller.
+- @crowi/api-contract@2.1.0-rc.1
+  - @crowi/plugin-api@2.1.0-rc.1
+
+## 2.1.0-rc.0
+
+### Minor Changes
+
+- 669321c: Attachments are re-fetched far more cheaply. Images and files now carry an ETag and are revalidated against the current page permission on every request, so a browser that already has the file gets a body-less 304, and PDFs, video, audio and resumed downloads can fetch just the bytes they need with Range requests. MP4, WebM, MP3 and WAV attachments play (and seek) in the attachment detail view, with the original download always available. Local and AWS S3 storage support this; GCS and external storage plugins keep delivering the whole file. External storage plugins can opt in through the new optional `StorageDriver.openRead`. Reverse proxies must not compress raw attachment responses (the Caddy and nginx examples are updated).
+- 45322fe: HTML artifacts can now be embedded in the text of a Markdown page. Store the HTML with `crowi attach add --artifact` or the MCP tool `crowi_embed_html`, which takes the HTML directly so that AI services without other access to the wiki can use it, put the returned line in the body as its own paragraph, and it runs there in an isolated sandbox, with buttons to open it full screen and to reload it. The HTML is validated at upload by the artifact rules, is limited to 256 KiB, and needs artifact delivery to be configured on the server.
+- b7a4707: Administrators can let external MCP clients such as ChatGPT and Claude.ai connect over OAuth from the new "AI integrations" admin screen: turn the feature on, list the allowed client metadata hosts (one click for ChatGPT, Claude, Muse, Perplexity, Grok and Google Antigravity), and cap external access at read-only or read/write. A service on an allowed host connects as soon as a user consents, with no separate approval; administrators review the connected clients, see who is connected and revoke a client from the same screen. External access stays off until an administrator turns it on. Users see each connection's host and MCP resource under their OAuth sessions and can revoke it there. External clients always show a consent screen naming the client, its host and the signed-in account, where the user chooses read-only or read/write access (read/write covers changing pages and adding files); Crowi now publishes Protected Resource Metadata for the MCP URL and adds `iss` to authorization responses, issues a refresh token only to clients whose metadata document allows it, and no longer serves the public `/oauth/client-info` endpoint.
+- eb294f6: Claude Code and the Codex CLI can now connect to a wiki's MCP server without an access token: the command shown in personal settings opens Crowi in the browser, where the user picks read only or read and write and approves. It works without any administrator setup, including on wikis where AI integrations are off, and the connection appears under Authorized apps as `MCP client (Claude Code, Codex, etc.)`. Its token only works for MCP and only for reading and writing pages and adding files. The wiki must be served over https (or opened on localhost); elsewhere personal settings explains why and shows the access token steps, which also remain available, folded, for CI and permission proposals. Personal settings also lists the AI services an administrator allowed, with how to add the MCP URL to each service's custom connector.
+- 29ec2ba: AI agents and scripts can read a long markdown page one section at a time. `crowi toc <path-or-id>` lists the page's headings with their anchorIds and `crowi section <path-or-id> <anchor>` prints just that section, and the MCP tools `crowi_get_toc` and `crowi_get_section` do the same, backed by the new `GET /pages/section` route. Both refuse artifact (HTML) pages with the new `PAGE_CONTENT_TYPE_UNSUPPORTED` error, and a missing anchor answers `PAGE_SECTION_NOT_FOUND`.
+
+### Patch Changes
+
+- 73f3f28: Writing to a page someone is editing no longer reloads their editor. When an AI agent (MCP), the CLI or the API updates such a page, only that change is merged into the document being edited, unsaved typing stays, and the result is saved as one revision. A change that overlaps unsaved edits is refused with the new 409 `PAGE_LIVE_EDIT_CONFLICT` (`crowi update --force` does not override it); since reading the page again does not show those edits, the error names the lines being edited and the revision they are numbered in (also in `details`), so the change can be sent again around them, and a change that was applied but could not be saved answers the new 503 `PAGE_LIVE_WRITE_NOT_SAVED`, which is safe to send again. The editor shows such a write as it lands: the changed text is coloured in the writer's colour for 10 seconds with a name tag such as "alice's Claude Code", a notice says how many places changed and offers to show them, and the AI appears among the people on the page for 3 minutes. When an AI reads a page over MCP while its own user has that page open in the editor, only that user sees it among the people on the page.
+- 6d770cc: An HTML artifact now says "Part of this content was blocked" above its frame when the sandbox policy stops something in it. Until now only the browser console said so, and a broken chart looked like a finished one.
+- c97bbd4: Update the MCP transport. Two responses of the `/mcp` endpoint change to follow the Streamable HTTP specification: a POST that carries only notifications is answered with `202` and an empty body (previously the body was `null`), and an unsupported `mcp-protocol-version` header is rejected with `400` instead of `404`.
+- a74b606: Reduce database round trips when opening a page by parallelizing independent reads and reusing its authorization snapshot.
+- Updated dependencies [73f3f28]
+- Updated dependencies [6d770cc]
+- Updated dependencies [669321c]
+- Updated dependencies [45322fe]
+- Updated dependencies [b7a4707]
+- Updated dependencies [eb294f6]
+- Updated dependencies [c4ee9ae]
+- Updated dependencies [29ec2ba]
+  - @crowi/collab@0.2.0-rc.0
+  - @crowi/api-contract@2.1.0-rc.0
+  - @crowi/plugin-api@2.1.0-rc.0
+  - @crowi/runner@0.1.1-rc.0
+
 ## 2.0.5
 
 ### Patch Changes

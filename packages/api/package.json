@@ -1,6 +1,6 @@
 {
   "name": "@crowi/api",
-  "version": "2.0.5",
+  "version": "2.1.0-rc.1",
   "main": "dist/app.js",
   "types": "dist/app.d.ts",
   "bin": {
@@ -67,7 +67,7 @@
     "@hono/node-server": "^2.1.8",
     "@hono/zod-openapi": "^1.4.0",
     "@modelcontextprotocol/sdk": "catalog:",
-    "@scalar/hono-api-reference": "^0.10.16",
+    "@scalar/hono-api-reference": "^0.12.34",
     "bcryptjs": "^3.0.3",
     "debug": "^4.4.3",
     "dotenv": "^16.5.0",
@@ -123,7 +123,6 @@
     "mdast-util-to-hast": "^13.2.1",
     "mongodb-memory-server": "^11.2.0",
     "nodemailer": "^10.2.1",
-    "regenerator-runtime": "^0.13.3",
     "supertest": "^7.2.2",
     "ts-jest": "catalog:",
     "tsc-alias": "^1.8.10",

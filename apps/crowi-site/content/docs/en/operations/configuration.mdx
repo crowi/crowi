@@ -82,8 +82,8 @@ Names, defaults and meanings are listed in [Environment variables](../reference/
 
 The MCP endpoint for AI clients, `/api/mcp`, is always enabled — there is no feature flag. Three things matter operationally.
 
-- **Only personal access tokens authenticate there.** A web session or an OAuth access token cannot connect. The steps a user follows are in [Using Crowi from AI tools (MCP)](../guide/mcp).
-- **The front proxy only has to forward `/api/*` to the api.** MCP clients connect to `/api/mcp` on the same origin as the wiki; there is no extra port or process to expose.
+- **Personal access tokens authenticate there.** When an administrator has enabled [external connections](./ai-integrations), the OAuth access token of an external connection, issued for the MCP URL, can connect as well. A web session cannot connect. The steps a user follows are in [Using Crowi from AI tools (MCP)](../guide/mcp).
+- **The front proxy forwards `/api/*` to the api.** MCP clients connect to `/api/mcp` on the same origin as the wiki. For OAuth connections, forward `/.well-known/*` to the api too. There is no extra port or process to expose.
 - **Setting `REDIS_URL` shares the rate-limit budget across replicas.** Without it each replica keeps its own in-memory budget, so the effective limit scales with the replica count.
 
 The server is stateless (a fresh session per request), so multi-replica deployments need no sticky sessions.

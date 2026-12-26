@@ -10,6 +10,7 @@ import type {
   CollabCommittedSnapshot,
   CollabContentSequenceAllocator,
   CollabDraftPublisher,
+  CollabEditVia,
   CollabPersistencePort,
   CollabSaveAttempt,
   CollabSaveErrorCode,
@@ -62,8 +63,29 @@ export interface ExecuteSaveResult {
   revisionId: string;
 }
 
+export interface SaveSnapshotInput {
+  pageId: string;
+  /** The actor the Revision is saved by; the protected write decides their EDIT permission. */
+  userId: string;
+  /** Taken from the live document in one synchronous span by the caller. */
+  snapshot: CollabSaveSnapshot;
+  message?: string;
+  editVia?: CollabEditVia;
+  /** Whether an accepted save of a draft Page publishes it. */
+  publishDraft: boolean;
+  /** Kept on the Revision; such a save is never coalesced, since a winner's Revision would not carry it. */
+  liveWriteBase?: string;
+}
+
+export interface SaveSnapshotResult extends ExecuteSaveResult {
+  /** The accepted write, or the same-process winner this save was coalesced into. */
+  committed: CollabCommittedSnapshot;
+}
+
 export interface SaveFlow {
   executeSave(input: ExecuteSaveInput): Promise<ExecuteSaveResult>;
+  /** A save that no connection asked for: the same protected write, without a connection's own access check. */
+  saveSnapshot(input: SaveSnapshotInput): Promise<SaveSnapshotResult>;
 }
 
 export interface CreateSaveFlowOptions {
@@ -117,6 +139,66 @@ export function createSaveFlow(opts: CreateSaveFlowOptions): SaveFlow {
     return null;
   }
 
+  /** Steps 2 to 5 of a save, of a snapshot already taken. */
+  async function commitSnapshot(input: SaveSnapshotInput): Promise<SaveSnapshotResult> {
+    const { pageId, userId, snapshot, message, editVia, publishDraft, liveWriteBase } = input;
+    const coalesced = async (attempt: CollabSaveAttempt): Promise<SaveSnapshotResult> => {
+      const winner = liveWriteBase === undefined ? await coalesce(attempt, pageId) : null;
+      if (!winner) throw fail('CONFLICT');
+      debug('save coalesced for page %s — winner revision=%s', pageId, winner.revisionId);
+      return { revisionId: winner.revisionId, committed: winner };
+    };
+
+    // 2. The protected write, decided afresh.
+    const begun = await port.beginSave({ pageId, userId, snapshot });
+    if (begun.kind === 'error') throw fail(begun.code);
+    const { attempt } = begun;
+    // Revision.body is required, so an empty save would fail at the pointer; refusing it here keeps its empty bytes
+    // out of the checkpoint, where they would otherwise sit over the non-empty body the pointer still names.
+    if (snapshot.body === '') throw fail('DB_ERROR');
+
+    // 3. The checkpoint guarantee, before the pointer.
+    const checkpoint = await opts.compactor.saveCheckpoint(pageId, attempt, snapshot.bytes, snapshot.epoch);
+    if (checkpoint === 'base-moved') return coalesced(attempt);
+    if (checkpoint !== 'accepted') throw fail('DB_ERROR');
+
+    // 4. The Revision and the pointer.
+    const contributors = (await opts.contributorsTracker.drain(pageId, snapshot.epoch)).filter((id) => id !== userId && Types.ObjectId.isValid(id));
+    const prepared = await port.prepareRevision(attempt, { message, contributors, editVia, liveWriteBase });
+    if (prepared.kind === 'error') throw fail(prepared.code);
+    const outcome = await port.commitPointer(attempt, prepared.prepared);
+    if (outcome.kind !== 'accepted') {
+      if (outcome.kind === 'lost' || (outcome.kind === 'not-applied' && outcome.reason === 'base-moved')) return coalesced(attempt);
+      if (outcome.kind === 'not-applied' && outcome.reason === 'denied') throw fail('READONLY');
+      if (outcome.kind === 'not-applied' && outcome.reason === 'vector-changed') throw fail('CONFLICT');
+      throw fail('DB_ERROR');
+    }
+
+    // 5. After the accepted write, in this order.
+    const committed = outcome.committed;
+    docBaseRevisions.set(pageId, committed.revisionId);
+    const pageObjectId = new Types.ObjectId(pageId);
+    const revisionObjectId = new Types.ObjectId(committed.revisionId);
+    if (contentSequenceAllocator) {
+      try {
+        await contentSequenceAllocator(pageObjectId, revisionObjectId);
+      } catch (err) {
+        debug('save: contentSequenceAllocator failed for page %s: %s', pageId, (err as Error)?.message ?? err);
+      }
+    }
+    if (begun.draft && publishDraft) {
+      try {
+        await draftPublisher(pageObjectId, new Types.ObjectId(userId));
+      } catch {
+        // The saved Revision stands; the next save publishes the draft.
+        debug('save: draftPublisher unexpected rejection for page %s', pageId);
+      }
+    }
+    await opts.pageEventPublisher.publish('update', committed);
+    debug('save complete for page %s — revision=%s contributors=%d', pageId, committed.revisionId, contributors.length);
+    return { revisionId: committed.revisionId, committed };
+  }
+
   return {
     async executeSave({ pageId, userId, access, document, message }) {
       // 1. The request-time snapshot: no await before this block ends.
@@ -131,65 +213,9 @@ export function createSaveFlow(opts: CreateSaveFlowOptions): SaveFlow {
       if (!current.open || current.readonly || current.lastDecided.read !== 'allow' || current.lastDecided.edit !== 'allow') throw fail('READONLY');
       if (epoch === undefined || epoch !== current.epoch || current.document !== document) throw fail('CONFLICT');
 
-      // 2. The protected write, decided afresh.
-      const begun = await port.beginSave({ pageId, userId, snapshot });
-      if (begun.kind === 'error') throw fail(begun.code);
-      const { attempt } = begun;
-      // Revision.body is required, so an empty save would fail at the pointer; refusing it here keeps its empty bytes
-      // out of the checkpoint, where they would otherwise sit over the non-empty body the pointer still names.
-      if (snapshot.body === '') throw fail('DB_ERROR');
-
-      // 3. The checkpoint guarantee, before the pointer.
-      const checkpoint = await opts.compactor.saveCheckpoint(pageId, attempt, snapshot.bytes, snapshot.epoch);
-      if (checkpoint === 'base-moved') {
-        const winner = await coalesce(attempt, pageId);
-        if (winner) return { revisionId: winner.revisionId };
-        throw fail('CONFLICT');
-      }
-      if (checkpoint !== 'accepted') throw fail('DB_ERROR');
-
-      // 4. The Revision and the pointer.
-      const contributors = (await opts.contributorsTracker.drain(pageId, snapshot.epoch)).filter((id) => id !== userId && Types.ObjectId.isValid(id));
-      const prepared = await port.prepareRevision(attempt, { message, contributors });
-      if (prepared.kind === 'error') throw fail(prepared.code);
-      const outcome = await port.commitPointer(attempt, prepared.prepared);
-      if (outcome.kind !== 'accepted') {
-        if (outcome.kind === 'lost' || (outcome.kind === 'not-applied' && outcome.reason === 'base-moved')) {
-          const winner = await coalesce(attempt, pageId);
-          if (winner) {
-            debug('save coalesced for page %s — winner revision=%s', pageId, winner.revisionId);
-            return { revisionId: winner.revisionId };
-          }
-          throw fail('CONFLICT');
-        }
-        if (outcome.kind === 'not-applied' && outcome.reason === 'denied') throw fail('READONLY');
-        if (outcome.kind === 'not-applied' && outcome.reason === 'vector-changed') throw fail('CONFLICT');
-        throw fail('DB_ERROR');
-      }
-
-      // 5. After the accepted write, in this order.
-      const committed = outcome.committed;
-      docBaseRevisions.set(pageId, committed.revisionId);
-      const pageObjectId = new Types.ObjectId(pageId);
-      const revisionObjectId = new Types.ObjectId(committed.revisionId);
-      if (contentSequenceAllocator) {
-        try {
-          await contentSequenceAllocator(pageObjectId, revisionObjectId);
-        } catch (err) {
-          debug('executeSave: contentSequenceAllocator failed for page %s: %s', pageId, (err as Error)?.message ?? err);
-        }
-      }
-      if (begun.draft) {
-        try {
-          await draftPublisher(pageObjectId, new Types.ObjectId(userId));
-        } catch {
-          // The saved Revision stands; the next save publishes the draft.
-          debug('executeSave: draftPublisher unexpected rejection for page %s', pageId);
-        }
-      }
-      await opts.pageEventPublisher.publish('update', committed);
-      debug('save complete for page %s — revision=%s contributors=%d', pageId, committed.revisionId, contributors.length);
-      return { revisionId: committed.revisionId };
+      const { revisionId } = await commitSnapshot({ pageId, userId, snapshot, message, publishDraft: true });
+      return { revisionId };
     },
+    saveSnapshot: commitSnapshot,
   };
 }

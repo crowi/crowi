@@ -58,6 +58,7 @@ import type { Context } from 'hono';
 
 import type Crowi from 'src/crowi';
 import type { AttachmentDocument } from 'src/models/attachment';
+import { type AttachmentDeliveryVariant, createAttachmentETag, evaluateAttachmentRequest } from 'src/util/attachment-http';
 import FileUploader, { isMissingFileError } from 'src/util/file-uploader';
 import { isValidObjectId, loadGrantedPage } from 'src/util/ts-rest-helpers';
 
@@ -129,6 +130,10 @@ const INLINE_SAFE_MIME = new Set<string>([
   'image/vnd.microsoft.icon',
   'image/svg+xml',
   'application/pdf',
+  'video/mp4',
+  'video/webm',
+  'audio/mpeg',
+  'audio/wav',
   'text/plain',
   'text/markdown',
   'text/csv',
@@ -244,14 +249,84 @@ export const encodeRfc8187 = (name: string): string => {
 /** The response headers a delivery decision produces — see {@link resolveDelivery}. */
 type Delivery = { contentType: string; disposition?: string; csp?: string; contentLength?: number };
 
-/** Build a `200` streaming `Response` from a {@link Delivery}. Shared by every delivery branch below. */
-const streamResponse = (stream: Readable, delivery: Delivery): Response => {
-  const headers: Record<string, string> = { 'Content-Type': delivery.contentType };
-  if (delivery.disposition) headers['Content-Disposition'] = delivery.disposition;
-  if (delivery.csp) headers['Content-Security-Policy'] = delivery.csp;
-  if (delivery.contentLength !== undefined) headers['Content-Length'] = String(delivery.contentLength);
-  return new Response(toWebStream(stream), { status: 200, headers });
+/**
+ * Build a streaming `Response` from a {@link Delivery}. Shared by every delivery branch below.
+ *
+ * `extraHeaders` are final values chosen by the caller (cache validators,
+ * `Content-Range`, ...). With the defaults (200, no extras) the result is the
+ * same as before ranged delivery existed, which is what the strict download
+ * route relies on.
+ */
+const streamResponse = (stream: Readable | null, delivery: Delivery, status = 200, extraHeaders?: Record<string, string>): Response => {
+  const headers = new Headers();
+  if (status !== 416) {
+    headers.set('Content-Type', delivery.contentType);
+    if (delivery.disposition) headers.set('Content-Disposition', delivery.disposition);
+    if (delivery.csp) headers.set('Content-Security-Policy', delivery.csp);
+    if (delivery.contentLength !== undefined) headers.set('Content-Length', String(delivery.contentLength));
+  }
+  for (const [name, value] of new Headers(extraHeaders)) headers.set(name, value);
+  if (status === 304) {
+    headers.delete('Content-Length');
+    headers.delete('Content-Range');
+  }
+  const body = stream && status !== 304 && status !== 416 ? toWebStream(stream) : null;
+  return new Response(body, { status, headers });
 };
+
+const NO_STORE = { 'Cache-Control': 'private, no-store' } as const;
+
+/**
+ * A relay for a snapshot's stream that only completes successfully when exactly
+ * `expectedLength` bytes arrived. The chunk that reaches the expected length is
+ * held back until the source reports a clean EOF; any further byte (or a chunk
+ * that crosses the length) destroys the relay instead, so a client never
+ * receives a complete `Content-Length` worth of body from an over-long source
+ * and sees the truncation. `close` (the snapshot's) runs exactly once when the
+ * relay ends, errors or is destroyed.
+ */
+export const boundedDeliveryStream = (source: Readable, expectedLength: number, close: () => Promise<void>): Readable => {
+  let closePromise: Promise<void> | null = null;
+  const closeOnce = () => {
+    closePromise ??= close().catch((err) => debug('snapshot close error', err));
+    return closePromise;
+  };
+
+  async function* relay(): AsyncGenerator<Buffer> {
+    let seen = 0;
+    let held: Buffer | null = null;
+    try {
+      for await (const raw of source) {
+        const chunk = Buffer.isBuffer(raw) ? raw : Buffer.from(raw as Uint8Array);
+        if (chunk.length === 0) continue;
+        if (held || seen + chunk.length > expectedLength) throw new Error('Storage stream is longer than the expected length');
+        seen += chunk.length;
+        if (seen === expectedLength) {
+          held = chunk;
+          continue;
+        }
+        yield chunk;
+      }
+      if (seen !== expectedLength) throw new Error('Storage stream is shorter than the expected length');
+      if (held) yield held;
+    } finally {
+      source.destroy();
+      await closeOnce();
+    }
+  }
+
+  const relayed = Readable.from(relay(), { objectMode: false });
+  // `finally` above never runs for a relay destroyed before its first read.
+  relayed.once('close', () => {
+    source.destroy();
+    void closeOnce();
+  });
+  return relayed;
+};
+
+type DeliveryAttempt = { kind: 'response'; response: Response } | { kind: 'missing'; source: 'snapshot' | 'legacy'; forceFull: boolean };
+
+const isVersionMismatch = (err: unknown): boolean => (err as { code?: string } | null)?.code === 'STORAGE_READ_VERSION_MISMATCH';
 
 export const registerAttachmentStreamRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const Attachment = crowi.model('Attachment');
@@ -268,9 +343,10 @@ export const registerAttachmentStreamRoutes = (app: CrowiRouteApp, crowi: Crowi)
    * object is gone from storage. We deliberately return `200` (not `404`)
    * so an embedded `<img>` renders the placeholder inline.
    */
-  const buildPlaceholderResponse = (): Response => {
-    const stream = fs.createReadStream(FILE_NOT_FOUND_IMAGE);
-    return streamResponse(stream, { contentType: 'image/png' });
+  const buildPlaceholderResponse = (c: Context<CrowiHonoBindings>): Response => {
+    // A HEAD never needs the body, so no file handle is opened for it.
+    const stream = c.req.raw.method === 'HEAD' ? null : fs.createReadStream(FILE_NOT_FOUND_IMAGE);
+    return streamResponse(stream, { contentType: 'image/png' }, 200, NO_STORE);
   };
 
   /**
@@ -305,14 +381,14 @@ export const registerAttachmentStreamRoutes = (app: CrowiRouteApp, crowi: Crowi)
     if (!attachment) {
       // A missing record means the file was deleted or never existed;
       // serve the placeholder so embedded references render gracefully.
-      return { ok: false, response: buildPlaceholderResponse() };
+      return { ok: false, response: buildPlaceholderResponse(c) };
     }
 
     const grant = await loadGrantedPage(Page, attachment.page.toString(), user);
     if ('error' in grant) {
       // Answered exactly as a missing record, so the response does not reveal that an attachment exists on a page
       // the caller cannot read.
-      return { ok: false, response: buildPlaceholderResponse() };
+      return { ok: false, response: buildPlaceholderResponse(c) };
     }
 
     return { ok: true, attachment };
@@ -348,29 +424,135 @@ export const registerAttachmentStreamRoutes = (app: CrowiRouteApp, crowi: Crowi)
     resolveDelivery(rawMime, `filename*=UTF-8''${encodeRfc8187(attachment.originalName || attachment.fileName)}`);
 
   /**
+   * Deliver one stored object for an already-authorized request. When the
+   * active driver can open a version-pinned snapshot, the validator, `304`,
+   * `416`, `HEAD` and byte ranges are answered from it; otherwise (and after a
+   * version mismatch) the whole object is served through `legacyGet`, exactly as
+   * before. Throws for failures that are not "the object is missing".
+   */
+  const deliverStoredObject = async (
+    c: Context<CrowiHonoBindings>,
+    key: string,
+    variant: AttachmentDeliveryVariant,
+    delivery: Delivery,
+    legacyGet: () => Promise<Readable>,
+    forceFull = false,
+  ): Promise<DeliveryAttempt> => {
+    const serveLegacy = async (noStore: boolean): Promise<DeliveryAttempt> => {
+      let stream: Readable;
+      try {
+        stream = await legacyGet();
+      } catch (err) {
+        const missing = variant === 'avatar' ? (err as { code?: string }).code === 'ENOENT' : isMissingFileError(err);
+        if (missing) return { kind: 'missing', source: 'legacy', forceFull: noStore };
+        throw err;
+      }
+      return { kind: 'response', response: streamResponse(stream, delivery, 200, noStore ? NO_STORE : undefined) };
+    };
+
+    if (forceFull) return serveLegacy(true);
+
+    let opened: Awaited<ReturnType<typeof fileUploader.openDeliveryFile>>;
+    try {
+      opened = await fileUploader.openDeliveryFile(key);
+    } catch (err) {
+      if (isMissingFileError(err)) return { kind: 'missing', source: 'snapshot', forceFull: false };
+      throw err;
+    }
+    if (!opened) return serveLegacy(false);
+
+    const { driverName, snapshot } = opened;
+    let handedOff = false;
+    try {
+      const { size } = snapshot;
+      const etag = createAttachmentETag({
+        driverName,
+        version: snapshot.version,
+        size,
+        key,
+        variant,
+        contentType: delivery.contentType,
+        disposition: delivery.disposition,
+        csp: delivery.csp,
+      });
+      const method = c.req.raw.method === 'HEAD' ? 'HEAD' : 'GET';
+      const decision = evaluateAttachmentRequest({ method, headers: c.req.raw.headers, etag, size });
+      const validators = { 'Cache-Control': 'private, no-cache, no-transform', ETag: etag, 'Accept-Ranges': 'bytes' };
+
+      if (decision.status === 416) {
+        return {
+          kind: 'response',
+          response: streamResponse(null, delivery, 416, { ...NO_STORE, 'Accept-Ranges': 'bytes', 'Content-Range': `bytes */${size}` }),
+        };
+      }
+      if (decision.status === 304) {
+        return { kind: 'response', response: streamResponse(null, delivery, 304, validators) };
+      }
+      const range = decision.status === 206 ? decision.range : undefined;
+      const length = range ? range.end - range.start + 1 : size;
+      const sized: Delivery = { ...delivery, contentLength: length };
+      const headers: Record<string, string> = range ? { ...validators, 'Content-Range': `bytes ${range.start}-${range.end}/${size}` } : validators;
+      const status = range ? 206 : 200;
+      if (method === 'HEAD' || length === 0) {
+        return { kind: 'response', response: streamResponse(null, sized, status, headers) };
+      }
+
+      let stream: Readable;
+      try {
+        stream = await snapshot.read(range);
+      } catch (err) {
+        if (isVersionMismatch(err)) {
+          await snapshot.close().catch((closeErr) => debug('snapshot close error', closeErr));
+          return serveLegacy(true);
+        }
+        if (isMissingFileError(err)) return { kind: 'missing', source: 'snapshot', forceFull: false };
+        throw err;
+      }
+      const bounded = boundedDeliveryStream(stream, length, () => snapshot.close());
+      handedOff = true;
+      try {
+        return { kind: 'response', response: streamResponse(bounded, sized, status, headers) };
+      } catch (err) {
+        bounded.destroy();
+        throw err;
+      }
+    } finally {
+      if (!handedOff) await snapshot.close().catch((err) => debug('snapshot close error', err));
+    }
+  };
+
+  /**
    * Resolve + stream the ORIGINAL file for an already-authorized attachment.
    * Shared by the `/attachments/:id` original-fallback branch and
    * `/attachments/:id/original` (which is nothing but this) — both used to
    * carry an identical copy of this block (feature-image-derivative-optimization
    * Phase 2 §9).
    */
-  const deliverOriginal = async (c: Context<CrowiHonoBindings>, attachment: AttachmentDocument, debugLabel: string): Promise<Response> => {
-    let stream: Readable;
+  const deliverOriginal = async (
+    c: Context<CrowiHonoBindings>,
+    attachment: AttachmentDocument,
+    variant: 'canonical-original' | 'original',
+    debugLabel: string,
+    forceFull = false,
+  ): Promise<Response> => {
+    let attempt: DeliveryAttempt;
     try {
-      stream = await Attachment.findDeliveryFile(attachment);
+      attempt = await deliverStoredObject(
+        c,
+        attachment.filePath,
+        variant,
+        buildDeliveryHeaders(attachment, attachment.fileFormat),
+        () => Attachment.findDeliveryFile(attachment),
+        forceFull,
+      );
     } catch (err) {
-      // The record exists but the backing object is gone from storage
-      // (local `ENOENT` / S3 `NoSuchKey`). Serve the placeholder so
-      // embedded references render gracefully. Any other driver error
-      // is a genuine failure → 500.
-      if (isMissingFileError(err)) {
-        return buildPlaceholderResponse();
-      }
       debug(debugLabel, err);
       return c.json(errorBody('UPLOAD_FAILED', 'Failed to deliver file'), 500);
     }
-
-    return streamResponse(stream, buildDeliveryHeaders(attachment, attachment.fileFormat));
+    // The record exists but the backing object is gone from storage
+    // (local `ENOENT` / S3 `NoSuchKey`). Serve the placeholder so
+    // embedded references render gracefully.
+    return attempt.kind === 'response' ? attempt.response : buildPlaceholderResponse(c);
   };
 
   // No `createAttachmentAuth` install here — see this file's top doc
@@ -490,22 +672,18 @@ export const registerAttachmentStreamRoutes = (app: CrowiRouteApp, crowi: Crowi)
       return c.json(errorBody('FORBIDDEN_FOR_DELETE', 'Storage key not permitted by this endpoint'), 403);
     }
 
-    let stream: Readable;
-    try {
-      stream = await fileUploader.findDeliveryFile(null, key);
-    } catch (err) {
-      const e = err as { code?: string };
-      if (e.code === 'ENOENT') {
-        return c.json(errorBody('ATTACHMENT_NOT_FOUND', 'File not found'), 404);
-      }
-      debug('by-key delivery error', err);
-      return c.json(errorBody('UPLOAD_FAILED', 'Failed to deliver file'), 500);
-    }
-
     // Profile pictures are delivered straight off the storage key, so the type
     // comes from the extension rather than a stored `fileFormat` — but `.svg`
     // is reachable here too, so the same policy applies.
-    return streamResponse(stream, resolveDelivery(guessMimeFromKey(key)));
+    let attempt: DeliveryAttempt;
+    try {
+      attempt = await deliverStoredObject(c, key, 'avatar', resolveDelivery(guessMimeFromKey(key)), () => fileUploader.findDeliveryFile(null, key));
+    } catch (err) {
+      debug('by-key delivery error', err);
+      return c.json(errorBody('UPLOAD_FAILED', 'Failed to deliver file'), 500);
+    }
+    if (attempt.kind === 'missing') return c.json(errorBody('ATTACHMENT_NOT_FOUND', 'File not found'), 404);
+    return attempt.response;
   });
 
   // --------------------------------------------------------------
@@ -539,25 +717,28 @@ export const registerAttachmentStreamRoutes = (app: CrowiRouteApp, crowi: Crowi)
     // `resized`, but the Mongoose schema can't express that co-requirement,
     // so this narrows defensively rather than trusting the stored shape.
     const display = attachment.derivatives?.display;
+    let forceFull = false;
     if (display?.mode === 'resized' && display.filePath && display.format) {
+      const displayPath = display.filePath;
       try {
-        const stream = await fileUploader.findDeliveryFile(attachment._id, display.filePath);
         // `display.format` is generator-produced rather than client-declared,
         // but it goes through the same policy so there is exactly one place
         // that decides what may render inline.
-        return streamResponse(stream, buildDeliveryHeaders(attachment, display.format));
-      } catch (err) {
+        const attempt = await deliverStoredObject(c, displayPath, 'canonical-display', buildDeliveryHeaders(attachment, display.format), () =>
+          fileUploader.findDeliveryFile(attachment._id, displayPath),
+        );
+        if (attempt.kind === 'response') return attempt.response;
         // §9 step 4 — a missing derivative key is a plain cache miss; fall
-        // through to original below. Any other storage error is a genuine
-        // failure.
-        if (!isMissingFileError(err)) {
-          debug('attachment display-derivative delivery error', err);
-          return c.json(errorBody('UPLOAD_FAILED', 'Failed to deliver file'), 500);
-        }
+        // through to original below.
+        forceFull = attempt.forceFull;
+      } catch (err) {
+        // Any other storage error is a genuine failure.
+        debug('attachment display-derivative delivery error', err);
+        return c.json(errorBody('UPLOAD_FAILED', 'Failed to deliver file'), 500);
       }
     }
 
-    return deliverOriginal(c, attachment, 'attachment delivery error');
+    return deliverOriginal(c, attachment, 'canonical-original', 'attachment delivery error', forceFull);
   });
 
   // --------------------------------------------------------------
@@ -572,7 +753,7 @@ export const registerAttachmentStreamRoutes = (app: CrowiRouteApp, crowi: Crowi)
   app.get('/attachments/:id{[0-9a-fA-F]{24}}/original', async (c) => {
     const result = await loadAuthorizedAttachment(c);
     if (!result.ok) return result.response;
-    return deliverOriginal(c, result.attachment, 'attachment original delivery error');
+    return deliverOriginal(c, result.attachment, 'original', 'attachment original delivery error');
   });
 
   // --------------------------------------------------------------

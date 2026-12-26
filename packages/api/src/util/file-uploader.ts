@@ -1,6 +1,6 @@
 import { createReadStream } from 'node:fs';
 import { Readable } from 'node:stream';
-import type { StorageDriver } from '@crowi/plugin-api';
+import type { StorageDriver, StorageReadSnapshot } from '@crowi/plugin-api';
 import Debug from 'debug';
 import type Crowi from 'src/crowi';
 
@@ -45,6 +45,15 @@ export interface FileUploader {
 
   /** Stream a stored file back to the caller. */
   findDeliveryFile(attachmentId: unknown, filePath: string): Promise<Readable>;
+
+  /**
+   * Open a version-pinned snapshot of a stored file together with the active
+   * driver's registered name. Null when the driver has no `openRead`, declines
+   * (returns null) or is not registered under a name; callers then fall back to
+   * {@link findDeliveryFile}. Rejects with the driver's missing-object error
+   * like `get` does. Only the browser delivery routes use this.
+   */
+  openDeliveryFile(filePath: string): Promise<{ driverName: string; snapshot: StorageReadSnapshot } | null>;
 
   /** Delete a stored file. Idempotent. */
   deleteFile(attachmentId: unknown, filePath: string): Promise<void>;
@@ -108,6 +117,15 @@ export default (crowi: Crowi): FileUploader => ({
   async findDeliveryFile(_attachmentId, filePath) {
     const driver = activeDriver(crowi);
     return driver.get(filePath);
+  },
+
+  async openDeliveryFile(filePath) {
+    const driver = activeDriver(crowi);
+    if (typeof driver.openRead !== 'function') return null;
+    const entry = crowi.getPlugins().storage.entryOf(driver);
+    if (!entry) return null;
+    const snapshot = await driver.openRead(filePath);
+    return snapshot ? { driverName: entry.driverName, snapshot } : null;
   },
 
   async deleteFile(_attachmentId, filePath) {

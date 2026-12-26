@@ -22,8 +22,12 @@ import { makeSharedPluginState } from './state-cell-test-support';
 const sentSpies = {
   put: jest.fn(),
   get: jest.fn(),
+  head: jest.fn(),
   delete: jest.fn(),
 };
+
+/** Per-test overrides for the HeadObject / GetObject responses of the mocked SDK (`undefined` keeps the default). */
+const sdkBehavior: { head?: (input: any) => any; get?: (input: any) => any } = {};
 
 let constructedClients: Array<{ region?: string; maxAttempts?: number }> = [];
 let constructedInstances: Array<{ destroy: jest.Mock }> = [];
@@ -42,8 +46,14 @@ jest.mock('@aws-sdk/client-s3', () => {
         sentSpies.put({ ...command.input, clientTag: this.tag });
         return {};
       }
+      if (kind === 'head') {
+        sentSpies.head({ ...command.input, clientTag: this.tag });
+        if (sdkBehavior.head) return sdkBehavior.head(command.input);
+        return { ETag: '"etag-1"', ContentLength: 7 };
+      }
       if (kind === 'get') {
         sentSpies.get({ ...command.input, clientTag: this.tag });
+        if (sdkBehavior.get) return sdkBehavior.get(command.input);
         // eslint-disable-next-line @typescript-eslint/no-require-imports
         const { Readable } = require('node:stream');
         return { Body: Readable.from([Buffer.from('payload')]) };
@@ -63,6 +73,10 @@ jest.mock('@aws-sdk/client-s3', () => {
     },
     GetObjectCommand: class {
       __kind = 'get';
+      constructor(public input: any) {}
+    },
+    HeadObjectCommand: class {
+      __kind = 'head';
       constructor(public input: any) {}
     },
     DeleteObjectCommand: class {
@@ -521,5 +535,144 @@ describe('classifyS3Error (feature-plugin-config-live-verification AC-12)', () =
   it('anything not in the table -> unknown', () => {
     expect(classify(new Error('mystery'), { afterSuccessfulPut: false })).toBe('unknown');
     expect(classify({ name: 'SomeOtherError' }, { afterSuccessfulPut: false })).toBe('unknown');
+  });
+});
+
+describe('@crowi/plugin-storage-aws-s3 openRead (feature-attachment-http-cache S-3)', () => {
+  let plugin: typeof import('@crowi/plugin-storage-aws-s3').default;
+  let driver: StorageDriver;
+  let ctx: PluginContext;
+
+  const register = (bucket: string): StorageDriver => {
+    let registered: StorageDriver | null = null;
+    ctx = makeCtx({ bucket }, { region: 'us-east-1' });
+    plugin.registerStorage!({ register: (_n: string, d: StorageDriver) => (registered = d) } as any, ctx);
+    if (!registered) throw new Error('no driver registered');
+    return registered;
+  };
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const body = () => require('node:stream').Readable.from([Buffer.from('payload')]);
+  const readAll = async (stream: NodeJS.ReadableStream) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream) chunks.push(Buffer.from(chunk as Buffer));
+    return Buffer.concat(chunks).toString();
+  };
+  const mismatch = { code: 'STORAGE_READ_VERSION_MISMATCH' };
+
+  beforeEach(() => {
+    jest.resetModules();
+    for (const spy of Object.values(sentSpies)) spy.mockClear();
+    sdkBehavior.head = undefined;
+    sdkBehavior.get = undefined;
+    constructedClients = [];
+    constructedInstances = [];
+    sharedPluginState.reset();
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    plugin = require('@crowi/plugin-storage-aws-s3').default;
+    driver = register('bucket-a');
+  });
+
+  it('heads the object, pins the ETag on the whole-object read and reports size and version', async () => {
+    sdkBehavior.get = () => ({ Body: body(), ETag: '"etag-1"', ContentLength: 7, $metadata: { httpStatusCode: 200 } });
+    const snapshot = (await driver.openRead!('k'))!;
+    expect(snapshot.size).toBe(7);
+    expect(snapshot.version).toBe((await driver.openRead!('k'))!.version);
+    expect(sentSpies.head).toHaveBeenCalledWith(expect.objectContaining({ Bucket: 'bucket-a', Key: 'k' }));
+    expect(await readAll(await snapshot.read())).toBe('payload');
+    expect(sentSpies.get).toHaveBeenCalledWith(expect.objectContaining({ Bucket: 'bucket-a', Key: 'k', IfMatch: '"etag-1"' }));
+    expect(sentSpies.get.mock.calls[0][0].Range).toBeUndefined();
+    await snapshot.close();
+  });
+
+  it('reads a byte range with If-Match and validates status, ContentRange and length', async () => {
+    sdkBehavior.get = () => ({ Body: body(), ETag: '"etag-1"', ContentLength: 3, ContentRange: 'bytes 1-3/7', $metadata: { httpStatusCode: 206 } });
+    const snapshot = (await driver.openRead!('k'))!;
+    await snapshot.read({ start: 1, end: 3 });
+    expect(sentSpies.get).toHaveBeenCalledWith(expect.objectContaining({ Range: 'bytes=1-3', IfMatch: '"etag-1"' }));
+    await expect(snapshot.read({ start: 0, end: 1 })).rejects.toThrow(/only be called once/);
+    await snapshot.close();
+    await snapshot.close();
+  });
+
+  it.each([
+    ['a range the server ignored (200)', { ETag: '"etag-1"', ContentLength: 7, $metadata: { httpStatusCode: 200 } }],
+    ['another ETag', { ETag: '"etag-2"', ContentLength: 3, ContentRange: 'bytes 1-3/7', $metadata: { httpStatusCode: 206 } }],
+    ['a mismatching Content-Range', { ETag: '"etag-1"', ContentLength: 3, ContentRange: 'bytes 0-2/7', $metadata: { httpStatusCode: 206 } }],
+    ['a content encoding', { ETag: '"etag-1"', ContentLength: 3, ContentRange: 'bytes 1-3/7', ContentEncoding: 'gzip', $metadata: { httpStatusCode: 206 } }],
+  ])('rejects with a version mismatch for %s', async (_n, response) => {
+    sdkBehavior.get = () => ({ Body: body(), ...response });
+    const snapshot = (await driver.openRead!('k'))!;
+    await expect(snapshot.read({ start: 1, end: 3 })).rejects.toMatchObject(mismatch);
+  });
+
+  it.each([412, 404, 416])('maps a %i from the conditional get to a version mismatch', async (status) => {
+    sdkBehavior.get = () => {
+      throw Object.assign(new Error('nope'), { $metadata: { httpStatusCode: status } });
+    };
+    const snapshot = (await driver.openRead!('k'))!;
+    await expect(snapshot.read()).rejects.toMatchObject(mismatch);
+  });
+
+  it('rejects an out-of-bounds range before any network call', async () => {
+    const snapshot = (await driver.openRead!('k'))!;
+    await expect(snapshot.read({ start: 3, end: 7 })).rejects.toThrow(RangeError);
+    expect(sentSpies.get).not.toHaveBeenCalled();
+  });
+
+  it('returns null when HEAD is refused or the metadata cannot be trusted, and propagates real errors', async () => {
+    for (const status of [403, 405, 501]) {
+      sdkBehavior.head = () => {
+        throw Object.assign(new Error('refused'), { $metadata: { httpStatusCode: status } });
+      };
+      expect(await driver.openRead!('k')).toBeNull();
+    }
+    for (const head of [
+      { ETag: 'W/"weak"', ContentLength: 7 },
+      { ContentLength: 7 },
+      { ETag: '"e"', ContentLength: -1 },
+      { ETag: '"e"' },
+      { ETag: '"e"', ContentLength: 7, ContentEncoding: 'gzip' },
+    ]) {
+      sdkBehavior.head = () => head;
+      expect(await driver.openRead!('k')).toBeNull();
+    }
+    sdkBehavior.head = () => {
+      throw Object.assign(new Error('missing'), { name: 'NotFound', $metadata: { httpStatusCode: 404 } });
+    };
+    await expect(driver.openRead!('k')).rejects.toMatchObject({ name: 'NotFound' });
+    sdkBehavior.head = () => {
+      throw Object.assign(new Error('boom'), { $metadata: { httpStatusCode: 500 } });
+    };
+    await expect(driver.openRead!('k')).rejects.toThrow('boom');
+  });
+
+  it('accepts an empty object', async () => {
+    sdkBehavior.head = () => ({ ETag: '"e"', ContentLength: 0 });
+    expect((await driver.openRead!('k'))!.size).toBe(0);
+  });
+
+  it('gives the same key, ETag and size a different version in another bucket', async () => {
+    const a = (await driver.openRead!('k'))!;
+    plugin.reconfigure!(makeCtx({ bucket: 'bucket-b' }, { region: 'us-east-1' }));
+    const b = (await driver.openRead!('k'))!;
+    expect(a.version).not.toBe(b.version);
+  });
+
+  it('reports a version mismatch when the driver is reconfigured between open and read', async () => {
+    sdkBehavior.get = () => ({ Body: body(), ETag: '"etag-1"', ContentLength: 7, $metadata: { httpStatusCode: 200 } });
+    const snapshot = (await driver.openRead!('k'))!;
+    ctx = makeCtx({ bucket: 'bucket-a' }, { region: 'us-east-1' });
+    plugin.reconfigure!(ctx);
+    await expect(snapshot.read()).rejects.toMatchObject(mismatch);
+    expect(sentSpies.get).not.toHaveBeenCalled();
+  });
+
+  it('destroys an unconsumed body on close', async () => {
+    const stream = body();
+    sdkBehavior.get = () => ({ Body: stream, ETag: '"etag-1"', ContentLength: 7, $metadata: { httpStatusCode: 200 } });
+    const snapshot = (await driver.openRead!('k'))!;
+    await snapshot.read();
+    await snapshot.close();
+    expect(stream.destroyed).toBe(true);
   });
 });

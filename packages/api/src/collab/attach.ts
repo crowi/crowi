@@ -10,11 +10,15 @@ import type {
   CollabWsTokenUtil,
   EditorCapCounter,
   InvalidateReason,
+  LiveReadNotifyInput,
+  LiveWriteAvoid,
+  LiveWriteInput,
   RecheckTarget,
 } from '@crowi/collab';
 import type { Extension } from '@hocuspocus/server';
 import Debug from 'debug';
 import type Crowi from 'src/crowi';
+import type { PageDocument } from 'src/models/page';
 import { publishDraftPage } from 'src/service/page-history/commands/publish-draft';
 import { allocateContentSequence } from 'src/service/page-history/content-sequence';
 import { createPresenceCollabDeps } from 'src/service/presence';
@@ -50,6 +54,17 @@ const COLLAB_PATH = '/collab';
 const DEFAULT_DEBOUNCE_MS = 2000;
 const DEFAULT_MAX_DEBOUNCE_MS = 10000;
 
+/** How a live write ended, as the HTTP layer needs it; `@crowi/collab` documents each kind. */
+export type AttachedLiveWriteResult =
+  /** `page` is null when this process holds no snapshot of the saved write; the caller re-reads the page. */
+  | Readonly<{ kind: 'saved'; revisionId: string; page: PageDocument | null }>
+  | Readonly<{ kind: 'not-live' }>
+  | Readonly<{ kind: 'stale' }>
+  /** `avoid` is relayed as the engine found it: line numbers and a revision id, never anyone's typing. */
+  | Readonly<{ kind: 'conflict'; avoid?: LiveWriteAvoid }>
+  | Readonly<{ kind: 'save-conflict' }>
+  | Readonly<{ kind: 'applied-unsaved' }>;
+
 /**
  * Public surface returned from `attachCollabServer`. The api boot
  * keeps the handle so SIGINT teardown can flush pending stores,
@@ -84,6 +99,16 @@ export interface AttachedCollab {
    * selected connection reached a decided, failed or closed state for this round — never a claim that access holds.
    */
   recheckConnections(target: RecheckTarget): Promise<void>;
+  /**
+   * Merge a full-body write into the document being edited in this process and save it once, without making anyone
+   * reload. `not-live` means nothing was touched and the write belongs on the ordinary path.
+   */
+  writeLive(input: LiveWriteInput): Promise<AttachedLiveWriteResult>;
+  /**
+   * Tell the reader's own connections to the page's document in this process that their tool read it; nobody else
+   * and no other replica is told. Does nothing when the page is not being edited here. Never throws.
+   */
+  notifyLiveRead(input: LiveReadNotifyInput): void;
 }
 
 /**
@@ -323,6 +348,18 @@ export async function attachCollabServer(httpServer: HttpServer, crowi: Crowi): 
     },
     recheckConnections(target) {
       return engine.recheckConnections(target);
+    },
+    async writeLive(input) {
+      const result = await engine.writeLive(input);
+      if (result.kind === 'saved') {
+        return { kind: 'saved', revisionId: result.revisionId, page: await persistence.committedPage(result.committed) };
+      }
+      if (result.kind === 'not-live') debug('writeLive: page %s is not written live: %s', input.pageId, result.reason);
+      if (result.kind === 'conflict') return result;
+      return { kind: result.kind };
+    },
+    notifyLiveRead(input) {
+      engine.notifyLiveRead(input);
     },
     async shutdown() {
       // Re-entry from a second SIGINT (operator impatient with Ctrl-C)

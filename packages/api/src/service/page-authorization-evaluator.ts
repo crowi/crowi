@@ -8,7 +8,6 @@ import { readCurrentPolicyGrants, readCurrentPolicyGrantsForHeads } from 'src/mo
 import { type PolicySnapshotHead, readCurrentPolicy, readPolicyHeadsByPrincipals } from 'src/models/page-access-policy';
 import { compareLevel, type PagePermissionLevel } from 'src/models/page-permission-level';
 import {
-  buildReadEvidenceClause,
   DECISION_PAGE_FIELDS,
   type DecisionPageEvidence,
   extractId,
@@ -16,7 +15,8 @@ import {
   isReadEvidenceValid,
   normalizeDecisionPageEvidence,
 } from 'src/models/page-read-evidence';
-import { isDraftStatusHiddenFrom, isTransitionalPageStatus } from 'src/models/page-visibility';
+import { isTransitionalPageStatus } from 'src/models/page-visibility';
+import { buildLifecycleClause, buildModelReadFilterFromSets, chunked, isHiddenByLifecycle } from 'src/models/page-list-read-filter';
 import { readAllActiveRoles, readEveryoneRole } from 'src/models/role';
 import { readUserAuthorizationState, type UserAuthorizationSnapshot } from 'src/models/user-authorization-state';
 import type { AccessScope, Decision, PageDecisionOptions, ReadLifecycle } from './page-authorization';
@@ -25,7 +25,7 @@ import { evaluateBindingLevel } from './page-access/effective-binding-level';
 import { readVerifiedBindings, rememberVerifiedBindings } from './page-access/verified-bindings-cache';
 import type { PageOperationEligibility } from './page-caller-access';
 
-export { normalizeDecisionPageEvidence };
+export { normalizeDecisionPageEvidence, buildLifecycleClause, isHiddenByLifecycle };
 
 /**
  * The model authority's semantics: which Pages an actor may read at a level under the RFC-0026
@@ -37,8 +37,6 @@ export { normalizeDecisionPageEvidence };
 
 const PAGE_SCAN_CHUNK = 2048;
 const MAX_ATTEMPTS = 3;
-const POLICY_ID_INLINE_CHUNK = 2048;
-const CLAIM_PAIR_INLINE_CHUNK = 512;
 
 /** The authority a request runs under: model only once the cutover reached model, legacy in every earlier mode. */
 export interface RequestAuthority {
@@ -84,31 +82,6 @@ export class PageEvidenceMalformedError extends AuthorizationModelError {
   constructor() {
     super('malformed-page-evidence', 'page authorization evidence is malformed');
   }
-}
-
-const LIFECYCLE_STATUSES: Record<ReadLifecycle, readonly (string | null)[]> = {
-  live: [null, 'published'],
-  any: [null, 'published', 'deleted', 'wip', 'deprecated'],
-  // The internal recipient lifecycle: everything a reader could reach except trash.
-  notification: [null, 'published', 'wip', 'deprecated'],
-};
-
-/**
- * The positive lifecycle whitelist, shared by point decisions and query clauses so they cannot drift:
- * a status is visible only if it is listed (or it is the actor's own draft). A status added later is
- * hidden until listed here, which is a false negative rather than a leak.
- */
-export function isHiddenByLifecycle(
-  evidence: { status: string | null; creator: Types.ObjectId | null },
-  actorId: Types.ObjectId,
-  lifecycle: ReadLifecycle,
-): boolean {
-  if (evidence.status === 'draft') return isDraftStatusHiddenFrom('draft', evidence.creator, actorId);
-  return !LIFECYCLE_STATUSES[lifecycle].includes(evidence.status);
-}
-
-export function buildLifecycleClause(actorId: Types.ObjectId, lifecycle: ReadLifecycle): Record<string, unknown> {
-  return { $or: [{ status: { $in: [...LIFECYCLE_STATUSES[lifecycle]] } }, { status: 'draft', creator: actorId }] };
 }
 
 declare const pageVersionEvidenceBrand: unique symbol;
@@ -323,12 +296,6 @@ type PolicyEntry =
   | { kind: 'ok'; head: PolicySnapshotHead; bindings: readonly CanonicalPageAccessBinding[] }
   | { kind: 'unresolved'; code: string; head: PolicySnapshotHead | null };
 
-const chunked = <T>(items: readonly T[], size: number): T[][] => {
-  const chunks: T[][] = [];
-  for (let i = 0; i < items.length; i += size) chunks.push(items.slice(i, i + size));
-  return chunks;
-};
-
 async function loadPageRows(crowi: Crowi, filter: Record<string, unknown>): Promise<Record<string, unknown>[]> {
   return guarded('page', () => crowi.model('Page').find(filter).select(DECISION_PAGE_FIELDS).read('primary').lean<Record<string, unknown>[]>().exec());
 }
@@ -430,10 +397,29 @@ async function loadScopePages(crowi: Crowi, scope: AccessScope, claimPageIds: re
   if (scope.kind !== 'page') return { pages: await loadPagesById(crowi, claimPageIds), redirectTargets: new Map() };
 
   const pages = await loadPagesById(crowi, scope.pageIds);
+  return { pages, redirectTargets: await loadPagesByPath(crowi, redirectPathsOf(pages)) };
+}
+
+/** The distinct paths the stubs among `pages` redirect to. */
+function redirectPathsOf(pages: ReadonlyMap<string, PageEntry>): string[] {
   const paths = new Set<string>();
   for (const entry of pages.values()) if (entry.kind === 'ok' && entry.evidence.redirectTo !== null) paths.add(entry.evidence.redirectTo);
-  return { pages, redirectTargets: await loadPagesByPath(crowi, [...paths]) };
+  return [...paths];
 }
+
+/** A read that has finished, either way: starting it never leaves a rejection nobody observes. */
+type Settled<T> = { ok: true; value: T } | { ok: false; error: unknown };
+
+const settle = <T>(read: Promise<T>): Promise<Settled<T>> =>
+  read.then(
+    (value): Settled<T> => ({ ok: true, value }),
+    (error: unknown): Settled<T> => ({ ok: false, error }),
+  );
+
+const take = <T>(result: Settled<T>): T => {
+  if (!result.ok) throw result.error;
+  return result.value;
+};
 
 const byKey = <T>([a]: [string, T], [b]: [string, T]): number => (a < b ? -1 : 1);
 
@@ -513,24 +499,33 @@ interface GatherInput {
   withGrants: boolean;
 }
 
-/** One pass over every version owner. `withGrants: false` is the cheap re-read: tuples only, since a head tuple pins its immutable grants. */
+/**
+ * One pass over every version owner. `withGrants: false` is the cheap re-read: tuples only, since a head tuple pins its immutable grants.
+ * Independent reads run together; each group is awaited until every read in it settled, and the first failure in declaration
+ * order is rethrown, so the error never depends on which read finished first.
+ */
 async function gather(input: GatherInput): Promise<HandleData | 'inactive'> {
   const { crowi, actorId, scope } = input;
   // The authority is a version owner like every other input: it is read here, not carried in from the caller,
   // so a change between two passes shows up in the fingerprint.
   const authority = readRequestAuthority(crowi);
-  if (!(await readActiveUserPrimary(crowi, actorId))) return 'inactive';
 
-  const everyone = await readEveryoneRole(crowi);
+  const [activeR, everyoneR, stateR, pagesR] = await Promise.all([
+    settle(readActiveUserPrimary(crowi, actorId)),
+    settle(readEveryoneRole(crowi)),
+    settle(readUserAuthorizationState(crowi, actorId)),
+    scope.kind === 'page' ? settle(loadPagesById(crowi, scope.pageIds)) : undefined,
+  ]);
+  if (!take(activeR)) return 'inactive';
+  const everyone = take(everyoneR);
+  const state: UserAuthorizationSnapshot = take(stateR);
+  const pageRows = pagesR ? take(pagesR) : null;
   const broken = !everyone || everyone.membership !== 'implicit-all' || !everyone.protected || everyone.normalizedName !== 'everyone';
-  const state: UserAuthorizationSnapshot = await readUserAuthorizationState(crowi, actorId);
 
-  const activeRoleHexes = new Set((await readAllActiveRoles(crowi, state.roleIds)).map((role) => hex(role._id)));
-  const roleHexes = new Set(activeRoleHexes);
-  if (everyone && !broken) roleHexes.add(hex(everyone._id));
   const claimHexes = new Set(state.claims.map((c) => hex(c.pageId)));
 
   let scopePages: ScopePages;
+  let activeRoleHexes: Set<string>;
   const policies = new Map<string, PolicyEntry>();
   let directPolicyHexes: string[] = [];
   const claimPairs: { pageHex: string; policyHex: string }[] = [];
@@ -540,16 +535,53 @@ async function gather(input: GatherInput): Promise<HandleData | 'inactive'> {
     if (entry?.kind === 'ok' && entry.evidence.effectiveAccessPolicyId)
       policyIdsToLoad.set(hex(entry.evidence.effectiveAccessPolicyId), entry.evidence.effectiveAccessPolicyId);
   };
+  const rolesOf = (roles: readonly { _id: Types.ObjectId }[]) => new Set(roles.map((role) => hex(role._id)));
+  const withEveryone = (active: ReadonlySet<string>) => {
+    const all = new Set(active);
+    if (everyone && !broken) all.add(hex(everyone._id));
+    return all;
+  };
 
   let scopeData: HandleData['scope'];
-  if (scope.kind === 'page') {
+  let roleHexes: Set<string>;
+  if (scope.kind === 'page' && pageRows) {
     const ids = scope.pageIds;
     scopeData = { kind: 'page', ids, hexes: new Set(ids.map(hex)) };
-    scopePages = await loadScopePages(crowi, scope, []);
-    for (const entry of scopePages.pages.values()) collectPolicy(entry);
-    for (const entry of scopePages.redirectTargets.values()) collectPolicy(entry);
+    for (const entry of pageRows.values()) collectPolicy(entry);
+
+    // A single Page's own policy does not wait for the Roles or the redirect read; with several Pages the policies are
+    // read one at a time, as before, so the number of reads in flight never grows with the input.
+    const parallelPolicies = ids.length === 1;
+    const started = new Map<string, Promise<Settled<PolicyEntry>>>();
+    const startPolicy = (key: string, id: Types.ObjectId) => {
+      if (!started.has(key)) started.set(key, settle(loadPolicyEntry(crowi, id, input.withGrants)));
+    };
+    const rolesS = settle(readAllActiveRoles(crowi, state.roleIds));
+    const redirectS = settle(loadPagesByPath(crowi, redirectPathsOf(pageRows)));
+    if (parallelPolicies) for (const [key, id] of policyIdsToLoad) startPolicy(key, id);
+
+    const redirectR = await redirectS;
+    let redirectTargets = new Map<string, PageEntry>();
+    if (redirectR.ok) {
+      redirectTargets = redirectR.value;
+      for (const entry of redirectTargets.values()) collectPolicy(entry);
+      if (parallelPolicies) for (const [key, id] of policyIdsToLoad) startPolicy(key, id);
+    }
+    const [rolesR, ...policyRs] = await Promise.all([rolesS, ...started.values()]);
+    activeRoleHexes = rolesOf(take(rolesR));
+    take(redirectR);
+    for (const policyR of policyRs) take(policyR);
+    if (parallelPolicies) {
+      for (const key of policyIdsToLoad.keys()) policies.set(key, take(await (started.get(key) as Promise<Settled<PolicyEntry>>)));
+    } else {
+      for (const [key, id] of policyIdsToLoad) policies.set(key, await loadPolicyEntry(crowi, id, input.withGrants));
+    }
+    scopePages = { pages: pageRows, redirectTargets };
+    roleHexes = withEveryone(activeRoleHexes);
   } else {
     scopeData = { kind: 'query' };
+    activeRoleHexes = rolesOf(await readAllActiveRoles(crowi, state.roleIds));
+    roleHexes = withEveryone(activeRoleHexes);
     const principalKeys = [
       principalKeyOf({ principalType: 'user', principalId: hex(actorId) }),
       ...[...roleHexes].map((principalId) => principalKeyOf({ principalType: 'role', principalId })),
@@ -578,10 +610,10 @@ async function gather(input: GatherInput): Promise<HandleData | 'inactive'> {
       collectPolicy(entry);
     }
     claimPairs.sort((a, b) => (a.pageHex < b.pageHex ? -1 : a.pageHex > b.pageHex ? 1 : a.policyHex < b.policyHex ? -1 : a.policyHex > b.policyHex ? 1 : 0));
-  }
 
-  for (const [key, id] of policyIdsToLoad) {
-    if (!policies.has(key)) policies.set(key, await loadPolicyEntry(crowi, id, input.withGrants));
+    for (const [key, id] of policyIdsToLoad) {
+      if (!policies.has(key)) policies.set(key, await loadPolicyEntry(crowi, id, input.withGrants));
+    }
   }
 
   const fingerprint = JSON.stringify([
@@ -663,9 +695,14 @@ export async function resolveModelAccessContext(crowi: Crowi, actorId: Types.Obj
 }
 
 /** Public read fields of a handle that the facade mirrors onto its own opaque context. */
-export function describeModelHandle(handle: ModelAccessHandle): { actorId: Types.ObjectId; actorGeneration: number; authorityVersion: number } {
+export function describeModelHandle(handle: ModelAccessHandle): {
+  actorId: Types.ObjectId;
+  actorGeneration: number;
+  authorityMode: RequestAuthority['mode'];
+  authorityVersion: number;
+} {
   const data = dataOf(handle);
-  return { actorId: data.actorId, actorGeneration: data.actorGeneration, authorityVersion: data.authorityVersion };
+  return { actorId: data.actorId, actorGeneration: data.actorGeneration, authorityMode: data.authorityMode, authorityVersion: data.authorityVersion };
 }
 
 /** The actor's effective level under one policy: an exact user binding replaces everything, else the maximum over their Roles, `everyone` and — for a claimed Page — `linkClaimant`. */
@@ -761,33 +798,24 @@ export function collectModelAuthorizationSets(
   return { allowedPolicyIds, allowedClaims };
 }
 
+/** The actor and the canonical authorization sets a read-level query is built from. A broken context is refused before any set is collected. */
+export function collectModelReadFilterInputs(
+  handle: ModelAccessHandle,
+  level: PagePermissionLevel,
+): Readonly<{ actorId: Types.ObjectId; sets: ReturnType<typeof collectModelAuthorizationSets> }> {
+  const data = dataOf(handle);
+  if (data.broken) throw new AuthorizationUnavailableError([], ['everyone-invalid']);
+  return { actorId: data.actorId, sets: collectModelAuthorizationSets(handle, level) };
+}
+
 /**
  * The query predicate for one level: real Pages, no transition marker, inside the lifecycle whitelist, and
  * either under a policy the actor's principals earn outright or exactly one claimed Page under its current
- * policy. Every clause is an equality on state the point decision reads, which is what keeps the two equal.
+ * policy. The conditions themselves are built by the shared leaf (`buildModelReadFilterFromSets`).
  */
 export function buildModelReadPredicate(handle: ModelAccessHandle, level: PagePermissionLevel, opts: ModelDecisionOptions = {}): QueryFilter<PageDocument> {
-  const data = dataOf(handle);
-  if (data.broken) throw new AuthorizationUnavailableError([], ['everyone-invalid']);
-  const { allowedPolicyIds, allowedClaims } = collectModelAuthorizationSets(handle, level);
-  const arms: Record<string, unknown>[] = [];
-  for (const chunk of chunked(allowedPolicyIds, POLICY_ID_INLINE_CHUNK)) {
-    arms.push({ effectiveAccessPolicyId: { $in: chunk.map((id) => new Types.ObjectId(id)) } });
-  }
-  for (const chunk of chunked(allowedClaims, CLAIM_PAIR_INLINE_CHUNK)) {
-    arms.push({
-      $or: chunk.map((pair) => ({ _id: new Types.ObjectId(pair.pageId), redirectTo: null, effectiveAccessPolicyId: new Types.ObjectId(pair.policyId) })),
-    });
-  }
-  if (arms.length === 0) return { _id: { $in: [] } } as QueryFilter<PageDocument>;
-  const clauses: Record<string, unknown>[] = [
-    { redirectTo: null },
-    { accessPolicyTransition: null },
-    buildLifecycleClause(data.actorId, opts.lifecycle ?? 'live'),
-    { $or: arms },
-  ];
-  if (opts.readEntry) clauses.push(buildReadEvidenceClause());
-  return { $and: clauses } as unknown as QueryFilter<PageDocument>;
+  const { actorId, sets } = collectModelReadFilterInputs(handle, level);
+  return buildModelReadFilterFromSets(actorId, sets, opts);
 }
 
 export type ModelPageDescription =

@@ -15,6 +15,8 @@ import { createOnStateless } from './hooks/on-stateless';
 import { createOnStoreDocument } from './hooks/on-store-document';
 import { guardInboundFrame, keepAliveFrame } from './inbound-frame';
 import { createInvalidatedPagesStore, createPageInvalidator, type PageInvalidator } from './invalidation';
+import { createLiveReadNotifier, type LiveReadNotifyInput } from './live-read';
+import { createLiveWriter, type LiveWriteInput, type LiveWriteResult } from './live-write';
 import type { CollabAuthorizationPort, CollabContentSequenceAllocator, CollabDraftPublisher, CollabPersistencePort } from './models';
 import { noopPresenceHooks, type PresenceHooks } from './presence';
 import { markEditingOnConnected, wrapOnDisconnectWithPresence } from './presence-wiring';
@@ -74,6 +76,10 @@ export interface CollabEngine {
   /** Map an upgrade request to its real socket, before `handleConnection`. Call the result on the socket's close, before `handleClose`. */
   registerTransport(request: object, transport: CollabTransport): () => void;
   recheckConnections(target: RecheckTarget): Promise<void>;
+  /** Merge a full-body write into the page's live document and save it; `not-live` when there is none to write to. */
+  writeLive(input: LiveWriteInput): Promise<LiveWriteResult>;
+  /** Tell the reader's own connections to the page in this process that their tool read it. Never throws. */
+  notifyLiveRead(input: LiveReadNotifyInput): void;
   /** After the sockets drained: flush the checkpoint jobs, then stop the registry and its timer. */
   shutdown(): Promise<void>;
 }
@@ -185,12 +191,28 @@ export function createCollabServer(opts: CreateCollabServerOptions): CollabEngin
     schedule: opts.invalidateSchedule,
   });
 
+  const liveWriter = createLiveWriter({
+    getDocument: (name) => hocuspocus.documents.get(name),
+    persistence,
+    authorization,
+    saveFlow,
+    docBaseRevisions,
+    docEpochRevisions,
+    invalidatedPages,
+  });
+
+  const liveReadNotifier = createLiveReadNotifier({
+    getConnections: (name) => hocuspocus.documents.get(name)?.getConnections(),
+  });
+
   debug('collab Hocuspocus engine constructed (debounce=%d/%d)', debounce ?? 2000, maxDebounce ?? 10000);
   return {
     hocuspocus,
     invalidator,
     registerTransport: (request, transport) => rechecker.registerTransport(request, transport),
     recheckConnections: (target) => rechecker.recheckConnections(target),
+    writeLive: (input) => liveWriter.writeLive(input),
+    notifyLiveRead: (input) => liveReadNotifier.notifyLiveRead(input),
     async shutdown() {
       await compactor.flush();
       await rechecker.stop();

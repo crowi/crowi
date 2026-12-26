@@ -37,6 +37,25 @@ export default myPlugin;
 prefix for this plugin's config rows (`plugin:<name>:*`) and per-page
 metadata (`page.metadata['<name>']`).
 
+### Optional storage reads (`openRead`)
+
+A `StorageDriver` may also implement `openRead(key)` to let core answer
+conditional (`304`, `HEAD`) and byte-range (`206`) requests without reading the
+whole object. It returns a `StorageReadSnapshot` (`size`, `version`,
+`read(range?)`, `close()`) pinned to the object it found:
+
+- `version` is opaque and must be unique across every location the driver can be
+  pointed at (root path, bucket, prefix, ...) and key; opening the same object
+  again must give the same value. Core adds the driver's registered name itself.
+- `read()` returns that version in full, `read({ start, end })` the inclusive
+  range, at most once per snapshot. Reject with an `Error` whose `code` is
+  `'STORAGE_READ_VERSION_MISMATCH'` when the version changed or the range cannot be
+  honoured; core then falls back to the whole object through `get`.
+- `close()` is idempotent and also releases an unconsumed stream.
+- Return `null` (or leave `openRead` out) when you cannot guarantee the version,
+  size and native range read. Core then serves the whole object through `get`
+  exactly as before.
+
 ## Authoring a config schema
 
 A plugin declares its configurable values with `configSchema`, a Zod

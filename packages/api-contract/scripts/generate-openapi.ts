@@ -32,7 +32,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { OpenAPIHono } from '@hono/zod-openapi';
-import jsYaml from 'js-yaml';
+import { dump } from 'js-yaml';
 
 import {
   adminAccessRoutes,
@@ -47,6 +47,9 @@ import {
   adminSearchRoutes,
   adminSecurityRoutes,
   adminStorageRoutes,
+  adminWikiGuidelinesRoutes,
+  adminAiIntegrationsRoutes,
+  wikiGuidelinesRoutes,
   accessChangeApprovalRoutes,
   accessChangePlanRoutes,
   accessChangeRestoreRoutes,
@@ -68,6 +71,7 @@ import {
   meRoutes,
   accessTokenRoutes,
   oauthSessionRoutes,
+  mcpConnectionRoutes,
   oauthRoutes,
   notificationRoutes,
   pageAccessRoutes,
@@ -152,6 +156,7 @@ import {
   ListAdminUsersRequestSchema,
   ListAdminUsersResponseSchema,
   ListOAuthSessionsResponseSchema,
+  McpConnectionResponseSchema,
   OAuthSessionSchema,
   ListAttachmentsResponseSchema,
   ListDraftsResponseSchema,
@@ -160,9 +165,10 @@ import {
   ListPluginsResponseSchema,
   MailSettingsValidationErrorSchema,
   MentionSchema,
+  AuthorizeContextRequestSchema,
+  AuthorizeContextResponseSchema,
   AuthorizeRequestSchema,
   AuthorizeResponseSchema,
-  ClientInfoResponseSchema,
   DeviceAuthorizeRequestSchema,
   DeviceAuthorizeResponseSchema,
   DeviceInfoResponseSchema,
@@ -203,6 +209,7 @@ import {
   UpdateAdminUserEmailRequestSchema,
   UpdateAppSettingsRequestSchema,
   UpdateAppSettingsResponseSchema,
+  UpdateWikiGuidelinesRequestSchema,
   UpdateMailSettingsRequestSchema,
   UpdateMailSettingsResponseSchema,
   UpdatePageRequestSchema,
@@ -213,6 +220,7 @@ import {
   UserPublicSchema,
   UserStatusErrorSchema,
   ValidationErrorSchema,
+  WikiGuidelinesResponseSchema,
   WikiLinkSchema,
 } from '../src/index.js';
 
@@ -249,6 +257,8 @@ const schemas = [
 
   // oauth (RFC-0010 Phase 3)
   ['OAuthError', OAuthErrorSchema],
+  ['AuthorizeContextRequest', AuthorizeContextRequestSchema],
+  ['AuthorizeContextResponse', AuthorizeContextResponseSchema],
   ['AuthorizeRequest', AuthorizeRequestSchema],
   ['AuthorizeResponse', AuthorizeResponseSchema],
   ['TokenRequest', TokenRequestSchema],
@@ -266,9 +276,7 @@ const schemas = [
   // OAuth session list/revoke
   ['OAuthSession', OAuthSessionSchema],
   ['ListOAuthSessionsResponse', ListOAuthSessionsResponseSchema],
-
-  // oauth client-info (RFC-0016 Phase 0)
-  ['ClientInfoResponse', ClientInfoResponseSchema],
+  ['McpConnectionResponse', McpConnectionResponseSchema],
 
   // user / shared
   ['UserPublic', UserPublicSchema],
@@ -336,6 +344,10 @@ const schemas = [
   ['UpdateAppSettingsRequest', UpdateAppSettingsRequestSchema],
   ['UpdateAppSettingsResponse', UpdateAppSettingsResponseSchema],
   ['AppSettingsValidationError', AppSettingsValidationErrorSchema],
+
+  // wiki guidelines
+  ['WikiGuidelinesResponse', WikiGuidelinesResponseSchema],
+  ['UpdateWikiGuidelinesRequest', UpdateWikiGuidelinesRequestSchema],
   ['GetMailSettingsResponse', GetMailSettingsResponseSchema],
   ['UpdateMailSettingsRequest', UpdateMailSettingsRequestSchema],
   ['UpdateMailSettingsResponse', UpdateMailSettingsResponseSchema],
@@ -428,6 +440,8 @@ const routeGroups = [
   // Registered right after access-token and before oauth to mirror the
   // buildHonoApp chain.
   oauthSessionRoutes,
+  // What the personal settings MCP section shows, also under `/me/*`.
+  mcpConnectionRoutes,
   // RFC-0010 Phase 3 — OAuth authorization-server endpoints (authorize /
   // token / revoke / discovery). Registered after access-token to mirror
   // the buildHonoApp chain.
@@ -435,6 +449,7 @@ const routeGroups = [
   userRoutes,
   bookmarkRoutes,
   backlinkRoutes,
+  wikiGuidelinesRoutes,
   commentRoutes,
   revisionRoutes,
   // RFC-0021 Phase 3 — the merged timeline, a page-scoped read registered
@@ -484,6 +499,8 @@ const routeGroups = [
   adminAppRoutes,
   adminAuthRoutes,
   adminSecurityRoutes,
+  adminWikiGuidelinesRoutes,
+  adminAiIntegrationsRoutes,
   adminMailRoutes,
   adminStorageRoutes,
   adminSearchRoutes,
@@ -556,5 +573,5 @@ console.log(`OpenAPI specification generated at: ${jsonPath}`);
 // throws. The round-trip strips functions uniformly so the two
 // generated artefacts stay byte-identical at the data level.
 const yamlPath = join(outputDir, 'openapi.yaml');
-writeFileSync(yamlPath, jsYaml.dump(JSON.parse(jsonText)));
+writeFileSync(yamlPath, dump(JSON.parse(jsonText)));
 console.log(`OpenAPI YAML specification generated at: ${yamlPath}`);

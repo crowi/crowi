@@ -16,6 +16,7 @@ import * as ts from 'typescript';
 import {
   PINNED_PAGE_FIELDS,
   type PageWriteReceiverKind,
+  type PageRelationWriteRouteSite,
   type PageWriteSite,
   type PageWriteSiteKind,
   type RevisionAccessKind,
@@ -171,6 +172,11 @@ export function createFixtureProgram(files: Readonly<Record<string, string>>, re
 // Shared machinery
 // ---------------------------------------------------------------------------------------------
 
+const REVISION_REPOSITORY_ADAPTER_FILES: ReadonlySet<string> = new Set([
+  'packages/api/src/repository/mongoose/revision-repository.ts',
+  'packages/api/src/repository/mongoose/backlink-repository.ts',
+]);
+
 type ReceiverClass = 'page-model' | 'page-document' | 'page-native' | 'revision-model' | 'revision-native' | 'site-writer' | 'other' | 'unresolved';
 
 const PAGE_MODEL_WRITES = new Set([
@@ -308,6 +314,7 @@ export class Scanner {
   private callSitesBySymbol: Map<ts.Symbol, ts.CallExpression[]> | null = null;
   private readonly pageDocumentSymbol: ts.Symbol | null;
   private readonly revisionDocumentSymbol: ts.Symbol | null;
+  private readonly revisionModelSymbol: ts.Symbol | null;
   private readonly collabPageDecl: ts.Declaration | null;
   private readonly collabRevisionDecl: ts.Declaration | null;
   private readonly collabOtherDecls = new Set<ts.Declaration>();
@@ -325,6 +332,7 @@ export class Scanner {
     });
     this.pageDocumentSymbol = this.findDeclared('packages/api/src/models/page.ts', 'PageDocument');
     this.revisionDocumentSymbol = this.findDeclared('packages/api/src/models/revision.ts', 'RevisionDocument');
+    this.revisionModelSymbol = this.findDeclared('packages/api/src/models/revision.ts', 'RevisionModel');
     const collabModels = this.findDeclared('packages/collab/src/models.ts', 'CollabModels');
     this.collabPageDecl = collabModels?.members?.get('Page' as ts.__String)?.declarations?.[0] ?? null;
     this.collabRevisionDecl = collabModels?.members?.get('Revision' as ts.__String)?.declarations?.[0] ?? null;
@@ -727,6 +735,7 @@ export class Scanner {
         return this.classifyBinding(decl, seen, inner);
       }
       if (ts.isParameter(decl)) {
+        if (this.isRevisionRepositoryAdapterModelParameter(decl, inner)) return 'revision-model';
         const typed = this.classifyByType(inner);
         if (typed === 'page-document' || typed === 'other') return typed;
         return this.classifyParameter(decl, seen, inner);
@@ -735,6 +744,18 @@ export class Scanner {
     }
 
     return this.classifyByType(inner);
+  }
+
+  /**
+   * The revision-list adapter declares its model parameters as `RevisionModel`, which `classifyByType` cannot tell
+   * from any other concrete model type. Scoped to that one file by declaration so no other typed parameter changes class.
+   */
+  private isRevisionRepositoryAdapterModelParameter(decl: ts.ParameterDeclaration, node: ts.Node): boolean {
+    if (!this.revisionModelSymbol) return false;
+    if (!REVISION_REPOSITORY_ADAPTER_FILES.has(this.relative(decl.getSourceFile().fileName))) return false;
+    const nonNull = this.checker.getNonNullableType(this.checker.getTypeAtLocation(node));
+    const symbol = nonNull.aliasSymbol ?? nonNull.getSymbol();
+    return symbol === this.revisionModelSymbol;
   }
 
   private assignmentsBySymbol: Map<ts.Symbol, ts.Node[]> | null = null;
@@ -1303,6 +1324,8 @@ export interface PageViewMemberCall {
   symbol: string;
   /** The member called on the view: a static, a Mongoose Model function or a generic write. */
   member: string;
+  /** The 1-based source line where the call expression starts, to tell one anonymous route callback from another. */
+  line: number;
 }
 
 /**
@@ -1323,7 +1346,7 @@ export function scanPageViewMemberCalls(program: ts.Program, options: { repoRoot
           const member = propertyName(callee);
           const receiver = callee.expression;
           if (member && scanner.classify(receiver) === 'page-model' && !scanner.isRawPageModel(receiver)) {
-            calls.push({ file: relative, symbol: scanner.symbolAt(node), member });
+            calls.push({ file: relative, symbol: scanner.symbolAt(node), member, line: file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1 });
           }
         }
       }
@@ -1388,6 +1411,21 @@ export function scanRevisionReadSites(program: ts.Program, options: { repoRoot: 
             }
           }
         }
+      }
+      // A `$lookup` that joins the Revision collection by name (`from: <RevisionModel>.collection.name`) reads Revisions
+      // without calling any Revision model method.
+      if (
+        ts.isPropertyAssignment(node) &&
+        ts.isIdentifier(node.name) &&
+        node.name.text === 'from' &&
+        ts.isPropertyAccessExpression(node.initializer) &&
+        node.initializer.name.text === 'name' &&
+        ts.isPropertyAccessExpression(node.initializer.expression) &&
+        node.initializer.expression.name.text === 'collection' &&
+        scanner.classify(node.initializer.expression.expression) === 'revision-model'
+      ) {
+        const symbol = scanner.symbolAt(node);
+        add({ key: `${relative}#${symbol}:model-access`, kind: 'model-access', file: relative, symbol, operation: 'model-access' });
       }
       // opts.models.Revision / deps.models.Revision as a value.
       if ((ts.isPropertyAccessExpression(node) || ts.isPropertyAssignment(node)) && !ts.isCallExpression(node.parent)) {
@@ -1655,4 +1693,166 @@ export function scanPointerDerivedReadArguments(
     visit(file);
   }
   return offending;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Relation write routes
+// ---------------------------------------------------------------------------------------------
+
+const RELATION_WRITE_ROUTE_NAMES = new Set([
+  'likePageRoute',
+  'unlikePageRoute',
+  'setWatchStatusRoute',
+  'seenPageRoute',
+  'addCommentRoute',
+  'deleteCommentRoute',
+]);
+const RELATION_WRITE_HANDLER_NAMES = new Set([
+  'handlePageLike',
+  'handleWatchStatusWrite',
+  'handlePageSeenWrite',
+  'handleAddPageComment',
+  'handleDeletePageComment',
+]);
+const RELATION_WRITE_REGISTRATIONS = new Set(['registerPageRoutes', 'registerCommentRoutes']);
+// The only calls a comment post or delete callback may make besides its one parse and one handler call: the request
+// context, the debug log, the actor id, the response and the error mapper.
+const COMMENT_WRITE_ALLOWED_CALLS = /^(c\.get|c\.req\.valid|debug|c\.json|[A-Za-z]+\._id\.toString|toAddCommentError|toDeleteCommentError)$/;
+const COMMENT_WRITE_PARSE_NAMES = new Set(['parseAddPageComment', 'parseDeletePageComment']);
+const COMMENT_WRITE_HANDLER_NAMES = new Set(['handleAddPageComment', 'handleDeletePageComment']);
+const COMMENT_WRITE_ROUTE_NAMES = new Set(['addCommentRoute', 'deleteCommentRoute']);
+
+/**
+ * The route registrations of `registerPageRoutes` and `registerCommentRoutes` that belong to a like, an unlike, a watch
+ * change, a recorded view or a comment post or removal: each `.openapi` call whose route is one of the six, or whose callback
+ * calls one of their pure handlers. A site names the route, the handler the callback calls (empty when it calls none,
+ * e.g. after a return to a direct model call) and the `writes` member passed to that handler (empty when it is not
+ * one). `hasDirectWrite` is true for a comment post or delete callback that does anything beyond one parse call, one handler call
+ * with the writes member, the context reads, the log, the actor id and the responses; it is false for every other
+ * site. The gate requires this list to equal the registry's.
+ */
+export function scanPageRelationWriteRoutes(program: ts.Program, options: { repoRoot: string }): PageRelationWriteRouteSite[] {
+  const scanner = scannerFor(program, options.repoRoot);
+  const sites: PageRelationWriteRouteSite[] = [];
+  for (const file of scanner.files) {
+    const visit = (node: ts.Node, inRegistration: boolean) => {
+      const entering =
+        ts.isFunctionLike(node) &&
+        ts.isVariableDeclaration(node.parent) &&
+        ts.isIdentifier(node.parent.name) &&
+        RELATION_WRITE_REGISTRATIONS.has(node.parent.name.text);
+      const registering = inRegistration || entering;
+      if (registering && ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'openapi') {
+        const [routeArg, callback] = node.arguments;
+        const route = routeArg && ts.isIdentifier(routeArg) ? routeArg.text : '';
+        let handler = '';
+        let service = '';
+        let parseCalls = 0;
+        let handlerCalls = 0;
+        let hasDirectWrite = false;
+        const find = (inner: ts.Node) => {
+          if (inner !== callback && ts.isFunctionLike(inner)) hasDirectWrite = true;
+          if (ts.isCallExpression(inner)) {
+            const callee = stripWrappers(inner.expression);
+            const text = callee.getText(file).replace(/\s+/g, '');
+            if (ts.isIdentifier(inner.expression) && RELATION_WRITE_HANDLER_NAMES.has(inner.expression.text)) {
+              handler = inner.expression.text;
+              handlerCalls += 1;
+              const serviceArg = inner.arguments[1];
+              if (
+                serviceArg &&
+                ts.isPropertyAccessExpression(serviceArg) &&
+                ts.isIdentifier(serviceArg.expression) &&
+                serviceArg.expression.text === 'writes'
+              ) {
+                service = serviceArg.name.text;
+              }
+            } else if (ts.isIdentifier(callee) && COMMENT_WRITE_PARSE_NAMES.has(callee.text)) {
+              parseCalls += 1;
+            } else if (!COMMENT_WRITE_ALLOWED_CALLS.test(text) || ts.isElementAccessExpression(callee)) {
+              hasDirectWrite = true;
+            }
+          }
+          ts.forEachChild(inner, find);
+        };
+        if (callback) find(callback);
+        const isCommentWrite = COMMENT_WRITE_ROUTE_NAMES.has(route) || COMMENT_WRITE_HANDLER_NAMES.has(handler);
+        if (isCommentWrite && (parseCalls !== 1 || handlerCalls !== 1)) hasDirectWrite = true;
+        if (RELATION_WRITE_ROUTE_NAMES.has(route) || handler !== '') sites.push({ route, handler, service, hasDirectWrite: isCommentWrite && hasDirectWrite });
+      }
+      ts.forEachChild(node, (child) => visit(child, registering));
+    };
+    visit(file, false);
+  }
+  return sites.sort((a, b) => `${a.route}#${a.handler}`.localeCompare(`${b.route}#${b.handler}`));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Bookmark list routes
+// ---------------------------------------------------------------------------------------------
+
+export interface BookmarkListRouteSite {
+  route: string;
+  handler: string;
+  service: string;
+  hasDirectRead: boolean;
+}
+
+const BOOKMARK_LIST_ROUTE_NAMES = new Set(['getUserBookmarksRoute', 'listMyBookmarksRoute']);
+const BOOKMARK_LIST_HANDLER_NAMES = new Set(['handleUserBookmarks', 'handleMyBookmarks']);
+const BOOKMARK_LIST_REGISTRATIONS = new Set(['registerUserRoutes', 'registerBookmarkRoutes']);
+// The only calls a list callback may make besides its one handler: the request context, the debug log and the actor id.
+const BOOKMARK_LIST_ALLOWED_CALLS = /^(c\.get|c\.req\.valid|debug|c\.json|[A-Za-z]+\._id\.toHexString)$/;
+
+/**
+ * The two bookmark list routes of `registerUserRoutes` and `registerBookmarkRoutes`: each `.openapi` call for one of
+ * them, the pure handler its callback calls, and the service passed to that handler (as written). `hasDirectRead` is
+ * true when the callback does anything beyond the context reads, the log, the actor id, that one handler and the
+ * response: any other call (a model, an authorization, a relation read, a pager), a computed or aliased member call, or
+ * a function defined inside the callback.
+ */
+export function scanBookmarkListRoutes(program: ts.Program, options: { repoRoot: string }): BookmarkListRouteSite[] {
+  const scanner = scannerFor(program, options.repoRoot);
+  const sites: BookmarkListRouteSite[] = [];
+  for (const file of scanner.files) {
+    const visit = (node: ts.Node, inRegistration: boolean) => {
+      const entering =
+        ts.isFunctionLike(node) &&
+        ts.isVariableDeclaration(node.parent) &&
+        ts.isIdentifier(node.parent.name) &&
+        BOOKMARK_LIST_REGISTRATIONS.has(node.parent.name.text);
+      const registering = inRegistration || entering;
+      if (registering && ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'openapi') {
+        const [routeArg, callback] = node.arguments;
+        const route = routeArg && ts.isIdentifier(routeArg) ? routeArg.text : '';
+        if (BOOKMARK_LIST_ROUTE_NAMES.has(route)) {
+          let handler = '';
+          let service = '';
+          let handlerCalls = 0;
+          let hasDirectRead = false;
+          const inspect = (inner: ts.Node) => {
+            if (inner !== callback && ts.isFunctionLike(inner)) hasDirectRead = true;
+            if (ts.isCallExpression(inner)) {
+              const callee = stripWrappers(inner.expression);
+              const text = callee.getText(file).replace(/\s+/g, '');
+              if (ts.isIdentifier(callee) && BOOKMARK_LIST_HANDLER_NAMES.has(callee.text)) {
+                handlerCalls += 1;
+                handler = callee.text;
+                service = inner.arguments[1]?.getText(file).replace(/\s+/g, '') ?? '';
+              } else if (!BOOKMARK_LIST_ALLOWED_CALLS.test(text) || ts.isElementAccessExpression(callee)) {
+                hasDirectRead = true;
+              }
+            }
+            ts.forEachChild(inner, inspect);
+          };
+          if (callback) inspect(callback);
+          if (handlerCalls > 1) hasDirectRead = true;
+          sites.push({ route, handler, service, hasDirectRead });
+        }
+      }
+      ts.forEachChild(node, (child) => visit(child, registering));
+    };
+    visit(file, false);
+  }
+  return sites.sort((a, b) => a.route.localeCompare(b.route));
 }

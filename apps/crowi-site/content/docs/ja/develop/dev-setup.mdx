@@ -9,7 +9,7 @@ description: モノレポを clone して api / web / プラグインをロー�
 
 | ソフトウェア | バージョン | 用途 |
 | ------------ | ---------- | ---- |
-| Node.js | 24.x | api / web の実行ランタイム (`.nvmrc` と `engines` で固定) |
+| Node.js | 24.11 以上の 24.x | api / web の実行ランタイム (`.nvmrc` と `engines` で固定) |
 | pnpm | ルート `package.json` の `packageManager` に従う | パッケージマネージャ (モノレポは pnpm workspaces)。`corepack enable` を一度実行しておけば、使う版はリポジトリ側が決めます |
 | Docker / Docker Compose | 最新 | MongoDB / Redis / Elasticsearch / Mailpit をコンテナで起動 |
 

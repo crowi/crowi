@@ -22,6 +22,7 @@ export const CREDENTIAL_VAULT_MODEL_NAMES: ReadonlySet<string> = new Set([
   'PersonalAccessToken',
   'OAuthClient',
   'OAuthAuthorizationCode',
+  'OAuthAuthorizationContext',
   'OAuthDeviceCode',
   'OAuthRefreshToken',
   'OAuthTokenFamilyRevocation',

@@ -70,6 +70,8 @@ export const ERROR_MESSAGE_KEYS = {
   INVALID_PAGE_ID: m['errors.invalid_page_id'],
   PAGE_NOT_FOUND: m['errors.page_not_found'],
   PAGE_NOT_GRANTED: m['errors.page_not_granted'],
+  PAGE_SECTION_NOT_FOUND: m['errors.not_found'],
+  PAGE_CONTENT_TYPE_UNSUPPORTED: m['errors.invalid_request'],
   PAGE_REVISION_ERROR: m['errors.page_revision_error'],
   PAGE_TWIN_EXISTS: m['errors.page_twin_exists'],
   INVALID_GRANT: m['errors.invalid_grant'],

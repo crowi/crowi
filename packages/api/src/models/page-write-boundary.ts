@@ -59,6 +59,21 @@ export interface InstallPageWriteBoundaryOptions {
  * Function-valued members of the Page model that only read: the Mongoose read surface and the Page
  * statics that look things up or compute a name. Anything callable that is on neither this list nor the
  * sanctioned-command list is refused while the boundary is closed.
+ *
+ * A like, an unlike, a watch change and a recorded view write the Like, Watcher, Seen and Activity collections, never the
+ * Page collection, so they have no entry in the sanctioned commands. What they need of the Page model is on this list:
+ * the by-id authorized read (`findPageByIdAndGrantedUser` and its `locatePageForRead` / `authorizeLocatedPageRead` /
+ * `completeLocatedPageRead` steps), the primary existence count (all a recorded view needs besides the read), and
+ * `populatePageData`.
+ *
+ * A comment post or delete needs only the read `findById` (the status and path it compares), the by-id authorized read
+ * `findPageByIdAndGrantedUser`, and the sanctioned `updateCommentCount` command derived from the write ledger that every
+ * Comment save and removal already used; it adds nothing to either list.
+ *
+ * The backlink list adds nothing to it: its repository adapter reads source Pages by joining the Page collection
+ * (named from `collection.name`) inside one aggregation, and calls no Page static.
+ * The bookmark lists read their Pages through the Bookmark model's `populate` and the Page `find` of that populate,
+ * both already read-only here, so they add no static to this list.
  */
 export const PAGE_MODEL_READ_STATICS: ReadonlySet<string> = new Set([
   // Mongoose reads and non-writing helpers
@@ -83,7 +98,6 @@ export const PAGE_MODEL_READ_STATICS: ReadonlySet<string> = new Set([
   'populatePageData',
   'populatePageListToAnyObjects',
   'hasPortalPage',
-  'findPortalPage',
   'findExistingTwin',
   'getGrantLabels',
   'normalizePath',
@@ -96,6 +110,10 @@ export const PAGE_MODEL_READ_STATICS: ReadonlySet<string> = new Set([
   'fixToCreatableName',
   'findUpdatedList',
   'findPageById',
+  'locatePageForRead',
+  'authorizeLocatedPageRead',
+  'completeLocatedPageRead',
+  'locateListPortalForRead',
   'findPageByIdAndGrantedUser',
   'findPageByIdForReentry',
   'findPage',
@@ -109,9 +127,9 @@ export const PAGE_MODEL_READ_STATICS: ReadonlySet<string> = new Set([
   'findListByCreator',
   'getStreamOfFindAll',
   'findListByStartWith',
+  'findReadableList',
   'findChildrenByPath',
   'findSubpagesByUserNamespace',
-  'findChildSegments',
   'findUnfurlablePages',
   'findUnfurlablePagesByIds',
   'findUnfurlablePagesByPaths',

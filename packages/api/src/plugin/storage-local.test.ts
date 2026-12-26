@@ -138,6 +138,113 @@ describe('@crowi/plugin-storage-local driver', () => {
     await expect(driver.put('/etc/passwd', Buffer.from('x'), { contentType: 'text/plain' })).rejects.toThrow(/outside of rootDir/);
   });
 
+  describe('openRead (feature-attachment-http-cache S-2)', () => {
+    const open = async (driver: ReturnType<typeof createLocalDriver>, key: string) => {
+      const snapshot = await driver.openRead!(key);
+      if (!snapshot) throw new Error('filesystem does not provide a trustworthy file identity');
+      return snapshot;
+    };
+
+    it('reads the whole object and exact inclusive ranges from the opened file', async () => {
+      const driver = createLocalDriver({ rootDir: tmpDir });
+      await driver.put('r/a.txt', Buffer.from('0123456789'), { contentType: 'text/plain' });
+
+      const whole = await open(driver, 'r/a.txt');
+      expect(whole.size).toBe(10);
+      expect(await readAll(await whole.read())).toBe('0123456789');
+      await whole.close();
+
+      for (const [range, expected] of [
+        [{ start: 2, end: 4 }, '234'],
+        [{ start: 9, end: 9 }, '9'],
+        [{ start: 0, end: 9 }, '0123456789'],
+      ] as const) {
+        const snapshot = await open(driver, 'r/a.txt');
+        expect(await readAll(await snapshot.read(range))).toBe(expected);
+        await snapshot.close();
+      }
+    });
+
+    it('rejects an invalid range without reading and allows read only once', async () => {
+      const driver = createLocalDriver({ rootDir: tmpDir });
+      await driver.put('r/a.txt', Buffer.from('0123456789'), { contentType: 'text/plain' });
+      const snapshot = await open(driver, 'r/a.txt');
+      for (const range of [
+        { start: 5, end: 10 },
+        { start: 4, end: 3 },
+        { start: -1, end: 2 },
+        { start: 0.5, end: 2 },
+      ]) {
+        await expect(snapshot.read(range)).rejects.toThrow(RangeError);
+      }
+      await (await snapshot.read()).destroy();
+      await expect(snapshot.read()).rejects.toThrow(/only be called once/);
+      await snapshot.close();
+      await snapshot.close();
+    });
+
+    it('serves an empty file as an empty stream', async () => {
+      const driver = createLocalDriver({ rootDir: tmpDir });
+      await driver.put('r/empty.txt', Buffer.alloc(0), { contentType: 'text/plain' });
+      const snapshot = await open(driver, 'r/empty.txt');
+      expect(snapshot.size).toBe(0);
+      expect(await readAll(await snapshot.read())).toBe('');
+      await snapshot.close();
+    });
+
+    it('reports a new version for a same-key replacement and never reads the replaced file under the old version', async () => {
+      const driver = createLocalDriver({ rootDir: tmpDir });
+      await driver.put('r/a.txt', Buffer.from('aaaaaaaaaa'), { contentType: 'text/plain' });
+      const before = await open(driver, 'r/a.txt');
+      const again = await open(driver, 'r/a.txt');
+      expect(again.version).toBe(before.version);
+      await again.close();
+
+      await driver.put('r/a.txt', Buffer.from('bbbbbbbbbb'), { contentType: 'text/plain' });
+      // Unlinking the old inode changes its ctime, so the pre-read fstat check refuses to serve it.
+      await expect(before.read({ start: 0, end: 3 })).rejects.toMatchObject({ code: 'STORAGE_READ_VERSION_MISMATCH' });
+      await before.close();
+
+      const after = await open(driver, 'r/a.txt');
+      expect(after.size).toBe(10);
+      expect(after.version).not.toBe(before.version);
+      await after.close();
+    });
+
+    it('reports a version mismatch when the file is changed in place before the read', async () => {
+      const driver = createLocalDriver({ rootDir: tmpDir });
+      await driver.put('r/a.txt', Buffer.from('0123456789'), { contentType: 'text/plain' });
+      const snapshot = await open(driver, 'r/a.txt');
+      await fs.appendFile(path.join(tmpDir, 'r/a.txt'), 'x');
+      await expect(snapshot.read()).rejects.toMatchObject({ code: 'STORAGE_READ_VERSION_MISMATCH' });
+      await snapshot.close();
+    });
+
+    it('gives the same key a different version under a different root path', async () => {
+      const other = await fs.mkdtemp(path.join(os.tmpdir(), 'crowi-storage-local-other-'));
+      try {
+        const a = createLocalDriver({ rootDir: tmpDir });
+        const b = createLocalDriver({ rootDir: other });
+        await a.put('k.txt', Buffer.from('same'), { contentType: 'text/plain' });
+        await b.put('k.txt', Buffer.from('same'), { contentType: 'text/plain' });
+        const sa = await open(a, 'k.txt');
+        const sb = await open(b, 'k.txt');
+        expect(sa.version).not.toBe(sb.version);
+        await Promise.all([sa.close(), sb.close()]);
+      } finally {
+        await fs.rm(other, { recursive: true, force: true });
+      }
+    });
+
+    it('throws ENOENT for a missing key, validates the key, and refuses directories', async () => {
+      const driver = createLocalDriver({ rootDir: tmpDir });
+      await expect(driver.openRead!('missing.txt')).rejects.toMatchObject({ code: 'ENOENT' });
+      await expect(driver.openRead!('../escape.txt')).rejects.toThrow(/outside of rootDir/);
+      await fs.mkdir(path.join(tmpDir, 'dir'));
+      await expect(driver.openRead!('dir')).rejects.toBeTruthy();
+    });
+  });
+
   describe('listDerivativeObjects (feature-image-derivative-optimization §11 — `--gc` local enumeration)', () => {
     it('returns an empty array when nothing has been uploaded yet (no `attachment/` dir at all)', async () => {
       const driver = createLocalDriver({ rootDir: tmpDir });

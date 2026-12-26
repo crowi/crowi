@@ -4,7 +4,7 @@
  * `buildMcpServer(ctx)` builds a fresh `McpServer` per request (stateless
  * transport, RFC-0011 §4). The server registers the static tool catalog,
  * but every tool closes over the request's `dispatch` (which carries the
- * caller's `Authorization`), so tool calls run with the caller's identity
+ * authenticated caller in a private dispatch context), so tool calls run with the caller's identity
  * and inherit the dispatched route's scope enforcement (RFC-0011 §5.2).
  *
  * The tool catalog is **data-driven**: each tool is a `ToolDescriptor`
@@ -21,6 +21,8 @@ import { randomUUID } from 'node:crypto';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { ZodObject, ZodRawShape } from 'zod';
 
+import { formatWikiGuidelinesBlock } from 'src/util/wiki-guidelines';
+
 import type { ApiToolError, Dispatch, DispatchInit } from './dispatch';
 import { type McpToolResult, okResult, runTool } from './result';
 import { accessTools } from './tools/access';
@@ -28,6 +30,7 @@ import { accessPlanTools, PLAN_TOOL_SENTENCE } from './tools/access-plans';
 import { accessRestoreTools } from './tools/access-restore';
 import { attachmentTools } from './tools/attachment';
 import { pageTools } from './tools/page';
+import { guidelinesTools } from './tools/guidelines';
 import { searchTools } from './tools/search';
 
 /** Server identity advertised to MCP clients (`initialize` response). */
@@ -36,6 +39,16 @@ const SERVER_INFO = {
   version: '1.0.0',
 } as const;
 
+const EMBED_AVAILABLE = `- To place a small HTML component inside a page's prose, pass the HTML to
+  crowi_embed_html and write the returned \`markdown\` into the page body as
+  its own paragraph. For an HTML file already on disk, upload it with
+  crowi_begin_attachment_upload and \`artifact: true\` instead. The tool
+  descriptions give the HTML rules and the size limit.`;
+
+const EMBED_NOT_AVAILABLE = `- This connection cannot add files, so it cannot add a new HTML component to a
+  page's prose. If the user asks for one, tell them to connect again and allow
+  read and write, or to use a personal access token with \`attachments:write\`.`;
+
 /**
  * Server-level usage guidance returned in the `initialize` response. MCP
  * clients surface this to the model as a system-prompt-style hint (MCP
@@ -43,24 +56,21 @@ const SERVER_INFO = {
  * conventions that no single tool owns — path shape, date-page nesting,
  * the get-before-update lock dance, and grant values.
  */
-const SERVER_INSTRUCTIONS = `This server exposes a Crowi wiki (team knowledge base). When the user asks to
+const serverInstructions = (canUploadFiles: boolean): string => `This server exposes a Crowi wiki (team knowledge base). When the user asks to
 search/read/create/update wiki pages, use these crowi_* tools — they operate on
 the wiki, not the local filesystem or codebase.
 
 Path conventions:
-- Paths are slash-separated hierarchies. A trailing slash means a portal
-  (directory) page; no trailing slash is the page itself.
+- Paths are slash-separated hierarchies. \`/x\` (no trailing slash) is an
+  ordinary page, shown as its body. \`/x/\` (trailing slash) is the place of
+  a portal: it is shown together with the list of the pages under it. The list
+  is there even when nobody has written a page at \`/x/\`; creating one adds its
+  body above the list.
+- While one of \`/x\` and \`/x/\` exists, the other cannot be created. To make an
+  existing \`/x\` the portal of its sub-pages, rename it to \`/x/\` with
+  crowi_rename_page (\`preview: true\` first, as for any move).
 - Date-based pages nest by slash, NOT hyphens: \`/parent/YYYY/MM/DD/title\`
   (e.g. /crowi/qa/2026/06/08/mcp-server), never \`/parent/2026-06-08-title\`.
-
-Choosing where to create a page:
-- Personal notes / daily memos belong under the author's own user page:
-  \`/user/<username>/memo/YYYY/MM/DD/title\`. If you do not know the username, ask
-  the user rather than guessing.
-- Project / team content follows the existing structure of that project. Before
-  creating, explore with crowi_search_pages / crowi_list_child_pages /
-  crowi_autocomplete_pages to see where similar pages already live, then place the
-  new page to match that hierarchy instead of inventing a new top-level path.
 
 Linking to a page:
 - The stable link is the ID form, \`<wiki origin>/<page id>\` — the \`_id\`
@@ -81,6 +91,10 @@ Editing:
 - Before writing, call crowi_whoami and crowi_get_my_access to check your current credentials and access, then read the target page for its current permissions and revision.
 - crowi_update_page changes the body only. It accepts no \`grant\`, and any
   argument it does not know is rejected rather than ignored.
+
+Embedded HTML:
+${canUploadFiles ? EMBED_AVAILABLE : EMBED_NOT_AVAILABLE}
+- When the whole page is HTML, create it with \`content_type: 'artifact'\` instead.
 
 Visibility (\`grant\` on create): 1 = public, 2 = restricted, 3 = specified users,
 4 = owner only. Omit to default to public. The grant is the new page's initial
@@ -149,6 +163,8 @@ export interface ToolDescriptor {
    * `ApiToolError`.
    */
   routeFrom?: (args: Record<string, unknown>) => Readonly<{ method: ToolDescriptor['method']; path: string; body?: readonly string[] }> | undefined;
+  /** A tool that reads a page's body names the page it read from the route's answer, so its editor can be told. */
+  readsPageBody?: (body: unknown) => string | null;
 }
 
 /** Names of `{param}` placeholders in a path template. */
@@ -172,10 +188,30 @@ const splicePathParams = (path: string, input: Record<string, unknown>): { path:
   return { path: concrete, rest };
 };
 
+/** The notice of a read is a side matter: nothing in it may change the tool's result. */
+const notifyPageRead = (readsPageBody: (body: unknown) => string | null, onPageRead: (pageId: string) => void, body: unknown): void => {
+  try {
+    const pageId = readsPageBody(body);
+    if (pageId) onPageRead(pageId);
+  } catch {
+    // The read has answered either way.
+  }
+};
+
 /** Context captured per request and closed over by every tool. */
 export interface McpServerContext {
   dispatch: Dispatch;
+  /** The wiki's page-organization guidelines to put in `instructions`; `null` when the caller may not read them (no `pages:read`). */
+  guidelines: string | null;
+  /** Whether the caller may add attachments (`attachments:write`); without it the tools that do are not listed. */
+  canUploadFiles: boolean;
+  /** Called after a tool read a page's body; must not throw and is not awaited. */
+  onPageRead?: (pageId: string) => void;
 }
+
+/** `initialize` instructions: Crowi's mechanics, plus the wiki's guidelines when the caller may read them. */
+export const buildServerInstructions = ({ guidelines, canUploadFiles }: Pick<McpServerContext, 'guidelines' | 'canUploadFiles'>): string =>
+  guidelines === null ? serverInstructions(canUploadFiles) : `${serverInstructions(canUploadFiles)}\n\n${formatWikiGuidelinesBlock(guidelines)}`;
 
 /**
  * Build a per-request `McpServer` with the full tool catalog registered.
@@ -183,8 +219,16 @@ export interface McpServerContext {
  * by `attachMcp`.
  */
 export const buildMcpServer = (ctx: McpServerContext): McpServer => {
-  const server = new McpServer(SERVER_INFO, { instructions: SERVER_INSTRUCTIONS });
-  const descriptors: ToolDescriptor[] = [...pageTools, ...searchTools, ...attachmentTools, ...accessTools, ...accessPlanTools, ...accessRestoreTools];
+  const server = new McpServer(SERVER_INFO, { instructions: buildServerInstructions(ctx) });
+  const descriptors: ToolDescriptor[] = [
+    ...pageTools,
+    ...searchTools,
+    ...(ctx.canUploadFiles ? attachmentTools : []),
+    ...accessTools,
+    ...accessPlanTools,
+    ...accessRestoreTools,
+    ...guidelinesTools,
+  ];
 
   for (const tool of descriptors) {
     // The SDK validates `args` against `tool.schema` before invoking the
@@ -222,6 +266,7 @@ export const buildMcpServer = (ctx: McpServerContext): McpServer => {
             };
           }
           const body = await ctx.dispatch(route?.method ?? tool.method, path, sent);
+          if (tool.readsPageBody && ctx.onPageRead) notifyPageRead(tool.readsPageBody, ctx.onPageRead, body);
           return tool.resultMapper(body, args);
         },
         errorMapper ? (err) => errorMapper(err, args) : undefined,

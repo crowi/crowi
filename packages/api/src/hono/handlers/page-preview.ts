@@ -40,7 +40,7 @@
  *    regardless of request rate.
  */
 import { randomUUID } from 'node:crypto';
-import { type PreviewPageResponse, previewPageRoute } from '@crowi/api-contract';
+import { previewPageRoute } from '@crowi/api-contract';
 import Debug from 'debug';
 import type { Root, RootContent } from 'mdast';
 
@@ -160,7 +160,7 @@ export const registerPagePreviewRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
       varyOnAstVersion(c);
       return c.json(
         {
-          renderedAst: pickRenderedAstShape(c.get('astVersion'), serializeMdast(tree)) as PreviewPageResponse['renderedAst'],
+          renderedAst: pickRenderedAstShape(c.get('astVersion'), serializeMdast(tree)),
           renderedAstArtifactKey: randomUUID(),
         },
         200,

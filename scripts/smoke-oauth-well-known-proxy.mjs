@@ -10,7 +10,7 @@
 //     `127.0.0.1:<port>` so it can run against local processes instead of
 //     containers
 //   - a throwaway fake api process standing in for `@crowi/api`, which only
-//     needs to answer the discovery path for this test
+//     needs to answer the discovery and protected resource metadata paths
 //
 // It asserts every part of the regression this fixed:
 //   1. the built PHASE_PRODUCTION_BUILD `routes-manifest.json` (both the
@@ -29,7 +29,8 @@
 //   3. hitting the SAME path through the real Caddyfile (front proxy) gets
 //      routed to the api and returns 200 with the api's discovery document
 //      — end-to-end proof that defect B (the missing `/.well-known/*`
-//      matcher) is fixed and the two fixes compose correctly (AC1).
+//      matcher) is fixed and the two fixes compose correctly (AC1). Both
+//      protected resource metadata paths (RFC 9728) reach the api the same way.
 //   4. a negative control: the SAME real standalone build behind a Caddyfile
 //      rendered with the PRE-FIX `@api` matcher (no `/.well-known/*`) does
 //      NOT reach the api — proving this smoke test actually exercises the
@@ -61,6 +62,7 @@ const standaloneServerDir = path.join(webDir, '.next/standalone/packages/web')
 const caddyfileSrc = path.join(repoRoot, 'Caddyfile')
 
 const WELL_KNOWN_PATH = '/.well-known/oauth-authorization-server'
+const PROTECTED_RESOURCE_PATHS = ['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/api/mcp']
 const results = []
 
 function record(name, pass, detail) {
@@ -106,7 +108,7 @@ async function main() {
     }
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
     const afterFiles = manifest.rewrites?.afterFiles ?? (Array.isArray(manifest.rewrites) ? manifest.rewrites : [])
-    const wellKnown = afterFiles.find((r) => r.source === WELL_KNOWN_PATH)
+    const wellKnown = afterFiles.find((r) => r.source.startsWith('/.well-known/'))
     record(`${label}: no baked .well-known rewrite`, !wellKnown, wellKnown ? `found destination=${wellKnown.destination}` : 'absent (expected)')
     const apiRewrite = afterFiles.find((r) => r.source === '/api/:path*')
     record(`${label}: /api rewrite still present (unaffected by this fix)`, Boolean(apiRewrite), apiRewrite?.destination)
@@ -148,6 +150,11 @@ async function main() {
     if (req.url === WELL_KNOWN_PATH) {
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(JSON.stringify(buildDiscoveryDoc(`http://${req.headers.host}`)))
+      return
+    }
+    if (PROTECTED_RESOURCE_PATHS.includes(req.url)) {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ path: req.url, from: 'fake-api' }))
       return
     }
     res.writeHead(404)
@@ -228,6 +235,16 @@ async function main() {
         body.from === expectedDoc.from,
       JSON.stringify(body),
     )
+
+    for (const metadataPath of PROTECTED_RESOURCE_PATHS) {
+      const res = await fetch(`http://127.0.0.1:${proxyPort}${metadataPath}`)
+      const metadata = await res.json().catch((err) => ({ __parseError: String(err) }))
+      record(
+        `through-proxy GET ${metadataPath} reaches the api`,
+        res.status === 200 && metadata.from === 'fake-api' && metadata.path === metadataPath,
+        `status=${res.status} body=${JSON.stringify(metadata)}`,
+      )
+    }
 
     console.log('\n--- 7. negative control: re-run step 6 against the PRE-FIX @api matcher (no /.well-known/*) ---')
     console.log('(this proves the smoke test above actually exercises the Caddyfile fix, not something incidental)')

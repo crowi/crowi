@@ -1,6 +1,16 @@
 import { faker } from '@faker-js/faker';
 import mongoose from 'mongoose';
+import { pageListScopeToViewer } from 'src/models/page-list-read-filter';
+import { createMongooseBacklinkRepository } from 'src/repository/mongoose/backlink-repository';
+import type { BacklinkReadRow } from 'src/repository/backlink-repository';
+import type { PageListReadScope } from 'src/service/page-list-read-scope';
+import { readPageListScope } from 'src/service/page-authorization-read';
 import { seedStoredArtifactPage } from 'src/test/artifact-fixtures';
+import {
+  type BacklinkContractScenario,
+  type BacklinkRepositoryContractHarness,
+  describeBacklinkRepositoryContract,
+} from 'src/test/backlink-repository-contract';
 import { crowi, Fixture, randomUsername } from 'src/test/setup';
 import { creationFor, updatePageForTest } from 'src/test/page-write-helpers';
 
@@ -538,12 +548,14 @@ describe('Backlink', () => {
     const revisions = () => mongoose.connection.collection('revisions');
     const backlinks = () => mongoose.connection.collection('backlinks');
     let target;
-    let viewer;
+    let scope: PageListReadScope;
+    const repository = () => createMongooseBacklinkRepository(Backlink, Page, Revision, crowi.model('User'));
+    const list = (limit: number, offset: number) => repository().listReadableByTarget(String(target), scope, { offset, fetchLimit: limit });
+    const rowIds = (rows: readonly BacklinkReadRow[]) => rows.map((row) => (row.kind === 'row' ? row.id : 'invalid-id'));
 
     beforeEach(async () => {
       target = new ObjectId();
-      const { readViewer } = await import('src/service/page-authorization-read');
-      viewer = await readViewer(crowi, user._id, 'read', { lifecycle: 'any' });
+      scope = await readPageListScope(crowi, user._id, 'any');
     });
 
     afterEach(async () => {
@@ -585,12 +597,14 @@ describe('Backlink', () => {
           await source({ status: 'deleted' }, new Date(t.getTime() - 1000)),
         ];
         await backlinks().insertMany(rows);
-        const found = await Backlink.findByPageId(target, 10, 0, viewer);
+        const found = await list(10, 0);
         const tied = [rows[0], rows[1]].sort((a, b) => (String(a._id) < String(b._id) ? 1 : -1));
-        expect(ids(found)).toEqual([...ids(tied), String(rows[8]._id)]);
-        expect(found[0].fromPage).toEqual({ _id: tied[0].fromPage, path: expect.any(String) });
-        expect(Object.keys(found[0].fromRevision).sort()).toEqual(['_id', 'author']);
-        expect(found[0].fromRevision.author?.username).toBe(user.username);
+        expect(rowIds(found)).toEqual([...ids(tied), String(rows[8]._id)]);
+        const first = found[0];
+        if (first.kind !== 'row') throw new Error('expected a row');
+        expect(first.fromPage).toEqual({ id: String(tied[0].fromPage), path: expect.any(String) });
+        expect(Object.keys(first.fromRevision).sort()).toEqual(['author', 'id']);
+        expect(first.fromRevision.author?.username).toBe(user.username);
         expect(JSON.stringify(found)).not.toContain('secret body');
       });
     });
@@ -603,9 +617,9 @@ describe('Backlink', () => {
         await backlinks().insertMany(rows);
         const readable = rows.filter((_, i) => i % 3 !== 0).map((row) => String(row._id));
         const seen = [];
-        for (let offset = 0; offset < readable.length; offset += 2) seen.push(...ids(await Backlink.findByPageId(target, 2, offset, viewer)));
+        for (let offset = 0; offset < readable.length; offset += 2) seen.push(...rowIds(await list(2, offset)));
         expect(seen).toEqual(readable);
-        expect(await Backlink.findByPageId(target, 2, readable.length, viewer)).toEqual([]);
+        expect(await list(2, readable.length)).toEqual([]);
       });
     });
 
@@ -625,7 +639,7 @@ describe('Backlink', () => {
           updatedAt: new Date(t + 100000 + i),
         }));
         await backlinks().insertMany(hidden);
-        expect(await Backlink.findByPageId(target, 3, 0, viewer)).toEqual([]);
+        expect(await list(3, 0)).toEqual([]);
 
         const readable = Array.from({ length: 10003 }, (_, i) => ({
           page: target,
@@ -634,11 +648,37 @@ describe('Backlink', () => {
           updatedAt: new Date(t - i),
         }));
         await backlinks().insertMany(readable);
-        const [first, pastHidden, pastEnd] = await Promise.all([0, 10001, 10003].map((offset) => Backlink.findByPageId(target, 3, offset, viewer)));
-        expect(first.map((row) => row.updatedAt.getTime())).toEqual([t, t - 1, t - 2]);
-        expect(pastHidden.map((row) => row.updatedAt.getTime())).toEqual([t - 10001, t - 10002]);
+        const times = async (limit: number, offset: number) =>
+          (await list(limit, offset)).map((row) => (row.kind === 'row' ? (row.storedUpdatedAt as Date).getTime() : -1));
+        const [first, pastHidden, pastEnd] = await Promise.all([0, 10001, 10003].map((offset) => times(3, offset)));
+        expect(first).toEqual([t, t - 1, t - 2]);
+        expect(pastHidden).toEqual([t - 10001, t - 10002]);
         expect(pastEnd).toEqual([]);
       }, 120000);
+    });
+
+    describe('keeps the plugin-facing static result', () => {
+      it('keeps the plugin-facing static result', async () => {
+        const t = Date.parse('2026-04-01T00:00:00Z');
+        const rows = [
+          await source({}, new Date(t)),
+          await source({}, new Date(t - 1000)),
+          await source({ status: 'draft', creator: new ObjectId() }, new Date(t + 1000)),
+        ];
+        await backlinks().insertMany(rows);
+        const aggregates = jest.spyOn(mongoose.Aggregate.prototype, 'exec');
+        try {
+          const found = await Backlink.findByPageId(target, 10, 0, pageListScopeToViewer(scope));
+          expect(aggregates).toHaveBeenCalledTimes(1);
+          expect(ids(found)).toEqual([String(rows[0]._id), String(rows[1]._id)]);
+          expect(found[0]._id).toBeInstanceOf(ObjectId);
+          expect(found[0].updatedAt).toEqual(new Date(t));
+          expect(found[0].fromPage.path).toMatch(/^\/bl-join\//);
+          expect(found[0].fromRevision.author.username).toBe(user.username);
+        } finally {
+          aggregates.mockRestore();
+        }
+      });
     });
 
     describe('has the listing index behind the match and sort, and joins on the _id index of Pages and Revisions', () => {
@@ -651,4 +691,212 @@ describe('Backlink', () => {
       });
     });
   });
+
+  const { ObjectId } = mongoose.Types;
+  const POLICY = new ObjectId();
+  const nativePages = () => mongoose.connection.collection('pages');
+  const nativeRevisions = () => mongoose.connection.collection('revisions');
+  const nativeBacklinks = () => mongoose.connection.collection('backlinks');
+
+  /** What the contract fixtures insert, so the harness can remove exactly that. */
+  const makeBacklinkHarness = async (scenario: BacklinkContractScenario): Promise<BacklinkRepositoryContractHarness> => {
+    const target = new ObjectId();
+    const actor = user._id as import('mongoose').Types.ObjectId;
+    const tag = `/bl-contract/${scenario}/`;
+    const base = Date.parse('2026-05-01T00:00:00Z');
+    const pageIds: import('mongoose').Types.ObjectId[] = [];
+    let seq = 0;
+
+    type Author = { id: string; username?: string; name?: string; status?: number } | null;
+    const authorOf = (u: { _id: unknown; username?: string; name?: string; status?: number }): Author => ({
+      id: String(u._id),
+      username: u.username,
+      name: u.name,
+      status: u.status,
+    });
+    const firstAuthor = authorOf(user);
+
+    type SourceOpts = {
+      /** Under which authority the page is readable: 'both' (public with the policy), 'legacy' (public, no policy), 'model' (foreign owner-only, with the policy), or hidden. */
+      readable?: 'both' | 'legacy' | 'model' | 'none';
+      fields?: Record<string, unknown>;
+      page?: boolean;
+      revision?: boolean | 'other-page';
+      author?: unknown;
+      at?: number;
+    };
+    const readableFields = (readable: NonNullable<SourceOpts['readable']>): Record<string, unknown> => {
+      if (readable === 'both') return { grant: 1, effectiveAccessPolicyId: POLICY };
+      if (readable === 'legacy') return { grant: 1 };
+      if (readable === 'model') return { grant: 4, creator: new ObjectId(), effectiveAccessPolicyId: POLICY };
+      return { grant: 4, creator: new ObjectId() };
+    };
+    /** One edge into `target` from a new source Page (and its recorded Revision) shaped by `opts`; returns the edge and what its row must read as. */
+    const edge = async (opts: SourceOpts = {}) => {
+      seq += 1;
+      const pageId = new ObjectId();
+      const revisionId = new ObjectId();
+      const path = `${tag}${seq}`;
+      const updatedAt = new Date(opts.at ?? base - seq * 1000);
+      if (opts.page !== false) {
+        await nativePages().insertOne({
+          _id: pageId,
+          path,
+          status: 'published',
+          creator: actor,
+          redirectTo: null,
+          revision: revisionId,
+          ...readableFields(opts.readable ?? 'both'),
+          ...opts.fields,
+        });
+        pageIds.push(pageId);
+      }
+      const author = 'author' in opts ? opts.author : actor;
+      if (opts.revision !== false) {
+        await nativeRevisions().insertOne({
+          _id: revisionId,
+          path,
+          body: 'secret body',
+          ...(author === undefined ? {} : { author }),
+          page: opts.revision === 'other-page' ? new ObjectId() : pageId,
+        });
+      }
+      const _id = new ObjectId();
+      await nativeBacklinks().insertOne({ _id, page: target, fromPage: pageId, fromRevision: revisionId, updatedAt });
+      const row = (who: Author = firstAuthor): BacklinkReadRow => ({
+        kind: 'row',
+        id: String(_id),
+        fromPage: { id: String(pageId), path },
+        fromRevision: { id: String(revisionId), author: who },
+        storedUpdatedAt: updatedAt,
+      });
+      return { _id, pageId, revisionId, path, updatedAt, row };
+    };
+
+    let expected: { legacy: BacklinkReadRow[]; model: BacklinkReadRow[] } = { legacy: [], model: [] };
+    const extraUsers: unknown[] = [];
+
+    if (scenario === 'sources') {
+      const both = await edge();
+      const own = await edge({ fields: { status: 'draft' } });
+      await edge({ fields: { status: 'draft', creator: new ObjectId() } });
+      const trash = await edge({ fields: { status: 'deleted' } });
+      await edge({ fields: { redirectTo: '/elsewhere' } });
+      await edge({ fields: { accessPolicyTransition: { operationId: new ObjectId(), kind: 'k', fence: 'f', sourceDigestInputs: {} } } });
+      await edge({ fields: { path: new ObjectId() } });
+      await edge({ page: false });
+      await edge({ revision: false });
+      const legacyOnly = await edge({ readable: 'legacy' });
+      const modelOnly = await edge({ readable: 'model' });
+      await edge({ readable: 'none' });
+      // Newest first. An own draft and the trash are readable under an any scope; a foreign draft, a redirect, a
+      // transition marker, a non-string path and a dangling page or revision never are.
+      expected = {
+        legacy: [both, own, trash, legacyOnly].map((e) => e.row()),
+        model: [both, own, trash, modelOnly].map((e) => e.row()),
+      };
+    } else if (scenario === 'revisions') {
+      const current = await edge();
+      const older = await edge();
+      const olderRevision = new ObjectId();
+      await nativeRevisions().insertOne({ _id: olderRevision, path: older.path, body: 'secret body', author: actor, page: older.pageId });
+      await nativeBacklinks().updateOne({ _id: older._id }, { $set: { fromRevision: olderRevision } });
+      await edge({ revision: 'other-page' });
+      await edge({ revision: false });
+      const stagedPointer = await edge();
+      await nativeRevisions().updateOne(
+        { _id: stagedPointer.revisionId },
+        { $set: { authorizationStage: { id: new ObjectId(), pageId: stagedPointer.pageId, accessVectorDigest: 'digest' } } },
+      );
+      const stagedOther = await edge();
+      await nativeRevisions().updateOne(
+        { _id: stagedOther.revisionId },
+        { $set: { authorizationStage: { id: new ObjectId(), pageId: stagedOther.pageId, accessVectorDigest: 'digest' } } },
+      );
+      await nativePages().updateOne({ _id: stagedOther.pageId }, { $set: { revision: new ObjectId() } });
+      const stagedWrongPage = await edge();
+      await nativeRevisions().updateOne(
+        { _id: stagedWrongPage.revisionId },
+        { $set: { authorizationStage: { id: new ObjectId(), pageId: new ObjectId(), accessVectorDigest: 'digest' } } },
+      );
+      const rows = [current.row(), { ...older.row(), fromRevision: { id: String(olderRevision), author: firstAuthor } }, stagedPointer.row()];
+      expected = { legacy: rows, model: rows };
+    } else if (scenario === 'window') {
+      const same = base;
+      const a = await edge({ at: same });
+      const b = await edge({ at: same });
+      await edge({ at: same - 500, fields: { status: 'draft', creator: new ObjectId() } });
+      const c = await edge({ at: same });
+      const d = await edge({ at: same - 1000 });
+      const e = await edge({ at: same + 2000 });
+      const sourceOfD = d.pageId;
+      // A second edge from the same source Page, at another time.
+      const dAgain = new ObjectId();
+      const dAgainAt = new Date(same - 3000);
+      await nativeBacklinks().insertOne({ _id: dAgain, page: target, fromPage: sourceOfD, fromRevision: d.revisionId, updatedAt: dAgainAt });
+      const again: BacklinkReadRow = { ...d.row(), id: String(dAgain), storedUpdatedAt: dAgainAt };
+      const tied = [a, b, c].sort((x, y) => (String(x._id) < String(y._id) ? 1 : -1));
+      const rows = [e.row(), ...tied.map((t) => t.row()), d.row(), again];
+      expected = { legacy: rows, model: rows };
+    } else {
+      const other = await Fixture.generate('User', [{ name: faker.person.fullName(), username: randomUsername(), email: faker.internet.email() }]);
+      extraUsers.push(other[0]);
+      const secondAuthor = authorOf(other[0]);
+      const e0 = await edge({ at: base });
+      const e1 = await edge({ at: base - 1000 });
+      const e2 = await edge({ at: base - 2000, author: other[0]._id });
+      const e3 = await edge({ at: base - 3000, author: undefined });
+      const e4 = await edge({ at: base - 4000, author: 'legacy-author-name' });
+      const e5 = await edge({ at: base - 5000, author: new ObjectId() });
+      const e6 = await edge({ at: base - 6000 });
+      expected = {
+        legacy: [e0.row(), e1.row(), e2.row(secondAuthor), e3.row(null), e4.row(null), e5.row(null), e6.row()],
+        model: [],
+      };
+    }
+
+    // Counted by wrapping the prototypes directly: a jest spy would be cleared or restored between the contract's cases.
+    let aggregateCount = 0;
+    let authorCount = 0;
+    const realAggregateExec = mongoose.Aggregate.prototype.exec;
+    const realQueryExec = mongoose.Query.prototype.exec;
+    mongoose.Aggregate.prototype.exec = function (this: unknown, ...args: unknown[]) {
+      aggregateCount += 1;
+      return (realAggregateExec as (...a: unknown[]) => unknown).apply(this, args);
+    } as typeof realAggregateExec;
+    mongoose.Query.prototype.exec = function (this: { model: { modelName: string } }, ...args: unknown[]) {
+      if (this.model.modelName === 'User') authorCount += 1;
+      return (realQueryExec as (...a: unknown[]) => unknown).apply(this, args);
+    } as typeof realQueryExec;
+    const scopes = {
+      legacy: await readPageListScope(crowi, actor, 'any'),
+      model: {
+        actorId: String(actor),
+        lifecycle: 'any',
+        kind: 'model',
+        authority: 'model',
+        allowedPolicyIds: [String(POLICY)],
+        allowedClaims: [],
+      } as PageListReadScope,
+      denied: { actorId: String(actor), lifecycle: 'any', kind: 'denied', authority: 'legacy' } as PageListReadScope,
+    };
+    return {
+      repository: createMongooseBacklinkRepository(Backlink, Page, Revision, crowi.model('User')),
+      targetId: String(target),
+      scopes,
+      expected,
+      readAggregates: () => aggregateCount,
+      readAuthors: () => authorCount,
+      cleanup: async () => {
+        mongoose.Aggregate.prototype.exec = realAggregateExec;
+        mongoose.Query.prototype.exec = realQueryExec;
+        await nativeBacklinks().deleteMany({ page: target });
+        await nativePages().deleteMany({ _id: { $in: pageIds } });
+        await nativeRevisions().deleteMany({ path: { $regex: `^${tag}` } });
+        await crowi.model('User').deleteMany({ _id: { $in: extraUsers.map((u) => (u as { _id: unknown })._id) } });
+      },
+    };
+  };
+
+  describeBacklinkRepositoryContract('mongoose adapter', async (scenario) => makeBacklinkHarness(scenario));
 });

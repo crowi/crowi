@@ -29,17 +29,17 @@ import { type AutocompleteResult, autocompletePagesRoute, autocompleteUsersRoute
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
-import { readViewer } from 'src/service/page-authorization-read';
+import type { AutocompletePages } from 'src/service/page-autocomplete';
 import { scoreCandidate } from 'src/util/autocomplete-match';
 import { createRateLimiter } from 'src/util/rate-limit';
 import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
 import { escapeRegExp } from 'src/util/regex';
-import { toISOStringOrNull } from 'src/util/ts-rest-helpers';
 
 import type { CrowiRouteApp } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { withRateLimit } from '../middleware/rate-limit';
 import { applyScope } from '../middleware/require-scope';
+import { handlePageAutocomplete } from './page-autocomplete';
 
 const debug = Debug('crowi:hono:handlers:autocomplete');
 
@@ -60,16 +60,8 @@ const buildMatcher = (q: string, anchor: 'substring' | 'prefix'): RegExp => {
   return new RegExp(anchor === 'prefix' ? `^${escaped}` : escaped, 'i');
 };
 
-/** Last `/`-separated segment of a wiki path — the page's "title". */
-const pathLeaf = (path: string): string => {
-  const trimmed = path.replace(/\/+$/, '');
-  const idx = trimmed.lastIndexOf('/');
-  return idx >= 0 ? trimmed.slice(idx + 1) : trimmed;
-};
-
-export const registerAutocompleteRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
+export const registerAutocompleteRoutes = (app: CrowiRouteApp, crowi: Crowi, autocompletePages: AutocompletePages) => {
   const User = crowi.model('User');
-  const Page = crowi.model('Page');
 
   // One shared limiter per process. `crowi.redis` is `null` in
   // single-instance dev, which selects the in-memory fallback.
@@ -161,44 +153,7 @@ export const registerAutocompleteRoutes = (app: CrowiRouteApp, crowi: Crowi) => 
 
         debug('autocompletePages', { q, limit, anchor, userId: user._id.toString() });
 
-        const re = buildMatcher(q, anchor);
-        // The same live read filter the page listings use.
-        const viewer = await readViewer(crowi, user._id, 'read', { lifecycle: 'live' });
-        const candidates = (await Page.find({
-          path: re,
-          $and: [viewer.readFilter],
-        })
-          .select('_id path updatedAt')
-          .limit(200)
-          .lean()
-          .exec()) as Array<{ _id: { toString(): string }; path: string; updatedAt?: Date }>;
-
-        const results: AutocompleteResult[] = candidates
-          .map((cand) => {
-            const leaf = pathLeaf(cand.path);
-            const score = scoreCandidate(
-              [
-                { text: cand.path, weight: 30 },
-                { text: leaf, weight: 15 },
-              ],
-              q,
-            );
-            return { cand, leaf, score };
-          })
-          .filter((entry) => entry.score > 0)
-          .sort((a, b) => b.score - a.score || a.cand.path.localeCompare(b.cand.path))
-          .slice(0, limit)
-          .map((entry) => ({
-            id: entry.cand._id.toString(),
-            label: entry.cand.path,
-            // Show the leaf only when it differs from the full path
-            // (a top-level page's leaf *is* its path).
-            display: entry.leaf && entry.leaf !== entry.cand.path ? `${entry.cand.path} — ${entry.leaf}` : entry.cand.path,
-            modifiedAt: toISOStringOrNull(entry.cand.updatedAt),
-            score: entry.score,
-          }));
-
-        return c.json({ results }, 200);
+        return c.json(await handlePageAutocomplete({ actorId: user._id.toHexString(), q, anchor, limit }, autocompletePages), 200);
       })
   );
 };

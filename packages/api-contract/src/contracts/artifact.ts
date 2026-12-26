@@ -11,7 +11,13 @@
  */
 import { createRoute, z } from '@hono/zod-openapi';
 
-import { ArtifactUrlUnavailableErrorSchema, MintArtifactUrlRequestSchema, MintArtifactUrlResponseSchema } from '../schemas/artifact';
+import {
+  ArtifactUrlUnavailableErrorSchema,
+  MintArtifactUrlRequestSchema,
+  MintArtifactUrlResponseSchema,
+  MintEmbeddedArtifactUrlRequestSchema,
+} from '../schemas/artifact';
+import { AttachmentErrorSchema } from '../schemas/attachment';
 import { AuthenticationRequiredErrorSchema, InternalServerErrorSchema, InvalidPageIdErrorSchema, ValidationErrorSchema } from '../schemas/common';
 import { InsufficientScopeErrorSchema } from '../schemas/oauth';
 import { PageNotFoundErrorSchema } from '../schemas/page';
@@ -80,4 +86,63 @@ export const mintArtifactUrlRoute = createRoute({
   },
 });
 
-export const artifactRoutes = { mintArtifactUrlRoute };
+/**
+ * POST /api/pages/:id/embedded-artifact-url
+ *
+ * Mints a signed delivery URL for an HTML artifact attached to the Page and embedded in its Markdown body.
+ *
+ * Authorisation:
+ *   - 401 if the caller is unauthenticated.
+ *   - 403 if the caller's token lacks the `attachments:read` scope.
+ *   - 400 if `:id` is not a 24-char hex ObjectId or the request body fails validation.
+ *   - 404 `PAGE_NOT_FOUND` if the page does not exist or the caller cannot read it, `ATTACHMENT_NOT_FOUND` for every
+ *     reason the attachment is not an embeddable artifact of this page.
+ *   - 422 if HTML artifact delivery is not configured on this server.
+ *   - 500 on an unexpected failure.
+ */
+export const mintEmbeddedArtifactUrlRoute = createRoute({
+  method: 'post',
+  path: '/pages/{id}/embedded-artifact-url',
+  tags: ['artifact'],
+  security: [{ bearerAuth: [] }],
+  summary: 'Mint a signed delivery URL for an HTML artifact embedded in a Page',
+  request: {
+    params: PageIdPathParamsSchema,
+    body: {
+      required: true,
+      content: { 'application/json': { schema: MintEmbeddedArtifactUrlRequestSchema } },
+    },
+  },
+  responses: {
+    200: {
+      description: 'Signed artifact URL minted',
+      content: { 'application/json': { schema: MintArtifactUrlResponseSchema } },
+    },
+    400: {
+      description: 'Invalid page id or invalid request body',
+      content: { 'application/json': { schema: z.union([InvalidPageIdErrorSchema, ValidationErrorSchema]) } },
+    },
+    401: {
+      description: 'Authentication required',
+      content: { 'application/json': { schema: AuthenticationRequiredErrorSchema } },
+    },
+    403: {
+      description: 'The access token does not grant attachments:read',
+      content: { 'application/json': { schema: InsufficientScopeErrorSchema } },
+    },
+    404: {
+      description: 'Page not found or not granted (`PAGE_NOT_FOUND`), or not an embeddable artifact of this page (`ATTACHMENT_NOT_FOUND`)',
+      content: { 'application/json': { schema: z.union([PageNotFoundErrorSchema, AttachmentErrorSchema]) } },
+    },
+    422: {
+      description: 'HTML artifact delivery is not configured on this server',
+      content: { 'application/json': { schema: ArtifactUrlUnavailableErrorSchema } },
+    },
+    500: {
+      description: 'Internal server error',
+      content: { 'application/json': { schema: InternalServerErrorSchema } },
+    },
+  },
+});
+
+export const artifactRoutes = { mintArtifactUrlRoute, mintEmbeddedArtifactUrlRoute };

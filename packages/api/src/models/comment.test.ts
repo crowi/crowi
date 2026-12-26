@@ -1,6 +1,10 @@
 import mongoose from 'mongoose';
 import { removeRestoreOccupantStub, restorePageCommand } from 'src/service/page-history/commands/restore';
 import { trashPageCommand } from 'src/service/page-history/commands/trash';
+import { createMongooseActivityRepository } from 'src/repository/mongoose/activity-repository';
+import { createMongooseCommentEffects } from 'src/adapters/mongoose/comment-effects';
+import { createMongooseCommentRepository } from 'src/repository/mongoose/comment-repository';
+import { startCommentDeleteEffects, startCommentPostEffects } from 'src/service/page-comment-write';
 import { crowi, Fixture } from 'src/test/setup';
 
 let lifecycleOperation = 0;
@@ -194,6 +198,221 @@ describe('Comment', () => {
         expect(maxActive).toBe(1);
       } finally {
         spy.mockRestore();
+      }
+    });
+  });
+
+  describe('one count queue for the service post and the direct model paths', () => {
+    const post = async (page, creator, comment: string) => {
+      const comments = createMongooseCommentRepository(Comment);
+      const activities = createMongooseActivityRepository(crowi.model('Activity'));
+      const effects = createMongooseCommentEffects(crowi, comments.commentStorage, activities.activityStorage);
+      const reference = await comments.insertForPost({
+        pageId: page._id.toHexString(),
+        revisionId: new mongoose.Types.ObjectId().toHexString(),
+        actorId: creator._id.toHexString(),
+        comment,
+        commentPosition: -1,
+      });
+      startCommentPostEffects(reference, true, effects, () => activities.savePageComment(page._id.toHexString(), creator._id.toHexString(), reference.id));
+      return reference;
+    };
+
+    test('a service post, a direct create and a direct remove interleave through one chain and settle on the real count', async () => {
+      const creator = await User.findUserByUsername('anonymous1');
+      const [page] = await Fixture.generate('Page', [{ path: '/grant/comment-count-mixed', grant: Page.GRANT_PUBLIC, grantedUsers: [creator], creator }]);
+
+      const realCount = Comment.countCommentByPageId.bind(Comment);
+      let active = 0;
+      let maxActive = 0;
+      let delayed = false;
+      const spy = jest.spyOn(Comment, 'countCommentByPageId').mockImplementation(async (pageId) => {
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        try {
+          const count = await realCount(pageId);
+          if (!delayed) {
+            delayed = true;
+            await new Promise((resolve) => setTimeout(resolve, 100));
+          }
+          return count;
+        } finally {
+          active -= 1;
+        }
+      });
+      try {
+        await post(page, creator, 'by service');
+        const direct = await Comment.create({ page, creator, revision: undefined, comment: 'by model', commentPosition: undefined });
+        await post(page, creator, 'by service again');
+        await Comment.removeCommentById(direct._id);
+        await crowi.drainSideEffects();
+        expect(maxActive).toBe(1);
+        expect((await Page.findById(page._id)).commentCount).toBe(2);
+        expect(await Comment.countDocuments({ page: page._id })).toBe(2);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    const removeByService = async (id: mongoose.Types.ObjectId) => {
+      const comments = createMongooseCommentRepository(Comment);
+      const activities = createMongooseActivityRepository(crowi.model('Activity'));
+      const effects = createMongooseCommentEffects(crowi, comments.commentStorage, activities.activityStorage);
+      const removed = await comments.removeForDelete(id.toHexString());
+      if (!removed) throw new Error('already gone');
+      startCommentDeleteEffects(
+        removed.reference,
+        effects,
+        () => activities.findPageCommentActivities(removed.subject),
+        (found) => activities.deletePageCommentActivities(found),
+        true,
+      );
+      return { effects, reference: removed.reference, comments };
+    };
+
+    test('a service removal, an old-path removal and a service post share the one count chain and settle on the real count', async () => {
+      const creator = await User.findUserByUsername('anonymous1');
+      const [page] = await Fixture.generate('Page', [
+        { path: '/grant/comment-count-remove-mixed', grant: Page.GRANT_PUBLIC, grantedUsers: [creator], creator },
+      ]);
+      const a = await Comment.create({ page, creator, revision: undefined, comment: 'a', commentPosition: undefined });
+      const b = await Comment.create({ page, creator, revision: undefined, comment: 'b', commentPosition: undefined });
+      await crowi.drainSideEffects();
+
+      const realCount = Comment.countCommentByPageId.bind(Comment);
+      let active = 0;
+      let maxActive = 0;
+      let calls = 0;
+      const spy = jest.spyOn(Comment, 'countCommentByPageId').mockImplementation(async (pageId) => {
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        try {
+          const count = await realCount(pageId);
+          // Only the first recount is held; the others queue behind it.
+          if (calls++ === 0) await new Promise((resolve) => setTimeout(resolve, 100));
+          return count;
+        } finally {
+          active -= 1;
+        }
+      });
+      try {
+        await removeByService(a._id);
+        await post(page, creator, 'c');
+        await Comment.removeCommentById(b._id);
+        await crowi.drainSideEffects();
+        expect(maxActive).toBe(1);
+        expect(calls).toBe(3);
+        expect((await Page.findById(page._id)).commentCount).toBe(1);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    test('the service removal starts one Activity cleanup and one count; the model listener stands down only for its own emit', async () => {
+      const creator = await User.findUserByUsername('anonymous1');
+      const [page] = await Fixture.generate('Page', [{ path: '/grant/comment-remove-flag', grant: Page.GRANT_PUBLIC, grantedUsers: [creator], creator }]);
+      const created = await Comment.create({ page, creator, revision: undefined, comment: 'flagged', commentPosition: undefined });
+      await crowi.drainSideEffects();
+      const Activity = crowi.model('Activity');
+      expect(await Activity.countDocuments({ event: created._id, action: 'COMMENT' })).toBe(1);
+
+      const seen: unknown[] = [];
+      let listenerFlags: unknown[] = [];
+      const onRemove = (doc: { $locals: Record<string, unknown> }) => {
+        listenerFlags.push(doc.$locals.skipServiceCommentRemoveEffects);
+        seen.push(doc);
+      };
+      crowi.event('Comment').on('remove', onRemove);
+      const countSpy = jest.spyOn(Comment, 'countCommentByPageId');
+      try {
+        const { effects, reference, comments } = await removeByService(created._id);
+        await crowi.drainSideEffects();
+        // One count from the service and no second one from the built-in listener.
+        expect(countSpy).toHaveBeenCalledTimes(1);
+        expect(listenerFlags).toEqual([true]);
+        expect(await Activity.countDocuments({ event: created._id, action: 'COMMENT' })).toBe(0);
+        const document = comments.commentStorage.get(reference);
+        expect(document.$locals.skipServiceCommentRemoveEffects).toBeUndefined();
+        expect(document.toObject()).not.toHaveProperty('skipServiceCommentRemoveEffects');
+
+        // A listener that throws still leaves the document unmarked.
+        const boom = () => {
+          throw new Error('listener failed');
+        };
+        crowi.event('Comment').prependListener('remove', boom);
+        try {
+          expect(() => effects.emitCommentRemoved(reference)).toThrow('listener failed');
+        } finally {
+          crowi.event('Comment').off('remove', boom);
+        }
+        expect(document.$locals.skipServiceCommentRemoveEffects).toBeUndefined();
+
+        // An unmarked emit of the same document runs the built-in effects again.
+        listenerFlags = [];
+        crowi.event('Comment').emit('remove', document);
+        await crowi.drainSideEffects();
+        expect(listenerFlags).toEqual([undefined]);
+        expect(countSpy).toHaveBeenCalledTimes(2);
+      } finally {
+        countSpy.mockRestore();
+        crowi.event('Comment').off('remove', onRemove);
+      }
+    });
+
+    test('a failed recount does not stall the next one', async () => {
+      const creator = await User.findUserByUsername('anonymous1');
+      const [page] = await Fixture.generate('Page', [{ path: '/grant/comment-count-recover', grant: Page.GRANT_PUBLIC, grantedUsers: [creator], creator }]);
+      const spy = jest.spyOn(Comment, 'countCommentByPageId').mockRejectedValueOnce(new Error('count failed'));
+      try {
+        await post(page, creator, 'first');
+        await crowi.drainSideEffects();
+      } finally {
+        spy.mockRestore();
+      }
+      await post(page, creator, 'second');
+      await crowi.drainSideEffects();
+      expect((await Page.findById(page._id)).commentCount).toBe(2);
+    });
+
+    test('the service insert starts count, one Activity and one add through the shared effects', async () => {
+      const creator = await User.findUserByUsername('anonymous1');
+      const [page] = await Fixture.generate('Page', [{ path: '/grant/comment-count-effects', grant: Page.GRANT_PUBLIC, grantedUsers: [creator], creator }]);
+      const adds = [];
+      const onAdd = (c) => adds.push(c);
+      crowi.event('Comment').on('add', onAdd);
+      try {
+        const reference = await post(page, creator, 'effects');
+        await crowi.drainSideEffects();
+        expect(adds).toHaveLength(1);
+        expect(adds[0]._id.toString()).toBe(reference.id);
+        expect(await crowi.model('Activity').countDocuments({ event: new mongoose.Types.ObjectId(reference.id), action: 'COMMENT' })).toBe(1);
+        expect((await Page.findById(page._id)).commentCount).toBe(1);
+      } finally {
+        crowi.event('Comment').off('add', onAdd);
+      }
+    });
+
+    test('a direct Comment.create starts the count, one COMMENT Activity and one add, and does not auto-watch', async () => {
+      const creator = await User.findUserByUsername('anonymous1');
+      const [page] = await Fixture.generate('Page', [{ path: '/grant/comment-direct-effects', grant: Page.GRANT_PUBLIC, grantedUsers: [creator], creator }]);
+      const adds = [];
+      const onAdd = (c) => adds.push(c);
+      crowi.event('Comment').on('add', onAdd);
+      try {
+        const created = await Comment.create({ page, creator, revision: undefined, comment: 'direct', commentPosition: undefined });
+        await crowi.drainSideEffects();
+        expect(adds).toHaveLength(1);
+        expect(await crowi.model('Activity').countDocuments({ event: created._id, action: 'COMMENT' })).toBe(1);
+        expect((await Page.findById(page._id)).commentCount).toBe(1);
+        expect(await crowi.model('Watcher').countDocuments({ target: page._id, user: creator._id })).toBe(0);
+
+        created.comment = 'edited';
+        await created.save();
+        await crowi.drainSideEffects();
+        expect(adds).toHaveLength(1);
+        expect(await crowi.model('Activity').countDocuments({ event: created._id, action: 'COMMENT' })).toBe(2);
+      } finally {
+        crowi.event('Comment').off('add', onAdd);
       }
     });
   });

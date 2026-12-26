@@ -104,7 +104,7 @@ beforeAll(() => {
   // virtual-console boundary; every other jsdomError still propagates.
   //
   // NOTE: this must live here (not in vitest.config.ts's `onConsoleLog`) —
-  // Vitest 4 routes jsdom's navigation jsdomError through `_virtualConsole`
+  // Vitest routes jsdom's navigation jsdomError through `_virtualConsole`
   // directly, bypassing the console wrapper `onConsoleLog` intercepts, so a
   // config-level filter does not catch it.
   const virtualConsole = (window as unknown as { _virtualConsole?: VirtualConsoleLike })._virtualConsole;

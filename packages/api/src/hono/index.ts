@@ -16,12 +16,43 @@
  */
 import type { Context, Next } from 'hono';
 import { requestId } from 'hono/request-id';
+import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { attachMcp } from '../mcp/attach';
+import { createDispatchAuthMiddleware } from '../mcp/dispatch';
 import { createPluginContext } from '../plugin/plugin-context';
 import { makePluginRouterScope } from '../plugin/registries';
+import { createMongooseActivityRepository } from '../repository/mongoose/activity-repository';
+import { createMongooseBacklinkRepository } from '../repository/mongoose/backlink-repository';
+import { createMongooseBookmarkRepository } from '../repository/mongoose/bookmark-repository';
+import { createMongooseCommentEffects } from '../adapters/mongoose/comment-effects';
+import { createMongooseCommentRepository, toCommentRow } from '../repository/mongoose/comment-repository';
+import { createMongooseLikeRepository } from '../repository/mongoose/like-repository';
+import { createMongooseMemberListRepository } from '../repository/mongoose/member-list-repository';
+import { createMongoosePageRepository } from '../repository/mongoose/page-repository';
+import { createMongooseRevisionRepository } from '../repository/mongoose/revision-repository';
+import { createMongooseSeenRepository } from '../repository/mongoose/seen-repository';
+import { createMongooseUserRepository } from '../repository/mongoose/user-repository';
+import { createMongooseWatcherRepository } from '../repository/mongoose/watcher-repository';
+import { createBacklinkListService } from '../service/backlink-list';
+import { createBookmarkListServices } from '../service/bookmark-list';
+import { createCreatorPageListService } from '../service/creator-page-list';
+import { createPageAutocompleteService } from '../service/page-autocomplete';
+import { createPageChildrenService } from '../service/page-children';
 import { createFederatedHandoffStore } from '../service/federated-handoff';
+import { createMemberListService } from '../service/member-list';
+import { requireRevisionReaderSnapshot } from '../service/page-access/revision-reachability';
+import { createPageCommentsService } from '../service/page-comments-read';
+import { createLikersService, createSeenUsersLister, createSeenUsersService, createWatchStatusService } from '../service/page-relations-read';
+import { createPathListService } from '../service/page-list';
+import { createPageViewService, type RecordRecentlyViewedPage } from '../service/page-view';
+import { createRevisionDetailService, createRevisionsByIdsService } from '../service/revision-detail';
+import { createRevisionListService } from '../service/revision-list';
+import { createUserPageService } from '../service/user-page';
+import { createUserPageListServices } from '../service/user-page-list';
+import type { ComputeRevisionRenderArtifacts } from '../service/revision-render-artifacts';
 import { createAuthRegistrationTerminal } from '../services/auth-registration';
+import { computeRevisionRenderArtifactsAsync } from '../util/page-response';
 import { resolveRedisKeyspaceIfEnabled } from '../util/redis-keyspace';
 import { createHonoApp, createJwtAuth } from './app';
 import { registerAccessTokenRoutes } from './handlers/access-token';
@@ -29,6 +60,7 @@ import { registerActivationRoutes } from './handlers/activation';
 import { createAdminAuthorizationDispatcher } from '../service/page-access/admin-operations';
 import { registerAdminAccessRoutes } from './handlers/admin/access';
 import { registerAdminAppRoutes } from './handlers/admin/app';
+import { registerAdminAiIntegrationsRoutes } from './handlers/admin/ai-integrations';
 import { registerAdminArtifactRoutes } from './handlers/admin/artifact';
 import { registerAdminAuthRoutes } from './handlers/admin/auth';
 import { registerAdminMailRoutes } from './handlers/admin/mail';
@@ -41,17 +73,20 @@ import { registerAccessRoleRoutes } from './handlers/access-roles';
 import { registerAdminRolesRoutes } from './handlers/admin/roles';
 import { registerAdminSearchRoutes } from './handlers/admin/search';
 import { registerAdminSecurityRoutes } from './handlers/admin/security';
+import { registerAdminWikiGuidelinesRoutes } from './handlers/admin/wiki-guidelines';
 import { registerAdminStorageRoutes } from './handlers/admin/storage';
 import { registerAdminUsersRoutes } from './handlers/admin/users';
 import { registerAdminCryptoRoutes } from './handlers/admin-crypto';
 import { registerAppRoutes } from './handlers/app';
 import { registerArtifactRoutes } from './handlers/artifact';
+import { registerEmbeddedArtifactRoutes } from './handlers/artifact-embedded';
 import { registerArtifactStreamRoutes } from './handlers/artifact-stream';
 import { registerAttachmentRoutes } from './handlers/attachment';
 import { registerAttachmentStreamRoutes } from './handlers/attachment-stream';
 import { registerAttachmentUploadUrlRoutes } from './handlers/attachment-upload-url';
 import { registerAutocompleteRoutes } from './handlers/autocomplete';
 import { registerBacklinkRoutes } from './handlers/backlink';
+import { registerWikiGuidelinesRoutes } from './handlers/wiki-guidelines';
 import { registerBookmarkRoutes } from './handlers/bookmark';
 import { registerCommentRoutes } from './handlers/comment';
 import { registerDraftRoutes } from './handlers/draft';
@@ -62,14 +97,17 @@ import { registerHealthRoutes } from './handlers/health';
 import { registerInstallerRoutes } from './handlers/installer';
 import { registerInviteAcceptRoutes } from './handlers/invite-accept';
 import { registerMeRoutes } from './handlers/me';
+import { registerMemberListRoutes } from './handlers/member-list-route';
 import { registerNotificationRoutes } from './handlers/notification';
 import { registerOAuthRoutes } from './handlers/oauth';
 import { registerOAuthSessionRoutes } from './handlers/oauth-session';
+import { registerMcpConnectionRoutes } from './handlers/mcp-connection';
 import { registerPageRoutes } from './handlers/page';
 import { registerPageAccessRoutes } from './handlers/page-access';
 import { registerPageCollabRoutes } from './handlers/page-collab';
 import { registerPageHistoryRoutes } from './handlers/page-history';
 import { registerPagePreviewRoutes } from './handlers/page-preview';
+import { registerPageSectionRoutes } from './handlers/page-section';
 import { registerPasswordResetRoutes } from './handlers/password-reset';
 import { registerPresenceRoutes } from './handlers/presence';
 import { registerRevisionRoutes } from './handlers/revision';
@@ -81,6 +119,17 @@ import { createAstNegotiation } from './middleware/ast-negotiation';
 import { createCors } from './middleware/cors';
 import { createRequestScope, REQUEST_ID_HEADER } from './middleware/request-scope';
 import { createSecurityHeaders } from './middleware/security-headers';
+import { createPageListAccessAuthorizer, createPageListReadAuthorizer } from '../adapters/mongoose/page-list-read-authorizer';
+import { createBookmarkCandidateReadAuthorizer } from '../adapters/mongoose/page-candidate-read-authorizer';
+import { createPageReadAuthorizer } from '../adapters/mongoose/page-read-authorizer';
+import { createPageCommentAuthorizer, createPageCommentDeleteAuthorizer } from '../adapters/mongoose/page-comment-authorizer';
+import { createPageLikeEffects } from '../adapters/mongoose/page-like-effects';
+import { createPageLikeService } from 'src/service/page-like';
+import { createPageCommentDeleteService, createPageCommentWriteService } from 'src/service/page-comment-write';
+import { autoWatchPage } from 'src/util/auto-watch';
+import { createPageSeenWriteService } from 'src/service/page-seen-write';
+import { createWatchStatusWriteService } from 'src/service/page-watch-write';
+import { createPageRevisionReadAuthorizer } from '../adapters/mongoose/revision-list-authorizer';
 
 export type { CrowiHonoBindings } from './app';
 export { createHonoApp, createJwtAdminRequired, createJwtAuth, defaultHook, honoOnError } from './app';
@@ -181,6 +230,9 @@ export const buildHonoApp = (crowi: Crowi) => {
   // prefix) so the 4 `renderedAst` emitting handlers all see it without
   // any double-install-on-the-same-prefix hazard.
   base.use('*', createAstNegotiation());
+  // MCP tool dispatch hands its already-authenticated caller to `createJwtAuth`
+  // through this; it must run before any route auth (plugin routes included).
+  base.use('*', createDispatchAuthMiddleware());
   // RFC-0013 Phase 0 — mount plugin-contributed HTTP routes. Each loaded
   // plugin's `registerRoutes(scope, ctx)` is called here (NOT at boot-time
   // activation, where the Hono app does not exist yet) with a per-plugin
@@ -238,40 +290,190 @@ export const buildHonoApp = (crowi: Crowi) => {
   // jwtAuth apply, so it registers right after `registerAccessTokenRoutes`
   // for the same reason.
   const withOAuthSession = registerOAuthSessionRoutes(withAccessToken, crowi);
+  // `/me/mcp-connection`, on the same `/me/*` jwtAuth apply.
+  const withMcpConnection = registerMcpConnectionRoutes(withOAuthSession, crowi);
   // RFC-0010 Phase 3/4 — OAuth authorization-server endpoints. `/oauth/token`,
   // `/oauth/revoke`, `/.well-known/oauth-authorization-server`,
   // `/oauth/device/authorize` and `GET /oauth/device` are public;
-  // `/oauth/authorize`, `/oauth/authorize/deny` and `/oauth/device/verify` install their own per-path
+  // `/oauth/authorize/context`, `/oauth/authorize`, `/oauth/authorize/deny` and `/oauth/device/verify` install their own per-path
   // `createJwtAuth` (no prefix overlap with any other handler's broad apply,
   // so they are self-contained).
-  const withOAuth = registerOAuthRoutes(withOAuthSession, crowi);
-  const withUser = registerUserRoutes(withOAuth, crowi);
-  const withBookmark = registerBookmarkRoutes(withUser, crowi);
-  const withBacklink = registerBacklinkRoutes(withBookmark, crowi);
-  const withComment = registerCommentRoutes(withBacklink, crowi);
+  const withOAuth = registerOAuthRoutes(withMcpConnection, crowi);
+  // The repositories below are built once, before the first register call that takes them, and shared by the user page
+  // lists and the page relation reads.
+  const userRepository = createMongooseUserRepository(crowi.model('User'));
+  const likeRepository = createMongooseLikeRepository(crowi.model('Like'));
+  const seenRepository = createMongooseSeenRepository(crowi.model('Seen'));
+  const watcherRepository = createMongooseWatcherRepository(crowi.model('Watcher'));
+  const activityRepository = createMongooseActivityRepository(crowi.model('Activity'));
+  const pageRepository = createMongoosePageRepository(crowi.model('Page'));
+  const pageListReadAuthorizer = createPageListReadAuthorizer(crowi);
+  const commentRepository = createMongooseCommentRepository(crowi.model('Comment'));
+  const bookmarkRepository = createMongooseBookmarkRepository(crowi.model('Bookmark'));
+  const bookmarkAuthorizer = createBookmarkCandidateReadAuthorizer(crowi, bookmarkRepository.candidateStorage);
+  const bookmarkListServices = createBookmarkListServices({
+    users: userRepository,
+    bookmarks: bookmarkRepository,
+    bookmarkAuthorizer,
+    likes: likeRepository,
+    seen: seenRepository,
+  });
+  const userPageListServices = createUserPageListServices({
+    users: userRepository,
+    authorizer: pageListReadAuthorizer,
+    pages: pageRepository,
+    likes: likeRepository,
+    seen: seenRepository,
+  });
+  const getUserPage = createUserPageService({
+    users: userRepository,
+    authorizer: pageListReadAuthorizer,
+    pages: pageRepository,
+    bookmarks: bookmarkRepository,
+    bookmarkAuthorizer,
+    likes: likeRepository,
+    comments: commentRepository,
+    seen: seenRepository,
+  });
+  const withUser = registerUserRoutes(withOAuth, crowi, { ...userPageListServices, getUserPage, listUserBookmarks: bookmarkListServices.listUserBookmarks });
+  const listMembers = createMemberListService({ members: createMongooseMemberListRepository(crowi.model('User')) });
+  const withMemberList = registerMemberListRoutes(withUser, crowi, listMembers);
+  const withBookmark = registerBookmarkRoutes(withMemberList, crowi, bookmarkListServices.listMyBookmarks);
+  const pageReadAuthorizers = createPageReadAuthorizer(crowi, pageRepository.viewStorage, pageRepository.mutationStorage);
+  const pageReadAuthorizer = pageReadAuthorizers.authorizeRelated;
+  const revisionModel = crowi.model('Revision');
+  const backlinkRepository = createMongooseBacklinkRepository(crowi.model('Backlink'), crowi.model('Page'), revisionModel, crowi.model('User'));
+  const listBacklinks = createBacklinkListService({ authorizer: pageReadAuthorizer, listAuthorizer: pageListReadAuthorizer, backlinks: backlinkRepository });
+  const withBacklink = registerBacklinkRoutes(withBookmark, crowi, listBacklinks);
+  const withWikiGuidelines = registerWikiGuidelinesRoutes(withBacklink, crowi);
+  // The reads below are built once, before the first register call that takes them (comment registers ahead of
+  // page and presence).
+  const listSeenUsers = createSeenUsersLister({ users: userRepository });
+  const pageRelationReads = {
+    getSeenUsers: createSeenUsersService({ authorizer: pageReadAuthorizer, seen: seenRepository, listSeenUsers }),
+    getWatchStatus: createWatchStatusService({ authorizer: pageReadAuthorizer, watchers: watcherRepository }),
+    getLikers: createLikersService({
+      authorizer: pageReadAuthorizer,
+      likes: likeRepository,
+      activities: activityRepository,
+      users: userRepository,
+    }),
+    listPageComments: createPageCommentsService({ authorizer: pageReadAuthorizer, comments: commentRepository }),
+  };
+  const commentEffects = createMongooseCommentEffects(crowi, commentRepository.commentStorage, activityRepository.activityStorage);
+  const addPageComment = createPageCommentWriteService({
+    authorizer: createPageCommentAuthorizer(crowi),
+    pages: pageRepository,
+    comments: commentRepository,
+    activities: activityRepository,
+    effects: commentEffects,
+    autoWatch: (pageId, actorId) => autoWatchPage(crowi.model('Watcher'), new Types.ObjectId(actorId), new Types.ObjectId(pageId)),
+  });
+  const deletePageComment = createPageCommentDeleteService({
+    authorizer: createPageCommentDeleteAuthorizer(crowi),
+    comments: commentRepository,
+    activities: activityRepository,
+    effects: commentEffects,
+  });
+  const withComment = registerCommentRoutes(
+    withWikiGuidelines,
+    crowi,
+    { listPageComments: pageRelationReads.listPageComments, toCommentRow },
+    { addPageComment, deletePageComment },
+  );
   // Revision MUST register before page / page-preview / pageCollab /
   // presence: it owns the `app.use('/pages/*', createJwtAuth(crowi))`
   // broad apply, and the downstream `/pages/*` handlers rely on that
   // already-installed middleware (Hono does not dedupe middleware by
   // reference — re-installing would cost a second JWT verify +
   // User.findById per request).
-  const withRevision = registerRevisionRoutes(withComment, crowi);
+  const revisionRepository = createMongooseRevisionRepository(revisionModel, () => requireRevisionReaderSnapshot(crowi));
+  const pageRevisionReadAuthorizer = createPageRevisionReadAuthorizer(crowi);
+  const computeRenderArtifacts: ComputeRevisionRenderArtifacts = ({ storedMeta, storedAst, body, actor, storedRendererVersion, pageId }) =>
+    computeRevisionRenderArtifactsAsync(crowi, storedMeta, storedAst, body, actor, storedRendererVersion, pageId);
+  const withRevision = registerRevisionRoutes(withComment, crowi, {
+    listRevisions: createRevisionListService({ authorizer: pageRevisionReadAuthorizer, revisions: revisionRepository }),
+    getRevision: createRevisionDetailService({ authorizer: pageRevisionReadAuthorizer, revisions: revisionRepository, computeRenderArtifacts }),
+    getRevisionsByIds: createRevisionsByIdsService({ authorizer: pageRevisionReadAuthorizer, revisions: revisionRepository }),
+  });
   // RFC-0021 Phase 3 — registered between revision and page so it reuses the
   // `/pages/*` auth apply revision installs, and so its `{pageId}/history` path
   // is matched before the bare `/pages` CRUD routes.
   const withPageHistory = registerPageHistoryRoutes(withRevision, crowi);
-  const withPage = registerPageRoutes(withPageHistory, crowi);
+  const getPageView = createPageViewService({
+    authorizer: pageReadAuthorizers.authorizeView,
+    pages: pageRepository,
+    readCallerAccess: pageReadAuthorizers.readCallerAccess,
+    likes: likeRepository,
+    seen: seenRepository,
+    computeRenderArtifacts,
+  });
+  // The recently-viewed list is a Redis sorted set; a missing Redis makes `add` a no-op.
+  const recordRecentlyViewedPage: RecordRecentlyViewedPage = async (actorId, pageId) => {
+    await crowi.lru.add(actorId, pageId);
+  };
+  const pageListAccessAuthorizer = createPageListAccessAuthorizer(crowi, pageRepository.listStorage);
+  const listPagesByPath = createPathListService({
+    authorizer: pageListReadAuthorizer,
+    access: pageListAccessAuthorizer,
+    pages: pageRepository,
+    likes: likeRepository,
+    seen: seenRepository,
+    computeRenderArtifacts,
+  });
+  const listPagesByCreator = createCreatorPageListService({
+    users: userRepository,
+    authorizer: pageListReadAuthorizer,
+    pages: pageRepository,
+    access: pageListAccessAuthorizer,
+    likes: likeRepository,
+    seen: seenRepository,
+  });
+  const listPageChildren = createPageChildrenService({
+    authorizer: pageListReadAuthorizer,
+    pages: pageRepository,
+    users: userRepository,
+    access: pageListAccessAuthorizer,
+  });
+  const autocompletePages = createPageAutocompleteService({ authorizer: pageListReadAuthorizer, pages: pageRepository });
+  const writes = {
+    setPageLike: createPageLikeService({
+      authorizer: pageReadAuthorizers.authorizeMutation,
+      pages: pageRepository,
+      likes: likeRepository,
+      seen: seenRepository,
+      activities: activityRepository,
+      ...createPageLikeEffects(crowi, activityRepository.activityStorage),
+    }),
+    setWatchStatus: createWatchStatusWriteService({ authorizer: pageReadAuthorizer, watchers: watcherRepository }),
+    markPageSeen: createPageSeenWriteService({ authorizer: pageReadAuthorizer, pages: pageRepository, seen: seenRepository, listSeenUsers }),
+  };
+  const withPage = registerPageRoutes(
+    withPageHistory,
+    crowi,
+    {
+      ...pageRelationReads,
+      getPageView,
+      recordRecentlyViewedPage,
+      listPagesByPath,
+      listPagesByCreator,
+      listPageChildren,
+    },
+    writes,
+  );
   // A Page's access policy rides on the same `/pages/*` JWT apply.
   const withPageAccess = registerPageAccessRoutes(withPage, crowi);
   const withPagePreview = registerPagePreviewRoutes(withPageAccess, crowi);
+  // `/pages/section` is one fixed segment, so no `/pages/{id}` route can shadow it.
+  const withPageSection = registerPageSectionRoutes(withPagePreview, crowi);
   // pageCollab (RFC-0003 wsToken) + presence (RFC-0005 token + likers)
   // both attach `/pages/{id}/<suffix>` endpoints under the shared
   // jwtAuth apply. presence depends on the same prefix as pageCollab
   // so we keep them grouped; their relative order is irrelevant to
   // routing (Hono dispatches by method+path) but mirrors the spec
   // chain in `packages/api-contract/src/client.ts`.
-  const withPageCollab = registerPageCollabRoutes(withPagePreview, crowi);
-  const withPresence = registerPresenceRoutes(withPageCollab, crowi);
+  const withPageCollab = registerPageCollabRoutes(withPageSection, crowi);
+  const withPresence = registerPresenceRoutes(withPageCollab, crowi, { getLikers: pageRelationReads.getLikers });
   // Batch 6 — draft / autocomplete / attachment (RFC-0004). draft +
   // `/pages/autocomplete` ride on the revision-owned `/pages/*` jwtAuth
   // apply (same dedupe-avoidance rationale as page / page-preview /
@@ -283,7 +485,7 @@ export const buildHonoApp = (crowi: Crowi) => {
   // `middleware/auth.ts`'s doc comment). Rate limiting wraps the two
   // autocomplete endpoints (60/min) and `uploadAttachment` (20/min).
   const withDraft = registerDraftRoutes(withPresence, crowi);
-  const withAutocomplete = registerAutocompleteRoutes(withDraft, crowi);
+  const withAutocomplete = registerAutocompleteRoutes(withDraft, crowi, autocompletePages);
   const withAttachment = registerAttachmentRoutes(withAutocomplete, crowi);
   // Signed-URL upload: begin (`/pages/:pageId/attachment-uploads`) rides on
   // the revision-owned `/pages/*` jwtAuth apply; the PUT
@@ -307,11 +509,12 @@ export const buildHonoApp = (crowi: Crowi) => {
   // to inherit the /pages/* JWT middleware.
   const withArtifact = registerArtifactRoutes(withAttachmentUpload, crowi);
   registerArtifactStreamRoutes(withArtifact, crowi);
+  const withEmbeddedArtifact = registerEmbeddedArtifactRoutes(withArtifact, crowi);
   // Batch 7 — search. Singleton literal path `/search` (OUTSIDE the
   // revision-owned `/pages/*` apply). The handler installs jwtAuth on
   // the literal path itself, same single-route install pattern as
   // `/users/autocomplete`. No rate limit.
-  const withSearch = registerSearchRoutes(withArtifact, crowi);
+  const withSearch = registerSearchRoutes(withEmbeddedArtifact, crowi);
   // Batch 8 — adminCrypto. Two literal paths under `/admin/crypto/*`,
   // admin-only (first time `createJwtAdminRequired` lands on Hono).
   const withAdminCrypto = registerAdminCryptoRoutes(withSearch, crowi);
@@ -325,7 +528,9 @@ export const buildHonoApp = (crowi: Crowi) => {
   const withAdminApp = registerAdminAppRoutes(withPageDeletion, crowi);
   const withAdminAuth = registerAdminAuthRoutes(withAdminApp, crowi);
   const withAdminSecurity = registerAdminSecurityRoutes(withAdminAuth, crowi);
-  const withAdminMail = registerAdminMailRoutes(withAdminSecurity, crowi);
+  const withAdminWikiGuidelines = registerAdminWikiGuidelinesRoutes(withAdminSecurity, crowi);
+  const withAdminAiIntegrations = registerAdminAiIntegrationsRoutes(withAdminWikiGuidelines, crowi);
+  const withAdminMail = registerAdminMailRoutes(withAdminAiIntegrations, crowi);
   const withAdminStorage = registerAdminStorageRoutes(withAdminMail, crowi);
   const withAdminSearch = registerAdminSearchRoutes(withAdminStorage, crowi);
   const withAdminUsers = registerAdminUsersRoutes(withAdminSearch, crowi);
@@ -354,11 +559,11 @@ export const buildHonoApp = (crowi: Crowi) => {
   // WS upgrade), so it is attached here alongside the other handler
   // registration rather than in the post-`buildServer` WS-attach phase.
   // It mounts `app.all('/mcp', …)` under `createMcpAuth(crowi)`
-  // (feature-auth-cookie-fallback-scope — PAT Bearer only, no cookie, no
-  // web-session or unbound `oauth_access` Bearer; see `mcp/auth.ts`) + a
-  // per-user rate limit; each tool dispatches in-process to the existing
-  // scoped routes (`honoApp.request`). `/mcp` is JSON-RPC, not a REST
-  // contract, so it is intentionally NOT added to the OpenAPI document.
+  // (feature-auth-cookie-fallback-scope — no cookie, no web-session Bearer;
+  // see `mcp/auth.ts`) + a per-user rate limit; each tool dispatches
+  // in-process to the existing scoped routes (`honoApp.request`). `/mcp` is
+  // JSON-RPC, not a REST contract, so it is intentionally NOT added to the
+  // OpenAPI document.
   // `attachMcp` mutates the underlying Hono instance (it does not extend
   // the typed openapi chain), so it is called for its side-effect.
   attachMcp(withNotification, crowi);

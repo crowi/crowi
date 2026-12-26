@@ -17,10 +17,14 @@ import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
-import { PAGE_OPERATION_REQUIREMENTS } from '@crowi/api-contract';
+import { type ArtifactWriteRejection, EMBEDDED_ARTIFACT_LINK_FRAGMENT, PAGE_OPERATION_REQUIREMENTS } from '@crowi/api-contract';
 import Debug from 'debug';
 import type { Types } from 'mongoose';
 
+import { embeddedArtifactMaxBytes } from 'src/artifact/constants';
+import type { ArtifactWriteFailure } from 'src/artifact/ingest';
+import { type ArtifactPolicySnapshot, resolveArtifactPolicySnapshot } from 'src/artifact/policy';
+import { AI_D03_DELIVERY_NOT_CONFIGURED, AI_R01_BODY_TOO_LARGE, artifactWriteRejectionBody } from 'src/artifact/write-rejection';
 import type Crowi from 'src/crowi';
 import type { AttachmentDocument, AttachmentModel } from 'src/models/attachment';
 import type { PageDocument } from 'src/models/page';
@@ -90,6 +94,8 @@ export interface SaveAttachmentFromTmpInput {
   mimetype: string;
   originalName: string;
   size: number;
+  /** The file at `tmpPath` already passed embedded artifact ingest, and `size` is its normalized length. */
+  embeddedArtifact?: boolean;
 }
 
 /**
@@ -98,7 +104,7 @@ export interface SaveAttachmentFromTmpInput {
  * this resolves or throws. The returned document has `creator` populated.
  */
 export const saveAttachmentFromTmp = async (input: SaveAttachmentFromTmpInput): Promise<AttachmentDocument> => {
-  const { crowi, Attachment, fileUploader, page, user, tmpPath, mimetype, originalName, size } = input;
+  const { crowi, Attachment, fileUploader, page, user, tmpPath, mimetype, originalName, size, embeddedArtifact } = input;
   try {
     // Mirror multer's `filename + originalname` shape so
     // `createAttachmentFilePath` infers the same key as before.
@@ -116,6 +122,7 @@ export const saveAttachmentFromTmp = async (input: SaveAttachmentFromTmpInput): 
       fileName,
       fileFormat: mimetype,
       fileSize: size,
+      ...(embeddedArtifact ? { artifact: { ingestedAt: new Date() } } : {}),
     })) as AttachmentDocument;
 
     // Independent of each other — derivative generation writes to the
@@ -202,9 +209,32 @@ const MARKDOWN_LABEL_SPECIALS = /[\\[\]<>`*]/g;
  * The label is the original filename with the characters that would end or
  * restyle a link label backslash-escaped; filenames cannot contain control
  * characters or newlines (validated when the upload URL is issued).
+ * For an embedded artifact the URL carries the fragment that turns the link,
+ * written as its own paragraph, into a frame.
  */
-export const buildAttachmentMarkdown = (input: { originalName: string; url: string; fileFormat: string }): string => {
+export const buildAttachmentMarkdown = (input: { originalName: string; url: string; fileFormat: string; embeddedArtifact?: boolean }): string => {
   const label = input.originalName.replace(MARKDOWN_LABEL_SPECIALS, (ch) => `\\${ch}`);
-  const link = `[${label}](${input.url})`;
+  const link = `[${label}](${input.embeddedArtifact ? `${input.url}#${EMBEDDED_ARTIFACT_LINK_FRAGMENT}` : input.url})`;
   return input.fileFormat.startsWith('image/') ? `!${link}` : link;
+};
+
+export const ARTIFACT_MIME_INVALID_BODY = {
+  error: { code: 'ARTIFACT_MIME_INVALID' as const, message: 'Only a text/html file can be uploaded as an artifact.' },
+};
+
+export type EmbeddedArtifactUploadGate = { ok: true; snapshot: ArtifactPolicySnapshot } | { ok: false; body: ArtifactWriteRejection };
+
+/**
+ * Whether an upload declaring `artifact` may proceed: HTML artifact delivery must be configured and `sizeBytes`
+ * within the embedded limit, both decided from one policy snapshot. A refusal is the 422 body.
+ */
+export const resolveEmbeddedArtifactUploadGate = (crowi: Crowi, sizeBytes: number): EmbeddedArtifactUploadGate => {
+  const snapshot = resolveArtifactPolicySnapshot(crowi);
+  const refuse = (failure: ArtifactWriteFailure): EmbeddedArtifactUploadGate => {
+    debug('artifact upload rejected', { reason: failure.reason, ruleId: failure.ruleId });
+    return { ok: false, body: artifactWriteRejectionBody(failure) };
+  };
+  if (!snapshot.writeEnabled) return refuse(AI_D03_DELIVERY_NOT_CONFIGURED);
+  if (sizeBytes > embeddedArtifactMaxBytes(snapshot.maxBytes)) return refuse(AI_R01_BODY_TOO_LARGE);
+  return { ok: true, snapshot };
 };

@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type {
+  Page,
   PageCallerAccess,
   PageContentType,
   PageListRow,
   PageListRowWithCallerAccess,
+  PageWithCallerAccess,
   Revision,
   RevisionListRow,
   RevisionMetaShape,
@@ -13,12 +15,34 @@ import type { Root } from 'mdast';
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import type { PageDocument } from 'src/models/page';
+import { createMongooseLikeRepository } from 'src/repository/mongoose/like-repository';
+import { createMongooseSeenRepository } from 'src/repository/mongoose/seen-repository';
+import { readPageRelationCounts } from 'src/service/page-list-relations';
 import { metadataToRevisionMeta, type RevisionMetaContent } from 'src/models/revision';
 import type { UserDocument } from 'src/models/user';
 import { coreLogger } from 'src/renderer';
 import { hasPendingRenderMarker, redispatchPendingCodeBlocks } from 'src/renderer/core';
 import { RENDERER_PIPELINE_VERSION } from 'src/renderer/version';
-import { type PopulatedUser, resolvePageUser, toISOStringOrNull, toPageUser, toStringId } from './ts-rest-helpers';
+import { type RevisionResponseSource, toRevisionBaseResponse, toRevisionBodyResponse } from './revision-response';
+import type {
+  PageListRowSource,
+  PageMutationRevisionRow,
+  PageMutationRow,
+  PageViewAuthorRow,
+  PageViewRevisionRow,
+  PageViewRow,
+} from 'src/repository/page-repository';
+import { type PageResponseFields, toPageCommonResponseFields, toPageListRowResponse } from './page-list-response';
+import {
+  hasProjectedRevision,
+  type ProjectedPageResponse,
+  type ProjectedPageResponseWithCallerAccess,
+  pickStoredMeta,
+  type RevisionResponseOptions,
+  resolveRevisionMeta,
+  toPageViewRevisionResponse,
+} from './page-view-response';
+import { type PopulatedUser, resolvePageUserSource, toPlainPageUserSource, toStringId } from './ts-rest-helpers';
 
 /**
  * Shape of a populated `revision` field as it appears on Mongoose documents
@@ -127,27 +151,15 @@ export type EnrichedPage = (PageDocument | PageLike) & PageRelationCounts;
 export async function populatePageRelationData(crowi: Crowi, pages: Array<PageDocument | PageLike>, requestUser: UserDocument | null): Promise<EnrichedPage[]> {
   if (pages.length === 0) return [];
 
-  const Like = crowi.model('Like');
-  const Seen = crowi.model('Seen');
-
-  const idSet = new Set<string>();
-  for (const page of pages) idSet.add(toStringId(page._id));
-  const ids = Array.from(idSet);
-
-  const [likeCounts, seenCounts, likedPageIds] = await Promise.all([
-    Like.getCountsByPageIds(ids, { readPreference: 'primary' }),
-    Seen.getCountsByPageIds(ids, { readPreference: 'primary' }),
-    requestUser != null ? Like.getLikedPageIdsByUser(ids, requestUser._id, { readPreference: 'primary' }) : Promise.resolve(new Set<string>()),
-  ]);
+  const relationsOf = await readPageRelationCounts(
+    { likes: createMongooseLikeRepository(crowi.model('Like')), seen: createMongooseSeenRepository(crowi.model('Seen')) },
+    pages.map((page) => toStringId(page._id)),
+    requestUser ? toStringId(requestUser._id) : null,
+  );
 
   for (const page of pages) {
-    const id = toStringId(page._id);
-    const target = page as PageLike & Partial<PageRelationCounts>;
-    // Absent from the bulk-query result map means "0 rows for this page",
-    // not "not queried" — every id in `pages` is in `ids` above.
-    target.likerCount = likeCounts.get(id) ?? 0;
-    target.seenUsersCount = seenCounts.get(id) ?? 0;
-    target.isLiked = likedPageIds.has(id);
+    // Absent from the bulk-query result map means "0 rows for this page", not "not queried".
+    Object.assign(page as PageLike & Partial<PageRelationCounts>, relationsOf(toStringId(page._id)));
   }
 
   return pages as EnrichedPage[];
@@ -170,89 +182,32 @@ export const isPopulatedRevisionListRow = (value: unknown): value is PopulatedRe
   return typeof value === 'object' && value !== null && '_id' in value && typeof (value as { path?: unknown }).path === 'string';
 };
 
-// Epoch fallback (not "now") so a document missing timestamps doesn't
-// look like it was just created — schema only requires the field be set.
-const EPOCH_ISO = new Date(0).toISOString();
+/** Delegates to the one Revision projection (`toPageViewRevisionResponse`); see it for the artifact Revision rule. */
+export const toRevisionResponse = (revision: PopulatedRevision, options: RevisionResponseOptions = {}): Revision =>
+  toPageViewRevisionResponse(
+    {
+      ...toRevisionResponseSource(revision),
+      body: revision.body,
+      meta: revision.meta,
+      renderedAst: revision.renderedAst,
+      rendererVersion: revision.rendererVersion,
+    },
+    options,
+  );
 
-export interface RevisionResponseOptions {
-  /**
-   * Emit `revision.meta` (currently just `meta.toc`). Off by default —
-   * only single-revision read paths (getPage, getRevision) consume it.
-   * List endpoints (listPages, search hits, recently-viewed, bookmarks,
-   * me) skip it: the TOC adds payload weight without being rendered.
-   */
-  withMeta?: boolean;
-  /**
-   * RFC-0002 Phase 3: emit `revision.renderedAst` (transformed mdast
-   * the web client renders directly). Off by default — list endpoints
-   * skip it because the AST is 5-10x the body size in JSON form.
-   * Only single-page detail (getPage) and single-revision detail
-   * (getRevision) opt in. Legacy revisions without a stored
-   * `renderedAst` are filled in by `computeRevisionRenderedAstAsync`.
-   */
-  withRenderedAst?: boolean;
-}
-
-export const toRevisionResponse = (revision: PopulatedRevision, options: RevisionResponseOptions = {}): Revision => {
-  const contentType = revision.contentType ?? 'markdown';
-  // RFC-0020 §1 — an artifact Revision's response carries only its body +
-  // kind, never the Markdown-derived fields, regardless of what happens to
-  // be stored. `prepareRevision` never writes `meta` / `renderedAst` /
-  // `rendererVersion` onto an artifact Revision, but the response contract
-  // doesn't lean on that as its only guard — gating here means a response
-  // never leaks those fields even from a row that reached this shape some
-  // other way (legacy data, a future writer bug).
-  const isMarkdown = contentType === 'markdown';
-  return {
-    ...revisionToListRowResponse(revision),
-    body: revision.body,
-    // Sync path: only emits stored meta + renderedAst. Detail endpoints
-    // (getPage, getRevision) compose with `computeRevisionRenderArtifactsAsync`
-    // afterwards to fold in the on-the-fly fallback for legacy revisions.
-    meta: isMarkdown ? resolveRevisionMeta(revision.meta, options.withMeta) : undefined,
-    // The stored value is a bare mdast Root (never an envelope) — the
-    // legacy member of the contract union. Cast at this boundary; the
-    // detail endpoints overwrite it via `pickRenderedAstShape` anyway.
-    ...(isMarkdown && options.withRenderedAst
-      ? { renderedAst: revision.renderedAst as Revision['renderedAst'], rendererVersion: revision.rendererVersion }
-      : {}),
-  };
-};
+const toRevisionResponseSource = (revision: PopulatedRevisionListRow): RevisionResponseSource => ({
+  id: revision._id.toString(),
+  path: revision.path,
+  format: revision.format,
+  author: revision.author ? toPlainPageUserSource(revision.author) : null,
+  editVia: revision.editVia,
+  createdAt: revision.createdAt,
+  contentType: revision.contentType,
+});
 
 export const revisionToListRowResponse = (revision: PopulatedRevisionListRow): RevisionListRow => {
-  return {
-    _id: revision._id.toString(),
-    path: revision.path,
-    format: revision.format || 'markdown',
-    author: revision.author ? toPageUser(revision.author) : null,
-    ...(revision.editVia !== undefined ? { editVia: revision.editVia } : {}),
-    createdAt: toISOStringOrNull(revision.createdAt) || EPOCH_ISO,
-    contentType: revision.contentType ?? 'markdown',
-  };
+  return toRevisionBaseResponse(toRevisionResponseSource(revision)) as RevisionListRow;
 };
-
-export const resolveRevisionMeta = (stored: RevisionMetaContent | undefined, emit: boolean | undefined): RevisionMetaShape | undefined => {
-  if (!emit) return undefined;
-  if (!stored) return undefined;
-  const out = pickStoredMeta(stored);
-  return Object.keys(out).length > 0 ? out : undefined;
-};
-
-// Avoids leaking Mongoose internals (the document carries `$__` etc.)
-// into the response shape.
-function pickStoredMeta(stored: RevisionMetaContent): RevisionMetaShape {
-  const out: RevisionMetaShape = {};
-  if (stored.toc !== undefined) out.toc = stored.toc;
-  if (stored.wikiLinks !== undefined) out.wikiLinks = stored.wikiLinks;
-  if (stored.mentions !== undefined) out.mentions = stored.mentions;
-  if (stored.codeBlockLanguages !== undefined) out.codeBlockLanguages = stored.codeBlockLanguages;
-  // feature-backlink-raw-space-metadata: additive field, picked the same
-  // way as the other 3 — but deliberately NOT part of `metaIsComplete`
-  // below (see that constant's comment).
-  if (stored.rawSpaceLinks !== undefined) out.rawSpaceLinks = stored.rawSpaceLinks;
-  if (stored.relativeLinks !== undefined) out.relativeLinks = stored.relativeLinks;
-  return out;
-}
 
 /**
  * Async fallback compute for revision render artifacts (meta +
@@ -406,40 +361,128 @@ export type PageToResponseOptions = RevisionResponseOptions & {
   access?: PageCallerAccess | null;
 };
 
+/**
+ * A Page's own fields as plain values (everything except `revision` and the relation counts).
+ * latestRevision is a dynamic, non-schema property assigned by populatePageData (like
+ * likerCount / seenUsersCount / isLiked), so it must be read off `dynamic` — `toObject()` strips it.
+ * Reading it off `pageObj` (the toObject result) always yielded `undefined`, which made the web
+ * stale-revision banner (`latestRevision !== revision._id`) never fire when viewing a page at
+ * `?revision_id=` a past version.
+ */
+export const toPageBaseSource = (pageObj: PageLike, dynamic: PageLike): Omit<PageListRowSource, 'revision'> => ({
+  id: toStringId(pageObj._id),
+  path: pageObj.path,
+  redirectTo: pageObj.redirectTo,
+  status: pageObj.status,
+  grant: pageObj.grant,
+  creator: resolvePageUserSource(pageObj.creator),
+  lastUpdateUser: resolvePageUserSource(pageObj.lastUpdateUser),
+  commentCount: pageObj.commentCount,
+  extended: pageObj.extended,
+  createdAt: pageObj.createdAt,
+  updatedAt: pageObj.updatedAt,
+  latestRevision: dynamic.latestRevision ? toStringId(dynamic.latestRevision) : undefined,
+  contentType: pageObj.contentType,
+});
+
+const toPlainPageLike = (page: PageDocument | PageLike): PageLike =>
+  typeof (page as PageDocument).toObject === 'function' ? (page as PageDocument).toObject() : (page as PageLike);
+
+/** A Page document (or plain row) with its list-row revision, as plain values the list mapper turns into a response. */
+export const toPageListRowSource = (page: PageDocument | PageLike): PageListRowSource => {
+  const pageObj = toPlainPageLike(page);
+  const base = toPageBaseSource(pageObj, page as PageLike);
+  return pageObj.revision && isPopulatedRevisionListRow(pageObj.revision) ? { ...base, revision: toRevisionResponseSource(pageObj.revision) } : base;
+};
+
+const asDateOrNull = (value: unknown): Date | null => (value instanceof Date ? value : null);
+
+const toPageViewAuthor = (user: NonNullable<PageListRowSource['creator']>): PageViewAuthorRow => ({ ...user, createdAt: asDateOrNull(user.createdAt) });
+
+/**
+ * What a view and a like/unlike answer share: the base row with its dates and authors as Dates, and the populated
+ * Revision with its body (null when the Page has none). Nothing here reads the Revision's meta, AST or renderer
+ * version; the view adds those on top.
+ */
+const toPageDetailRowParts = (
+  page: PageDocument,
+): { base: Omit<PageMutationRow, 'revision'>; plainRevision: PopulatedRevision | null; revision: PageMutationRevisionRow | null } => {
+  const pageObj = toPlainPageLike(page);
+  const base = toPageBaseSource(pageObj, page as PageLike);
+  const plainRevision = pageObj.revision && isPopulatedRevision(pageObj.revision) ? pageObj.revision : null;
+  const source = plainRevision ? toRevisionResponseSource(plainRevision) : null;
+  return {
+    base: {
+      ...base,
+      createdAt: asDateOrNull(base.createdAt),
+      updatedAt: asDateOrNull(base.updatedAt),
+      creator: base.creator ? toPageViewAuthor(base.creator) : null,
+      lastUpdateUser: base.lastUpdateUser ? toPageViewAuthor(base.lastUpdateUser) : null,
+    },
+    plainRevision,
+    revision:
+      plainRevision && source
+        ? { ...source, author: source.author ? toPageViewAuthor(source.author) : null, createdAt: asDateOrNull(source.createdAt), body: plainRevision.body }
+        : null,
+  };
+};
+
+/**
+ * A viewed Page document as plain values: the common source of the list rows plus the selected Revision with its body.
+ * The Revision's `meta` comes from the plain (`toObject()`) revision, never the Document's, so no Mongoose
+ * subdocument array reaches a row; `renderedAst` is the stored Mixed value itself, untouched.
+ */
+export const toPageViewRowSource = (page: PageDocument): PageViewRow => {
+  const { base, plainRevision, revision: commonRevision } = toPageDetailRowParts(page);
+  const liveRevision = page.revision as unknown;
+  const storedRevision = plainRevision && isPopulatedRevision(liveRevision) ? liveRevision : null;
+  const plainMeta = plainRevision?.meta ? pickStoredMeta(plainRevision.meta) : undefined;
+  const revision: PageViewRevisionRow | null =
+    plainRevision && commonRevision
+      ? {
+          ...commonRevision,
+          meta: plainMeta,
+          renderedAst: storedRevision ? storedRevision.renderedAst : plainRevision.renderedAst,
+          rendererVersion: plainRevision.rendererVersion,
+        }
+      : null;
+  return {
+    ...base,
+    revision,
+    renderSource:
+      revision && storedRevision
+        ? {
+            body: storedRevision.body,
+            meta: plainMeta,
+            renderedAst: storedRevision.renderedAst,
+            rendererVersion: storedRevision.rendererVersion,
+            contentType: storedRevision.contentType,
+          }
+        : null,
+  };
+};
+
+/**
+ * The Page a like or unlike answers with as plain values: what the default `pageToResponse` reads, with dates as Dates
+ * (or null) and no Revision meta or AST, which that response never carries.
+ */
+export const toPageMutationRowSource = (page: PageDocument): PageMutationRow => {
+  const { base, revision } = toPageDetailRowParts(page);
+  return revision ? { ...base, revision } : base;
+};
+
 // Page fields shared by the detail and list-row serializers (everything
 // except `revision`, which differs per shape).
-const pageCommonFields = (page: EnrichedPage) => {
-  const pageObj: PageLike = typeof (page as PageDocument).toObject === 'function' ? (page as PageDocument).toObject() : (page as PageLike);
-  // latestRevision / likerCount / seenUsersCount / isLiked are dynamic
-  // properties assigned onto the Mongoose document (populatePageData,
-  // populatePageRelationData) rather than schema fields — toObject() drops
-  // them, so they must be read off the original `page`, not `pageObj`.
-  const dynamic = page as PageLike;
-
+const pageCommonFields = (page: EnrichedPage): { pageObj: PageLike; fields: PageResponseFields } => {
+  const pageObj = toPlainPageLike(page);
   return {
     pageObj,
-    fields: {
-      redirectTo: pageObj.redirectTo || null,
-      status: (pageObj.status as 'wip' | 'published' | 'deleted' | 'deprecated' | 'draft') || undefined,
-      grant: pageObj.grant,
-      creator: resolvePageUser(pageObj.creator),
-      lastUpdateUser: resolvePageUser(pageObj.lastUpdateUser),
-      commentCount: pageObj.commentCount || 0,
-      extended: pageObj.extended,
-      createdAt: toISOStringOrNull(pageObj.createdAt) || EPOCH_ISO,
-      updatedAt: toISOStringOrNull(pageObj.updatedAt) || undefined,
-      // latestRevision is a dynamic, non-schema property assigned by
-      // populatePageData (like likerCount / seenUsersCount below), so it must be
-      // read off `dynamic` — `toObject()` strips it. Reading it off `pageObj`
-      // (the toObject result) always yielded `undefined`, which made the web
-      // stale-revision banner (`latestRevision !== revision._id`) never fire when
-      // viewing a page at `?revision_id=` a past version.
-      latestRevision: dynamic.latestRevision ? toStringId(dynamic.latestRevision) : undefined,
+    fields: toPageCommonResponseFields({
+      ...toPageBaseSource(pageObj, page as PageLike),
       likerCount: page.likerCount,
       seenUsersCount: page.seenUsersCount,
       isLiked: page.isLiked,
-      contentType: pageObj.contentType ?? 'markdown',
-    },
+    }),
   };
 };
 
@@ -455,12 +498,15 @@ const pageCommonFields = (page: EnrichedPage) => {
  * fallback; a Page that never went through the helper fails type-check
  * here rather than silently emitting zeroed-out counts.
  *
- * Returns `any` because the runtime shape satisfies either `Page` or
- * `PageWithRevision` depending on whether revision was populated; ts-rest
- * contracts pin one or the other and each handler narrows at its return.
+ * Overloads: an `access` that is a value or `null` yields the caller-access
+ * variant. Narrow `revision` with `hasProjectedRevision`.
  */
-// biome-ignore lint/suspicious/noExplicitAny: see jsdoc
-export const pageToResponse = (page: EnrichedPage, options: PageToResponseOptions = {}): any => {
+export function pageToResponse(
+  page: EnrichedPage,
+  options: PageToResponseOptions & { access: PageWithCallerAccess['access'] },
+): ProjectedPageResponseWithCallerAccess;
+export function pageToResponse(page: EnrichedPage, options?: PageToResponseOptions): ProjectedPageResponse;
+export function pageToResponse(page: EnrichedPage, options: PageToResponseOptions = {}): ProjectedPageResponse {
   const { pageObj, fields } = pageCommonFields(page);
 
   return {
@@ -473,7 +519,7 @@ export const pageToResponse = (page: EnrichedPage, options: PageToResponseOption
     ...fields,
     ...(options.access !== undefined ? { access: options.access } : {}),
   };
-};
+}
 
 /**
  * Page-list-row counterpart of `pageToResponse`: the revision is serialized
@@ -483,13 +529,9 @@ export const pageToResponse = (page: EnrichedPage, options: PageToResponseOption
 export function pageToListRowResponse(page: EnrichedPage): PageListRow;
 export function pageToListRowResponse(page: EnrichedPage, access: PageCallerAccess | null): PageListRowWithCallerAccess;
 export function pageToListRowResponse(page: EnrichedPage, access?: PageCallerAccess | null): PageListRow {
-  const { pageObj, fields } = pageCommonFields(page);
-
-  return {
-    _id: toStringId(pageObj._id),
-    path: pageObj.path,
-    revision: pageObj.revision && isPopulatedRevisionListRow(pageObj.revision) ? revisionToListRowResponse(pageObj.revision) : undefined,
-    ...fields,
-    ...(access !== undefined ? { access } : {}),
-  };
+  const row = toPageListRowResponse({ ...toPageListRowSource(page), likerCount: page.likerCount, seenUsersCount: page.seenUsersCount, isLiked: page.isLiked });
+  return access !== undefined ? { ...row, access } : row;
 }
+
+export { hasProjectedRevision, resolveRevisionMeta };
+export type { ProjectedPageResponse, ProjectedPageResponseWithCallerAccess, RevisionResponseOptions };

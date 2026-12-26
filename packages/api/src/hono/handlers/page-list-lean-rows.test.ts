@@ -421,3 +421,134 @@ describe('page list lean rows', () => {
     expect(stored?.body).toContain(BODY_MARKER);
   });
 });
+
+describe('user page list rows and the existing list-row mapper', () => {
+  const FIXED_NOW = new Date('2026-03-04T05:06:07.000Z');
+
+  beforeEach(() => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'queueMicrotask'] });
+    jest.setSystemTime(FIXED_NOW);
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  const userRow = (id: string, extra: Record<string, unknown> = {}) => ({
+    _id: id,
+    username: `user-${id}`,
+    name: `Name ${id}`,
+    email: `${id}@example.test`,
+    image: null,
+    createdAt: new Date('2026-01-01T00:00:00.000Z'),
+    status: 2,
+    ...extra,
+  });
+
+  it('keeps the exact JSON of a legacy row: defaults, a deleted last editor, an unpopulated creator and a bare revision', () => {
+    const { pageToListRowResponse } = jest.requireActual<typeof import('src/util/page-response')>('src/util/page-response');
+    const bare = pageToListRowResponse({
+      _id: 'p1',
+      path: '/x',
+      redirectTo: undefined,
+      status: 'wip',
+      grant: 2,
+      creator: userRow('u1'),
+      lastUpdateUser: userRow('u2', { status: 4 }),
+      commentCount: undefined,
+      extended: { a: 1 },
+      createdAt: undefined,
+      updatedAt: undefined,
+      latestRevision: new Types.ObjectId('a'.repeat(24)),
+      contentType: undefined,
+      revision: new Types.ObjectId('b'.repeat(24)),
+      likerCount: 1,
+      seenUsersCount: 2,
+      isLiked: true,
+    } as never);
+    expect(JSON.parse(JSON.stringify(bare))).toEqual({
+      _id: 'p1',
+      path: '/x',
+      redirectTo: null,
+      status: 'wip',
+      grant: 2,
+      creator: { _id: 'u1', id: 'u1', username: 'user-u1', name: 'Name u1', email: 'u1@example.test', image: null, createdAt: '2026-01-01T00:00:00.000Z' },
+      lastUpdateUser: { _id: 'u2', id: 'u2', username: '', name: '', email: '', image: null, createdAt: '2026-01-01T00:00:00.000Z', deleted: true },
+      commentCount: 0,
+      extended: { a: 1 },
+      createdAt: '1970-01-01T00:00:00.000Z',
+      latestRevision: 'a'.repeat(24),
+      likerCount: 1,
+      seenUsersCount: 2,
+      isLiked: true,
+      contentType: 'markdown',
+    });
+    expect(Object.hasOwn(bare, 'revision') && bare.revision !== undefined).toBe(false);
+  });
+
+  it('keeps the exact JSON of a populated list-row revision and omits access unless one is given', () => {
+    const { pageToListRowResponse } = jest.requireActual<typeof import('src/util/page-response')>('src/util/page-response');
+    const row = {
+      _id: 'p2',
+      path: '/y',
+      creator: null,
+      lastUpdateUser: undefined,
+      createdAt: new Date('2026-02-02T00:00:00.000Z'),
+      updatedAt: new Date('2026-02-03T00:00:00.000Z'),
+      revision: { _id: new Types.ObjectId('c'.repeat(24)), path: '/y', author: userRow('u3'), editVia: 'pat', createdAt: new Date('2026-02-02T00:00:00.000Z') },
+      likerCount: 0,
+      seenUsersCount: 0,
+      isLiked: false,
+    } as never;
+    const plain = JSON.parse(JSON.stringify(pageToListRowResponse(row)));
+    expect(plain.revision).toEqual({
+      _id: 'c'.repeat(24),
+      path: '/y',
+      format: 'markdown',
+      author: { _id: 'u3', id: 'u3', username: 'user-u3', name: 'Name u3', email: 'u3@example.test', image: null, createdAt: '2026-01-01T00:00:00.000Z' },
+      editVia: 'pat',
+      createdAt: '2026-02-02T00:00:00.000Z',
+      contentType: 'markdown',
+    });
+    expect(plain).toMatchObject({ creator: null, lastUpdateUser: null, updatedAt: '2026-02-03T00:00:00.000Z' });
+    expect(Object.hasOwn(plain, 'access')).toBe(false);
+    expect(JSON.parse(JSON.stringify(pageToListRowResponse(row, null)))).toMatchObject({ access: null });
+  });
+
+  it('serializes a row read through the repository exactly as the existing mapper serializes the document, on both lists', async () => {
+    const { createMongoosePageRepository } = await import('src/repository/mongoose/page-repository');
+    const { readPageListScope } = await import('src/service/page-authorization-read');
+    const { toPageListRowResponse } = await import('src/util/page-list-response');
+    const { pageToListRowResponse, populatePageRelationData } = await import('src/util/page-response');
+    const stamp = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    const { user, accessToken } = await createTestUser({ name: 'Lean row owner', username: `lean-row-${stamp}`, email: `lean-row-${stamp}@example.test` });
+    const created = await createPageViaApi(accessToken, `/user/${user.username}/row`, `row body ${stamp}`);
+    const Page = crowi.model('Page');
+    const repository = createMongoosePageRepository(Page);
+    const scope = await readPageListScope(crowi, user._id, 'live');
+
+    const asDocuments = async (rawPages: Awaited<ReturnType<typeof Page.findListByCreator>>) => {
+      const populated = (await Page.populate(rawPages, [{ path: 'creator' }, { path: 'lastUpdateUser' }])) as unknown as Parameters<
+        typeof populatePageRelationData
+      >[1];
+      return populatePageRelationData(crowi, populated, user);
+    };
+    const fromRepository = async (rows: Awaited<ReturnType<typeof repository.listByCreator>>['rows']) =>
+      rows.map((row) => JSON.parse(JSON.stringify(toPageListRowResponse({ ...row, likerCount: 0, seenUsersCount: 0, isLiked: false }))));
+    const legacyJson = (docs: Awaited<ReturnType<typeof asDocuments>>) => docs.map((doc) => JSON.parse(JSON.stringify(pageToListRowResponse(doc))));
+
+    const viewer = (await import('src/models/page-list-read-filter')).pageListScopeToViewer(scope);
+    const byCreator = await repository.listByCreator(user._id.toString(), scope, { limit: 50, offset: 0 });
+    const creatorDocs = await asDocuments(
+      await Page.findListByCreator(user, { limit: 50, offset: 0, select: (await import('src/util/page-list-projection')).PAGE_LIST_PAGE_SELECT }, viewer),
+    );
+    expect(await fromRepository(byCreator.rows)).toEqual(legacyJson(creatorDocs));
+    expect(byCreator.rows.map((row) => row.id)).toContain(created._id);
+
+    const bySub = await repository.listSubpagesByUserNamespace(`/user/${user.username}/`, scope, { limit: 30, offset: 0 });
+    const legacySub = await Page.findSubpagesByUserNamespace(`/user/${user.username}/`, viewer, { limit: 30, offset: 0 });
+    const subDocs = await asDocuments((await Page.populate(legacySub.rawPages, [{ path: 'creator' }, { path: 'lastUpdateUser' }])) as never);
+    const subJson = await fromRepository(bySub.rows);
+    expect(subJson).toEqual(legacyJson(subDocs));
+    for (const row of subJson) for (const key of ['revision', 'currentRevision', 'yjsState', 'extended']) expect(Object.hasOwn(row, key)).toBe(false);
+  });
+});

@@ -1,4 +1,3 @@
-require('regenerator-runtime/runtime');
 const NodeEnvironment = require('jest-environment-node').default || require('jest-environment-node');
 const fs = require('node:fs');
 const path = require('path');

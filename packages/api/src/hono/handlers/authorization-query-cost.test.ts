@@ -63,6 +63,7 @@ describe('model authority read cost does not grow with the number of reachable p
 
   const requests: [string, () => Promise<request.Response>][] = [
     ['children', () => request(app).get('/api/pages/children').set(authHeaders(token)).query({ path: '/query-cost' })],
+    ['autocomplete', () => request(app).get('/api/pages/autocomplete').set(authHeaders(token)).query({ q: '/query-cost', anchor: 'prefix' })],
     ['list by path', () => request(app).get('/api/pages/list').set(authHeaders(token)).query({ path: '/query-cost/' })],
     ['search', () => withSearchDriver(() => request(app).get('/api/search').set(authHeaders(token)).query({ q: 'query-cost' }))],
   ];
@@ -83,7 +84,7 @@ describe('model authority read cost does not grow with the number of reachable p
 
     expect(many).toEqual(few);
     // One resolution per request, each reading the manifests once and the grant rows once.
-    expect(many).toEqual({ children: 2, 'list by path': 2, search: 2 });
+    expect(many).toEqual({ children: 2, autocomplete: 2, 'list by path': 2, search: 2 });
   });
 
   it('reads no snapshot again once the process has verified it', async () => {

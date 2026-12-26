@@ -1,7 +1,8 @@
-import { isExplicitPermissionScope, ISSUABLE_SCOPES } from '@crowi/api-contract';
+import { CROWI_MCP_CLIENT_ID, isExplicitPermissionScope, ISSUABLE_SCOPES } from '@crowi/api-contract';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
+import { CROWI_MCP_REDIRECT_URIS, CROWI_MCP_SCOPES } from 'src/service/oauth-client-record';
 
 const debug = Debug('crowi:util:oauth-client-seed');
 
@@ -31,6 +32,12 @@ const debug = Debug('crowi:util:oauth-client-seed');
  * the same issuable-scope catalog as `crowi-cli`, minus the explicit
  * permission scopes: a trusted client skips consent for ordinary scopes,
  * and an explicit scope must never be granted without one.
+ *
+ * `crowi-mcp` is the public/PKCE-only client local MCP tools (Claude Code,
+ * Codex, ...) name with a loopback redirect. Its tokens only work for MCP. The
+ * row only gives sessions and revocation a client to name: its trust,
+ * redirects and scopes are fixed in `service/oauth-client-record.ts`, which
+ * this seed shares, so editing the row never widens what it can obtain.
  *
  * An existing `crowi-cli` row whose `allowedScopes` is exactly the 14
  * scopes that predate the explicit permission scopes gets the three new
@@ -77,6 +84,13 @@ const SEED_SPECS: readonly OAuthClientSeedSpec[] = [
     trusted: true,
     allowedScopes: ISSUABLE_SCOPES.filter((scope) => !isExplicitPermissionScope(scope)),
   },
+  {
+    clientId: CROWI_MCP_CLIENT_ID,
+    name: 'MCP client (Claude Code, Codex, etc.)',
+    redirectUris: [...CROWI_MCP_REDIRECT_URIS],
+    trusted: false,
+    allowedScopes: CROWI_MCP_SCOPES,
+  },
 ];
 
 export async function runOAuthClientSeed(crowi: Crowi): Promise<void> {
@@ -95,6 +109,8 @@ export async function runOAuthClientSeed(crowi: Crowi): Promise<void> {
           allowedScopes: [...spec.allowedScopes],
           firstParty: true,
           trusted: spec.trusted,
+          source: 'seeded',
+          status: 'active',
           createdAt: new Date(),
         },
       },

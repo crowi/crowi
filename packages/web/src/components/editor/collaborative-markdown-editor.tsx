@@ -14,6 +14,8 @@ import type { BeforeDocumentDispose, CollabAwareness, CollabStopReason, Stateles
 import { type CollabStatus, useCollabDocument } from '@/lib/use-collab-document';
 import { useYjsToken } from '@/lib/use-yjs-token';
 import { collabCompositionHold } from './composition-hold';
+import type { LiveEditPane, LiveEditRequest } from './live-edit-activity';
+import { liveEditHighlight } from './live-edit-highlight';
 import { MarkdownEditor, type MarkdownEditorHandle } from './markdown-editor';
 
 /**
@@ -128,6 +130,13 @@ interface CollaborativeMarkdownEditorCommonProps {
    * preview / test mounts).
    */
   uploadPageId?: string;
+  /**
+   * A write from outside the editor to show (background, line marks and a name tag). The parent receives the notices
+   * once for both panes and hands each the same request; a new object shows it again.
+   */
+  liveEdit?: LiveEditRequest | null;
+  /** Which pane this editor is, so only the one on screen scrolls to a revealed change. */
+  liveEditPane?: LiveEditPane;
 }
 
 /**
@@ -406,7 +415,19 @@ export function useCollabSession(pageId: string | null | undefined, options: Use
  *     (the caller mounts the actual dialog)
  */
 export const CollaborativeMarkdownEditor = forwardRef<MarkdownEditorHandle, CollaborativeMarkdownEditorProps>(function CollaborativeMarkdownEditor(props, ref) {
-  const { pageId, session, className, 'aria-label': ariaLabel, onYTextChange, onStatusChange, onReadonlyChange, onForceReload, uploadPageId } = props;
+  const {
+    pageId,
+    session,
+    className,
+    'aria-label': ariaLabel,
+    onYTextChange,
+    onStatusChange,
+    onReadonlyChange,
+    onForceReload,
+    uploadPageId,
+    liveEdit,
+    liveEditPane,
+  } = props;
 
   // feature-renderer-plugin-boundary Phase 3 — gate the inner editor's
   // link-card conversion affordance on the `link-card` app-info
@@ -459,10 +480,14 @@ export const CollaborativeMarkdownEditor = forwardRef<MarkdownEditorHandle, Coll
   // in `historyKeymap`. We pass `[]` until the document is ready so
   // the editor can mount immediately with an empty doc and the user
   // sees the editor chrome rather than a spinner.
+  // One per document: its positions only resolve against that document's text.
+  const highlight = useMemo(() => (yText ? liveEditHighlight(yText, { updatesHeld: () => inboundGate?.hasHeld ?? false }) : null), [yText, inboundGate]);
   const extraExtensions = useMemo<Extension[]>(() => {
     if (!ready || !yText || !awareness || !yUndoManager) return [];
     return [
       yCollab(yText, awareness, { undoManager: yUndoManager }),
+      // After `yCollab`, so the text typed here is in Yjs before the change's positions are resolved.
+      highlight?.extension ?? [],
       inboundGate ? collabCompositionHold(inboundGate) : [],
       keymap.of([
         {
@@ -483,7 +508,12 @@ export const CollaborativeMarkdownEditor = forwardRef<MarkdownEditorHandle, Coll
         },
       ]),
     ];
-  }, [ready, yText, awareness, yUndoManager, inboundGate]);
+  }, [ready, yText, awareness, yUndoManager, inboundGate, highlight]);
+
+  useEffect(() => {
+    if (!liveEdit || !highlight) return;
+    highlight.show({ change: liveEdit.change, label: liveEdit.label, reveal: liveEdit.revealIn !== null && liveEdit.revealIn === liveEditPane });
+  }, [liveEdit, highlight, liveEditPane]);
 
   // Mirror Y.Text → caller's `body` string. Throttled to ≤ 7 emits
   // per second (leading-edge fire + trailing-edge guarantee) so the

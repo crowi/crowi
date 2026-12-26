@@ -52,6 +52,8 @@ export interface OAuthRefreshTokenDocument extends Document {
    * family on every load). Missing, null and '' all mean "no family".
    */
   familyId?: string | null;
+  /** Canonical MCP resource this chain is bound to; absent = unbound (general API). */
+  resource?: string;
 }
 
 export interface OAuthRefreshTokenModel extends Model<OAuthRefreshTokenDocument> {
@@ -77,6 +79,13 @@ export interface OAuthRefreshTokenModel extends Model<OAuthRefreshTokenDocument>
    * expiry filter and the response serialization built from the result.
    */
   listActiveByUser(userId: Types.ObjectId, now: Date): Promise<OAuthRefreshTokenDocument[]>;
+  /** A client's active tips that belong to a sign-in family, newest first, at most `limit`. */
+  listActiveByClient(clientId: string, now: Date, limit: number): Promise<OAuthRefreshTokenDocument[]>;
+  /**
+   * Per client: distinct (family, user) pairs and distinct users among the same tips. A client without tips is absent.
+   * `lastIssuedAt` is the newest `createdAt` among them, i.e. the last time any connection was issued a token.
+   */
+  countActiveByClients(clientIds: readonly string[], now: Date): Promise<Map<string, { connections: number; users: number; lastIssuedAt: Date }>>;
 
   TOKEN_PREFIX: string;
 }
@@ -126,6 +135,10 @@ export default (crowi: Crowi) => {
       required: false,
     },
     familyId: {
+      type: String,
+      required: false,
+    },
+    resource: {
       type: String,
       required: false,
     },
@@ -188,6 +201,30 @@ export default (crowi: Crowi) => {
     return OAuthRefreshToken.find({ userId, revokedAt: null, rotatedTo: null, expiresAt: { $gt: now } })
       .sort({ createdAt: -1 })
       .exec();
+  };
+
+  // A row without a family id is already unusable, so it is not a connection.
+  const activeFamilyTips = (now: Date) => ({ revokedAt: null, rotatedTo: null, expiresAt: { $gt: now }, familyId: { $type: 'string' as const, $ne: '' } });
+
+  schema.statics.listActiveByClient = function (clientId: string, now: Date, limit: number): Promise<OAuthRefreshTokenDocument[]> {
+    return OAuthRefreshToken.find({ clientId, ...activeFamilyTips(now) })
+      .sort({ createdAt: -1 })
+      .limit(limit)
+      .exec();
+  };
+
+  schema.statics.countActiveByClients = async function (
+    clientIds: readonly string[],
+    now: Date,
+  ): Promise<Map<string, { connections: number; users: number; lastIssuedAt: Date }>> {
+    const rows = await OAuthRefreshToken.aggregate<{ _id: string; connections: number; users: number; lastIssuedAt: Date }>([
+      { $match: { clientId: { $in: [...clientIds] }, ...activeFamilyTips(now) } },
+      // Concurrent refreshes can leave several tips in one family.
+      { $group: { _id: { clientId: '$clientId', familyId: '$familyId', userId: '$userId' }, lastIssuedAt: { $max: '$createdAt' } } },
+      { $group: { _id: '$_id.clientId', connections: { $sum: 1 }, userIds: { $addToSet: '$_id.userId' }, lastIssuedAt: { $max: '$lastIssuedAt' } } },
+      { $project: { connections: 1, users: { $size: '$userIds' }, lastIssuedAt: 1 } },
+    ]);
+    return new Map(rows.map((row) => [row._id, { connections: row.connections, users: row.users, lastIssuedAt: row.lastIssuedAt }]));
   };
 
   const OAuthRefreshToken = model<OAuthRefreshTokenDocument, OAuthRefreshTokenModel>('OAuthRefreshToken', schema);

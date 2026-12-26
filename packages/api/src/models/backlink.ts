@@ -4,6 +4,7 @@ import Debug from 'debug';
 import LinkDetector, { decodeLinkPath, stripFragmentAndQuery } from 'src/util/link-detector';
 import { resolveRelativeHref } from '@crowi/api-contract';
 import { isCanonicalPointerRow } from 'src/service/page-access/revision-reachability';
+import { listReadableBacklinks } from 'src/repository/mongoose/backlink-repository';
 import type { PageViewer } from 'src/service/page-authorization-read';
 import { PageDocument } from './page';
 import type { UserDocument } from './user';
@@ -69,107 +70,21 @@ export default (crowi: Crowi) => {
     updatedAt: { type: Date, default: Date.now, index: true },
   });
 
-  // Backs `findByPageId`: the target's backlinks in their listing order, so the match and the sort run on the
+  // Backs the backlink repository's list read: the target's backlinks in their listing order, so the match and the sort run on the
   // index before any source Page is joined.
   backlinkSchema.index({ page: 1, updatedAt: -1, _id: -1 });
 
-  /**
-   * The backlinks of `pageId` whose source Page `viewer` may read, newest first (ties broken by id), with
-   * `offset` and `fetchLimit` applied to the readable rows only. The source Page is joined under the viewer's
-   * read filter and the source Revision must exist, both inside the database before paging, so a hidden or
-   * dangling row never takes a slot a readable one should have had. Only the returned rows have their author
-   * resolved.
-   */
-  /** The reachability rule as an aggregation expression over the `$$sourcePage` / `$$sourceRevision` / `$$sourceCurrent` variables. */
-  const reachableFromSourceExpr = {
-    $and: [
-      { $eq: ['$page', '$$sourcePage'] },
-      {
-        $or: [
-          { $eq: [{ $type: '$authorizationStage' }, 'missing'] },
-          {
-            $and: [
-              { $in: ['$_id', [{ $ifNull: ['$$sourceRevision', null] }, { $ifNull: ['$$sourceCurrent', null] }]] },
-              { $eq: [{ $type: '$authorizationStage.id' }, 'objectId'] },
-              { $eq: ['$authorizationStage.pageId', '$$sourcePage'] },
-              { $eq: [{ $type: '$authorizationStage.accessVectorDigest' }, 'string'] },
-            ],
-          },
-        ],
-      },
-    ],
-  };
-
-  backlinkSchema.statics.findByPageId = async function (
+  // Kept for plugin-facing callers of the core model; the core list route goes through the backlink repository.
+  backlinkSchema.statics.findByPageId = function (
     pageId: Types.ObjectId,
     fetchLimit: number,
     offset: number,
     viewer: PageViewer,
   ): Promise<ReadableBacklinkRow[]> {
-    const Page = crowi.model('Page');
-    const Revision = crowi.model('Revision');
-    const User = crowi.model('User');
-
-    const rows: Array<Omit<ReadableBacklinkRow, 'fromRevision'> & { fromRevision: { _id: Types.ObjectId; author?: unknown } }> = await Backlink.aggregate([
-      { $match: { page: new Types.ObjectId(pageId) } },
-      { $sort: { updatedAt: -1, _id: -1 } },
-      {
-        $lookup: {
-          from: Page.collection.name,
-          localField: 'fromPage',
-          foreignField: '_id',
-          pipeline: [
-            { $match: { $and: [viewer.readFilter, { $expr: { $eq: [{ $type: '$path' }, 'string'] } }] } },
-            { $project: { _id: 1, path: 1, revision: 1, currentRevision: 1 } },
-          ],
-          as: 'fromPage',
-        },
-      },
-      { $unwind: '$fromPage' },
-      {
-        // R-A, bound to the source Page as this same query read it: the recorded Revision must belong to that
-        // Page and be reachable in that snapshot (committed, or the staged row that is its canonical pointer).
-        $lookup: {
-          from: Revision.collection.name,
-          localField: 'fromRevision',
-          foreignField: '_id',
-          let: { sourcePage: '$fromPage._id', sourceRevision: '$fromPage.revision', sourceCurrent: '$fromPage.currentRevision' },
-          pipeline: [{ $match: { $expr: reachableFromSourceExpr } }, { $project: { _id: 1, author: 1 } }],
-          as: 'fromRevision',
-        },
-      },
-      { $unwind: '$fromRevision' },
-      { $project: { 'fromPage.revision': 0, 'fromPage.currentRevision': 0 } },
-      { $skip: offset },
-      { $limit: fetchLimit },
-      { $project: { _id: 1, fromPage: 1, fromRevision: 1, updatedAt: 1 } },
-    ]).exec();
-
-    const authorIds = [
-      ...new Set(
-        rows
-          .map((row) => row.fromRevision.author)
-          .filter((id): id is Types.ObjectId => id instanceof Types.ObjectId)
-          .map(String),
-      ),
-    ];
-    const authors =
-      authorIds.length > 0
-        ? ((await User.find({ _id: { $in: authorIds } })
-            .select({ username: 1, name: 1, image: 1, status: 1 })
-            .exec()) as UserDocument[])
-        : [];
-    const authorById = new Map(authors.map((author) => [String(author._id), author]));
-
-    return rows.map((row) => ({
-      _id: row._id,
-      fromPage: row.fromPage,
-      fromRevision: {
-        _id: row.fromRevision._id,
-        author: row.fromRevision.author instanceof Types.ObjectId ? (authorById.get(String(row.fromRevision.author)) ?? null) : null,
-      },
-      updatedAt: row.updatedAt,
-    }));
+    return listReadableBacklinks(Backlink, crowi.model('Page'), crowi.model('Revision'), crowi.model('User'), pageId, viewer.readFilter, {
+      offset,
+      fetchLimit,
+    });
   };
 
   backlinkSchema.statics.removeByPageId = function (pageId) {

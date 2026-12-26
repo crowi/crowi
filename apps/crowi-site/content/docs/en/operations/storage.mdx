@@ -36,6 +36,25 @@ directory containing `crowi.config.json`).
 > persistent volume. Local files are lost when a container is recreated.
 > Using S3 removes that concern.
 
+### Conditions for revalidation and partial reads
+
+Local storage supports `ETag` revalidation (`304`) and `Range` requests (`206`)
+for attachments. It opens the file and derives the version from the inode and
+high-resolution timestamps, so `304` and `HEAD` are answered without reading the
+file body. This needs a regular local filesystem that reports an inode and
+nanosecond timestamps. On a filesystem whose version cannot be trusted (only
+whole-second timestamps, no inode), the optimization switches itself off and the
+whole file is delivered as before.
+
+A normal managed write (temp file, then rename) simply becomes the new version.
+Rewrite files from outside, or restore them from another filesystem, only while the
+server is stopped, and keep the Crowi database and the storage consistent.
+External tools that rewrite contents while keeping the file's metadata unchanged
+are not covered.
+
+Switching the storage location (`rootDir`) or the driver makes every previously
+issued `ETag` stop matching, so browsers fetch the new content again.
+
 ## S3 storage (s3)
 
 To store files on Amazon S3 (or S3-compatible storage), use the
@@ -85,10 +104,31 @@ When you save the plugin settings from the admin UI, the S3 driver
 applies the new bucket / credentials **without a server restart** via
 `reconfigure`.
 
+### Conditions for revalidation and partial reads
+
+S3 storage also supports `ETag` revalidation (`304`) and `Range` requests (`206`).
+`304` and `HEAD` call `HeadObject` once and fetch no body. The body is read with a
+`GetObject` that carries the checked `ETag` as `If-Match`, so if the object is
+replaced mid-request the stale version is not served and delivery switches to a
+whole-object response.
+
+The permissions are the existing `s3:GetObject`, which `HeadObject` uses as well.
+Versioning and `s3:ListBucket` are not needed. In an environment where
+`HeadObject` is refused (403, for example) delivery automatically stays on the
+previous whole-object behaviour.
+
+The `ETag` includes the configured bucket name, so switching buckets makes earlier
+`ETag`s stop matching. Pointing the same bucket name at a bucket in another region
+or account is part of the storage switch procedure (stop every replica and
+migrate), not something this guarantee covers.
+
 ## GCS storage (gcs)
 
 To store files on Google Cloud Storage, use the `@crowi/plugin-storage-gcs`
 plugin.
+
+> **Note**: GCS storage does not use `ETag` revalidation (`304`) or `Range` requests
+> (`206`) for attachments yet. The whole file is delivered every time.
 
 > **Tip**: For creating the bucket, service account, and IAM grants on the Google Cloud side, see [Setting up GCS storage](./storage-gcp).
 

@@ -29,6 +29,23 @@ describe('createProgram (feature-admin-cli-quiet-output)', () => {
   });
 });
 
+describe('createProgram — excess arguments', () => {
+  it('rejects `migrate list extra` without running the action', async () => {
+    const program = createProgram();
+    const list = program.commands.find((c) => c.name() === 'migrate')?.commands.find((c) => c.name() === 'list');
+    if (!list) throw new Error('command not registered: migrate list');
+    list.exitOverride().configureOutput({ writeErr: () => {} });
+    const action = jest.fn();
+    list.action(action);
+
+    await expect(program.parseAsync(['migrate', 'list', 'extra'], { from: 'user' })).rejects.toMatchObject({
+      code: 'commander.excessArguments',
+      exitCode: 1,
+    });
+    expect(action).not.toHaveBeenCalled();
+  });
+});
+
 describe('createProgram — --version', () => {
   it('reports the published package version', () => {
     expect(createProgram().version()).toBe(pkgVersion);

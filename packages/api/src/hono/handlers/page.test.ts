@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { inspect } from 'node:util';
+import { ClaimPageLinkAccessResponseSchema, GetPageResponseSchema, PageSchema } from '@crowi/api-contract';
 import type { SearchableDoc, SearchDriver } from '@crowi/plugin-api';
 import Debug from 'debug';
 import { mongo, Types } from 'mongoose';
@@ -10,7 +11,14 @@ import { PageContentTypeConflictError } from 'src/models/page';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import * as deletionModule from 'src/service/page-history/deletion';
 import { VALID_ARTIFACT_HTML, validArtifactHtml } from 'src/test/artifact-fixtures';
-import { deletePageRowAfterPrepareRevision, failNativeCalls, newDriverFailure, withPointerGateHeld, accessKeyFor } from 'src/test/authorization-fixtures';
+import {
+  accessKeyFor,
+  captureQueries,
+  deletePageRowAfterPrepareRevision,
+  failNativeCalls,
+  newDriverFailure,
+  withPointerGateHeld,
+} from 'src/test/authorization-fixtures';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
 import { enableArmsForTest, pushRevisionForTest, resetArmsForTest, updatePageForTest } from 'src/test/page-write-helpers';
 import { app, crowi, Fixture, responseBarrier } from 'src/test/setup';
@@ -2756,6 +2764,7 @@ describe('Routes /api/pages/seen + /pages/seen-users (Hono seen)', () => {
   let otherAccessToken: string;
   let userId: string;
   let otherUserId: string;
+  let ownerUser: Awaited<ReturnType<typeof createTestUser>>['user'];
 
   beforeAll(async () => {
     Page = crowi.model('Page');
@@ -2770,6 +2779,7 @@ describe('Routes /api/pages/seen + /pages/seen-users (Hono seen)', () => {
     otherAccessToken = other.accessToken;
     userId = owner.user._id.toString();
     otherUserId = other.user._id.toString();
+    ownerUser = owner.user;
   });
 
   afterEach(() => cleanupPathPrefix(PATH_PREFIX));
@@ -2897,6 +2907,85 @@ describe('Routes /api/pages/seen + /pages/seen-users (Hono seen)', () => {
         seenSpy.mockRestore();
         likeSpy.mockRestore();
       }
+    });
+
+    it('seen respects the read scope: pages:read records and lists, the write routes are refused, an unrelated scope gets 403 and no row', async () => {
+      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}scope`, '# scope');
+      const readToken = createJwtUtil(crowi).signOauthAccessToken({ user: ownerUser, scopes: ['pages:read'], clientId: 'crowi-cli' });
+      const profileToken = createJwtUtil(crowi).signOauthAccessToken({ user: ownerUser, scopes: ['profile:read'], clientId: 'crowi-cli' });
+
+      const posted = await request(app).post('/api/pages/seen').set(authHeaders(readToken)).send({ page_id: page._id });
+      expect(posted.status).toBe(200);
+      expect((await request(app).get('/api/pages/seen-users').set(authHeaders(readToken)).query({ page_id: page._id })).status).toBe(200);
+      expect((await request(app).post('/api/pages/like').set(authHeaders(readToken)).send({ page_id: page._id })).status).toBe(403);
+      expect((await request(app).post('/api/pages/unlike').set(authHeaders(readToken)).send({ page_id: page._id })).status).toBe(403);
+      expect((await request(app).put('/api/pages/watch').set(authHeaders(readToken)).send({ page_id: page._id, watching: true })).status).toBe(403);
+
+      await Seen.removeByPageId(new Types.ObjectId(page._id));
+      expect((await request(app).post('/api/pages/seen').set(authHeaders(profileToken)).send({ page_id: page._id })).status).toBe(403);
+      expect((await request(app).get('/api/pages/seen-users').set(authHeaders(profileToken)).query({ page_id: page._id })).status).toBe(403);
+      expect(await Seen.countDocuments({ page: new Types.ObjectId(page._id) })).toBe(0);
+    });
+
+    it('seen hides an authorization failure as a 404 and stores nothing', async () => {
+      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}auth-failure`, '# fail');
+      const spy = jest.spyOn(Page, 'findPageByIdAndGrantedUser').mockRejectedValueOnce(new Error('authorization down'));
+      try {
+        const res = await request(app).post('/api/pages/seen').set(authHeaders(otherAccessToken)).send({ page_id: page._id });
+        expect(res.status).toBe(404);
+        expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
+      } finally {
+        spy.mockRestore();
+      }
+      expect(await Seen.countDocuments({ page: new Types.ObjectId(page._id) })).toBe(0);
+    });
+
+    it('seen runs one authorization, one upsert, one existence count, one Seen read and one User read, and counts every row including gone viewers', async () => {
+      const User = crowi.model('User');
+      const gone = await createTestUser({ name: 'Seen Gone', username: 'seenPageGone', email: 'seen-page-gone@example.com' });
+      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}c7`, '# c7');
+      const pageObjectId = new Types.ObjectId(page._id);
+      await Seen.add(pageObjectId, gone.user._id);
+      await Seen.add(pageObjectId, new Types.ObjectId());
+      await User.collection.updateOne({ _id: gone.user._id }, { $set: { status: User.STATUS_DELETED } });
+
+      const authorize = jest.spyOn(Page, 'findPageByIdAndGrantedUser');
+      const add = jest.spyOn(Seen, 'add');
+      const find = jest.spyOn(Seen, 'findByPageId');
+      const users = jest.spyOn(User, 'findUsersByIds');
+      const counts = jest.spyOn(Page, 'countDocuments');
+      try {
+        const res = await request(app).post('/api/pages/seen').set(authHeaders(otherAccessToken)).send({ page_id: page._id });
+        expect(res.status).toBe(200);
+        expect(res.body.seenUsersCount).toBe(3);
+        expect(res.body.seenUsers.map((u: { _id: string }) => u._id)).toEqual([otherUserId]);
+        expect(authorize).toHaveBeenCalledTimes(1);
+        expect(add).toHaveBeenCalledTimes(1);
+        expect(find).toHaveBeenCalledTimes(1);
+        expect(find.mock.calls[0][1]).toEqual({ readPreference: 'primary' });
+        expect(users).toHaveBeenCalledTimes(1);
+        expect(counts.mock.calls.filter(([filter]) => String((filter as { _id?: unknown })?._id) === page._id)).toHaveLength(1);
+      } finally {
+        for (const spy of [authorize, add, find, users, counts]) spy.mockRestore();
+      }
+    });
+
+    it('seen keeps the stored row when reading the viewers back fails, and a retry ends with one row', async () => {
+      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}readback-fail`, '# fail');
+      const pageObjectId = new Types.ObjectId(page._id);
+      const spy = jest.spyOn(Seen, 'findByPageId').mockRejectedValueOnce(new Error('read down'));
+      try {
+        const res = await request(app).post('/api/pages/seen').set(authHeaders(otherAccessToken)).send({ page_id: page._id });
+        expect(res.status).toBe(500);
+        expect(res.body).toEqual({ error: { code: 'INTERNAL_ERROR', message: 'Internal server error' } });
+      } finally {
+        spy.mockRestore();
+      }
+      expect(await Seen.countDocuments({ page: pageObjectId, user: new Types.ObjectId(otherUserId) })).toBe(1);
+      const retry = await request(app).post('/api/pages/seen').set(authHeaders(otherAccessToken)).send({ page_id: page._id });
+      expect(retry.status).toBe(200);
+      expect(retry.body.seenUsersCount).toBe(1);
+      expect(await Seen.countDocuments({ page: pageObjectId })).toBe(1);
     });
   });
 
@@ -3142,24 +3231,33 @@ describe('Routes /api/pages/like and /api/pages/unlike (Hono)', () => {
       expect(await Like.countDocuments({ page: new Types.ObjectId(page._id), user: userId })).toBe(1);
     });
 
-    // AC-1 — Activity.createByPageLike is called exactly once per actual
+    // AC-1 — the LIKE Activity is saved, and its notifications started, exactly once per actual
     // transition, never once per HTTP call (a retry against an already-
     // liked page is a no-op transition and must not create a 2nd Activity).
-    it('AC-1: Activity.createByPageLike fires exactly once for a real transition, and not again on a retry', async () => {
+    it('AC-1: the LIKE Activity is saved and its notifications started exactly once for a real transition, and not again on a retry', async () => {
       const page = await createPageViaApi(accessToken, `${PATH_PREFIX}activity-once`, '# like');
-      const spy = jest.spyOn(Activity, 'createByPageLike');
+      const saveSpy = jest.spyOn(Activity, 'createLikeForService');
+      const startSpy = jest.spyOn(Activity, 'startWatcherFanOut');
 
       try {
         const first = await request(app).post('/api/pages/like').set(authHeaders(accessToken)).send({ page_id: page._id });
         expect(first.status).toBe(200);
-        expect(spy).toHaveBeenCalledTimes(1);
+        expect(saveSpy).toHaveBeenCalledTimes(1);
+        expect(startSpy).toHaveBeenCalledTimes(1);
+        // The saved Document already carries the page's ObjectId as its target.
+        const saved = await saveSpy.mock.results[0].value;
+        expect(saved.target).toBeInstanceOf(Types.ObjectId);
+        expect(startSpy.mock.calls[0][0]).toBe(saved);
 
         const second = await request(app).post('/api/pages/like').set(authHeaders(accessToken)).send({ page_id: page._id });
         expect(second.status).toBe(200);
-        expect(spy).toHaveBeenCalledTimes(1); // still 1 — the retry was not a transition
+        expect(saveSpy).toHaveBeenCalledTimes(1); // still 1 — the retry was not a transition
+        expect(startSpy).toHaveBeenCalledTimes(1);
       } finally {
-        spy.mockRestore();
+        saveSpy.mockRestore();
+        startSpy.mockRestore();
       }
+      await crowi.drainSideEffects();
 
       expect(await Activity.countDocuments({ target: new Types.ObjectId(page._id), action: 'LIKE', user: userId })).toBe(1);
     });
@@ -3179,7 +3277,7 @@ describe('Routes /api/pages/like and /api/pages/unlike (Hono)', () => {
         await Like.remove(pid, uid);
         return result;
       });
-      const activitySpy = jest.spyOn(Activity, 'createByPageLike');
+      const activitySpy = jest.spyOn(Activity, 'createLikeForService');
 
       try {
         const res = await request(app).post('/api/pages/like').set(authHeaders(accessToken)).send({ page_id: page._id });
@@ -3265,24 +3363,27 @@ describe('Routes /api/pages/like and /api/pages/unlike (Hono)', () => {
       expect(res.body.page.likerCount).toBe(0);
     });
 
-    // AC-1 — Activity.removeByPageUnlike fires exactly once per real
-    // transition, never on a no-op unlike retry.
-    it('AC-1: Activity.removeByPageUnlike fires exactly once for a real transition, and not again on a retry', async () => {
+    // AC-1 — the removal of the LIKE Activity is announced once per stored Activity on a real
+    // transition, and never on a no-op unlike retry.
+    it('AC-1: the LIKE Activity removal is announced once for a real transition, and not again on a retry', async () => {
       const page = await createPageViaApi(accessToken, `${PATH_PREFIX}unlike-activity-once`, '# u');
       await request(app).post('/api/pages/like').set(authHeaders(accessToken)).send({ page_id: page._id });
+      await crowi.drainSideEffects();
 
-      const spy = jest.spyOn(Activity, 'removeByPageUnlike');
+      const spy = jest.spyOn(crowi.event('Activity'), 'emit');
       try {
         const first = await request(app).post('/api/pages/unlike').set(authHeaders(accessToken)).send({ page_id: page._id });
         expect(first.status).toBe(200);
-        expect(spy).toHaveBeenCalledTimes(1);
+        expect(spy.mock.calls.filter(([name]) => name === 'remove')).toHaveLength(1);
 
         const second = await request(app).post('/api/pages/unlike').set(authHeaders(accessToken)).send({ page_id: page._id });
         expect(second.status).toBe(200);
-        expect(spy).toHaveBeenCalledTimes(1);
+        expect(spy.mock.calls.filter(([name]) => name === 'remove')).toHaveLength(1);
       } finally {
         spy.mockRestore();
       }
+      await crowi.drainSideEffects();
+      expect(await Activity.countDocuments({ target: new Types.ObjectId(page._id), action: 'LIKE', user: userId })).toBe(0);
     });
 
     it('AC-9: a real unlike transition does not call indexPageInSearch', async () => {
@@ -3378,6 +3479,10 @@ describe('Routes /api/pages/like and /api/pages/unlike (Hono)', () => {
       const page = await createPageViaApi(accessToken, `${PATH_PREFIX}race-seen`, '# race');
       const pageObjectId = new Types.ObjectId(page._id);
       const Seen = crowi.model('Seen');
+      const bystander = new Types.ObjectId();
+      const elsewhere = { page: new Types.ObjectId(), user: new Types.ObjectId() };
+      await Seen.add(pageObjectId, bystander);
+      await Seen.add(elsewhere.page, elsewhere.user);
 
       const originalCountDocuments = Page.countDocuments.bind(Page);
       const spy = jest.spyOn(Page, 'countDocuments').mockImplementationOnce(() => {
@@ -3389,12 +3494,16 @@ describe('Routes /api/pages/like and /api/pages/unlike (Hono)', () => {
       try {
         const res = await request(app).post('/api/pages/seen').set(authHeaders(accessToken)).send({ page_id: page._id });
         expect(res.status).toBe(500);
+        expect(res.body).toEqual({ error: { code: 'INTERNAL_ERROR', message: 'Internal server error' } });
+        expect(res.headers['x-content-type-options']).toBe('nosniff');
       } finally {
         spy.mockRestore();
       }
 
-      // The compensating removal must have taken back the row this request wrote.
-      expect(await Seen.countDocuments({ page: pageObjectId, user: userId })).toBe(0);
+      // The compensation clears the whole page (the Page is gone, so every row is an orphan) and nothing of another page.
+      expect(await Seen.countDocuments({ page: pageObjectId })).toBe(0);
+      expect(await Seen.countDocuments({ page: elsewhere.page, user: elsewhere.user })).toBe(1);
+      await Seen.removeByPageId(elsewhere.page);
     });
 
     // AC-10 (row 2/2) — the guard must also fire when `Like.add` itself
@@ -6203,6 +6312,7 @@ describe('Routes /api/pages (Hono getPage — past revision / stale detection)',
       // by populatePageData), so it came back undefined and the banner never showed.
       expect(res.body.page.latestRevision).toBe(v2RevisionId);
       expect(res.body.page.latestRevision).not.toBe(res.body.page.revision._id);
+      expect(GetPageResponseSchema.safeParse(res.body).success).toBe(true);
     });
 
     it('reports latestRevision === the viewed revision when opened at the latest (not stale)', async () => {
@@ -6215,6 +6325,56 @@ describe('Routes /api/pages (Hono getPage — past revision / stale detection)',
       // Viewing the latest: latestRevision equals the viewed revision, so the
       // web treats it as NOT stale and shows no banner.
       expect(res.body.page.latestRevision).toBe(v2RevisionId);
+      expect(GetPageResponseSchema.safeParse(res.body).success).toBe(true);
+    });
+
+    it('keeps an authorized page readable when the current revision is missing', async () => {
+      const Revision = crowi.model('Revision');
+      const Page = crowi.model('Page');
+      const { path, pageId, v1RevisionId, v2RevisionId } = await seedWithHistory('missing-revision');
+      await crowi.drainSideEffects();
+      await Revision.collection.deleteOne({ _id: new Types.ObjectId(v2RevisionId) });
+
+      const lruAdd = jest.spyOn(crowi.lru, 'add').mockRejectedValue(new Error('redis down'));
+      try {
+        const byPath = await request(app).get('/api/pages').query({ path }).set(authHeaders(accessToken));
+        expect(byPath.status).toBe(200);
+        expect(lruAdd).toHaveBeenCalledWith(expect.any(String), pageId);
+        const byId = await request(app).get('/api/pages').query({ page_id: pageId }).set(authHeaders(accessToken));
+        expect(byId.status).toBe(200);
+        for (const res of [byPath, byId]) {
+          expect(res.body.page._id).toBe(pageId);
+          expect(res.body.page.path).toBe(path);
+          expect('revision' in res.body.page).toBe(false);
+          expect(res.body.page.access).toBeNull();
+          expect(res.body.page.latestRevision).toBe(v2RevisionId);
+          expect(PageSchema.safeParse(res.body.page).success).toBe(true);
+          expect(GetPageResponseSchema.safeParse(res.body).success).toBe(false);
+        }
+      } finally {
+        lruAdd.mockRestore();
+      }
+
+      // An explicitly requested revision that cannot be read stays a 404.
+      const missing = await request(app).get('/api/pages').query({ path, revision_id: v2RevisionId }).set(authHeaders(accessToken));
+      expect(missing.status).toBe(404);
+      const past = await request(app).get('/api/pages').query({ path, revision_id: v1RevisionId }).set(authHeaders(accessToken));
+      expect(past.status).toBe(200);
+
+      // A page that never had a revision pointer is served the same way.
+      const owner = await crowi.model('User').findOne({ username: 'getRevTester' });
+      const pointerless = await Page.create({
+        path: `${PATH_PREFIX}pointerless`,
+        creator: owner._id,
+        lastUpdateUser: owner._id,
+        status: 'published',
+        grant: 1,
+      });
+      const bare = await request(app).get('/api/pages').query({ path: pointerless.path }).set(authHeaders(accessToken));
+      expect(bare.status).toBe(200);
+      expect(bare.body.page._id).toBe(pointerless._id.toString());
+      expect('revision' in bare.body.page).toBe(false);
+      expect('latestRevision' in bare.body.page).toBe(false);
     });
 
     it('DC-5 (feature-revision-page-ref): returns 404 — not the leaked body — when revision_id belongs to a page whose path was later reused by a different page', async () => {
@@ -6290,6 +6450,60 @@ describe('Routes /api/pages (Hono getPage — past revision / stale detection)',
       expect(plain.status).toBe(403);
       expect(past.status).toBe(403);
       expect(past.body).toEqual(plain.body);
+    });
+  });
+
+  describe('GET /api/pages: input selection and the recently-viewed record', () => {
+    it('prefers page_id over path, and answers 404 for neither', async () => {
+      const first = await seedWithHistory('select-a');
+      const second = await seedWithHistory('select-b');
+      const headers = authHeaders(accessToken);
+
+      const both = await request(app).get('/api/pages').query({ page_id: first.pageId, path: second.path, revision_id: first.v1RevisionId }).set(headers);
+      expect(both.status).toBe(200);
+      expect(both.body.page._id).toBe(first.pageId);
+      expect(both.body.page.revision._id).toBe(first.v1RevisionId);
+
+      const neither = await request(app).get('/api/pages').set(headers);
+      expect(neither.status).toBe(404);
+      expect(neither.body.error.code).toBe('PAGE_NOT_FOUND');
+    });
+
+    it('records the view once with the viewer and the page after a successful read, and not after a failed one', async () => {
+      const { path, pageId, v1RevisionId } = await seedWithHistory('lru-record');
+      const headers = authHeaders(accessToken);
+      const viewer = await crowi.model('User').findOne({ username: 'getRevTester' });
+      const lruAdd = jest.spyOn(crowi.lru, 'add').mockResolvedValue(undefined);
+      try {
+        expect((await request(app).get('/api/pages').query({ path, revision_id: v1RevisionId }).set(headers)).status).toBe(200);
+        expect(lruAdd).toHaveBeenCalledTimes(1);
+        expect(lruAdd).toHaveBeenCalledWith(viewer._id.toString(), pageId);
+
+        lruAdd.mockClear();
+        const missing = await request(app)
+          .get('/api/pages')
+          .query({ path: `${path}-nope` })
+          .set(headers);
+        const badRevision = await request(app).get('/api/pages').query({ path, revision_id: new Types.ObjectId().toString() }).set(headers);
+        expect([missing.status, badRevision.status]).toEqual([404, 404]);
+        expect(lruAdd).not.toHaveBeenCalled();
+      } finally {
+        lruAdd.mockRestore();
+      }
+    });
+
+    it('serves the page even when recording the view throws synchronously', async () => {
+      const { path } = await seedWithHistory('lru-throws');
+      const lruAdd = jest.spyOn(crowi.lru, 'add').mockImplementation(() => {
+        throw new Error('redis client exploded');
+      });
+      try {
+        const res = await request(app).get('/api/pages').query({ path }).set(authHeaders(accessToken));
+        expect(res.status).toBe(200);
+        expect(lruAdd).toHaveBeenCalledTimes(1);
+      } finally {
+        lruAdd.mockRestore();
+      }
     });
   });
 
@@ -6579,12 +6793,39 @@ describe('Routes /api/pages/link-access (Hono claimPageLinkAccessRoute — grant
       expect(res.status).toBe(200);
       expect(res.body.granted).toBe(true);
       expect(res.body.page._id).toBe(page._id);
+      expect(ClaimPageLinkAccessResponseSchema.safeParse(res.body).success).toBe(true);
       expect(await grantedUsersOf(page._id)).toContain(claimantId);
 
       // Regression: IdRedirector -> PageView's post-redirect path read
       // actually succeeds now that the claim committed.
       const pathRes = await request(app).get('/api/pages').query({ path: page.path }).set(authHeaders(claimantToken));
       expect(pathRes.status).toBe(200);
+    });
+
+    it('keeps a successful link claim when its seeded revision is missing', async () => {
+      const Page = crowi.model('Page');
+      const Revision = crowi.model('Revision');
+      const page = await createPageViaApi(ownerToken, `${PATH_PREFIX}missing-seed-revision`, '# restricted', GRANT_RESTRICTED);
+      await crowi.drainSideEffects();
+      const stored = await Page.collection.findOne({ _id: new Types.ObjectId(page._id) });
+      expect(stored?.revision).toBeDefined();
+      await Revision.collection.deleteOne({ _id: stored?.revision });
+
+      const first = await claim(claimantToken, page._id);
+      expect(first.status).toBe(200);
+      expect(first.body.granted).toBe(true);
+      expect(first.body.page._id).toBe(page._id);
+      expect('revision' in first.body.page).toBe(false);
+      expect('access' in first.body.page).toBe(false);
+      expect(await grantedUsersOf(page._id)).toEqual(expect.arrayContaining([claimantId]));
+
+      const again = await claim(claimantToken, page._id);
+      expect(again.status).toBe(200);
+      expect(again.body.granted).toBe(false);
+      expect(again.body.page._id).toBe(page._id);
+      expect('revision' in again.body.page).toBe(false);
+      const granted = await grantedUsersOf(page._id);
+      expect(granted.filter((id) => id === claimantId)).toHaveLength(1);
     });
 
     it('answers a stale key as an unavailable link, a missing page as not found, and a reader with the page', async () => {
@@ -7032,6 +7273,151 @@ describe('Routes /api/pages/children (Hono listPageChildren — depth)', () => {
   });
 });
 
+describe('Routes /api/pages/children (Hono listPageChildren — contract and stored legacy values)', () => {
+  const PATH_PREFIX = '/hono-page-children-legacy-test/';
+  let accessToken: string;
+  let userId: string;
+  let userDoc: { _id: Types.ObjectId; email: string };
+
+  beforeAll(async () => {
+    const seeded = await createTestUser({ name: 'ChildrenLegacy Test', username: 'childrenLegacyTester', email: 'children-legacy-tester@example.com' });
+    accessToken = seeded.accessToken;
+    userId = seeded.user._id.toString();
+    userDoc = { _id: seeded.user._id, email: 'children-legacy-tester@example.com' };
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await cleanupPathPrefix(PATH_PREFIX);
+  });
+
+  const children = (query: Record<string, unknown>, token = accessToken) => request(app).get('/api/pages/children').set(authHeaders(token)).query(query);
+  /** A stored row with only the fields the read filter and the sidebar use, so an unusual stored value can be set without a model cast. */
+  const store = (path: string, fields: Record<string, unknown> = {}) =>
+    crowi.model('Page').collection.insertOne({
+      path,
+      status: 'published',
+      grant: 1,
+      redirectTo: null,
+      creator: new Types.ObjectId(userId),
+      lastUpdateUser: new Types.ObjectId(userId),
+      updatedAt: new Date('2026-03-04T05:06:07Z'),
+      ...fields,
+    });
+  const without = (field: string) => ({ [field]: undefined });
+  const userFinds = (records: ReturnType<typeof captureQueries>['records']) =>
+    records.filter((record) => record.model === 'User' && record.op === 'find' && '_id' in record.filter);
+
+  it('answers 401 without a token, 403 for an OAuth token without pages:read, and the same tree for one with it', async () => {
+    await store(`${PATH_PREFIX}c1/leaf`);
+    expect((await request(app).get('/api/pages/children').query({ path: PATH_PREFIX })).status).toBe(401);
+    const util = createJwtUtil(crowi);
+    expect(
+      (await children({ path: PATH_PREFIX }, util.signOauthAccessToken({ user: userDoc, scopes: ['attachments:read'], clientId: 'crowi-cli' }))).status,
+    ).toBe(403);
+    const allowed = await children({ path: PATH_PREFIX }, util.signOauthAccessToken({ user: userDoc, scopes: ['pages:read'], clientId: 'crowi-cli' }));
+    expect(allowed.status).toBe(200);
+    expect(allowed.body.children.map((child: { path: string }) => child.path)).toEqual([`${PATH_PREFIX}c1/`]);
+  });
+
+  it('answers an empty tree for a path with nothing readable and for the root, and a 400 for a depth the contract does not know', async () => {
+    const none = await children({ path: `${PATH_PREFIX}nothing-here` });
+    expect([none.status, none.body]).toEqual([200, { children: [] }]);
+    await store(`${PATH_PREFIX}root-check/x`);
+    const root = await children({ path: '/' });
+    expect(root.status).toBe(200);
+    expect(root.body.children.some((child: { path: string }) => child.path === PATH_PREFIX)).toBe(true);
+    expect((await children({ path: PATH_PREFIX, depth: 0 })).status).toBe(400);
+  });
+
+  it('keeps every node and every count when the stored last editors are missing, null or empty, and shows the editor of a valid one', async () => {
+    await store(`${PATH_PREFIX}ed/missing`, without('lastUpdateUser'));
+    await store(`${PATH_PREFIX}ed/null`, { lastUpdateUser: null });
+    await store(`${PATH_PREFIX}ed/empty`, { lastUpdateUser: '' });
+    await store(`${PATH_PREFIX}ed/valid`);
+    const capture = captureQueries();
+    let res: Awaited<ReturnType<typeof children>>;
+    try {
+      res = await children({ path: `${PATH_PREFIX}ed` });
+    } finally {
+      capture.restore();
+    }
+    expect(res.status).toBe(200);
+    const byName = Object.fromEntries(res.body.children.map((child: { segment: string }) => [child.segment, child]));
+    expect(Object.keys(byName).sort()).toEqual(['empty', 'missing', 'null', 'valid']);
+    for (const name of ['missing', 'null', 'empty'])
+      expect({ name, updater: byName[name].updater, at: byName[name].lastUpdatedAt }).toEqual({ name, updater: null, at: '2026-03-04T05:06:07.000Z' });
+    expect(byName.valid.updater).toMatchObject({ id: userId, username: 'childrenLegacyTester' });
+    // One lookup, for the one valid id only.
+    const lookups = userFinds(capture.records);
+    expect(lookups).toHaveLength(1);
+    expect(JSON.stringify(lookups[0].filter)).toContain(userId);
+    expect(JSON.stringify(lookups[0].filter)).not.toContain('""');
+  });
+
+  it('looks no editor up when every representative has none', async () => {
+    await store(`${PATH_PREFIX}none/missing`, without('lastUpdateUser'));
+    await store(`${PATH_PREFIX}none/null`, { lastUpdateUser: null });
+    await store(`${PATH_PREFIX}none/empty`, { lastUpdateUser: '' });
+    const capture = captureQueries();
+    let res: Awaited<ReturnType<typeof children>>;
+    try {
+      res = await children({ path: `${PATH_PREFIX}none` });
+    } finally {
+      capture.restore();
+    }
+    expect(res.body.children).toHaveLength(3);
+    expect(res.body.children.every((child: { updater: unknown }) => child.updater === null)).toBe(true);
+    expect(userFinds(capture.records)).toHaveLength(0);
+  });
+
+  it('does not read the stored editor of a row that is not the representative: a bad value in a portal, a deeper page or a malformed path changes nothing', async () => {
+    await store(`${PATH_PREFIX}rep/page`);
+    await store(`${PATH_PREFIX}rep/page/`, { lastUpdateUser: 'not-an-object-id' });
+    await store(`${PATH_PREFIX}rep/page/deeper`, { lastUpdateUser: 123 });
+    await store(`${PATH_PREFIX}rep/page//malformed`, { lastUpdateUser: 'also-not-an-id' });
+    const res = await children({ path: `${PATH_PREFIX}rep` });
+    expect(res.status).toBe(200);
+    expect(res.body.children).toHaveLength(1);
+    expect(res.body.children[0]).toMatchObject({ isPage: true, hasPortal: true, count: 1, updater: { id: userId } });
+  });
+
+  it('answers the empty tree, as before, when the representative editor is a value that is no ObjectId', async () => {
+    await store(`${PATH_PREFIX}bad/page`, { lastUpdateUser: 'not-an-object-id' });
+    const res = await children({ path: `${PATH_PREFIX}bad` });
+    expect([res.status, res.body]).toEqual([200, { children: [] }]);
+  });
+
+  it('writes the representative time as before from a stored string, and shows no time for an empty one', async () => {
+    await store(`${PATH_PREFIX}time/iso`, { updatedAt: '2026-02-03T04:05:06.000Z' });
+    await store(`${PATH_PREFIX}time/plain`, { updatedAt: 'tuesday' });
+    await store(`${PATH_PREFIX}time/empty`, { updatedAt: '' });
+    await store(`${PATH_PREFIX}time/missing`, without('updatedAt'));
+    const res = await children({ path: `${PATH_PREFIX}time` });
+    expect(res.status).toBe(200);
+    expect(
+      Object.fromEntries(res.body.children.map((child: { segment: string; lastUpdatedAt: string | null }) => [child.segment, child.lastUpdatedAt])),
+    ).toEqual({
+      iso: '2026-02-03T04:05:06.000Z',
+      plain: 'tuesday',
+      empty: null,
+      missing: null,
+    });
+  });
+
+  it('answers the empty tree, as before, when a portal or deeper page that competes for the representative stored its time as a string', async () => {
+    await store(`${PATH_PREFIX}cmp/folder/`, { updatedAt: '2026-02-03T04:05:06.000Z' });
+    await store(`${PATH_PREFIX}cmp/folder/page`);
+    const res = await children({ path: `${PATH_PREFIX}cmp` });
+    expect([res.status, res.body]).toEqual([200, { children: [] }]);
+    // A page of its own at the node is the representative and takes no part in the comparison.
+    await store(`${PATH_PREFIX}cmp2/node`, { updatedAt: '2026-02-03T04:05:06.000Z' });
+    await store(`${PATH_PREFIX}cmp2/node/page`);
+    const own = await children({ path: `${PATH_PREFIX}cmp2` });
+    expect(own.body.children[0]).toMatchObject({ segment: 'node', lastUpdatedAt: '2026-02-03T04:05:06.000Z' });
+  });
+});
+
 describe('Routes /api/pages (a Page that vanishes or a write that loses its answer, RFC-0026)', () => {
   const PATH_PREFIX = '/hono-page-target-missing-test/';
   let Page;
@@ -7354,17 +7740,85 @@ describe('Routes /api/pages/list — read surfaces (RFC-0026)', () => {
     describe('D-5: resolves one viewer for the listing and count, and a second only where a portal is shown', () => {
       it('D-5 表のcreator / root / path分岐とexcludeIds', async () => {
         const readAdapter = await import('src/service/page-authorization-read');
-        const resolve = jest.spyOn(readAdapter, 'readViewer');
+        const scopes = jest.spyOn(readAdapter, 'readPageListScope');
+        const viewers = jest.spyOn(readAdapter, 'readViewer');
         const callsFor = async (query: Record<string, string | number | boolean>) => {
-          resolve.mockClear();
+          scopes.mockClear();
+          viewers.mockClear();
           expect((await list(query)).status).toBe(200);
-          return resolve.mock.calls.map((call) => call[3]);
+          return { scopes: scopes.mock.calls.map((call) => call[2]), viewers: viewers.mock.calls.map((call) => call[3]) };
         };
-        expect(await callsFor({ path: `${PATH_PREFIX}d5-views/` })).toEqual([{ lifecycle: 'live' }, { lifecycle: 'any' }]);
-        expect(await callsFor({ path: '/' })).toEqual([{ lifecycle: 'live' }, { lifecycle: 'any' }]);
-        expect(await callsFor({ path: `/trash${PATH_PREFIX}` })).toEqual([{ lifecycle: 'any' }]);
-        expect(await callsFor({ user: String(userId) })).toEqual([{ lifecycle: 'live' }]);
-        expect(await callsFor({ include_deleted: true })).toEqual([{ lifecycle: 'any' }]);
+        // A path or the root issues the listing's scope, then derives the portal's from that very scope object.
+        const portalShown = async (query: Record<string, string | number | boolean>) => {
+          const calls = await callsFor(query);
+          expect(calls).toEqual({ scopes: ['live', 'any'], viewers: [] });
+          expect(scopes.mock.calls[0][3]).toBeUndefined();
+          expect(scopes.mock.calls[1][3]).toBe(await scopes.mock.results[0].value);
+        };
+        await portalShown({ path: `${PATH_PREFIX}d5-views/` });
+        await portalShown({ path: '/' });
+        expect(await callsFor({ path: `/trash${PATH_PREFIX}` })).toEqual({ scopes: ['any'], viewers: [] });
+        expect(await callsFor({ include_deleted: true })).toEqual({ scopes: ['any'], viewers: [] });
+        // The creator listing issues one scope of its own, with no earlier scope to derive from.
+        expect(await callsFor({ user: String(userId) })).toEqual({ scopes: ['live'], viewers: [] });
+        expect(scopes.mock.calls[0][3]).toBeUndefined();
+        expect(await callsFor({ user: String(userId), include_deleted: true })).toEqual({ scopes: ['any'], viewers: [] });
+        expect(scopes.mock.calls[0][3]).toBeUndefined();
+      });
+    });
+
+    describe('a listing by creator answers an unknown user, an empty set, a failed lookup and the Vary header apart', () => {
+      it('D-5 creator: a valid unknown id gets the fixed page whatever the limit, a user with nothing gets the ordinary empty page, a failed read is a 500', async () => {
+        const readAdapter = await import('src/service/page-authorization-read');
+        for (const limit of [10, 0, -1]) {
+          const res = await list({ user: String(new Types.ObjectId()), limit, offset: 7 });
+          expect({ limit, status: res.status }).toEqual({ limit, status: 200 });
+          expect(res.body).toEqual({ pages: [], pager: { prev: null, next: null, offset: 0 }, portalPage: null, total: 0, portalPathOccupied: false });
+          expect(Object.hasOwn(res.body, 'contentPage')).toBe(false);
+          // Only a user that exists and has been found makes the answer depend on the AST version.
+          expect(res.headers.vary ?? '').not.toMatch(/ast/i);
+        }
+
+        const other = await createTestUser({
+          name: 'Creator Empty',
+          username: `creator-empty-${Date.now()}`,
+          email: `creator-empty-${Date.now()}@example.test`,
+        });
+        const empty = await list({ user: String(other.user._id) });
+        expect(empty.status).toBe(200);
+        expect(empty.body).toMatchObject({
+          pages: [],
+          total: 0,
+          contentPage: null,
+          portalPage: null,
+          portalPathOccupied: false,
+          pager: { prev: null, next: null, offset: 0 },
+        });
+        expect(empty.headers.vary ?? '').toMatch(/ast/i);
+
+        // An id that is not an ObjectId, a failed scope and a failed lookup are all internal errors, with a fixed body.
+        const malformed = await list({ user: 'not-an-object-id' });
+        expect(malformed.status).toBe(500);
+        expect(malformed.body).toEqual({ error: { code: 'INTERNAL_ERROR', message: expect.any(String) } });
+        jest.spyOn(readAdapter, 'readPageListScope').mockRejectedValueOnce(new Error('authorization down'));
+        const denied = await list({ user: String(userId) });
+        expect(denied.status).toBe(500);
+        expect(JSON.stringify(denied.body)).not.toContain('authorization down');
+      });
+
+      it('D-5 creator: a single-row window, an offset past the end and a full last page keep the pager arithmetic', async () => {
+        await raw(`${PATH_PREFIX}creator-pager-a`);
+        await raw(`${PATH_PREFIX}creator-pager-b`);
+        const mine = await list({ user: String(userId), limit: 50 });
+        const total = mine.body.total as number;
+        expect(total).toBeGreaterThanOrEqual(2);
+        const one = await list({ user: String(userId), limit: 1 });
+        expect(one.body.pager).toEqual({ prev: null, next: 1, offset: 0 });
+        const past = await list({ user: String(userId), limit: 5, offset: total + 100 });
+        expect(past.body.pages).toEqual([]);
+        expect(past.body.pager).toEqual({ prev: total + 95, next: null, offset: total + 100 });
+        const last = await list({ user: String(userId), limit: total, offset: 0 });
+        expect(last.body.pager.next).toBeNull();
       });
     });
 
@@ -7444,7 +7898,7 @@ describe('Routes /api/pages/list — read surfaces (RFC-0026)', () => {
           expect(occupancyFails.status).toBe(200);
           expect(occupancyFails.body.portalPathOccupied).toBe(false);
 
-          jest.spyOn(readAdapter, 'readViewer').mockRejectedValueOnce(new Error('authorization down'));
+          jest.spyOn(readAdapter, 'readPageListScope').mockRejectedValueOnce(new Error('authorization down'));
           // A failure of the whole listing is an internal error, never an empty listing that could read as "free".
           const listingFails = await list({ path: stubPath });
           expect(listingFails.status).toBe(500);
@@ -7479,6 +7933,138 @@ describe('Routes /api/pages/list — read surfaces (RFC-0026)', () => {
           expect(await Page.collection.findOne({ path: oldPortal })).toEqual(stubBefore);
         });
       });
+    });
+  });
+
+  describe('the portal and the content Page follow the listing, not a second point decision', () => {
+    it('canonical portal and stripped content follow the list filter when the point decision would deny', async () => {
+      const portal = await createPageViaApi(accessToken, `${PATH_PREFIX}pd/`, '# portal');
+      await createPageViaApi(accessToken, `${PATH_PREFIX}pd/child`, '# child');
+      const content = await createPageViaApi(accessToken, `${PATH_PREFIX}pdc`, '# content');
+      await createPageViaApi(accessToken, `${PATH_PREFIX}pdc/child`, '# child');
+      const readAdapter = await import('src/service/page-authorization-read');
+      const real = readAdapter.authorizePageRead;
+      const refused = new Set([portal._id, content._id]);
+      const pointDecision = jest
+        .spyOn(readAdapter, 'authorizePageRead')
+        .mockImplementation(async (c, page, ...rest) => (refused.has(String(page._id)) ? 'deny-hidden' : real(c, page, ...rest)));
+      const authorizeLocated = jest.spyOn(Page, 'authorizeLocatedPageRead');
+
+      const withPortal = await list({ path: `${PATH_PREFIX}pd/` });
+      expect(withPortal.body.portalPage?._id).toBe(portal._id);
+      expect(paths(withPortal)).toEqual([`${PATH_PREFIX}pd/child`]);
+      expect(withPortal.body.total).toBe(1);
+      const withContent = await list({ path: `${PATH_PREFIX}pdc/` });
+      expect(withContent.body.contentPage?._id).toBe(content._id);
+      expect(paths(withContent)).toEqual([`${PATH_PREFIX}pdc/child`]);
+      expect(withContent.body.total).toBe(1);
+      // Neither the point read of a located Page nor the replaced point decision decided what the list showed.
+      expect(authorizeLocated).not.toHaveBeenCalled();
+      expect(pointDecision.mock.calls.filter(([, page]) => refused.has(String((page as { _id: unknown })._id)))).toEqual([]);
+    });
+
+    it('asks the revision authorization for an earlier version, and reads no version once it refuses', async () => {
+      const created = await createPageViaApi(accessToken, `${PATH_PREFIX}rv/`, 'first');
+      const updated = await request(app)
+        .put('/api/pages')
+        .set(authHeaders(accessToken))
+        .send({ page_id: created._id, body: 'second', revision_id: created.revision._id });
+      expect(updated.status).toBe(200);
+      const readAdapter = await import('src/service/page-authorization-read');
+      const reachability = await import('src/service/page-access/revision-reachability');
+      const authorizeRevision = jest.spyOn(readAdapter, 'authorizeRevisionPage');
+      const reachable = jest.spyOn(reachability, 'findReachableRevision');
+      const authorizeLocated = jest.spyOn(Page, 'authorizeLocatedPageRead');
+
+      const earlier = await list({ path: `${PATH_PREFIX}rv/`, revision_id: created.revision._id });
+      expect(earlier.body.portalPage?.revision?.body).toBe('first');
+      expect(authorizeLocated).toHaveBeenCalledTimes(1);
+      expect(authorizeRevision).toHaveBeenCalledTimes(1);
+      const current = await list({ path: `${PATH_PREFIX}rv/` });
+      expect(current.body.portalPage?.revision?.body).toBe('second');
+      expect(authorizeLocated).toHaveBeenCalledTimes(1);
+      // An id that is no ObjectId shows the current version, as it always did.
+      expect((await list({ path: `${PATH_PREFIX}rv/`, revision_id: 'not-an-id' })).body.portalPage?.revision?.body).toBe('second');
+
+      reachable.mockClear();
+      authorizeRevision.mockResolvedValueOnce({ decision: 'deny-hidden' });
+      const refusedRevision = await list({ path: `${PATH_PREFIX}rv/`, revision_id: created.revision._id });
+      expect(refusedRevision.status).toBe(200);
+      expect(refusedRevision.body.portalPage).toBeNull();
+      expect(reachable).not.toHaveBeenCalled();
+    });
+
+    it('answers every listing of a closed Page model: the root, a path with its portal and content page, and a literal prefix', async () => {
+      const { getPageWriteBoundaryMode, setPageWriteBoundaryMode } = await import('src/models/page-write-boundary');
+      await createPageViaApi(accessToken, `${PATH_PREFIX}cm/`, '# portal');
+      await createPageViaApi(accessToken, `${PATH_PREFIX}cm/child`, '# child');
+      await createPageViaApi(accessToken, `${PATH_PREFIX}cmc`, '# content');
+      await createPageViaApi(accessToken, `${PATH_PREFIX}cmc/child`, '# child');
+      const before = getPageWriteBoundaryMode(crowi);
+      try {
+        setPageWriteBoundaryMode(crowi, 'closed');
+        const withPortal = await list({ path: `${PATH_PREFIX}cm/` });
+        expect(withPortal.status).toBe(200);
+        expect(withPortal.body.portalPage?.revision?.body).toBe('# portal');
+        expect(paths(withPortal)).toEqual([`${PATH_PREFIX}cm/child`]);
+        const withContent = await list({ path: `${PATH_PREFIX}cmc/` });
+        expect(withContent.body.contentPage?.path).toBe(`${PATH_PREFIX}cmc`);
+        const root = await list({ path: '/', limit: 5 });
+        expect(root.status).toBe(200);
+        const prefixed = await list({ path_prefix: `${PATH_PREFIX}cm/` });
+        expect(prefixed.status).toBe(200);
+        expect(paths(prefixed)).toEqual(expect.arrayContaining([`${PATH_PREFIX}cm/`, `${PATH_PREFIX}cm/child`]));
+        expect(prefixed.body.appliedPathPrefix).toBe(`${PATH_PREFIX}cm/`);
+      } finally {
+        setPageWriteBoundaryMode(crowi, before);
+      }
+    });
+
+    it('lists everything for limit=0 on a path and on the root, as before', async () => {
+      const base = `${PATH_PREFIX}lz/`;
+      for (const name of ['a', 'b', 'c']) await createPageViaApi(accessToken, `${base}${name}`, `# ${name}`);
+      const pathAll = await list({ path: base, limit: 0 });
+      expect(paths(pathAll)).toEqual(expect.arrayContaining([`${base}a`, `${base}b`, `${base}c`]));
+      expect(pathAll.body.total).toBe(3);
+      expect(pathAll.body.pager.next).toBeNull();
+      const rootAll = await list({ path: '/', limit: 0 });
+      expect(rootAll.status).toBe(200);
+      expect(rootAll.body.pages.length).toBe(rootAll.body.total);
+    });
+  });
+
+  describe('a failure after the portal was chosen fails the whole listing', () => {
+    it('is a fixed 500 when the row of the portal or of the content page cannot be made, with no fallback, list or count', async () => {
+      await createPageViaApi(accessToken, `${PATH_PREFIX}rf/`, '# portal');
+      await createPageViaApi(accessToken, `${PATH_PREFIX}rf/child`, '# child');
+      await createPageViaApi(accessToken, `${PATH_PREFIX}rfc`, '# content');
+      await createPageViaApi(accessToken, `${PATH_PREFIX}rfc/child`, '# child');
+      const pageResponseModule = await import('src/util/page-response');
+      const find = jest.spyOn(Page, 'find');
+      const count = jest.spyOn(Page, 'countDocuments');
+      for (const path of [`${PATH_PREFIX}rf/`, `${PATH_PREFIX}rfc/`]) {
+        find.mockClear();
+        count.mockClear();
+        jest.spyOn(pageResponseModule, 'toPageViewRowSource').mockImplementationOnce(() => {
+          throw new Error('secret row failure');
+        });
+        const res = await list({ path });
+        expect(res.status).toBe(500);
+        expect(res.body).toEqual({ error: { code: 'INTERNAL_ERROR', message: 'Internal server error' } });
+        expect(JSON.stringify(res.body)).not.toContain('secret');
+        expect(find).not.toHaveBeenCalled();
+        expect(count).not.toHaveBeenCalled();
+      }
+    });
+
+    it('is a fixed 500 when the portal cannot be rendered, and the same listing works again afterwards', async () => {
+      await createPageViaApi(accessToken, `${PATH_PREFIX}rr/`, '# portal');
+      const pageResponseModule = await import('src/util/page-response');
+      jest.spyOn(pageResponseModule, 'computeRevisionRenderArtifactsAsync').mockRejectedValueOnce(new Error('renderer down'));
+      const failed = await list({ path: `${PATH_PREFIX}rr/` });
+      expect(failed.status).toBe(500);
+      expect(failed.body.error.code).toBe('INTERNAL_ERROR');
+      expect((await list({ path: `${PATH_PREFIX}rr/` })).status).toBe(200);
     });
   });
 

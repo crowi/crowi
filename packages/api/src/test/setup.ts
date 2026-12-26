@@ -250,9 +250,13 @@ beforeAll(async () => {
   );
 
   // The booted driver writes to `data/uploads` under the working directory, where the files would outlive the run. It is
-  // swapped here because a stored `rootDir` would make the database look like an installed wiki.
+  // redirected here because a stored `rootDir` would make the database look like an installed wiki. The registered object
+  // is kept and only its methods are replaced: attachment delivery looks the driver up in the registry by identity, and
+  // serves an unregistered one without validators.
   uploadRoot = await mkdtemp(path.join(os.tmpdir(), 'crowi-test-uploads-'));
-  crowi.getPlugins().active.storage = createLocalDriver({ rootDir: uploadRoot });
+  const bootedStorage = crowi.getPlugins().active.storage;
+  if (!bootedStorage) throw new Error('[test-harness] setup.ts: no storage driver is active after boot');
+  Object.assign(bootedStorage, createLocalDriver({ rootDir: uploadRoot }));
 
   // The boot has built every collection and index by now and no test has run, so this is the shape later files on
   // every worker are emptied back to (`worker-db.js`).

@@ -37,11 +37,14 @@ export {
   type ExecuteSaveInput,
   type ExecuteSaveResult,
 } from './save-flow';
+export { createLiveWriter, type LiveWriteAvoid, type LiveWriteInput } from './live-write';
+export { createLiveReadNotifier, type LiveReadNotifyInput } from './live-read';
+export { mergeThreeWay, dropsAbsorbedInput } from './live-merge';
 export { createCompactor, type Compactor, type CreateCompactorDeps, type CompactPageResult, type SaveCheckpointOutcome } from './compaction';
 export { createContributorsTracker, type ContributorsTracker } from './contributors';
 export { createDocBaseRevisionStore, type DocBaseRevisionStore } from './doc-base-revision';
 export { type PresenceHooks, noopPresenceHooks } from './presence';
-export { CONTENT_FIELD } from './yjs-doc';
+export { CONTENT_FIELD, normalizeBodyNewlines } from './yjs-doc';
 export { payloadToUint8Array } from './yjs-payload';
 
 // Hook factories — exported so the host can compose alternate

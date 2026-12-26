@@ -13,6 +13,7 @@ import { CollabForceReloadDialog } from '@/components/editor/collab-force-reload
 import { CollabPresenceAvatars } from '@/components/editor/collab-presence-avatars';
 import { CollabSameBlockWarning } from '@/components/editor/collab-same-block-warning';
 import { CollaborativeMarkdownEditor, type CollabSession, useCollabSession } from '@/components/editor/collaborative-markdown-editor';
+import { type LiveEditPane, type LiveEditRequest, useLiveEditActivity } from '@/components/editor/live-edit-activity';
 import { MarkdownEditor, type MarkdownEditorHandle } from '@/components/editor/markdown-editor';
 import { MarkdownPreview } from '@/components/editor/markdown-preview';
 import { usePageAccessEntry } from '@/components/editor/page-access-entry';
@@ -262,6 +263,8 @@ function EditorShell({
   // when this user had unsaved edits in it. Read through refs: the capture runs synchronously inside the provider
   // teardown, before any React state from this render could be trusted.
   const realtimeDirtyRef = useRef(false);
+  // Embedded artifacts are attachments of a saved page, so the create flow's preview shows them as links.
+  const embeddedArtifactPage = pageId ? { pageId, pagePath } : undefined;
   // A body-save problem wins over a visibility problem; the grant error is shown only while the body has nothing to say.
   const shownFeedback: Feedback | null = feedback ?? (grantControl?.error != null ? { kind: 'error', message: grantControl.error } : null);
   const captureRef = useRef<(pageId: string, text: string) => { kept: boolean }>(captureRecoveryBeforeDispose);
@@ -761,6 +764,14 @@ function EditorShell({
   // live `getScrollDOM()` each event — no per-remount rebind signal needed.
   useScrollSync({ editorRef: wideEditorRef, previewRef: widePreviewScrollRef, enabled: isWide });
 
+  // Writes and reads from outside the editor, received once for both panes.
+  const visiblePane: LiveEditPane | null = isWide ? 'wide' : narrowTab === 'editor' ? 'narrow' : null;
+  const liveActivity = useLiveEditActivity({
+    yText: realtimePageId ? session.yText : null,
+    subscribeStateless: session.subscribeStateless,
+    visiblePane,
+  });
+
   // Editor-QoL: auto-focus + caret-to-end for the brand-new draft flow.
   // `yText` goes non-null the instant the Hocuspocus provider is built
   // (before the seeded `# title\n\n` syncs from the server), so focusing
@@ -839,6 +850,7 @@ function EditorShell({
                 localClientId={session.awareness?.clientID ?? null}
                 viewers={presenceViewers}
                 selfUserId={selfUserId}
+                tools={liveActivity.tools}
               />
             )}
             {/* Close (was the footer Cancel button): X in the top-right
@@ -895,8 +907,10 @@ function EditorShell({
             // same `session`'s stateless fan-out, so attaching twice
             // would fire the handler twice for one broadcast.
             onForceReload={handleForceReload}
+            liveEdit={liveActivity.request}
+            liveEditPane="wide"
           />
-          <PreviewPane source={body} scrollRef={widePreviewScrollRef} active={isWide} />
+          <PreviewPane source={body} scrollRef={widePreviewScrollRef} active={isWide} embeddedArtifactPage={embeddedArtifactPage} />
         </div>
         <Tabs value={narrowTab} onValueChange={(v) => setNarrowTab(v as 'editor' | 'preview')} className="flex h-full min-h-0 flex-col md:hidden">
           <TabsList className="w-full shrink-0">
@@ -917,10 +931,12 @@ function EditorShell({
               realtimePageId={realtimePageId ?? null}
               session={realtimePageId ? session : null}
               onReadonlyChange={onReadonlyChange}
+              liveEdit={liveActivity.request}
+              liveEditPane="narrow"
             />
           </TabsContent>
           <TabsContent value="preview" forceMount className="mt-2 min-h-0 flex-1 data-[state=inactive]:hidden">
-            <PreviewPane source={body} active={!isWide && narrowTab === 'preview'} />
+            <PreviewPane source={body} active={!isWide && narrowTab === 'preview'} embeddedArtifactPage={embeddedArtifactPage} />
           </TabsContent>
         </Tabs>
       </main>
@@ -1056,6 +1072,9 @@ interface EditorPaneProps {
    * handler twice for one server-side broadcast.
    */
   onForceReload?: (reason?: string) => void;
+  /** A write from outside the editor to show in this pane. */
+  liveEdit?: LiveEditRequest | null;
+  liveEditPane?: LiveEditPane;
 }
 
 const EditorPane = function EditorPane({
@@ -1067,6 +1086,8 @@ const EditorPane = function EditorPane({
   session,
   onReadonlyChange,
   onForceReload,
+  liveEdit,
+  liveEditPane,
   ref,
 }: EditorPaneProps & { ref: React.Ref<MarkdownEditorHandle> }) {
   // Same className for both branches so layout + scroll behaviour
@@ -1095,6 +1116,8 @@ const EditorPane = function EditorPane({
         onYTextChange={onChange}
         onReadonlyChange={onReadonlyChange}
         onForceReload={onForceReload}
+        liveEdit={liveEdit}
+        liveEditPane={liveEditPane}
       />
     );
   }
@@ -1125,9 +1148,11 @@ function PreviewPane({
   source,
   active = true,
   scrollRef,
+  embeddedArtifactPage,
 }: {
   source: string;
   active?: boolean;
+  embeddedArtifactPage?: { pageId: string; pagePath: string };
   /**
    * Forwarded to the scroll container so `useScrollSync` can attach
    * a `scroll` listener and walk `[data-source-line]` markers
@@ -1142,7 +1167,7 @@ function PreviewPane({
     // `scroll-auto` overrides the global `<html class="scroll-smooth">`
     // for the same reason as the editor side — see the EditorPane note.
     <div ref={scrollRef} className="border-input bg-background h-full min-h-0 scroll-auto overflow-auto rounded-md border p-4">
-      <MarkdownPreview source={source} active={active} linkCardEnabled={linkCardEnabled} />
+      <MarkdownPreview source={source} active={active} linkCardEnabled={linkCardEnabled} embeddedArtifactPage={embeddedArtifactPage} />
     </div>
   );
 }

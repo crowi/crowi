@@ -32,14 +32,11 @@ import {
   getSeenUsersRoute,
   getWatchStatusRoute,
   IDEMPOTENCY_KEY_PATTERN,
-  LIST_PAGES_PREFIX_LIMIT,
-  LIST_PAGES_PREFIX_OFFSET,
   likePageRoute,
   listPageChildrenRoute,
   listPagesRoute,
   movePagePreviewRoute,
   PAGE_OPERATION_REQUIREMENTS,
-  type PageCallerAccess,
   type PageContentType,
   PageGrantEnum,
   renamePageRoute,
@@ -52,10 +49,10 @@ import {
   setPageGrantRoute,
   setWatchStatusRoute,
   trashPagePreviewRoute,
-  type UserPublic,
   unlikePageRoute,
   updatePageRoute,
 } from '@crowi/api-contract';
+import type { LiveWriteAvoid } from '@crowi/collab';
 import Debug from 'debug';
 import type { Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
@@ -67,29 +64,26 @@ import {
   type ArtifactInputSource,
   ArtifactInternalError,
   type ArtifactWriteFailure,
-  getArtifactRejectionMessage,
   ingestHtmlArtifact,
   sanitizeArtifactTarget,
-  selectArtifactDiagnosticCode,
 } from 'src/artifact/ingest';
 import { type ArtifactPolicySnapshot, isArtifactWriteEnabled, resolveArtifactPolicySnapshot } from 'src/artifact/policy';
+import { AI_D03_DELIVERY_NOT_CONFIGURED, artifactWriteRejectionBody } from 'src/artifact/write-rejection';
 import type Crowi from 'src/crowi';
+import { guarded } from 'src/models/authorization-model-support';
 import { readAuthorizationOperationByIdentity } from 'src/models/authorization-operation';
 import {
   type CreatePageOptions,
-  creatorPageListMatch,
   isTransitionalPageStatus,
   PageContentTypeConflictError,
   type PageDocument,
   type PageModel,
-  readStartWithPageListMatch,
   STATUS_DELETED,
   STATUS_PUBLISHED,
 } from 'src/models/page';
 import type { PageHistoryOperationDocument } from 'src/models/page-history-operation';
-import { DECISION_PAGE_FIELDS } from 'src/models/page-read-evidence';
-import type { SeenDocument } from 'src/models/seen';
 import type { UserDocument } from 'src/models/user';
+import { resolveLiveActor } from 'src/service/live-actor';
 import { getActivationSnapshot } from 'src/service/page-access/activation-snapshot';
 import { createAdminAuthorizationDispatcher } from 'src/service/page-access/admin-operations';
 import { isAuthorizationFrozenError } from 'src/service/page-access/cutover-state';
@@ -116,16 +110,8 @@ import {
   toMovePreview,
 } from 'src/service/page-access/move-preview';
 import { runLegacyVisibilityOperation } from 'src/service/page-access/mutation-operations';
-import { findReachableRevision, populateCanonicalRevisions } from 'src/service/page-access/revision-reachability';
-import { readRequestAuthority } from 'src/service/page-authorization-evaluator';
-import {
-  authorizePageRead,
-  createCallerAccessNullReporter,
-  type PageViewer,
-  projectViewerCallerAccess,
-  readCallerAccessForPages,
-  readViewer,
-} from 'src/service/page-authorization-read';
+import { findReachableRevision, requireRevisionReaderSnapshot, revisionReachabilityClause } from 'src/service/page-access/revision-reachability';
+import { type PageVersionEvidence, readRequestAuthority } from 'src/service/page-authorization-evaluator';
 import { authorizeCreateScope, authorizePageMutation, userPageCreation, withPageWriteAuthorization } from 'src/service/page-authorization-write';
 import { type ArtifactPreWriteAccepted, validatedStoredContentType } from 'src/service/page-body-write';
 import { renamePageCommand } from 'src/service/page-history/commands/rename';
@@ -140,42 +126,47 @@ import {
   resolvePageHistoryOperation,
 } from 'src/service/page-history/operation';
 import { toPageHistoryEventSource } from 'src/service/page-history/page-event-command';
-import { PAGE_LIST_PAGE_SELECT, PAGE_LIST_REVISION_SELECT } from 'src/util/page-list-projection';
-import {
-  computeRevisionRenderArtifactsAsync,
-  type EnrichedPage,
-  isPopulatedRevision,
-  pageToListRowResponse,
-  pageToResponse,
-  populatePageRelationData,
-} from 'src/util/page-response';
+import { classifyPageReadError } from 'src/service/page-read-authorizer';
+import type { SetPageLike } from 'src/service/page-like';
+import type { GetSeenUsers, GetWatchStatus } from 'src/service/page-relations-read';
+import type { ListPagesByCreator } from 'src/service/creator-page-list';
+import type { ListPageChildren } from 'src/service/page-children';
+import type { MarkPageSeen } from 'src/service/page-seen-write';
+import type { SetWatchStatus } from 'src/service/page-watch-write';
+import { type ListPagesByPath, selectPageListMode } from 'src/service/page-list';
+import type { GetPageView, RecordRecentlyViewedPage } from 'src/service/page-view';
+import { type EnrichedPage, pageToResponse, populatePageRelationData } from 'src/util/page-response';
 import { indexPageInSearchById } from 'src/util/page-search-index';
 import { createRateLimiter } from 'src/util/rate-limit';
 import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
-import { escapeRegExp } from 'src/util/regex';
+import { withRequiredRevisionForResponse } from 'src/util/page-view-response';
 import { pickRenderedAstShape, varyOnAstVersion } from 'src/util/rendered-ast-negotiation';
-import { actorFromUser, isValidObjectId, loadGrantedPage, toUserPublic } from 'src/util/ts-rest-helpers';
+import { isValidObjectId } from 'src/util/ts-rest-helpers';
 
 import type { CrowiHonoBindings, CrowiRouteApp } from '../app';
 import { withRateLimit } from '../middleware/rate-limit';
 import { applyScope } from '../middleware/require-scope';
 
 import { callerCredentialOf } from './_helpers/caller-credential';
-import { IDEMPOTENCY_KEY_REQUIRED_BODY, INTERNAL_ERROR_BODY, INVALID_PAGE_ID_BODY, PAGE_NOT_FOUND_BODY, PAGE_WRITE_NOT_GRANTED_BODY } from './_helpers/errors';
+import {
+  IDEMPOTENCY_KEY_REQUIRED_BODY,
+  INTERNAL_ERROR_BODY,
+  INVALID_PAGE_ID_BODY,
+  PAGE_NOT_FOUND_BODY,
+  PAGE_NOT_GRANTED_BODY,
+  PAGE_WRITE_NOT_GRANTED_BODY,
+} from './_helpers/errors';
 import { creationCancelledBody, creationConflictBody, creationPendingBody, creationReceiptBody } from './page-creation-responses';
 import { answerOutcome, answerRefusal, hierarchyConflictBody, sendHierarchyAnswer } from './page-hierarchy-responses';
+import { handlePageChildren } from './page-children';
+import { handleCreatorPageList, handlePageList, validateListPagesQuery } from './page-list';
+import { handleSeenUsers, handleWatchStatus } from './page-relations-read';
+import { handlePageLike, handlePageSeenWrite, handleWatchStatusWrite } from './page-relations-write';
+import { finishPageViewResponse, handlePageView } from './page-view';
 
 const debug = Debug('crowi:hono:handlers:page');
 
 const VALID_GRANTS: number[] = Object.values(PageGrantEnum);
-
-const DIRECT_READ = { deniedRead: 'forbidden' } as const;
-
-const EMPTY_ACCESS: ReadonlyMap<string, PageCallerAccess | null> = new Map();
-
-const PAGE_NOT_GRANTED_BODY = {
-  error: { code: 'PAGE_NOT_GRANTED' as const, message: 'Page is not granted for the user' as const },
-};
 
 const PAGE_LINK_SHARE_UNAVAILABLE_BODY = {
   error: { code: 'PAGE_LINK_SHARE_UNAVAILABLE' as const, message: 'This shared link is no longer available' as const },
@@ -211,6 +202,90 @@ const PAGE_GRANT_RETRY_MESSAGE = 'The page visibility could not be changed right
 const pageRevisionConflictBody = () => ({
   error: { code: 'PAGE_REVISION_ERROR' as const, message: 'Revision error.' },
 });
+
+/** How many runs of lines the message spells out; `details` carries them all. */
+const LIVE_EDIT_CONFLICT_MESSAGE_RANGES = 5;
+
+/**
+ * The 409 of a write that overlapped unsaved typing. With `avoid`, the lines are written into `message` as well, so a
+ * client that shows only `code` and `message` (the MCP tool, the CLI) still tells the writer where not to write. Only
+ * line numbers and a revision id go out: never the unsaved text, the body sent, or who is editing.
+ */
+const pageLiveEditConflictBody = (avoid?: LiveWriteAvoid) => {
+  if (!avoid) {
+    return {
+      error: {
+        code: 'PAGE_LIVE_EDIT_CONFLICT' as const,
+        message:
+          'The change overlaps edits by someone else, so nothing was written. Read the page again and retry. If it fails again, their unsaved edits may be spread over much of the page: wait until they save.',
+      },
+    };
+  }
+  const avoidLines = avoid.lines.map(({ start, end }) => ({ start, end }));
+  const shown = avoidLines.slice(0, LIVE_EDIT_CONFLICT_MESSAGE_RANGES).map(({ start, end }) => (start === end ? `${start}` : `${start}-${end}`));
+  const more = avoidLines.length > LIVE_EDIT_CONFLICT_MESSAGE_RANGES ? ' and more' : '';
+  return {
+    error: {
+      code: 'PAGE_LIVE_EDIT_CONFLICT' as const,
+      message:
+        `Someone is editing lines ${shown.join(', ')}${more} of revision ${avoid.revisionId} and has not saved, so nothing was written. ` +
+        'Reading the page again does not show their edits. Send the change again without touching those lines or inserting between them, or wait until they save.',
+      details: { revisionId: avoid.revisionId, avoidLines, truncated: avoid.truncated },
+    },
+  };
+};
+
+const pageLiveWriteNotSavedBody = () => ({
+  error: {
+    code: 'PAGE_LIVE_WRITE_NOT_SAVED' as const,
+    message:
+      'The change was applied to the document being edited, but no revision was saved. Send the same request again; if it answers 409, read the page first.',
+  },
+});
+
+/** The base Revision's body and what its live write sent, under the base's reachability; null when it has none. */
+async function loadLiveWriteBase(crowi: Crowi, evidence: Readonly<PageVersionEvidence>) {
+  if (evidence.revision === null) return null;
+  requireRevisionReaderSnapshot(crowi);
+  const Revision = crowi.model('Revision');
+  const row = (await guarded('revision', () =>
+    Revision.collection.findOne(
+      { $and: [{ _id: evidence.revision, page: evidence.pageId, liveWriteBase: { $type: 'string' } }, revisionReachabilityClause(evidence)] },
+      { projection: { body: 1, liveWriteBase: 1, savedBy: 1, editVia: 1 }, readPreference: 'primary' },
+    ),
+  )) as { body?: unknown; liveWriteBase?: unknown; savedBy?: unknown; editVia?: unknown } | null;
+  if (!row || typeof row.body !== 'string' || typeof row.liveWriteBase !== 'string') return null;
+  return { body: row.body, liveWriteBase: row.liveWriteBase, savedBy: String(row.savedBy), editVia: row.editVia };
+}
+
+/**
+ * The body an ordinary write stores over a Revision made by a live write (RFC-0003 Supplement G3). That Revision also
+ * holds what others had typed, which its own writer may never have read: the writer's next body is merged against what
+ * it sent then. `null` when the write would wipe that input out. Anyone else read the saved body, so theirs is stored
+ * as sent. When the stored body differs from the one sent, what was sent comes back as `liveWriteBase`, so the write
+ * after this one is protected the same way.
+ */
+async function mergeOverLiveWrite(
+  crowi: Crowi,
+  evidence: Readonly<PageVersionEvidence>,
+  write: Readonly<{ body: string; userId: string; editVia: string }>,
+): Promise<Readonly<{ body: string; liveWriteBase?: string }> | null> {
+  const asSent = { body: write.body };
+  if (write.body === '') return asSent;
+  const saved = await loadLiveWriteBase(crowi, evidence);
+  if (!saved || saved.savedBy !== write.userId || saved.editVia !== write.editVia) return asSent;
+  // Loaded lazily: the package entry also loads the collab engine (see `collab/attach.ts`).
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { dropsAbsorbedInput, mergeThreeWay, normalizeBodyNewlines } = require('@crowi/collab') as typeof import('@crowi/collab');
+  const liveWriteBase = normalizeBodyNewlines(saved.liveWriteBase);
+  const body = normalizeBodyNewlines(saved.body);
+  const theirs = normalizeBodyNewlines(write.body);
+  const merged = await mergeThreeWay({ base: liveWriteBase, ours: body, theirs });
+  if (merged.kind === 'clean') return { body: merged.merged, liveWriteBase: merged.merged === theirs ? undefined : theirs };
+  // The writer may have read the saved body and built on it: then its body stands, unless it wipes that input out. A
+  // comparison too large to make counts as wiping it out.
+  return dropsAbsorbedInput({ liveWriteBase, body, theirs }) ? null : asSent;
+}
 
 // §6 — shared 400 body for the `/x` ↔ `/x/` twin-creation guard, used by both
 // the create and rename paths so the message stays identical.
@@ -293,7 +368,6 @@ async function executeSubtreeRename(
 
 const AI_D01_CONTENT_TYPE_INVALID: ArtifactWriteFailure = { ruleId: 'AI-D01', reason: 'CONTENT_TYPE_INVALID', httpStatus: 400 };
 const AI_D02_CONTENT_TYPE_CONFLICT: ArtifactWriteFailure = { ruleId: 'AI-D02', reason: 'CONTENT_TYPE_CONFLICT', httpStatus: 400 };
-const AI_D03_DELIVERY_NOT_CONFIGURED: ArtifactWriteFailure = { ruleId: 'AI-D03', reason: 'ARTIFACT_DELIVERY_NOT_CONFIGURED', httpStatus: 422 };
 
 function isArtifactWriteFailure(value: PageContentType | ArtifactWriteFailure): value is ArtifactWriteFailure {
   return typeof value !== 'string';
@@ -331,29 +405,6 @@ async function ingestArtifactBodyForWrite(
   const result = await ingestHtmlArtifact(input, options);
   if (!result.ok) return result.rejection;
   return Buffer.from(result.bytes).toString('utf8');
-}
-
-/**
- * `ArtifactWriteFailure` -> the wire `ArtifactWriteRejectionSchema`
- * envelope. `message` comes ONLY from the fixed tables — never a
- * parser/library message or author content — and `diagnosticCode` is kept
- * only when it is valid for the failure's reason.
- */
-function artifactWriteRejectionBody(failure: ArtifactWriteFailure): ArtifactWriteRejection {
-  const diagnosticCode = selectArtifactDiagnosticCode(failure.reason, failure.diagnosticCode);
-  return {
-    error: {
-      code: 'ARTIFACT_WRITE_REJECTED',
-      reason: failure.reason,
-      ruleId: failure.ruleId,
-      ...(diagnosticCode === undefined ? {} : { diagnosticCode }),
-      message: getArtifactRejectionMessage(failure.reason, diagnosticCode),
-      // Ingest already emits a bounded identifier; re-checking at this
-      // boundary keeps a future rule that forgets the bound from leaking
-      // author content into the response or the log.
-      target: sanitizeArtifactTarget(failure.target),
-    },
-  };
 }
 
 /**
@@ -430,35 +481,21 @@ function classifyArtifactModelError(err: unknown, action: string): ArtifactModel
   return undefined;
 }
 
-export const registerPageRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
+export const registerPageRoutes = (
+  app: CrowiRouteApp,
+  crowi: Crowi,
+  reads: Readonly<{
+    getSeenUsers: GetSeenUsers;
+    getWatchStatus: GetWatchStatus;
+    getPageView: GetPageView;
+    recordRecentlyViewedPage: RecordRecentlyViewedPage;
+    listPagesByPath: ListPagesByPath;
+    listPagesByCreator: ListPagesByCreator;
+    listPageChildren: ListPageChildren;
+  }>,
+  writes: Readonly<{ setPageLike: SetPageLike; setWatchStatus: SetWatchStatus; markPageSeen: MarkPageSeen }>,
+) => {
   const Page = crowi.model('Page');
-  const User = crowi.model('User');
-  const Watcher = crowi.model('Watcher');
-  const Like = crowi.model('Like');
-  const Seen = crowi.model('Seen');
-  const Activity = crowi.model('Activity');
-
-  // D-6/F-1: post-write existence guard shared by like/unlike/seen — a
-  // hard delete can race between `loadGrantedPage` and the relation
-  // write. Primary-pinned (spec D-2/D-6): a secondary read could still
-  // see the just-deleted Page as present.
-  const pageStillExists = async (pageId: Types.ObjectId): Promise<boolean> => (await Page.countDocuments({ _id: pageId }).read('primary').exec()) > 0;
-
-  // `GET /pages/list`'s portal occupancy: true only when the Page at `path` is a redirect stub the caller may
-  // read as a point read. The portal lookup's own read filter drops stubs, so without this a listing could not
-  // tell "nothing here" from "a stub the caller can follow" and would offer to create over it. Every other
-  // outcome — no Page, a real Page, an unreadable one, a failed read — is false, so a hidden Page is
-  // indistinguishable from an absent one.
-  const isOccupiedByReadableStub = async (path: string, user: UserDocument): Promise<boolean> => {
-    try {
-      // eslint-disable-next-line no-restricted-syntax -- decided by authorizePageRead right below; only a boolean leaves this helper
-      const page = await Page.findOne({ path }).select(DECISION_PAGE_FIELDS).exec();
-      if (!page || page.redirectTo == null) return false;
-      return (await authorizePageRead(crowi, page, user._id, 'read', { lifecycle: 'any' })) === 'allow';
-    } catch {
-      return false;
-    }
-  };
 
   // M-4: a new delete / rename / restore needs `manage` on the Page (over every lifecycle, so a trashed Page can be
   // restored). A replay or resume of the caller's own matching operation is the continuation of an accepted request
@@ -646,30 +683,6 @@ export const registerPageRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   });
   app.use('/pages/link-access', linkAccessRateLimitMiddleware);
 
-  /**
-   * Build the seen-users response from Seen relation rows (D-1). `seenRows`
-   * must already be the FULL unbounded set for the page — `seenUsersCount`
-   * is this array's length, never a separate (possibly `limit`-shrunk)
-   * count query. `limit`, when given, slices the already `_id`-ascending
-   * rows (`Seen.findByPageId`'s default sort) BEFORE populating — the
-   * final wire order is then whatever `User.findUsersByIds` returns
-   * (`createdAt` desc, active-only), independent of the Seen row order.
-   */
-  const buildSeenUsersResponse = async (seenRows: SeenDocument[], limit?: number) => {
-    const seenUsersCount = seenRows.length;
-
-    if (seenUsersCount === 0) {
-      return { seenUsers: [] as UserPublic[], seenUsersCount };
-    }
-
-    const rowsToFetch = limit !== undefined ? seenRows.slice(0, limit) : seenRows;
-    const populated = (await User.findUsersByIds(rowsToFetch.map((row) => row.user))) as UserDocument[];
-    return {
-      seenUsers: populated.map(toUserPublic),
-      seenUsersCount,
-    };
-  };
-
   return (
     app
       // --------------------------------------------------------------
@@ -681,74 +694,47 @@ export const registerPageRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
 
         debug('getPage called with:', { path, page_id, revision_id, userId: user._id });
 
-        if (!path && !page_id) {
-          return c.json(PAGE_NOT_FOUND_BODY, 404);
-        }
         // Answering with the latest body instead would pass it off as the requested revision.
         if (revision_id && !Types.ObjectId.isValid(revision_id)) {
           return c.json(PAGE_NOT_FOUND_BODY, 404);
         }
 
         try {
-          let page: PageDocument | null = null;
-
           // page_id takes precedence over path (legacy controller order). A live Page the caller may not read
           // answers 403: it occupies its path whether or not it is shown, so this read cannot hide it.
-          if (page_id) {
-            page = await Page.findPageByIdAndGrantedUser(page_id, user, DIRECT_READ, revision_id || null);
-          } else if (path) {
-            page = await Page.findPage(path, user, revision_id || null, false, DIRECT_READ);
-          }
-
-          if (!page) {
-            return c.json(PAGE_NOT_FOUND_BODY, 404);
-          }
-
-          // Decided on the document the read returned (its captured evidence), never on the enriched copy.
-          const accessById = await readCallerAccessForPages(crowi, [page], user._id, callerCredentialOf(c));
-          const access = accessById.get(page._id.toHexString()) ?? null;
-
-          const enrichedPage = await enrichOne(crowi, page, user);
-          const pageResponse = pageToResponse(enrichedPage, { withMeta: true, withRenderedAst: true, access });
-
-          // On-the-fly fallback for legacy revisions — one pipeline run
-          // produces both meta + renderedAst, stored values win on merge.
-          // RFC-0020 §1 — artifact HTML must never reach the Markdown
-          // renderer; the selected Revision's own kind decides, not the
-          // Page's top-level hint (current/historical/portal detail alike).
-          if (pageResponse.revision && isPopulatedRevision(page.revision) && (page.revision.contentType ?? 'markdown') === 'markdown') {
-            const { meta, renderedAst, renderedAstArtifactKey } = await computeRevisionRenderArtifactsAsync(
-              crowi,
-              page.revision.meta,
-              page.revision.renderedAst,
-              page.revision.body,
-              actorFromUser(user),
-              page.revision.rendererVersion,
-              page._id?.toString(),
-            );
-            pageResponse.revision.meta = meta;
-            // RFC-0023 §9 — envelope for `X-Crowi-Ast-Version: 1`
-            // declarants, verbatim bare Root for everyone else.
-            pageResponse.revision.renderedAst = pickRenderedAstShape(c.get('astVersion'), renderedAst);
-            pageResponse.revision.renderedAstArtifactKey = renderedAstArtifactKey;
-          }
+          const result = await handlePageView(
+            {
+              pageId: page_id,
+              path,
+              revisionId: revision_id,
+              actorId: user._id.toString(),
+              credential: callerCredentialOf(c),
+              astVersion: c.get('astVersion'),
+            },
+            reads.getPageView,
+            pickRenderedAstShape,
+          );
+          if (result.status === 404) return c.json(result.body, 404);
+          if (result.status === 403) return c.json(result.body, 403);
           varyOnAstVersion(c);
 
-          // Fire-and-forget recently-viewed touch — Redis hiccups must
-          // not block the page read.
-          crowi.lru.add(user._id.toString(), page._id.toString())?.catch?.((err: unknown) => {
-            debug('lru.add failed (non-fatal):', err);
-          });
-
-          return c.json({ page: pageResponse }, 200);
+          // Fire-and-forget recently-viewed touch — Redis hiccups must not block the page read.
+          return finishPageViewResponse(
+            () => c.json({ page: withRequiredRevisionForResponse(result.body.page) }, 200),
+            reads.recordRecentlyViewedPage,
+            user._id.toString(),
+            result.pageId,
+            (err) => debug('lru.add failed (non-fatal):', err),
+          );
         } catch (err) {
           const error = err as Error;
           debug('Error fetching page:', error.message);
 
-          if (error.message === 'Page not found' || error.name === 'Crowi:Page:NotFound') {
+          const refusal = classifyPageReadError(err);
+          if (refusal === 'hidden') {
             return c.json(PAGE_NOT_FOUND_BODY, 404);
           }
-          if (error.message === 'Page is not granted for the user') {
+          if (refusal === 'forbidden') {
             return c.json(PAGE_NOT_GRANTED_BODY, 403);
           }
           // feature-live-page-sync-reconcile — anything else (e.g. a
@@ -767,286 +753,43 @@ export const registerPageRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
       // --------------------------------------------------------------
       .openapi(listPagesRoute, async (c) => {
         const user = c.get('user');
-        const { path, user: userParam, limit, offset, include_deleted, sort, order, revision_id, path_prefix } = c.req.valid('query');
-        // Mongoose sort direction: 1 ascending, -1 descending.
-        const sortDir = order === 'asc' ? 1 : -1;
+        const query = c.req.valid('query');
+        const { limit, offset, sort, order } = query;
 
-        // Combination / range checks that a single-field schema cannot
-        // express. They run before any DB read, in a fixed order with fixed
-        // messages (the input is never echoed back).
-        if (path_prefix !== undefined) {
-          const reject = (message: string) => c.json({ error: { code: 'VALIDATION_ERROR' as const, message } }, 400);
-          if (path !== undefined || userParam !== undefined || revision_id !== undefined) {
-            return reject('path_prefix cannot be combined with path, user, or revision_id');
-          }
-          if (include_deleted) {
-            return reject('path_prefix does not support include_deleted=true');
-          }
-          const L = LIST_PAGES_PREFIX_LIMIT;
-          const O = LIST_PAGES_PREFIX_OFFSET;
-          if (!Number.isSafeInteger(limit) || limit < L.min || limit > L.max) {
-            return reject(`limit must be an integer between ${L.min} and ${L.max}`);
-          }
-          if (!Number.isSafeInteger(offset) || offset < O.min || offset > O.max) {
-            return reject(`offset must be an integer between ${O.min} and ${O.max}`);
-          }
-        }
+        // Combination / range checks that a single-field schema cannot express. They run before any authorization or
+        // database read.
+        const invalid = validateListPagesQuery(query);
+        if (invalid) return c.json(invalid, 400);
 
-        // Force-enable include_deleted for /trash and /trash/<sub> requests so
-        // the legacy deletedPageListShow semantics are preserved even when
-        // the client omits the query flag.
-        const isTrashPath = !!path && (path === '/trash' || path.startsWith('/trash/'));
-        const includeDeletedPage = include_deleted || isTrashPath;
-
-        debug('listPages called with:', { path, user: userParam, limit, offset, includeDeletedPage, userId: user._id });
+        const selection = selectPageListMode(query);
+        debug('listPages called with:', { path: query.path, user: query.user, limit, offset, lifecycle: selection.lifecycle, userId: user._id });
 
         try {
-          let pages: PageDocument[] = [];
-          let portalPage: PageDocument | null = null;
-          // §4 — when listing a portal path (`/foo/`) that has no portal
-          // document of its own, surface the content page sitting at the
-          // stripped path (`/foo`) so the list view can offer "portalize
-          // this page" instead of "Create Portal". Mutually exclusive with
-          // `portalPage`. Only ever set in the path branch below.
-          let contentPage: PageDocument | null = null;
-          // feature-profile-stats-and-page-total — the exact count of
-          // `pages`' full (unpaginated) set, always set below regardless of
-          // which branch runs. Each branch's count query shares the SAME
-          // match conditions as its `find()`, so `total` never drifts from
-          // what the client can actually page through.
-          let total = 0;
-          // Whether a redirect stub the caller may read sits at the listed path itself. Only the portal-bearing
-          // branches (a path outside trash, and the root) ever set it; everywhere else, and on any failure, the
-          // answer is false, the same as an absent or unreadable Page.
-          let portalPathOccupied = false;
-
-          // The listing and its count share one viewer; the portal / content lookups share a second, created
-          // only by the branches that show them, on the listing viewer's snapshot rather than a second resolution.
-          const listViewer = await readViewer(crowi, user._id, 'read', { lifecycle: includeDeletedPage ? 'any' : 'live' });
-          // Memoized: the portal and content pages are projected with the very viewer object that selected them.
-          let portalViewerOnce: Promise<PageViewer> | null = null;
-          const portalViewer = () => {
-            portalViewerOnce ??= readViewer(crowi, user._id, 'read', { lifecycle: 'any' }, listViewer);
-            return portalViewerOnce;
-          };
-
-          if (userParam) {
-            // List pages by creator.
-            const targetUser = await User.findById(userParam);
-            if (!targetUser) {
-              return c.json(
-                {
-                  pages: [],
-                  pager: { prev: null, next: null, offset: 0 },
-                  portalPage: null,
-                  total: 0,
-                  portalPathOccupied: false,
-                },
-                200,
-              );
-            }
-
-            // The creator listing keeps its own createdAt-desc order
-            // (the profile surface has no sort control); the `sort`/`order`
-            // query only drives the path + root directory listings below.
-            // `find` and `count` share `creatorPageListMatch` — the same
-            // match `findListByCreator` builds internally — and run in
-            // parallel (no id-exclusion dependency in this branch).
-            const creatorMatch = creatorPageListMatch(targetUser._id, listViewer);
-            const [rawPages, creatorTotal] = await Promise.all([
-              Page.findListByCreator(targetUser, { limit, offset, select: PAGE_LIST_PAGE_SELECT }, listViewer),
-              Page.countDocuments(creatorMatch),
-            ]);
-            pages = (await Page.populate(rawPages, [{ path: 'creator' }, { path: 'lastUpdateUser' }])) as unknown as PageDocument[];
-            total = creatorTotal;
-          } else if (path && path !== '/') {
-            // List pages by path. /trash subtrees skip findPortalPage to
-            // mirror the legacy deletedPageListShow which always rendered
-            // with page=null.
-            //
-            // portalPage / contentPage must be resolved BEFORE the pages
-            // find+count below: their ids need to fold into the SAME match
-            // both queries share (via `excludeIds` — see
-            // `readStartWithPageListMatch`), or a to-be-dropped row would still
-            // count against `skip`/`limit`, silently shrinking
-            // `pages.length` below `limit` while more rows remain — which
-            // collapses `pager.next` to `null` one page too early even
-            // though `total` is still correct. `total` must equal the final
-            // `pages` set exactly, so the same ids are excluded from both.
-            const viewer = isTrashPath ? null : await portalViewer();
-            const rawPortalPage = viewer ? await Page.findPortalPage(path, viewer, revision_id || null) : null;
-            portalPage = rawPortalPage ? ((await Page.populate(rawPortalPage, [{ path: 'creator' }, { path: 'lastUpdateUser' }])) as PageDocument) : null;
-
-            // §4 — a portal path (`/foo/`) with no portal document but a
-            // content page at the stripped path (`/foo`): resolve that
-            // content page (grant/draft-respecting; not-found → null) so the
-            // client can offer to portalize it. Skipped for /trash and when
-            // a real portal already exists (the two are exclusive).
-            if (viewer && !portalPage && path.endsWith('/')) {
-              const strippedPath = path.replace(/\/+$/, '');
-              if (strippedPath !== '') {
-                const rawContentPage = await Page.findPortalPage(strippedPath, viewer, null);
-                contentPage = rawContentPage
-                  ? ((await Page.populate(rawContentPage, [{ path: 'creator' }, { path: 'lastUpdateUser' }])) as PageDocument)
-                  : null;
-              }
-            }
-
-            if (viewer) portalPathOccupied = await isOccupiedByReadableStub(path, user);
-
-            // `find` and `count` run in parallel and share the exact same
-            // match: `findListByStartWith` builds it internally via
-            // `readStartWithPageListMatch(path, listViewer, { excludeIds })`
-            // — the same call made here for `count` — the same precedent as
-            // the creator branch above sharing `creatorPageListMatch`.
-            const excludedIds = [portalPage?._id, contentPage?._id].filter((id): id is Types.ObjectId => id != null);
-            const [rawPages, pathTotal] = await Promise.all([
-              Page.findListByStartWith(path, listViewer, { limit, offset, sort, desc: sortDir, excludeIds: excludedIds, select: PAGE_LIST_PAGE_SELECT }),
-              Page.countDocuments(readStartWithPageListMatch(path, listViewer, { excludeIds: excludedIds })),
-            ]);
-            pages = (await Page.populate(rawPages, [{ path: 'creator' }, { path: 'lastUpdateUser' }])) as unknown as PageDocument[];
-            total = pathTotal;
-          } else {
-            // List all pages the user can access (including path='/'): the
-            // list viewer's read filter alone, whose lifecycle already says
-            // whether trash is listed, narrowed by a literal prefix (escaped,
-            // start-anchored, case-sensitive) when one was requested.
-            const baseConditions = {
-              $and: [listViewer.readFilter, ...(path_prefix !== undefined ? [{ path: new RegExp(`^${escapeRegExp(path_prefix)}`) }] : [])],
-            };
-
-            // Same rationale as the path-prefix branch above: `portalPage`
-            // must be resolved before the pages find/count so its id can
-            // fold into the SAME match both share via `_id: $nin` —
-            // otherwise skip/limit would count the to-be-dropped portal row
-            // against `limit`, desyncing `pages.length` from
-            // `pager.next`/`total`. `path === '/'` is the only case in this
-            // branch that can resolve a `portalPage` (the path-omitted case
-            // leaves it `null`, so `conditions` below falls back to
-            // `baseConditions` unchanged).
-            if (path === '/') {
-              const rawPortalPage = await Page.findPortalPage(path, await portalViewer(), revision_id || null);
-              portalPage = rawPortalPage ? ((await Page.populate(rawPortalPage, [{ path: 'creator' }, { path: 'lastUpdateUser' }])) as PageDocument) : null;
-              portalPathOccupied = await isOccupiedByReadableStub(path, user);
-            }
-
-            const conditions = portalPage ? { ...baseConditions, _id: { $nin: [portalPage._id] } } : baseConditions;
-            const [rawPages, rootTotal] = await Promise.all([
-              // R-C: each row's revision is its own canonical pointer, attached only when reachable for it.
-              Page.find(conditions)
-                .select(PAGE_LIST_PAGE_SELECT)
-                .sort({ [sort]: sortDir })
-                .skip(offset)
-                .limit(limit)
-                .populate('creator')
-                .populate('lastUpdateUser')
-                .exec()
-                .then((found) => populateCanonicalRevisions(crowi, found, { author: true, select: PAGE_LIST_REVISION_SELECT })),
-              Page.countDocuments(conditions),
-            ]);
-            pages = rawPages;
-            total = rootTotal;
-          }
-
-          // The portal document of the listed path is surfaced separately
-          // as `portalPage` (rendered as the portal card / fallback
-          // header) — it must not also appear as a child row (its link
-          // would be a no-op: it's the page you're already on). Both
-          // branches above now exclude `portalPage`/`contentPage` ids at
-          // the match level (`_id: $nin`, shared with `count`) precisely so
-          // this never has anything to remove; these filters stay only as a
-          // defence-in-depth belt-and-suspenders in case a future branch
-          // resolves either page without threading the exclusion through.
-          if (portalPage) {
-            const portalId = String(portalPage._id);
-            pages = pages.filter((page) => String(page._id) !== portalId);
-          }
-          if (contentPage) {
-            const contentId = String(contentPage._id);
-            pages = pages.filter((page) => String(page._id) !== contentId);
-          }
-
-          // F-2: one batched enrichment call for every Page object this
-          // response carries (`pages` + `portalPage` + `contentPage`) —
-          // never one call per page. Positions are known (pages first,
-          // then portal, then content) so the result is split back by
-          // slicing rather than re-deriving an id map; `populatePageRelationData`
-          // guarantees the returned array mirrors the input 1:1 in order.
-          const relationTargets: PageDocument[] = [...pages];
-          const portalIndex = portalPage ? relationTargets.push(portalPage) - 1 : -1;
-          const contentIndex = contentPage ? relationTargets.push(contentPage) - 1 : -1;
-          const enrichedTargets = await populatePageRelationData(crowi, relationTargets, user);
-          const enrichedPages = enrichedTargets.slice(0, pages.length);
-          const enrichedPortalPage = portalIndex >= 0 ? enrichedTargets[portalIndex] : null;
-          const enrichedContentPage = contentIndex >= 0 ? enrichedTargets[contentIndex] : null;
-
-          const credential = callerCredentialOf(c);
-          const report = createCallerAccessNullReporter();
-          const portalTargets = [portalPage, contentPage].filter((page): page is PageDocument => page !== null);
-          const [listAccess, portalAccess] = await Promise.all([
-            pages.length > 0 ? projectViewerCallerAccess(crowi, listViewer, pages, credential, report) : EMPTY_ACCESS,
-            portalTargets.length > 0
-              ? portalViewer().then((viewer) => projectViewerCallerAccess(crowi, viewer, portalTargets, credential, report))
-              : EMPTY_ACCESS,
-          ]);
-          const accessOf = (map: ReadonlyMap<string, PageCallerAccess | null>, page: PageDocument | null) =>
-            page ? (map.get(page._id.toHexString()) ?? null) : null;
-
-          const pageResponses = enrichedPages.map((page, i) => pageToListRowResponse(page, accessOf(listAccess, pages[i])));
-          // The portal document is rendered as a full page (PageContent)
-          // by the web client, so — unlike the list rows — it needs
-          // `renderedAst`. Mirror the getPage detail path: emit meta +
-          // renderedAst and run the on-the-fly fallback so legacy /
-          // version-mismatched revisions still render instead of getting
-          // stuck on the "Rendering…" placeholder. List rows stay lean
-          // (no renderedAst) as before.
-          const portalPageResponse = enrichedPortalPage
-            ? pageToResponse(enrichedPortalPage, { withMeta: true, withRenderedAst: true, access: accessOf(portalAccess, portalPage) })
-            : null;
-          // RFC-0020 §1 — same Markdown-only gate as the getPage detail path.
-          if (
-            portalPageResponse?.revision &&
-            portalPage &&
-            isPopulatedRevision(portalPage.revision) &&
-            (portalPage.revision.contentType ?? 'markdown') === 'markdown'
-          ) {
-            const { meta, renderedAst, renderedAstArtifactKey } = await computeRevisionRenderArtifactsAsync(
-              crowi,
-              portalPage.revision.meta,
-              portalPage.revision.renderedAst,
-              portalPage.revision.body,
-              actorFromUser(user),
-              portalPage.revision.rendererVersion,
-              portalPage._id?.toString(),
+          if (selection.kind !== 'creator') {
+            // A path, the root, or the whole wiki: every read, projection and the pager come from the list service.
+            const body = await handlePageList(
+              { actorId: user._id.toHexString(), credential: callerCredentialOf(c), selection, window: { limit, offset, sort, order } },
+              reads.listPagesByPath,
+              c.get('astVersion'),
+              pickRenderedAstShape,
             );
-            portalPageResponse.revision.meta = meta;
-            // RFC-0023 §9 — same negotiation as the getPage detail path.
-            portalPageResponse.revision.renderedAst = pickRenderedAstShape(c.get('astVersion'), renderedAst);
-            portalPageResponse.revision.renderedAstArtifactKey = renderedAstArtifactKey;
+            varyOnAstVersion(c);
+            return c.json(body, 200);
           }
-          varyOnAstVersion(c);
 
-          // §4 — content page emitted lean (no renderedAst): the client uses
-          // it only to drive the portalize banner (id / path / revision id),
-          // never to render the page body.
-          const contentPageResponse = enrichedContentPage ? pageToResponse(enrichedContentPage, { access: accessOf(portalAccess, contentPage) }) : null;
-
-          const prev = offset > 0 ? Math.max(0, offset - limit) : null;
-          // `limit=0` asks for every row, so there is no next page.
-          const next = limit > 0 && offset + limit < total ? offset + limit : null;
-
-          return c.json(
+          // The profile surface has no sort control, so a creator listing keeps its createdAt-desc order.
+          const result = await handleCreatorPageList(
             {
-              pages: pageResponses,
-              pager: { prev, next, offset },
-              portalPage: portalPageResponse,
-              contentPage: contentPageResponse,
-              total,
-              portalPathOccupied,
-              ...(path_prefix !== undefined ? { appliedPathPrefix: path_prefix } : {}),
+              actorId: user._id.toHexString(),
+              userId: selection.userId,
+              lifecycle: selection.lifecycle,
+              window: { limit, offset },
+              credential: callerCredentialOf(c),
             },
-            200,
+            reads.listPagesByCreator,
           );
+          if (result.kind === 'ok') varyOnAstVersion(c);
+          return c.json(result.body, 200);
         } catch {
           // Fixed text only: the exception may carry query or page data.
           debug('Error listing pages');
@@ -1061,29 +804,15 @@ export const registerPageRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         const { path, depth } = c.req.valid('query');
         debug('listPageChildren called with:', { path, depth, userId: user._id });
         try {
-          const viewer = await readViewer(crowi, user._id, 'read', { lifecycle: 'live' });
-          const credential = callerCredentialOf(c);
-          const report = createCallerAccessNullReporter();
-          // Never rejects: a failure here nulls the output nodes' access and must not reach the scan catch below.
-          const projectAccess = async (pageIds: readonly Types.ObjectId[]): Promise<ReadonlyMap<string, PageCallerAccess | null>> => {
-            try {
-              const rows = await Page.find({ _id: { $in: pageIds }, $and: [viewer.readFilter] })
-                .select(DECISION_PAGE_FIELDS)
-                .lean<Record<string, unknown>[]>()
-                .exec();
-              const projected = await projectViewerCallerAccess(crowi, viewer, rows, credential, report);
-              return new Map(pageIds.map((id) => [id.toHexString(), projected.get(id.toHexString()) ?? null]));
-            } catch (err) {
-              report('reread-failed', err);
-              return new Map(pageIds.map((id) => [id.toHexString(), null]));
-            }
-          };
-          const children = await Page.findChildSegments(path, viewer, depth, { projectAccess });
-          return c.json({ children }, 200);
-        } catch (err) {
-          // Mirror listPages: a scan error collapses to an empty tree
-          // rather than 500 — the sidebar is non-critical chrome.
-          debug('Error listing page children:', (err as Error).message);
+          const body = await handlePageChildren(
+            { actorId: user._id.toHexString(), path, depth: depth === 2 ? 2 : 1, credential: callerCredentialOf(c) },
+            reads.listPageChildren,
+          );
+          return c.json(body, 200);
+        } catch {
+          // Mirror listPages: a failure collapses to an empty tree rather than 500, the sidebar being non-critical chrome.
+          // Fixed text only: the exception may carry query or page data.
+          debug('Error listing page children');
           return c.json({ children: [] }, 200);
         }
       })
@@ -1281,15 +1010,32 @@ export const registerPageRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
             async (attempt) => {
               let acceptedBody = body;
               let artifactPreWrite: ArtifactPreWriteAccepted | undefined;
+              let liveWriteBase: string | undefined;
+              const editVia = c.get('authContext').kind;
               if (attempt.contentType === 'artifact') {
                 const preWrite = await runArtifactPreWrite(crowi, body, 'author', { pageId: page_id });
                 if (!preWrite.ok) return { kind: 'artifact-rejected' as const, preWrite };
                 acceptedBody = preWrite.body;
                 artifactPreWrite = preWrite;
+              } else {
+                const userId = user._id.toHexString();
+                const collab = crowi.collabAttachment;
+                // Whether the write came through MCP is the private dispatch context's to say, never a request header's.
+                const actor = collab
+                  ? await resolveLiveActor(crowi, { user, authContext: c.get('authContext'), mcpUserAgent: c.get('dispatchAuth')?.userAgent }).catch(
+                      () => undefined,
+                    )
+                  : undefined;
+                const live = await collab?.writeLive({ pageId: page_id, userId, body, expectedRevisionId: revision_id ?? null, editVia, actor });
+                if (live && live.kind !== 'not-live') return { kind: 'live' as const, result: live };
+                const merged = await mergeOverLiveWrite(crowi, attempt.evidence, { body, userId, editVia });
+                if (merged === null) return { kind: 'merge-conflict' as const };
+                ({ body: acceptedBody, liveWriteBase } = merged);
               }
               const updated = await Page.updatePage(attempt.contextFor(attempt.contentType), acceptedBody, user, {
-                editVia: c.get('authContext').kind,
+                editVia,
                 artifactPreWrite,
+                liveWriteBase,
               });
               return { kind: 'updated' as const, page: updated };
             },
@@ -1310,12 +1056,32 @@ export const registerPageRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
             case 'write-conflict':
               return c.json(pageBadRequestBody('PAGE_UPDATE_FAILED', PAGE_WRITE_RETRY_MESSAGE), 400);
           }
-          if (outcome.value.kind === 'artifact-rejected') {
-            const preWrite = outcome.value.preWrite;
+          const { value } = outcome;
+          if (value.kind === 'artifact-rejected') {
+            const { preWrite } = value;
             return preWrite.httpStatus === 500 ? c.json(INTERNAL_ERROR_BODY, 500) : c.json(preWrite.body, preWrite.httpStatus);
           }
+          if (value.kind === 'merge-conflict') return c.json(pageLiveEditConflictBody(), 409);
+          let written: PageDocument;
+          if (value.kind === 'live') {
+            const { result } = value;
+            switch (result.kind) {
+              case 'stale':
+              case 'save-conflict':
+                return c.json(pageRevisionConflictBody(), 409);
+              case 'conflict':
+                return c.json(pageLiveEditConflictBody(result.avoid), 409);
+              case 'applied-unsaved':
+                return c.json(pageLiveWriteNotSavedBody(), 503);
+            }
+            const saved = result.page ?? ((await Page.findPageByIdForReentry(page_id, user)) as PageDocument | null);
+            if (!saved) return c.json(PAGE_NOT_FOUND_BODY, 404);
+            written = saved;
+          } else {
+            written = value.page;
+          }
           // W-1c: the committed snapshot of this attempt; only relation counts from other collections are added.
-          return c.json({ page: pageToResponse(await enrichOne(crowi, outcome.value.page, user)) }, 200);
+          return c.json({ page: pageToResponse(await enrichOne(crowi, written, user)) }, 200);
         } catch (err) {
           const classified = classifyArtifactModelError(err, 'updating page');
           if (classified) {
@@ -1376,26 +1142,10 @@ export const registerPageRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
 
         debug('seenPage called with:', { page_id, userId: user._id });
 
-        if (!isValidObjectId(page_id)) {
-          return c.json(INVALID_PAGE_ID_BODY, 400);
-        }
-        const loaded = await loadGrantedPage(Page, page_id, user);
-        if ('error' in loaded) return c.json(PAGE_NOT_FOUND_BODY, 404);
-
-        const { document: seenDoc } = await Seen.add(loaded.page._id, user._id);
-
-        // D-6/F-1: delete/insert race — the Page may have been hard-deleted
-        // between `loadGrantedPage` and this write.
-        if (!(await pageStillExists(loaded.page._id))) {
-          if (seenDoc != null) await Seen.removeByPageId(loaded.page._id);
-          throw new Error('Page not found (deleted during seen)');
-        }
-
-        // AC-13: this is a read-back of the write this same request just
-        // made — primary-pinned, unlike the separate GET /pages/seen-users
-        // request (F-1).
-        const seenRows = await Seen.findByPageId(loaded.page._id, { readPreference: 'primary' });
-        return c.json(await buildSeenUsersResponse(seenRows), 200);
+        const result = await handlePageSeenWrite({ pageId: page_id, actorId: user._id.toString() }, writes.markPageSeen);
+        if (result.status === 400) return c.json(result.body, 400);
+        if (result.status === 404) return c.json(result.body, 404);
+        return c.json(result.body, 200);
       })
       // --------------------------------------------------------------
       // GET /pages/seen-users — getSeenUsers
@@ -1406,16 +1156,10 @@ export const registerPageRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
 
         debug('getSeenUsers called with:', { page_id, limit, userId: user._id });
 
-        if (!isValidObjectId(page_id)) {
-          return c.json(INVALID_PAGE_ID_BODY, 400);
-        }
-        const loaded = await loadGrantedPage(Page, page_id, user);
-        if ('error' in loaded) {
-          return c.json(PAGE_NOT_FOUND_BODY, 404);
-        }
-
-        const seenRows = await Seen.findByPageId(loaded.page._id);
-        return c.json(await buildSeenUsersResponse(seenRows, limit), 200);
+        const result = await handleSeenUsers({ pageId: page_id, actorId: user._id.toString(), limit }, reads.getSeenUsers);
+        if (result.status === 400) return c.json(result.body, 400);
+        if (result.status === 404) return c.json(result.body, 404);
+        return c.json(result.body, 200);
       })
       // --------------------------------------------------------------
       // POST /pages/like — likePage (D-1 atomic upsert via Like.add)
@@ -1426,40 +1170,10 @@ export const registerPageRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
 
         debug('likePage called with:', { page_id, userId: user._id });
 
-        if (!isValidObjectId(page_id)) {
-          return c.json(INVALID_PAGE_ID_BODY, 400);
-        }
-        const loaded = await loadGrantedPage(Page, page_id, user);
-        if ('error' in loaded) {
-          return c.json(PAGE_NOT_FOUND_BODY, 404);
-        }
-
-        const { document: likeDoc, inserted } = await Like.add(loaded.page._id, user._id);
-
-        // D-6/F-1: delete/insert race guard, unconditional (transition or
-        // not) — every outlet that returns a Page must pass through this.
-        if (!(await pageStillExists(loaded.page._id))) {
-          if (likeDoc != null) await Like.remove(loaded.page._id, user._id);
-          throw new Error('Page not found (deleted during like)');
-        }
-
-        if (inserted) {
-          // D-1: narrow (not close) the like/unlike interleaving window —
-          // re-confirm the row is still there, primary-pinned, immediately
-          // before creating the Activity. If an unlike raced ahead of us,
-          // skip Activity creation (there is nothing to notify about).
-          const stillLiked = await Like.existsByPageAndUser(loaded.page._id, user._id, { readPreference: 'primary' });
-          if (stillLiked) {
-            try {
-              await Activity.createByPageLike(loaded.page, user);
-            } catch (err) {
-              debug('Activity create (like) failed:', (err as Error).message);
-            }
-          }
-        }
-
-        const enriched = await populateAndEnrich(loaded.page, user);
-        return c.json({ page: pageToResponse(enriched) }, 200);
+        const result = await handlePageLike({ pageId: page_id, actorId: user._id.toString(), liked: true }, writes.setPageLike);
+        if (result.status === 400) return c.json(result.body, 400);
+        if (result.status === 404) return c.json(result.body, 404);
+        return c.json(result.body, 200);
       })
       // --------------------------------------------------------------
       // POST /pages/unlike — unlikePage
@@ -1470,32 +1184,10 @@ export const registerPageRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
 
         debug('unlikePage called with:', { page_id, userId: user._id });
 
-        if (!isValidObjectId(page_id)) {
-          return c.json(INVALID_PAGE_ID_BODY, 400);
-        }
-        const loaded = await loadGrantedPage(Page, page_id, user);
-        if ('error' in loaded) {
-          return c.json(PAGE_NOT_FOUND_BODY, 404);
-        }
-
-        const { removed } = await Like.remove(loaded.page._id, user._id);
-
-        // D-6/F-1: unlike deletes a row, so there is nothing of THIS
-        // request's own to compensate — just detect and propagate.
-        if (!(await pageStillExists(loaded.page._id))) {
-          throw new Error('Page not found (deleted during unlike)');
-        }
-
-        if (removed) {
-          try {
-            await Activity.removeByPageUnlike(loaded.page, user);
-          } catch (err) {
-            debug('Activity remove (unlike) failed:', (err as Error).message);
-          }
-        }
-
-        const enriched = await populateAndEnrich(loaded.page, user);
-        return c.json({ page: pageToResponse(enriched) }, 200);
+        const result = await handlePageLike({ pageId: page_id, actorId: user._id.toString(), liked: false }, writes.setPageLike);
+        if (result.status === 400) return c.json(result.body, 400);
+        if (result.status === 404) return c.json(result.body, 404);
+        return c.json(result.body, 200);
       })
       // --------------------------------------------------------------
       // POST /pages/link-access — claimPageLinkAccess (grant-on-first-
@@ -1525,16 +1217,18 @@ export const registerPageRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
           }
 
           const populated = await populateAndEnrich(page, user);
-          return c.json({ page: pageToResponse(populated), granted }, 200);
+          // A granted page whose seeded Revision is gone still answers 200 with `revision` omitted (the grant already happened).
+          return c.json({ page: withRequiredRevisionForResponse(pageToResponse(populated)), granted }, 200);
         } catch (err) {
           if (isAuthorizationFrozenError(err)) return c.json(AUTHORIZATION_FROZEN_BODY, 409);
           const error = err as Error;
           debug('Error claiming page link access: %s', error.name);
 
-          if (error.message === 'Page not found' || error.name === 'Crowi:Page:NotFound') {
+          const refusal = classifyPageReadError(err);
+          if (refusal === 'hidden') {
             return c.json(PAGE_NOT_FOUND_BODY, 404);
           }
-          if (error.message === 'Page is not granted for the user') {
+          if (refusal === 'forbidden') {
             return c.json(PAGE_NOT_GRANTED_BODY, 403);
           }
           if (error.name === 'Crowi:Page:LinkShareUnavailable') {
@@ -1552,20 +1246,10 @@ export const registerPageRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
 
         debug('getWatchStatus called with:', { page_id, userId: user._id });
 
-        if (!isValidObjectId(page_id)) {
-          return c.json(INVALID_PAGE_ID_BODY, 400);
-        }
-        const loaded = await loadGrantedPage(Page, page_id, user);
-        if ('error' in loaded) {
-          return c.json(PAGE_NOT_FOUND_BODY, 404);
-        }
-
-        // feature-watch-autosubscribe — watch state is now exactly the
-        // presence of a WATCH watcher row. Participation auto-creates one
-        // (events/page.ts + comment handler), so the previous derive-from-
-        // getNotificationTargetUsers fallback is no longer needed.
-        const watcher = await Watcher.findByUserIdAndTargetId(user._id, loaded.page._id);
-        return c.json({ watching: watcher ? watcher.isWatching() : false }, 200);
+        const result = await handleWatchStatus({ pageId: page_id, actorId: user._id.toString() }, reads.getWatchStatus);
+        if (result.status === 400) return c.json(result.body, 400);
+        if (result.status === 404) return c.json(result.body, 404);
+        return c.json(result.body, 200);
       })
       // --------------------------------------------------------------
       // PUT /pages/watch — setWatchStatus (2-state: WATCH / IGNORE)
@@ -1576,17 +1260,10 @@ export const registerPageRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
 
         debug('setWatchStatus called with:', { page_id, watching, userId: user._id });
 
-        if (!isValidObjectId(page_id)) {
-          return c.json(INVALID_PAGE_ID_BODY, 400);
-        }
-        const loaded = await loadGrantedPage(Page, page_id, user);
-        if ('error' in loaded) {
-          return c.json(PAGE_NOT_FOUND_BODY, 404);
-        }
-
-        const status = watching ? Watcher.STATUS_WATCH : Watcher.STATUS_IGNORE;
-        await Watcher.watchByPageId(user._id, loaded.page._id, status);
-        return c.json({ watching }, 200);
+        const result = await handleWatchStatusWrite({ pageId: page_id, actorId: user._id.toString(), watching }, writes.setWatchStatus);
+        if (result.status === 400) return c.json(result.body, 400);
+        if (result.status === 404) return c.json(result.body, 404);
+        return c.json(result.body, 200);
       })
       // --------------------------------------------------------------
       // DELETE /pages — deletePage (soft / hard with completely=true)

@@ -42,6 +42,7 @@ import type { NotificationDocument } from 'src/models/notification';
 import type { PageDocument } from 'src/models/page';
 import { authorizePagesRead } from 'src/service/page-authorization-read';
 import { createNotificationsTokenUtil } from 'src/util/notifications-token';
+import { pagerFromHasNext } from 'src/util/pagination';
 import {
   isDeletedUserStatus,
   isPopulatedUserRef,
@@ -215,15 +216,13 @@ export const registerNotificationRoutes = (app: CrowiRouteApp, crowi: Crowi) => 
 
           const sliced = fetched.slice(0, limit);
           const hasNext = fetched.length > limit;
-          const next = hasNext ? offset + limit : null;
-          const prev = offset > 0 ? Math.max(0, offset - limit) : null;
 
           const readableTargets = await readableTargetIds(crowi, sliced, user._id);
 
           return c.json(
             {
               notifications: sliced.map((doc) => notificationToResponse(doc, readableTargets)),
-              pager: { prev, next, offset },
+              pager: pagerFromHasNext({ offset, limit, hasNext }),
             },
             200,
           );

@@ -14,12 +14,14 @@ import {
   stripImageDisplayTransportProps,
 } from './image-display';
 import { authorFigureClassTokens, classNameTokens, LI_CLASSNAME, mergeListClassName, OL_CLASSNAME, UL_CLASSNAME } from './list-classnames';
+import { EMBEDDED_ARTIFACT_PARAGRAPH } from './embedded-artifact-paragraph';
 import { type RenderMdastResult, renderMdastToReactResult } from './render-mdast';
 import { Button } from '@/components/ui/button';
 import { RendererPresentation, isDiagramPresentationReady, pickRendererPresentationAttrs } from '@/components/page-view/renderer-presentation';
 import * as m from '@paraglide/messages.js';
 import { replaceLinkCardPreviewPlaceholders } from './link-card-preview-placeholder';
 import { PageContentBoundary } from '@/components/page-view/page-content-boundary';
+import { EmbeddedArtifactProvider, useEmbeddedArtifactParagraph } from '@/components/page-view/embedded-artifact-frame';
 
 const DEBOUNCE_MS = 250;
 
@@ -44,6 +46,11 @@ interface MarkdownPreviewProps {
    * same optimistic default-on the toggle itself uses.
    */
   linkCardEnabled?: boolean;
+  /**
+   * The saved page being edited. With it, embedded artifact links show their frames; without it (nothing saved
+   * yet, so nothing attached) they stay links.
+   */
+  embeddedArtifactPage?: { pageId: string; pagePath: string };
 }
 
 function isExternalHref(href: string | undefined): boolean {
@@ -67,7 +74,7 @@ function isExternalHref(href: string | undefined): boolean {
  * new request is in flight. Otherwise the pane would flash empty
  * between keystrokes.
  */
-export function MarkdownPreview({ source, className, active = true, linkCardEnabled = true }: MarkdownPreviewProps) {
+export function MarkdownPreview({ source, className, active = true, linkCardEnabled = true, embeddedArtifactPage }: MarkdownPreviewProps) {
   const previewMutation = usePreview();
   const [renderedAst, setRenderedAst] = useState<unknown>(null);
   const [errored, setErrored] = useState(false);
@@ -175,7 +182,7 @@ export function MarkdownPreview({ source, className, active = true, linkCardEnab
         </p>
       )}
       <PageContentBoundary kind="preview" className={className ?? 'crowi-prose min-w-0'} sanitizationStatus={sanitizationStatus}>
-        {renderResult.node}
+        {embeddedArtifactPage ? <EmbeddedArtifactProvider {...embeddedArtifactPage}>{renderResult.node}</EmbeddedArtifactProvider> : renderResult.node}
       </PageContentBoundary>
     </>
   );
@@ -206,6 +213,23 @@ function makePreviewHeading(Tag: HeadingTag) {
   );
   Heading.displayName = `PreviewHeading(${Tag})`;
   return Heading;
+}
+
+type PreviewParagraphProps = ChildrenProps & { 'data-source-line'?: string | number };
+
+function PreviewArtifactParagraph({ attachmentId, children, ...props }: PreviewParagraphProps & { attachmentId: string }) {
+  const embedded = useEmbeddedArtifactParagraph(attachmentId, children);
+  // Scroll sync anchors on the source line, so the frame that replaces the paragraph has to keep it.
+  if (embedded) return <div data-source-line={props['data-source-line']}>{embedded}</div>;
+  return <PreviewParagraph {...props}>{children}</PreviewParagraph>;
+}
+
+function PreviewParagraph({ children, className, ...props }: PreviewParagraphProps) {
+  return (
+    <p className={mergeListClassName('my-4 leading-[1.7] text-foreground/90', className)} {...props}>
+      {children}
+    </p>
+  );
 }
 
 // Exported so tests can render this exact component map through
@@ -423,11 +447,8 @@ export const previewComponents = {
     );
   },
   hr: ({ className, ...props }: { className?: unknown }) => <hr className={mergeListClassName('my-10 border-foreground/10', className)} {...props} />,
-  p: ({ children, className, ...props }: ChildrenProps) => (
-    <p className={mergeListClassName('my-4 leading-[1.7] text-foreground/90', className)} {...props}>
-      {children}
-    </p>
-  ),
+  p: PreviewParagraph,
+  [EMBEDDED_ARTIFACT_PARAGRAPH]: PreviewArtifactParagraph,
   strong: ({ children, className, ...props }: ChildrenProps) => (
     <strong className={mergeListClassName('font-semibold text-foreground', className)} {...props}>
       {children}

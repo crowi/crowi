@@ -246,6 +246,16 @@ describe('Routes /api attachments (Hono)', () => {
       expect(target?.inUse).toBe(true);
     });
 
+    it('counts an embedded artifact line as a reference (the usage view lists it as in use)', async () => {
+      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}inuse-embedded-artifact`, '# placeholder');
+      const id = await uploadTo(page._id);
+      await setBody(page._id, `# doc\n\n[widget](/api/attachments/${id}#crowi-artifact)\n`);
+
+      const usage = await request(app).get(`/api/pages/${page._id}/attachments/usage`).set(authHeaders(accessToken));
+      expect(usage.status).toBe(200);
+      expect(usage.body.latest.map((a: { _id: string; inUse: boolean }) => [a._id, a.inUse])).toEqual([[id, true]]);
+    });
+
     it('reports inUse=false on the addAttachment (upload) response — a fresh upload is not yet referenced', async () => {
       const page = await createPageViaApi(accessToken, `${PATH_PREFIX}inuse-upload-resp`, '# x');
       const res = await request(app)
@@ -870,7 +880,7 @@ describe('Routes /api attachments (Hono)', () => {
       // deterministic; `finally` restores the spy.
       const driver = crowi.getPlugins().active.storage;
       if (!driver) throw new Error('storage driver missing in test env');
-      const getSpy = jest.spyOn(driver, 'get').mockImplementation(() => {
+      const getSpy = jest.spyOn(driver, 'openRead').mockImplementation(() => {
         const err = Object.assign(new Error('The specified key does not exist.'), {
           name: 'NoSuchKey',
           $metadata: { httpStatusCode: 404 },
@@ -1087,8 +1097,8 @@ describe('Routes /api attachments (Hono)', () => {
         // otherwise delegated to the original implementation.
         const driver = crowi.getPlugins().active.storage;
         if (!driver) throw new Error('storage driver missing in test env');
-        const originalGet = driver.get.bind(driver);
-        const getSpy = jest.spyOn(driver, 'get').mockImplementation((key: string) => {
+        const originalGet = driver.openRead!.bind(driver);
+        const getSpy = jest.spyOn(driver, 'openRead').mockImplementation((key: string) => {
           if (key === derivativeFilePath) {
             const err = Object.assign(new Error('The specified key does not exist.'), {
               name: 'NoSuchKey',
@@ -1189,6 +1199,21 @@ describe('Routes /api attachments (Hono)', () => {
         expect(res.headers['content-type']).toBe('image/png');
         expect((res.body as Buffer).equals(fileNotFoundImage)).toBe(true);
       });
+    });
+
+    it('decides each image request on the current authorization, so a later request sees a revoked grant', async () => {
+      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}original-grant-revoked`, '# shared');
+      const upload = await request(app)
+        .post(`/api/pages/${page._id}/attachments`)
+        .set(authHeaders(accessToken))
+        .attach('file', pngBuffer, { filename: 'pixel.png', contentType: 'image/png' });
+      expect(upload.status).toBe(200);
+      const id = upload.body.attachment._id;
+      const fetchOriginal = () => request(app).get(`/api/attachments/${id}/original`).set(authHeaders(otherAccessToken)).buffer(true).parse(bufferParser);
+
+      expect((await fetchOriginal()).body.equals(fileNotFoundImage)).toBe(false);
+      await crowi.model('Page').updateOne({ _id: page._id }, { $set: { grant: 4 /* GRANT_OWNER */ } });
+      expect((await fetchOriginal()).body.equals(fileNotFoundImage)).toBe(true);
     });
 
     it('serves the placeholder when the backing original file is missing (local ENOENT)', async () => {
@@ -1659,6 +1684,23 @@ describe('Routes /api attachments (Hono)', () => {
       expect(res.headers['content-type']).toBe('application/octet-stream');
       expect(res.headers['content-disposition']).toMatch(/^attachment;/);
       expect(res.headers['x-content-type-options']).toBe('nosniff');
+    });
+
+    it('keeps delivering an ingested artifact attachment as a download from this origin', async () => {
+      jest.spyOn(crowi, 'getArtifactDeliveryEnv').mockReturnValue({ artifactOrigin: 'https://artifacts.test', crowiOrigin: 'http://localhost:13001' });
+      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}xss-artifact-${Date.now()}`, '# x');
+      const upload = await request(app)
+        .post(`/api/pages/${page._id}/attachments`)
+        .set(authHeaders(accessToken))
+        .field('artifact', 'true')
+        .attach('file', Buffer.from('<p>widget</p>'), { filename: 'widget.html', contentType: 'text/html' });
+      expect(upload.status).toBe(200);
+
+      const res = await request(app).get(`/api/attachments/${upload.body.attachment._id}`).set(authHeaders(accessToken)).buffer(true).parse(bufferParser);
+
+      expect(res.status).toBe(200);
+      expect(res.headers['content-type']).toBe('application/octet-stream');
+      expect(res.headers['content-disposition']).toMatch(/^attachment;/);
     });
 
     it('does not 500 on a corrupt non-string fileFormat (falls through to the safe branch)', async () => {

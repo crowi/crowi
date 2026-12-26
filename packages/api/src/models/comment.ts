@@ -1,6 +1,10 @@
 import Debug from 'debug';
 import { Document, Model, model, Schema, Types } from 'mongoose';
 import Crowi from 'src/crowi';
+import { createMongooseActivityRepository } from 'src/repository/mongoose/activity-repository';
+import { createMongooseCommentEffects } from 'src/adapters/mongoose/comment-effects';
+import { createMongooseCommentRepository } from 'src/repository/mongoose/comment-repository';
+import { startCommentDeleteEffects, startCommentPostEffects } from 'src/service/page-comment-write';
 import { STATUS_DELETED } from './page';
 
 export interface CommentDocument extends Document {
@@ -18,12 +22,16 @@ export interface CommentModel extends Model<CommentDocument> {
   countCommentByPageId(page: any): Promise<number>;
   removeCommentsByPageId(pageId: Types.ObjectId): Promise<void>;
   removeCommentById(id: Types.ObjectId): Promise<void>;
+  /** Deletes the Comment like `removeCommentById` but emits no event and starts no effect; resolves to the row read just before the delete, if any. */
+  removeCommentForService(id: Types.ObjectId): Promise<CommentDocument | null>;
   findCreatorsByPage(page: any): Promise<any[]>;
+  /** Queues the recount of `Page.commentCount` for the page (an id or a populated Page) and returns at once. Shares one queue with every save and removal of a Comment. */
+  startCommentCountRecalculation(page: unknown): void;
 }
 
 /**
  * RFC-0021 §7.1 (`feature-page-history-phase1-model`, Phase 1) — the
- * Page state `addComment` (`hono/handlers/comment.ts`) captured at
+ * Page state the comment post (`service/page-comment-write.ts`) captured at
  * authorization time, stashed on `$locals.authSnapshot` before the insert
  * so the post-insert lifecycle re-validation hook below can compare
  * against it. See that hook's doc comment for the full contract.
@@ -61,15 +69,25 @@ export default (crowi: Crowi) => {
     await Comment.deleteMany({ page: pageId }).exec();
   };
 
-  commentSchema.statics.removeCommentById = async function (id) {
+  /** Reads the row and deletes it by id; the document is resolved whether or not this delete removed anything. */
+  const removeCommentRow = async (id: Types.ObjectId): Promise<CommentDocument | null> => {
     const comment = await Comment.findOne({ _id: id }).exec();
     await Comment.deleteOne({ _id: id }).exec();
+    return comment;
+  };
+
+  commentSchema.statics.removeCommentById = async function (id) {
+    const comment = await removeCommentRow(id);
     // Emit AFTER the row is durably deleted: the presence-broadcast
     // listener tells viewers to re-fetch `GET /comments`, and a pre-delete
     // emit could race that re-fetch (the viewer would still read the
     // not-yet-deleted comment and get no later frame to correct it). Skip
     // when the row was already gone (nothing to broadcast / clean up).
     if (comment) commentEvent.emit('remove', comment);
+  };
+
+  commentSchema.statics.removeCommentForService = function (id) {
+    return removeCommentRow(id);
   };
 
   commentSchema.statics.findCreatorsByPage = function (page) {
@@ -119,7 +137,8 @@ export default (crowi: Crowi) => {
    * would be disproportionate for a display counter that the next
    * create/delete corrects anyway.
    */
-  function recalculateCommentCount(pageId: CommentDocument['page']) {
+  function recalculateCommentCount(page: CommentDocument['page']) {
+    const pageId = resolvePageRefId(page) as CommentDocument['page'];
     const Page = crowi.model('Page');
     const key = String(resolvePageRefId(pageId));
     const previous = recalcTails.get(key) ?? Promise.resolve();
@@ -152,6 +171,10 @@ export default (crowi: Crowi) => {
     crowi.trackSideEffect(run);
   }
 
+  commentSchema.statics.startCommentCountRecalculation = function (page) {
+    recalculateCommentCount(page);
+  };
+
   // Capture creation-vs-update before mongoose flips `isNew` to false in
   // the post-save hook, so the live-sync 'add' emit below fires ONLY for a
   // genuinely new comment. Comments are create-only today, but an
@@ -163,9 +186,11 @@ export default (crowi: Crowi) => {
 
   /**
    * RFC-0021 §7.1 (`feature-page-history-phase1-model`, Phase 1) —
-   * post-insert lifecycle re-validation. `addComment`
-   * (`hono/handlers/comment.ts`) authorizes the Page and THEN inserts the
-   * Comment — two separate operations. If the Page is trashed OR renamed in
+   * post-insert lifecycle re-validation for a Comment saved directly through
+   * the model. The HTTP post (`service/page-comment-write.ts`) does the same
+   * comparison itself and its insert stands this hook down
+   * (`$locals.skipServiceCommentPostEffects`). Authorizing the Page and THEN
+   * inserting the Comment are two separate operations. If the Page is trashed OR renamed in
    * between, the insert still succeeds (a Comment is keyed by the Page's
    * immutable `_id`, and trash is mechanically `Page.rename` + `status:
    * STATUS_DELETED` on that SAME document — see `Page.deletePage`), leaving
@@ -187,7 +212,7 @@ export default (crowi: Crowi) => {
    * §7.1 targets is in scope.
    *
    * `$locals.authSnapshot` (see {@link CommentAuthSnapshot}) is set by
-   * `addComment` right after it authorizes the Page, BEFORE the insert —
+   * a writer right after it authorizes the Page, BEFORE the insert —
    * `{status, path}` at that exact moment. This hook re-reads the Page
    * fresh and compares: EITHER field differing from the snapshot means
    * "what actually got authorized no longer matches the Page this comment
@@ -214,7 +239,7 @@ export default (crowi: Crowi) => {
    * involvement.
    */
   commentSchema.post('save', async function (savedComment: CommentDocument) {
-    if (savedComment.$locals.wasNew !== true) {
+    if (savedComment.$locals.skipServiceCommentPostEffects === true || savedComment.$locals.wasNew !== true) {
       return;
     }
 
@@ -233,56 +258,53 @@ export default (crowi: Crowi) => {
     }
   });
 
+  // The adapters the direct-save path starts its effects with, built on the first such save: the models they read are
+  // not all registered when this one is.
+  let compatibility:
+    | {
+        activities: ReturnType<typeof createMongooseActivityRepository>;
+        comments: ReturnType<typeof createMongooseCommentRepository>;
+        effects: ReturnType<typeof createMongooseCommentEffects>;
+      }
+    | undefined;
+  const directSaveEffects = () => {
+    if (!compatibility) {
+      const comments = createMongooseCommentRepository(Comment);
+      const activities = createMongooseActivityRepository(crowi.model('Activity'));
+      compatibility = { comments, activities, effects: createMongooseCommentEffects(crowi, comments.commentStorage, activities.activityStorage) };
+    }
+    return compatibility;
+  };
+
   /**
-   * post save hook
+   * post save hook — a Comment saved directly through the model. The HTTP post starts the same effects itself (see
+   * `service/page-comment-write.ts`) and stands this hook down for its insert.
+   *
+   * feature-live-page-comment-sync — the 'add' event is symmetric to `removeCommentById`'s 'remove', but ONLY on
+   * creation (see the pre-save hook above). The presence-broadcast listener fans it out over the /presence channel so
+   * viewers see the new comment without a reload.
    */
   commentSchema.post('save', function (savedComment: CommentDocument) {
-    const Activity = crowi.model('Activity');
-
-    recalculateCommentCount(savedComment.page);
-
-    crowi.trackSideEffect(
-      Promise.resolve()
-        .then(function () {
-          if (!crowi.isMongoConnected()) return;
-          return Activity.createByPageComment(savedComment);
-        })
-        .then(function (activityLog) {
-          debug('Activity created', activityLog);
-        })
-        .catch(function (err) {
-          debug('Failed to create comment Activity', err);
-        }),
+    if (savedComment.$locals.skipServiceCommentPostEffects === true) return;
+    const { comments, activities, effects } = directSaveEffects();
+    startCommentPostEffects(comments.commentStorage.issue(savedComment), savedComment.$locals.wasNew === true, effects, () =>
+      activities.savePageCommentFromDocument(savedComment),
     );
-
-    // feature-live-page-comment-sync — emit an 'add' event symmetric to
-    // `removeCommentById`'s 'remove', but ONLY on creation (see the
-    // pre-save hook above). The presence-broadcast listener fans this out
-    // over the /presence channel so viewers see the new comment without a
-    // reload. Best-effort: a listener throw must never break the save, so
-    // the listener wraps its own async work.
-    if (savedComment.$locals.wasNew === true) {
-      commentEvent.emit('add', savedComment);
-    }
   });
 
   const commentEvent = crowi.event('Comment');
+  // A removal through the model: the Activities of the Comment and the count are handled here. The service-owned removal
+  // (`$locals.skipServiceCommentRemoveEffects`) has started both itself and only announces the event to the other listeners.
   commentEvent.on('remove', function (comment: CommentDocument) {
-    const Activity = crowi.model('Activity');
-
-    crowi.trackSideEffect(
-      Promise.resolve()
-        .then(function () {
-          return Activity.removeByPageCommentDelete(comment);
-        })
-        .catch(function (err) {
-          debug(err);
-        }),
+    if (comment.$locals?.skipServiceCommentRemoveEffects === true) return;
+    const { comments, activities, effects } = directSaveEffects();
+    startCommentDeleteEffects(
+      comments.commentStorage.issue(comment),
+      effects,
+      () => activities.findPageCommentActivitiesFromDocument(comment),
+      (found) => activities.deletePageCommentActivities(found),
+      false,
     );
-
-    // QA-5-01 — recalculate Page.commentCount on delete too, via the same
-    // machinery the post('save') hook uses on create.
-    recalculateCommentCount(comment.page);
   });
 
   const Comment = model<CommentDocument, CommentModel>('Comment', commentSchema);

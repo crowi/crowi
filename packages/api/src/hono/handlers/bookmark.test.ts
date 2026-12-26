@@ -1,7 +1,14 @@
 import { Types } from 'mongoose';
 import request from 'supertest';
 
+import * as evaluator from 'src/service/page-authorization-evaluator';
+import * as readAdapter from 'src/service/page-authorization-read';
+import { binding, collectionOf, joinRole, makeRole, publishPolicy, resetNonRootPolicies } from 'src/test/authorization-fixtures';
+import * as cutover from 'src/test/cutover-fixtures';
+import * as hierarchy from 'src/test/hierarchy-fixtures';
+import * as helpers from 'src/test/page-write-helpers';
 import { app, crowi } from 'src/test/setup';
+import * as bookmarkListResponse from 'src/util/bookmark-list-response';
 import { authHeaders, createTestUser, createPageViaApi } from 'src/test/test-helpers';
 import { createJwtUtil } from 'src/util/jwt';
 
@@ -438,6 +445,186 @@ describe('Routes /api/bookmarks (Hono)', () => {
         expect(listed).not.toContain(foreignDraft.path);
         expect(listed).not.toContain(ownPrivate.path);
       });
+    });
+  });
+  describe('GET /api/bookmarks/me — window, authority and failure boundaries', () => {
+    const ROOT = `${PATH_PREFIX}boundaries`;
+    const pages = () => collectionOf('pages');
+    const bookmarks = () => collectionOf('bookmarks');
+    const mine = () => ({ user: new Types.ObjectId(userId) });
+    const get = (query: Record<string, unknown> = { limit: 50, offset: 0 }, token = accessToken) =>
+      request(app).get('/api/bookmarks/me').set(authHeaders(token)).query(query);
+    let n = 0;
+    const store = async (fields: Record<string, unknown>) => {
+      n += 1;
+      const _id = new Types.ObjectId();
+      await pages().insertOne({ _id, path: `${ROOT}/p-${n}`, status: 'published', grant: 1, creator: new Types.ObjectId(userId), redirectTo: null, ...fields });
+      await bookmarks().insertOne({ page: _id, user: new Types.ObjectId(userId), createdAt: new Date(Date.UTC(2031, 0, 1) + n * 1000) });
+      return { _id, path: `${ROOT}/p-${n}` };
+    };
+
+    afterEach(async () => {
+      jest.restoreAllMocks();
+      await pages().deleteMany({ path: { $regex: `^${ROOT}` } });
+      await bookmarks().deleteMany(mine());
+    });
+
+    it('keeps the stored window arithmetic at the edges: 0, negative, fractional and out-of-range inputs', async () => {
+      await store({});
+      await store({});
+      await store({});
+      const probe = async (query: Record<string, unknown>) => {
+        const res = await get(query);
+        return { status: res.status, rows: res.body.bookmarks?.length, total: res.body.total, pager: res.body.pager, code: res.body.error?.code };
+      };
+      // limit and offset fall back to their defaults (50, 0) in the stored read when they are 0, and the pager keeps the validated values.
+      expect(await probe({})).toEqual({ status: 200, rows: 3, total: 3, pager: { prev: null, next: null, offset: 0 }, code: undefined });
+      expect((await probe({ limit: 0 })).rows).toBe(3);
+      expect(await probe({ limit: 2, offset: 5 })).toMatchObject({ status: 200, rows: 0, total: 3, pager: { prev: 3, next: null, offset: 5 } });
+      expect((await probe({ limit: 'abc' })).status).toBe(400);
+      // Nothing is clamped or rounded: the stored read takes the values as given (a negative limit is a single-batch limit, a negative skip is refused).
+      expect(await probe({ limit: -1 })).toMatchObject({ status: 200, rows: 1, total: 3, pager: { prev: null, next: null, offset: 0 } });
+      expect(await probe({ offset: -1 })).toMatchObject({ status: 500, code: 'INTERNAL_ERROR' });
+      expect(await probe({ limit: 1.5 })).toMatchObject({ status: 200, rows: 1, total: 3, pager: { prev: null, next: 1.5, offset: 0 } });
+      expect(await probe({ offset: 1.5 })).toMatchObject({ status: 200, rows: 2, total: 3, pager: { prev: 0, next: null, offset: 1.5 } });
+      expect(await probe({ limit: 0, offset: 1 })).toMatchObject({ status: 200, rows: 2, total: 3, pager: { prev: 1, next: null, offset: 1 } });
+    });
+
+    it('lists the healthy Pages and drops only the one whose policy cannot be resolved, under model authority', async () => {
+      await helpers.enableArmsForTest('model-authority');
+      evaluator.setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+      try {
+        await cutover.withCutoverSnapshot(crowi, { mode: 'model' }, async () => {
+          const actor = { _id: new Types.ObjectId(userId) };
+          const everyone = (await collectionOf('roles').findOne({ normalizedName: 'everyone' }))?._id as Types.ObjectId;
+          const healthy = await publishPolicy(crowi, [binding('role', everyone, 'read'), binding('user', actor._id, 'manage')]);
+          const broken = await publishPolicy(crowi, [binding('role', everyone, 'read'), binding('user', actor._id, 'manage')]);
+          await collectionOf('pageaccessgrants').updateOne({ policyId: broken._id, principalType: 'user' }, { $set: { level: 'read' } });
+          const good = await hierarchy.readyPage(`${ROOT}/good`, actor, { head: healthy });
+          await bookmarks().insertOne({ page: good._id, user: actor._id, createdAt: new Date(Date.UTC(2031, 0, 1)) });
+          expect((await get()).body.bookmarks.map((b: { page: { path: string } }) => b.page.path)).toEqual([`${ROOT}/good`]);
+
+          const bad = await hierarchy.readyPage(`${ROOT}/bad`, actor, { head: broken });
+          await bookmarks().insertOne({ page: bad._id, user: actor._id, createdAt: new Date(Date.UTC(2031, 0, 2)) });
+          const res = await get();
+          expect(res.status).toBe(200);
+          expect(res.body.bookmarks.map((b: { page: { path: string } }) => b.page.path)).toEqual([`${ROOT}/good`]);
+          expect(res.body.total).toBe(2);
+        });
+      } finally {
+        evaluator.setRequestAuthorityForTests(crowi, null);
+        await cutover.resetCutover(crowi);
+        await helpers.resetArmsForTest();
+        await resetNonRootPolicies();
+      }
+    });
+
+    it('drops a row whose stored user or id is unusable when its Page is not readable or not public, and lists the rest', async () => {
+      const ok = await store({});
+      const priv = await hierarchy.readyPage(`${ROOT}/priv`, { _id: new Types.ObjectId(userId) }, { grant: crowi.model('Page').GRANT_OWNER });
+      const foreign = { _id: new Types.ObjectId() };
+      await pages().insertOne({ _id: foreign._id, path: `${ROOT}/foreign`, status: 'draft', grant: 1, creator: new Types.ObjectId(), redirectTo: null });
+      await bookmarks().insertOne({ page: priv._id, user: [new Types.ObjectId(userId), new Types.ObjectId()], createdAt: new Date(Date.UTC(2032, 0, 1)) });
+      await bookmarks().insertOne({
+        _id: 'not-an-object-id' as never,
+        page: foreign._id,
+        user: new Types.ObjectId(userId),
+        createdAt: new Date(Date.UTC(2032, 0, 2)),
+      });
+      const res = await get();
+      expect(res.status).toBe(200);
+      expect(res.body.bookmarks.map((b: { page: { path: string } }) => b.page.path)).toEqual([ok.path]);
+      expect(res.body.total).toBe(3);
+    });
+
+    it('is the same fixed 500 whichever read fails, without the failure text', async () => {
+      await store({});
+      const Bookmark = crowi.model('Bookmark');
+      // The count goes last: a failure there leaves the read it ran beside finishing in the background, which would
+      // otherwise consume the next injected failure.
+      const failures: Array<[string, () => jest.SpyInstance]> = [
+        [
+          'the window read',
+          () =>
+            jest.spyOn(Bookmark, 'find').mockImplementationOnce(() => {
+              throw new Error('secret failure');
+            }),
+        ],
+        ['the authorization', () => jest.spyOn(readAdapter, 'authorizeCandidatePagesRead').mockRejectedValueOnce(new Error('secret failure'))],
+        ['the relation counts', () => jest.spyOn(crowi.model('Like'), 'getCountsByPageIds').mockRejectedValueOnce(new Error('secret failure'))],
+        [
+          'the row mapper',
+          () =>
+            jest.spyOn(bookmarkListResponse, 'toBookmarkListRowResponse').mockImplementationOnce(() => {
+              throw new Error('secret failure');
+            }),
+        ],
+        [
+          'the count',
+          () =>
+            jest.spyOn(Bookmark, 'countDocuments').mockImplementationOnce(() => {
+              throw new Error('secret failure');
+            }),
+        ],
+      ];
+      for (const [name, inject] of failures) {
+        const spy = inject();
+        try {
+          const res = await get();
+          expect({ name, status: res.status }).toEqual({ name, status: 500 });
+          expect(res.body).toEqual({ error: { code: 'INTERNAL_ERROR', message: expect.any(String) } });
+          expect(JSON.stringify(res.body)).not.toContain('secret');
+        } finally {
+          spy.mockRestore();
+        }
+      }
+    });
+
+    it('answers 500 when the model authority is unstable for the Pages, an empty 200 when it is denied, and the legacy answer when only the shadow is unstable', async () => {
+      const shown = await store({});
+      const realResolve = evaluator.resolveModelAccessContext;
+      const resolveWith = (answer: unknown) =>
+        jest
+          .spyOn(evaluator, 'resolveModelAccessContext')
+          .mockImplementation(async (...args) => (args[2].kind === 'page' ? (answer as never) : realResolve(...args)));
+
+      await helpers.enableArmsForTest('model-authority');
+      evaluator.setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+      try {
+        await cutover.withCutoverSnapshot(crowi, { mode: 'model' }, async () => {
+          const unstable = resolveWith({ kind: 'unstable' });
+          const failed = await get();
+          expect(failed.status).toBe(500);
+          expect(failed.body).toEqual({ error: { code: 'INTERNAL_ERROR', message: expect.any(String) } });
+          unstable.mockRestore();
+
+          const denied = resolveWith({ kind: 'denied' });
+          const empty = await get();
+          expect(empty.status).toBe(200);
+          expect(empty.body.bookmarks).toEqual([]);
+          expect(empty.body.total).toBe(1);
+          denied.mockRestore();
+        });
+        await cutover.withCutoverSnapshot(crowi, { mode: 'compare' }, async () => {
+          evaluator.setRequestAuthorityForTests(crowi, null);
+          resolveWith({ kind: 'unstable' });
+          const res = await get();
+          expect(res.status).toBe(200);
+          expect(res.body.bookmarks.map((b: { page: { path: string } }) => b.page.path)).toEqual([shown.path]);
+        });
+      } finally {
+        evaluator.setRequestAuthorityForTests(crowi, null);
+        await cutover.resetCutover(crowi);
+        await helpers.resetArmsForTest();
+      }
+    });
+
+    it('refuses a token without bookmarks:read, and accepts bookmarks:read and the umbrella read scope', async () => {
+      const sign = (scopes: string[]) =>
+        createJwtUtil(crowi).signOauthAccessToken({ user: { _id: new Types.ObjectId(userId) } as never, scopes: scopes as never, clientId: 'crowi-cli' });
+      expect((await get({}, sign(['pages:read']))).status).toBe(403);
+      expect((await get({}, sign(['bookmarks:read']))).status).toBe(200);
+      expect((await get({}, sign(['read']))).status).toBe(200);
     });
   });
 });

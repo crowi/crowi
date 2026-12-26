@@ -89,7 +89,7 @@ export function buildCollabRedisExtension(crowi: Crowi): Extension | null {
 
   debug('attaching extension-redis (identifier=%s, prefix=%s)', identifier, prefix);
 
-  return new RedisExtension({
+  const extension = new RedisExtension({
     identifier,
     prefix,
     // The extension wants two long-lived ioredis connections (one for
@@ -111,6 +111,25 @@ export function buildCollabRedisExtension(crowi: Crowi): Extension | null {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     createClient: () => new IORedisCtor({ ...ioredisOptions, lazyConnect: true, connectTimeout: 10_000 }) as any,
   });
+  guardStatelessPublish(extension);
+  return extension;
+}
+
+/**
+ * The engine starts the publish of a stateless message without awaiting it (`Document#broadcastStateless`), so a
+ * rejected publish would be an unhandled rejection. Stateless messages are notices; one lost on the way to the other
+ * replicas is logged and dropped.
+ */
+export function guardStatelessPublish(extension: Pick<Extension, 'beforeBroadcastStateless'>): void {
+  const publish = extension.beforeBroadcastStateless?.bind(extension);
+  if (!publish) return;
+  extension.beforeBroadcastStateless = async (data) => {
+    try {
+      await publish(data);
+    } catch (err) {
+      console.warn(`[crowi:collab] publishing a stateless message to the other replicas failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
 }
 
 /**

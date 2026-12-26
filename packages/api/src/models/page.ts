@@ -1,4 +1,4 @@
-import type { PageCallerAccess, PageContentType, PageUser } from '@crowi/api-contract';
+import type { PageContentType } from '@crowi/api-contract';
 import { RESERVED_TOP_LEVEL_NAMES, USER_TAB_NAMES } from '@crowi/api-contract';
 import type { InvalidateReason } from '@crowi/collab';
 import Debug from 'debug';
@@ -10,15 +10,16 @@ import type { PageContentCommandId } from 'src/service/page-access/page-write-re
 import type { ProtectedWriteBaseEvidence } from 'src/service/page-access/protected-page-write';
 import { findReachableRevision, populateCanonicalRevisions } from 'src/service/page-access/revision-reachability';
 import type { AuthorizePageReadOptions, Decision } from 'src/service/page-authorization';
-import type { PageViewer } from 'src/service/page-authorization-read';
+import type { PageVersionEvidence } from 'src/service/page-authorization-evaluator';
+import type { AuthorizedPageReadCapture, PageViewer } from 'src/service/page-authorization-read';
 import type { CommittedContentPointerWrite, PageContentWriteContext, PageCreationAuthority, TerminalPageWrite } from 'src/service/page-authorization-write';
 import { type ArtifactPreWriteAccepted, PageContentTypeConflictError } from 'src/service/page-body-write';
 import { allocateContentSequence } from 'src/service/page-history/content-sequence';
 import { deletePageWithMode, PageCleanupIncompleteError, type PageDeletionInput } from 'src/service/page-history/deletion';
 import { assertOutboxAllowsContentSave, isWellFormedPendingEntry, PageHistoryOutboxMalformedError } from 'src/service/page-history/pending-entry-shape';
-import { PAGE_LIST_REVISION_SELECT } from 'src/util/page-list-projection';
+import type { PageListReadScope } from 'src/service/page-list-read-scope';
+import { PAGE_LIST_PAGE_SELECT, PAGE_LIST_REVISION_SELECT } from 'src/util/page-list-projection';
 import { escapeRegExp } from 'src/util/regex';
-import { type PopulatedUser, toISOStringOrNull, toPageUser, toStringId } from 'src/util/ts-rest-helpers';
 import { type CreationReceipt, creationReceiptSchema, nullOrValue, type PageAccessTransition, pageAccessTransitionSchema } from './access-components';
 import { AuthorizationModelOperationalError, ensureCollectionAndIndexes, guarded } from './authorization-model-support';
 // Split into their own leaf module (feature-page-history-phase1-model) so
@@ -37,6 +38,7 @@ import {
   pageHistoryEventPayloadSchema,
   type StoredPageHistoryPayloadByKind,
 } from './page-history-event';
+import { buildPageListReadFilter } from './page-list-read-filter';
 import { captureReadPageEvidence } from './page-read-evidence';
 import {
   creatorPageListMatch,
@@ -69,7 +71,6 @@ const STREAM_REVISION_BATCH = 200;
 // leaf (the authorization facade shares it without importing this module); it is
 // re-exported unchanged so every existing `from 'src/models/page'` import keeps working.
 export {
-  creatorPageListMatch,
   GRANT_OWNER,
   GRANT_PUBLIC,
   GRANT_RESTRICTED,
@@ -284,6 +285,8 @@ export interface UpdatePageOptions {
   preserveTimestamps?: boolean;
   /** Required (with a body equal to the one stored) when the context's kind is artifact; see `PushRevisionOptions`. */
   artifactPreWrite?: ArtifactPreWriteAccepted;
+  /** The body the writer sent, when the one stored was merged from it; see `RevisionDocument.liveWriteBase`. */
+  liveWriteBase?: string;
 }
 
 /** Options for `Page.createPage`. `creation` says whose creation it is; nothing else may stand in for it. */
@@ -340,12 +343,24 @@ export type ReadStartWithListOption = StartWithListSort & { excludeIds?: Types.O
 export type StartWithListOption = StartWithListSort & { includeDeletedPage?: boolean; excludeIds?: Types.ObjectId[] };
 
 /** The read option only the direct read of one Page (`GET /pages`) passes; see `AuthorizePageReadOptions.deniedRead`. */
-export type DirectPageReadOptions = Pick<AuthorizePageReadOptions, 'deniedRead'>;
+export type DirectPageReadOptions = Pick<AuthorizePageReadOptions, 'deniedRead'> & { onAuthorized?: AuthorizedPageReadCapture };
 
-/** Options of `findChildSegments`: `projectAccess` resolves the caller's access to the output nodes' own leaf and portal ids (lowercase hex key; null is unknown). Absent, every node's access is null. */
-export interface ChildSegmentOptions {
-  projectAccess?: (pageIds: readonly Types.ObjectId[]) => Promise<ReadonlyMap<string, PageCallerAccess | null>>;
-}
+/** What a direct read names: a Page by id, or the live Page at a path and, optionally, one of its Revisions. */
+export type ModelPageReadTarget =
+  | Readonly<{ kind: 'id'; pageId: string | Types.ObjectId; revisionId?: string | Types.ObjectId | null }>
+  | Readonly<{ kind: 'path'; path: string; revisionId?: string | Types.ObjectId | null }>;
+
+/** The Page row a direct read found, before anything has been decided about it. By id it is already populated, unless a revision was asked for. */
+export type LocatedPageRead = Readonly<{ target: ModelPageReadTarget; page: PageDocument }>;
+
+/** A located Page that was authorized, and which Revision the read then serves. */
+export type AuthorizedLocatedPageRead = LocatedPageRead &
+  Readonly<{
+    revision:
+      | Readonly<{ kind: 'populated' }>
+      | Readonly<{ kind: 'canonical' }>
+      | Readonly<{ kind: 'historical'; revisionId: Types.ObjectId; evidence: Readonly<PageVersionEvidence> }>;
+  }>;
 
 export interface PageModel extends Model<PageDocument> {
   GRANT_PUBLIC: number;
@@ -361,7 +376,6 @@ export interface PageModel extends Model<PageDocument> {
   populatePageListToAnyObjects(pageIdObjectArray): any;
   updateCommentCount(page, num): any;
   hasPortalPage(path, user, revisionId?): Promise<boolean>;
-  findPortalPage(path: string, viewer: PageViewer, revisionId?: Types.ObjectId | string | null): Promise<PageDocument | null>;
   findExistingTwin(path: string, options?: { excludeId?: unknown }): Promise<PageDocument | null>;
   getGrantLabels(): any;
   normalizePath(path): any;
@@ -376,6 +390,16 @@ export interface PageModel extends Model<PageDocument> {
   exists(query): any;
   findUpdatedList(offset, limit, cb): any;
   findPageById(id): Promise<PageDocument>;
+  /** Storage internals of the direct reads (`findPageByIdAndGrantedUser`, `findPage`, the page view): locate, authorize, complete. */
+  locatePageForRead(target: ModelPageReadTarget): Promise<LocatedPageRead | null>;
+  authorizeLocatedPageRead(located: LocatedPageRead, actor: { _id: Types.ObjectId }, options?: DirectPageReadOptions): Promise<AuthorizedLocatedPageRead>;
+  completeLocatedPageRead(authorized: AuthorizedLocatedPageRead): Promise<PageDocument | null>;
+  /** The portal Page of a listing, located under the list scope itself; see the implementation. */
+  locateListPortalForRead(
+    path: string,
+    revisionId: string | null,
+    scope: PageListReadScope,
+  ): Promise<{ kind: 'canonical'; authorized: AuthorizedLocatedPageRead } | { kind: 'historical'; located: LocatedPageRead } | null>;
   findPageByIdAndGrantedUser(id, userData, readOptions?: DirectPageReadOptions, revisionId?): Promise<PageDocument>;
   /**
    * RFC-0021 §16 — the read a re-entering path-moving command uses instead
@@ -399,9 +423,16 @@ export interface PageModel extends Model<PageDocument> {
   isNonExistentUserTrashPage(path: string): Promise<boolean>;
   findListByPageIds(ids, options, viewer?: PageViewer): any;
   findPagesByIds(ids, options?: { select?: string }): any;
-  findListByCreator(user, option, viewer: PageViewer): any;
+  findListByCreator(user: { _id: Types.ObjectId }, option: { limit?: number; offset?: number; select?: string }, viewer: PageViewer): Promise<PageDocument[]>;
   getStreamOfFindAll(options?): any;
   /** A reading surface passes the viewer it resolved; a path-moving command's member enumeration passes the user. */
+  /** The root / whole-wiki listing: the viewer's read filter, a literal path prefix and the excluded Pages, with its count. See the implementation. */
+  findReadableList(
+    viewer: PageViewer,
+    options: Required<Pick<ReadStartWithListOption, 'limit' | 'offset' | 'sort'>> & { desc: 1 | -1 } & Pick<ReadStartWithListOption, 'excludeIds'> & {
+        prefix?: string;
+      },
+  ): Promise<{ rawPages: PageDocument[]; total: number }>;
   findListByStartWith(path: string, viewer: PageViewer, option: ReadStartWithListOption): Promise<PageDocument[]>;
   findListByStartWith(path: string, userData: UserDocument, option: StartWithListOption): Promise<PageDocument[]>;
   findChildrenByPath(path: string, viewer: PageViewer, option?: ReadStartWithListOption): Promise<PageDocument[]>;
@@ -416,25 +447,6 @@ export interface PageModel extends Model<PageDocument> {
     viewer: PageViewer,
     options: { limit: number; offset: number },
   ): Promise<{ rawPages: PageDocument[]; total: number }>;
-  findChildSegments(
-    path: string,
-    viewer: PageViewer,
-    depth?: number,
-    options?: ChildSegmentOptions,
-  ): Promise<
-    Array<{
-      segment: string;
-      path: string;
-      isPage: boolean;
-      hasPortal: boolean;
-      contentType?: PageContentType;
-      count: number;
-      lastUpdatedAt: string | null;
-      updater: PageUser | null;
-      pageAccess: PageCallerAccess | null;
-      portalAccess: PageCallerAccess | null;
-    }>
-  >;
   findUnfurlablePages(type, array, grants?: number[]): any;
   findUnfurlablePagesByIds(ids): any;
   findUnfurlablePagesByPaths(paths): any;
@@ -1079,15 +1091,21 @@ export default (crowi: Crowi) => {
     const currentRevision = pageData.revision as unknown as RevisionDocument | Types.ObjectId | undefined;
     pageData.latestRevision = currentRevision instanceof Types.ObjectId ? currentRevision : currentRevision?._id;
 
-    await pageData.populate([
-      { path: 'lastUpdateUser', model: 'User' },
-      { path: 'creator', model: 'User' },
-    ]);
+    const populateUsers = () =>
+      pageData.populate([
+        { path: 'lastUpdateUser', model: 'User' },
+        { path: 'creator', model: 'User' },
+      ]);
     if (revision) {
+      await populateUsers();
       pageData.revision = revision as unknown as Types.ObjectId;
       return pageData;
     }
-    await populateCanonicalRevisions(crowi, [pageData], { author: true });
+    // The Revision read runs against a separate carrier so only the user populate writes to `pageData` while both are
+    // in flight; the result is assigned back once both have settled.
+    const carrier = { _id: pageData._id, revision: pageData.revision as unknown };
+    await Promise.all([populateUsers(), populateCanonicalRevisions(crowi, [carrier], { author: true })]);
+    pageData.revision = carrier.revision as Types.ObjectId;
     return pageData;
   };
 
@@ -1127,28 +1145,21 @@ export default (crowi: Crowi) => {
   };
 
   /**
-   * The portal / content Page `GET /pages/list` shows beside the listing, read under the viewer the route
-   * resolved for it: a Page the viewer cannot read, and a redirect stub, come back as `null` exactly like an
-   * absent one. A requested revision must belong to the Page (DC-5, as in `findPage`) before it is populated.
+   * The portal / content Page `GET /pages/list` shows beside the listing, located under the scope the list itself runs
+   * under (any lifecycle): a Page the scope cannot list, and a redirect stub, come back as `null` exactly like an absent
+   * one. The exact Page is fetched once. With no usable revision id the listing condition that fetched it is the
+   * authorization for the current version, so a point decision is not asked again (it could differ from the list's
+   * own snapshot); a requested revision is returned as a located Page the caller must authorize as version evidence
+   * (`authorizeLocatedPageRead`) before `completeLocatedPageRead` reads it, so it must belong to the Page and be
+   * reachable (DC-5). An unusable revision id shows the current version.
    */
-  pageSchema.statics.findPortalPage = async function (path: string, viewer: PageViewer, revisionId?: Types.ObjectId | string | null) {
-    try {
-      const page = await Page.findOne({ $and: [{ path }, viewer.readFilter] });
-      if (page === null) return null;
-      if (revisionId && Types.ObjectId.isValid(revisionId)) {
-        // R-A: a requested revision is read only under the evidence this Page was authorized on, and only when it
-        // belongs to the Page and is reachable in that snapshot.
-        const { authorizeRevisionPage } = await loadReadAdapter();
-        const authorized = await authorizeRevisionPage(crowi, page._id, viewer.id, 'read', { lifecycle: 'any' });
-        if (authorized.decision !== 'allow') return null;
-        const requested = await findReachableRevision(crowi, new Types.ObjectId(String(revisionId)), authorized.evidence);
-        if (!requested) return null;
-        return await Page.populatePageData(page, requested);
-      }
-      return await Page.populatePageData(page, null);
-    } catch (err) {
-      return null;
-    }
+  pageSchema.statics.locateListPortalForRead = async function (path: string, revisionId: string | null, scope: PageListReadScope) {
+    if (scope.lifecycle !== 'any') throw new Error('the portal is located under an any-lifecycle list scope');
+    const page = await Page.findOne({ $and: [{ path }, buildPageListReadFilter(scope)] });
+    if (page === null) return null;
+    const located: LocatedPageRead = { target: { kind: 'path', path, revisionId }, page };
+    if (revisionId && Types.ObjectId.isValid(revisionId)) return { kind: 'historical' as const, located };
+    return { kind: 'canonical' as const, authorized: { ...located, revision: { kind: 'canonical' as const } } };
   };
 
   /**
@@ -1298,7 +1309,8 @@ export default (crowi: Crowi) => {
     opts: { reentry?: boolean } & DirectPageReadOptions = {},
   ): Promise<Decision> {
     const { authorizePageRead } = await loadReadAdapter();
-    return authorizePageRead(crowi, page, userData._id, 'read', { lifecycle: 'any', ...opts });
+    const { onAuthorized, ...decisionOpts } = opts;
+    return authorizePageRead(crowi, page, userData._id, 'read', { lifecycle: 'any', ...decisionOpts }, onAuthorized);
   }
 
   /** The by-id / by-path statics' error mapping: forbidden stays the grant error, anything else not allowed is not found. */
@@ -1308,40 +1320,69 @@ export default (crowi: Crowi) => {
     throw pageNotFoundError();
   }
 
-  /**
-   * R-A: a requested revision is decided together with the Page: the Page is authorized as version evidence,
-   * and the revision is read under exactly that evidence — it must belong to this Page (DC-5: by the immutable
-   * `page` id, never the reusable path) and be reachable in that snapshot. Anything else is not found.
-   */
-  async function readPageAtRevision(
-    pageData: PageDocument,
-    userData: { _id: Types.ObjectId },
-    revisionId: Types.ObjectId | string,
-    readOptions: DirectPageReadOptions,
-  ): Promise<PageDocument> {
-    const { authorizeRevisionPage } = await loadReadAdapter();
-    const authorized = await authorizeRevisionPage(crowi, pageData._id, userData._id, 'read', { lifecycle: 'any', ...readOptions });
-    if (authorized.decision !== 'allow') {
-      throwUnlessAllowed(authorized.decision);
-      throw pageNotFoundError();
+  /** The past revision a read asks for; one that cannot be an id asks for none. */
+  const requestedRevisionOf = ({ revisionId }: ModelPageReadTarget): Types.ObjectId | null =>
+    revisionId && Types.ObjectId.isValid(revisionId) ? new Types.ObjectId(String(revisionId)) : null;
+
+  pageSchema.statics.locatePageForRead = async function (target: ModelPageReadTarget) {
+    if (target.kind === 'id') {
+      const found = await Page.findOne({ _id: target.pageId });
+      if (found === null) return null;
+      return { target, page: requestedRevisionOf(target) ? found : await Page.populatePageData(found, null) };
     }
-    const requested = await findReachableRevision(crowi, new Types.ObjectId(String(revisionId)), authorized.evidence);
-    if (!requested) throw pageNotFoundError();
-    return Page.populatePageData(pageData, requested);
-  }
+    // RFC-0021 Phase 2c-2: skip a Page mid-move. `$nin` also matches documents
+    // with no `status` field at all, so legacy pages keep resolving.
+    const page = await Page.findOne({ path: target.path, status: { $nin: PAGE_TRANSITIONAL_STATUSES } });
+    return page === null ? null : { target, page };
+  };
+
+  pageSchema.statics.authorizeLocatedPageRead = async function (
+    located: LocatedPageRead,
+    actor: { _id: Types.ObjectId },
+    options: DirectPageReadOptions = {},
+  ): Promise<AuthorizedLocatedPageRead> {
+    const { target, page } = located;
+    const requested = requestedRevisionOf(target);
+    if (target.kind === 'id' && !requested) {
+      throwUnlessAllowed(await authorizeFetchedPage(page, actor, options));
+      return { ...located, revision: { kind: 'populated' } };
+    }
+    // A hidden or pending Page is not found even under `ignoreNotFound`: a create pre-check must never try
+    // to create at the path of a Page the caller cannot see.
+    //
+    // R-A: a requested revision is decided together with the Page: the Page is authorized as version evidence,
+    // and the revision is read under exactly that evidence — it must belong to this Page (DC-5: by the immutable
+    // `page` id, never the reusable path) and be reachable in that snapshot. Anything else is not found.
+    if (requested) {
+      const { authorizeRevisionPage } = await loadReadAdapter();
+      const { onAuthorized, ...decisionOpts } = options;
+      const authorized = await authorizeRevisionPage(crowi, page._id, actor._id, 'read', { lifecycle: 'any', ...decisionOpts }, onAuthorized);
+      if (authorized.decision !== 'allow') {
+        throwUnlessAllowed(authorized.decision);
+        throw pageNotFoundError();
+      }
+      return { ...located, revision: { kind: 'historical', revisionId: requested, evidence: authorized.evidence } };
+    }
+    throwUnlessAllowed(await authorizeFetchedPage(page, actor, options));
+    return { ...located, revision: { kind: 'canonical' } };
+  };
+
+  pageSchema.statics.completeLocatedPageRead = async function (authorized: AuthorizedLocatedPageRead) {
+    const { page, revision } = authorized;
+    if (revision.kind === 'populated') return page;
+    if (revision.kind === 'canonical') return Page.populatePageData(page, null);
+    const requested = await findReachableRevision(crowi, revision.revisionId, revision.evidence);
+    return requested ? Page.populatePageData(page, requested) : null;
+  };
 
   pageSchema.statics.findPageByIdAndGrantedUser = async function (id, userData, readOptions = {}, revisionId = null) {
     // Without a viewer there is nothing to authorize against, so no Page is ever returned.
     if (!userData) throw pageNotFoundError();
-    if (revisionId && Types.ObjectId.isValid(revisionId)) {
-      const target = await Page.findOne({ _id: id });
-      if (!target) throw pageNotFoundError();
-      return readPageAtRevision(target, userData, revisionId, readOptions);
-    }
-    const pageData = await Page.findPageById(id);
-
-    throwUnlessAllowed(await authorizeFetchedPage(pageData, userData, readOptions));
-    return pageData;
+    const located = await Page.locatePageForRead({ kind: 'id', pageId: id, revisionId });
+    if (located === null) throw new Error('Page not found');
+    const page = await Page.completeLocatedPageRead(await Page.authorizeLocatedPageRead(located, userData, readOptions));
+    if (page === null) throw pageNotFoundError();
+    return page;
   };
 
   /**
@@ -1406,11 +1447,8 @@ export default (crowi: Crowi) => {
   pageSchema.statics.findPage = async function (path, userData, revisionId, ignoreNotFound, readOptions = {}) {
     if (!userData) throw pageNotFoundError();
 
-    // RFC-0021 Phase 2c-2: skip a Page mid-move. `$nin` also matches documents
-    // with no `status` field at all, so legacy pages keep resolving.
-    const pageData = await Page.findOne({ path, status: { $nin: PAGE_TRANSITIONAL_STATUSES } });
-
-    if (pageData === null) {
+    const located = await Page.locatePageForRead({ kind: 'path', path, revisionId });
+    if (located === null) {
       if (ignoreNotFound) {
         return null;
       }
@@ -1418,15 +1456,9 @@ export default (crowi: Crowi) => {
       throw pageNotFoundError();
     }
 
-    // A hidden or pending Page is not found even under `ignoreNotFound`: a create pre-check must never try
-    // to create at the path of a Page the caller cannot see.
-    if (revisionId && Types.ObjectId.isValid(revisionId)) {
-      return readPageAtRevision(pageData, userData, revisionId, readOptions);
-    }
-
-    throwUnlessAllowed(await authorizeFetchedPage(pageData, userData, readOptions));
-
-    return Page.populatePageData(pageData, null);
+    const page = await Page.completeLocatedPageRead(await Page.authorizeLocatedPageRead(located, userData, readOptions));
+    if (page === null) throw pageNotFoundError();
+    return page;
   };
 
   // find page by path
@@ -1535,7 +1567,11 @@ export default (crowi: Crowi) => {
       .then((pages) => populateCanonicalRevisions(crowi, pages, { author: true, select: PAGE_LIST_REVISION_SELECT }));
   };
 
-  pageSchema.statics.findListByCreator = function (user, option, viewer: PageViewer) {
+  pageSchema.statics.findListByCreator = function (
+    user: { _id: Types.ObjectId },
+    option: { limit?: number; offset?: number; select?: string },
+    viewer: PageViewer,
+  ) {
     const limit = option.limit || 50;
     const offset = option.offset || 0;
     const conditions = creatorPageListMatch(user._id, viewer);
@@ -1638,6 +1674,36 @@ export default (crowi: Crowi) => {
       });
   };
 
+  /**
+   * The root / whole-wiki listing of `GET /pages/list`: the viewer's read filter alone (its lifecycle already says
+   * whether trash is listed), narrowed by a literal prefix (escaped, start-anchored, case-sensitive) when one is given
+   * and by `excludeIds` when the caller shows those Pages separately. `find` and `count` share one match, so `total`
+   * is the very set being paged. Each row's revision is its own canonical pointer, attached only when reachable for it.
+   */
+  pageSchema.statics.findReadableList = async function (
+    viewer: PageViewer,
+    options: Required<Pick<ReadStartWithListOption, 'limit' | 'offset' | 'sort'>> & { desc: 1 | -1 } & Pick<ReadStartWithListOption, 'excludeIds'> & {
+        prefix?: string;
+      },
+  ): Promise<{ rawPages: PageDocument[]; total: number }> {
+    const { limit, offset, sort, desc, excludeIds, prefix } = options;
+    const base = { $and: [viewer.readFilter, ...(prefix !== undefined ? [{ path: new RegExp(`^${escapeRegExp(prefix)}`) }] : [])] };
+    const conditions = excludeIds && excludeIds.length > 0 ? { ...base, _id: { $nin: excludeIds } } : base;
+    const [rawPages, total] = await Promise.all([
+      Page.find(conditions)
+        .select(PAGE_LIST_PAGE_SELECT)
+        .sort({ [sort]: desc })
+        .skip(offset)
+        .limit(limit)
+        .populate('creator')
+        .populate('lastUpdateUser')
+        .exec()
+        .then((found) => populateCanonicalRevisions(crowi, found, { author: true, select: PAGE_LIST_REVISION_SELECT })),
+      Page.countDocuments(conditions),
+    ]);
+    return { rawPages, total };
+  };
+
   pageSchema.statics.findChildrenByPath = async function (path: string, viewer: PageViewer, option: ReadStartWithListOption = {}) {
     return Page.findListByStartWith(addTrailingSlash(path), viewer, { limit: 0, ...option });
   };
@@ -1662,7 +1728,7 @@ export default (crowi: Crowi) => {
    * page itself doesn't exist — `isCreatableName`'s reserved-word list
    * doesn't block it, and `findExistingTwin` only guards the draft-create
    * path. `$ne: prefix` drops that row explicitly, mirroring
-   * `findChildSegments`'s `doc.path === prefix` skip.
+   * the sidebar grouping's skip of the parent portal.
    *
    * `find` and `countDocuments` share the same `match` object and run as two
    * independent queries (not a single aggregation) — same best-effort
@@ -1697,248 +1763,6 @@ export default (crowi: Crowi) => {
     ]);
 
     return { rawPages, total };
-  };
-
-  /**
-   * Aggregate the immediate child "directories" (next path segment)
-   * directly under a portal `path`, for the sidebar tree. Returns one
-   * entry per distinct first segment beneath `path`, with whether a
-   * real portal page is saved there (`hasPortal` → compass icon), a
-   * descendant count, and the segment's representative update metadata
-   *
-   * Implemented as a lean `path`-only scan + in-process grouping rather
-   * than a `$group` aggregation: extracting "the segment after the
-   * prefix" is awkward in MongoDB's expression language, and a portal's
-   * subtree is bounded. Visibility (grant + draft status) is enforced
-   * with the same `$or` predicates as the listing endpoints so the
-   * sidebar never leaks a page the viewer can't open — the
-   * representative-page / updater derivation below only ever looks at
-   * `docs`, i.e. pages already filtered through that same visibility
-   * predicate, so a non-visible page can never win representative-page
-   * selection (existence concealment).
-   *
-   * `lastUpdatedAt` / `updater` definitions (two representative-page
-   * flavours, asymmetric on purpose):
-   * - `isPage: true` segments (a real page at the segment path itself):
-   *   that page's own `updatedAt` / `lastUpdateUser` — the *only* doc
-   *   with `slashIdx === -1` for the segment — even if a descendant is
-   *   newer.
-   * - `isPage: false` segments: the most-recently-updated doc among the
-   *   segment's portal doc (`rest === segment+'/'`) and every deeper
-   *   descendant. A hasPortal-only segment with zero descendants
-   *   collapses to the portal doc's own metadata (openQuestions #1).
-   *
-   * `lastUpdateUser` is resolved with one extra batched
-   * `User.find({ _id: { $in: [...] } })` over only the *representative*
-   * ids (one per returned segment, deduped), run once after representative
-   * selection — so the N+1 budget stays flat regardless of scan size
-   * (spec §実現可能性: bounded by segment count, not subtree size, and
-   * skipped entirely when no representative has an updater to resolve).
-   * `lastUpdateUser` can be legitimately null (pre-existing rows from
-   * before the field existed, or a hard-deleted user id the lookup can't
-   * resolve), which surfaces as `updater: null` rather than throwing.
-   *
-   * `depth` (default 1) widens the result to that many levels below
-   * `path`, returned as ONE flat depth-first list — each row carries its
-   * own full `path`, so a caller rebuilds the nesting from that. The scan
-   * above already reads the whole subtree regardless of `depth`, so going
-   * deeper costs no extra query; only the grouping changes. This is what
-   * lets the sidebar open every day of a `YYYY/MM/` at once instead of
-   * issuing a request per day. Every per-node field keeps its depth-1
-   * meaning at every level: `count` is that node's own descendant count
-   * (which may reach past `depth`), and `isPage`/`hasPortal` describe the
-   * docs saved at that node. `contentType` (only alongside `isPage`) is that
-   * node's own page's kind, for the sidebar's artifact marker.
-   */
-  pageSchema.statics.findChildSegments = async function (path: string, viewer: PageViewer, depth = 1, options?: ChildSegmentOptions) {
-    const prefix = addTrailingSlash(path);
-    const query = {
-      path: new RegExp(`^${escapeRegExp(prefix)}`),
-      $and: [viewer.readFilter],
-    };
-    // Raw `lastUpdateUser` id only — resolving it to a `PageUser` happens
-    // once, below, over just the representative ids (see doc comment).
-    const docs: Array<{
-      _id: Types.ObjectId;
-      path: string;
-      status?: string | null;
-      updatedAt?: Date;
-      lastUpdateUser?: Types.ObjectId | null;
-      contentType?: PageContentType | null;
-    }> = await Page.find(query, { path: 1, status: 1, updatedAt: 1, lastUpdateUser: 1, contentType: 1 }).lean().exec();
-
-    type SegmentMeta = { updatedAt?: Date; lastUpdateUser?: Types.ObjectId | null };
-    type SegmentEntry = {
-      segment: string;
-      path: string;
-      isPage: boolean;
-      hasPortal: boolean;
-      count: number;
-      // The segment's own leaf page metadata (set at most once — there is
-      // exactly one doc with no deeper remainder per segment).
-      selfMeta: SegmentMeta | null;
-      selfContentType: PageContentType;
-      // Ids of the node's own leaf page and published portal, kept apart from
-      // the representative metadata so the caller's access to each is evaluated
-      // on that page and never on a descendant.
-      leafId: Types.ObjectId | null;
-      portalId: Types.ObjectId | null;
-      // The most-recently-updated metadata among the portal doc and
-      // descendants seen so far.
-      maxOtherMeta: SegmentMeta | null;
-      // Nodes one level below this one, present only within `depth`.
-      children: SegmentEntry[];
-    };
-
-    // Keeps `entry.maxOtherMeta` as the doc with the greatest `updatedAt`
-    // among the portal doc and every deeper descendant. Ties (or missing
-    // timestamps) keep the latest-seen doc, which is an arbitrary but
-    // deterministic tie-break — the acceptance criteria only fix the
-    // *definition* (max updatedAt), not tie-break order.
-    const considerOtherMeta = (entry: SegmentEntry, meta: SegmentMeta): void => {
-      const currentTime = entry.maxOtherMeta?.updatedAt?.getTime() ?? -Infinity;
-      const nextTime = meta.updatedAt?.getTime() ?? -Infinity;
-      if (nextTime >= currentTime) {
-        entry.maxOtherMeta = meta;
-      }
-    };
-
-    const roots: SegmentEntry[] = [];
-    // Keyed by the node's own portal path, so a node is created once no
-    // matter how many docs mention it.
-    const map = new Map<string, SegmentEntry>();
-    const nodeAt = (segments: string[]): SegmentEntry => {
-      const nodePath = `${prefix}${segments.join('/')}/`;
-      let entry = map.get(nodePath);
-      if (!entry) {
-        entry = {
-          segment: segments[segments.length - 1],
-          path: nodePath,
-          isPage: false,
-          hasPortal: false,
-          count: 0,
-          selfMeta: null,
-          selfContentType: 'markdown',
-          leafId: null,
-          portalId: null,
-          maxOtherMeta: null,
-          children: [],
-        };
-        map.set(nodePath, entry);
-        if (segments.length === 1) roots.push(entry);
-        else nodeAt(segments.slice(0, -1)).children.push(entry);
-      }
-      return entry;
-    };
-
-    for (const doc of docs) {
-      // Skip the portal page for `path` itself (e.g. `/crowi/` when
-      // querying `/crowi/`) — it is the parent, not a child.
-      if (doc.path === prefix) continue;
-      const rest = doc.path.slice(prefix.length);
-      // An empty segment anywhere in the remainder means a malformed `//` in
-      // the stored path (`isCreatableName` forbids creating one, so this is
-      // legacy data only). `filter(Boolean)` would erase it and hand back a
-      // node at a canonical path where nothing is saved — `/x/a//b` read as
-      // a page at `/x/a/b` — so drop the doc instead of inventing a link to
-      // it. The pre-`depth` code could not fabricate a path this way; it
-      // merely counted such a doc as an anonymous descendant.
-      if (rest.startsWith('/') || rest.includes('//')) continue;
-      const restSegments = rest.split('/').filter(Boolean);
-      // `rest` keeps its trailing slash (unlike `restSegments`), which is
-      // the only thing separating a portal doc from the page at the same
-      // node — `/x/a/` vs `/x/a`.
-      const isPortalDoc = rest.endsWith('/');
-      const meta: SegmentMeta = { updatedAt: doc.updatedAt, lastUpdateUser: doc.lastUpdateUser ?? null };
-      // One doc contributes to every ancestor node within `depth`: to the
-      // node it *is* (page or portal), and to each shallower one as a
-      // descendant. At depth 1 this reduces to the original three-way split.
-      for (let level = 1; level <= Math.min(depth, restSegments.length); level++) {
-        const entry = nodeAt(restSegments.slice(0, level));
-        if (level < restSegments.length) {
-          // A deeper descendant of this node.
-          entry.count += 1;
-          considerOtherMeta(entry, meta);
-        } else if (isPortalDoc) {
-          // Only a *published* portal earns the sidebar portal marker; a
-          // draft portal (creator-visible via the status filter above) is
-          // not yet a real portal, so it must not flag the node.
-          entry.hasPortal = doc.status !== STATUS_DRAFT;
-          entry.portalId = entry.hasPortal ? doc._id : null;
-          considerOtherMeta(entry, meta);
-        } else {
-          entry.isPage = true;
-          entry.selfMeta = meta;
-          entry.selfContentType = doc.contentType ?? 'markdown';
-          entry.leafId = doc._id;
-        }
-      }
-    }
-
-    // Depth-first, siblings alphabetical — so a node is always immediately
-    // followed by its own subtree and a `depth: 1` result keeps exactly the
-    // order it had before `depth` existed. A dropped phantom can never
-    // orphan children: having any would give it `count > 0` and keep it.
-    const ordered: SegmentEntry[] = [];
-    const collect = (entries: SegmentEntry[]): void => {
-      const visible = entries
-        // Drop phantom nodes that exist only because of a draft portal
-        // (no real page, no published portal, no descendants) so a draft
-        // portal never surfaces in the sidebar.
-        .filter((e) => e.isPage || e.hasPortal || e.count > 0)
-        .sort((a, b) => a.segment.localeCompare(b.segment));
-      for (const entry of visible) {
-        ordered.push(entry);
-        collect(entry.children);
-      }
-    };
-    collect(roots);
-
-    const representatives = ordered.map((e) => ({ entry: e, meta: e.isPage ? e.selfMeta : e.maxOtherMeta }));
-
-    // Resolve `updater` with the single batched lookup described in the
-    // doc comment above, over the distinct representative ids only.
-    const updaterIds = new Set<string>();
-    for (const { meta } of representatives) {
-      if (meta?.lastUpdateUser) updaterIds.add(toStringId(meta.lastUpdateUser));
-    }
-    const userMap = new Map<string, PopulatedUser>();
-    if (updaterIds.size > 0) {
-      const User = crowi.model('User');
-      const users: PopulatedUser[] = await User.find({ _id: { $in: Array.from(updaterIds).map((id) => new Types.ObjectId(id)) } })
-        .select('username name email image createdAt status')
-        .lean()
-        .exec();
-      for (const u of users) {
-        userMap.set(toStringId(u._id), u);
-      }
-    }
-
-    // One callback for the output nodes' own leaf and portal ids, not for the whole scanned subtree.
-    const accessIds = new Map<string, Types.ObjectId>();
-    for (const { entry } of representatives) {
-      if (entry.isPage && entry.leafId) accessIds.set(entry.leafId.toHexString(), entry.leafId);
-      if (entry.hasPortal && entry.portalId) accessIds.set(entry.portalId.toHexString(), entry.portalId);
-    }
-    const accessById =
-      options?.projectAccess && accessIds.size > 0 ? await options.projectAccess([...accessIds.values()]) : new Map<string, PageCallerAccess | null>();
-    const accessOf = (id: Types.ObjectId | null): PageCallerAccess | null => (id ? (accessById.get(id.toHexString()) ?? null) : null);
-
-    return representatives.map(({ entry: e, meta }) => {
-      const updaterDoc = meta?.lastUpdateUser ? userMap.get(toStringId(meta.lastUpdateUser)) : undefined;
-      return {
-        segment: e.segment,
-        path: e.path,
-        isPage: e.isPage,
-        hasPortal: e.hasPortal,
-        ...(e.isPage ? { contentType: e.selfContentType } : {}),
-        count: e.count,
-        lastUpdatedAt: toISOStringOrNull(meta?.updatedAt),
-        updater: updaterDoc ? toPageUser(updaterDoc) : null,
-        pageAccess: e.isPage ? accessOf(e.leafId) : null,
-        portalAccess: e.hasPortal ? accessOf(e.portalId) : null,
-      };
-    });
   };
 
   pageSchema.statics.findUnfurlablePages = async function (type, array, grants = [GRANT_PUBLIC, GRANT_RESTRICTED]) {
@@ -2411,7 +2235,13 @@ export default (crowi: Crowi) => {
       { _id: page.pageId, path: page.path, revision: page.revision, contentType: context.contentType } as PrepareRevisionPage,
       body,
       user,
-      { editVia: options.editVia as PrepareRevisionOptions['editVia'], contentType: context.contentType, artifactPreWrite: options.artifactPreWrite },
+      {
+        editVia: options.editVia as PrepareRevisionOptions['editVia'],
+        contentType: context.contentType,
+        artifactPreWrite: options.artifactPreWrite,
+        // `savedBy` is how the writer is recognised on its next write.
+        ...(options.liveWriteBase === undefined ? {} : { liveWriteBase: options.liveWriteBase, savedBy: user._id }),
+      },
     );
     const committed = await Page.pushRevision(context, newRevision, {
       preserveTimestamps: options.preserveTimestamps,
