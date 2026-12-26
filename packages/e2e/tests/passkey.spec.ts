@@ -36,6 +36,7 @@ const TEXT = {
 };
 
 const PASSWORD = 'e2e-Passkey-pw-1!';
+const PASSKEY_OPTIONS_URL = `${E2E_API_URL}/api/auth/passkeys/options`;
 const RUN = Date.now().toString(36);
 
 const credentialsFor = (tag: string): E2eUserCredentials => ({
@@ -60,6 +61,7 @@ async function invitePasskeyUser(browser: Browser, admin: BrowserContext, tag: s
 }
 
 interface Authenticator {
+  page: Page;
   cdp: CDPSession;
   id: string;
   presence: (enabled: boolean) => Promise<void>;
@@ -79,6 +81,7 @@ async function withVirtualAuthenticator(page: Page, options: { cdp?: CDPSession;
     },
   });
   const authenticator: Authenticator = {
+    page,
     cdp,
     id: authenticatorId,
     presence: async (enabled) => {
@@ -124,12 +127,22 @@ async function addPasskey(page: Page, name: string, proof: { backupCode?: string
 }
 
 /**
- * The sign-in screen also waits for a passkey behind its email field, and a virtual authenticator with
- * presence on answers that wait at once. Cases about the button keep presence off until they press it.
+ * The sign-in screen also waits for a passkey behind its email field, and a virtual authenticator with presence on
+ * answers that wait at once, signing in before the button can be pressed. So presence stays off until the press has
+ * ended the wait, and the button's own request is held until presence is on.
  */
 async function pressSignIn(target: Page | Locator, authenticator: Authenticator): Promise<void> {
-  await authenticator.presence(true);
+  let release = () => {};
+  const answerable = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await authenticator.page.route(PASSKEY_OPTIONS_URL, async (route) => {
+    await answerable;
+    await route.continue();
+  });
   await target.getByRole('button', { name: TEXT.signIn }).click();
+  await authenticator.presence(true);
+  release();
 }
 
 async function signOutHoldingPresence(page: Page, authenticator: Authenticator): Promise<void> {
@@ -271,9 +284,6 @@ test.describe('passkeys', () => {
     await expireSession();
     await pressSignIn(dialog, second);
     await expect(dialog.getByText(TEXT.otherAccount)).toBeVisible();
-    // The autofill wait can be the one that reports this while the button's own attempt still runs,
-    // and that request would be answered by whichever authenticator gets presence next.
-    await expect(dialog.getByRole('button', { name: TEXT.signIn })).toBeEnabled();
 
     await second.presence(false);
     await pressSignIn(dialog, ownAuthenticator);
