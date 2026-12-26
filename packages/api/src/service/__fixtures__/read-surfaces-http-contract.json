@@ -123,7 +123,7 @@
   "POST /invite/accept": "2b91d49f1a90ca09d292e515b26e740ec5712e91d45eab496ed7a2eace82fbae",
   "POST /me/access-tokens": "55d91bdd504f90f73a4a9dd18cb2607a7f58c46dee6708c2786d565cbc5ed93e",
   "POST /me/picture": "92e6d3c9b8899da625f08a53f1e133c613f6c362f78731270f5aa9f8781da971",
-  "POST /notifications/read": "87b5fd40800bfe787d5f0804bed2e7f04f3950c0c1c1eaaa22a6290426d2ecc8",
+  "POST /notifications/read": "4253497195863e59ea58ad37972d34ac8797c5e035b19db20f57f319fa37dce8",
   "POST /notifications/{id}/open": "417d3f5591b11d414fede3fed5dcb7a05da845c9120f9d472f8b1d2b6646dbb9",
   "POST /oauth/authorize": "e6658483930ebbb2a02b42bac2f4abe5d334275e756651365fcfb4b03decdda1",
   "POST /oauth/device/authorize": "f6ca9b2a847b19e8d3c4f81239c3d97afc2da40237085d9ceba6d303e50d525e",
