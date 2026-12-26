@@ -13,10 +13,8 @@ description: crowi-admin のサブコマンド・オプション・終了コー�
 | `migrate plan` | 未適用の移行をプレビューする (既定は preflight レイヤー) | [v1 からの移行](../operations/upgrading-from-v1) |
 | `migrate apply` | 未適用の移行を適用する (既定は preflight レイヤー) | [v1 からの移行](../operations/upgrading-from-v1) |
 | `migrate status` | 直近の適用結果と未適用の件数を表示する | [v1 からの移行](../operations/upgrading-from-v1) |
-| `rebuild renderer` | ページのレンダリング済み HTML キャッシュを作り直す | [管理画面](../operations/admin) |
 | `rebuild rendered-ast` | 現在のリビジョンに保存されたレンダリング結果を稼働中のレンダラで作り直す | [管理画面](../operations/admin) |
 | `rebuild search` | 有効な検索ドライバでインデックスを再構築する | [検索バックエンドのセットアップ](../operations/search-setup) |
-| `rebuild backlink` | 全ページの被リンクインデックスを再構築する | [管理画面](../operations/admin) |
 | `rebuild storage copy` | 保存済みオブジェクトを別のストレージドライバへコピーする | [ストレージ設定](../operations/storage) |
 | `rebuild attachment-display-derivatives` | 添付画像の表示用コピーを生成・修復・回収する | [ストレージ設定](../operations/storage) |
 | `replace url` | 全ページ本文の URL / ホスト文字列を一括置換する | [v1 からの移行](../operations/upgrading-from-v1) |
@@ -35,12 +33,9 @@ description: crowi-admin のサブコマンド・オプション・終了コー�
 | `migrate apply` | `--id <id>` | — | この ID の移行だけを適用する |
 | `migrate apply` | `--continue-on-error` | オフ | 失敗しても後続の移行を続ける (既定は中断) |
 | `migrate status` | `--json` | オフ | 機械可読な JSON で出力する |
-| `rebuild renderer` | `--only-stale` | オフ | キャッシュが古いページだけを再生成する |
-| `rebuild renderer` | `--dry-run` | オフ | 書き込まずに対象を報告する |
 | `rebuild rendered-ast` | `--dry-run` | オフ | 書き込まずに対象リビジョン数を数える |
 | `rebuild rendered-ast` | `--concurrency <n>` | `4` | 再レンダリングの並列ワーカー数 |
 | `rebuild search` | `--dry-run` | オフ | 書き込まずに対象を報告する |
-| `rebuild backlink` | `--dry-run` | オフ | 書き込まずに対象を報告する |
 | `rebuild storage copy` | `--from <name>` | (必須) | コピー元のドライバ名 |
 | `rebuild storage copy` | `--to <name>` | (必須) | コピー先のドライバ名 |
 | `rebuild storage copy` | `--dry-run` | オフ | コピーせずに対象キーを列挙する |
