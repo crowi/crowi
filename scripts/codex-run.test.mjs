@@ -16,8 +16,8 @@ const WRAPPER = join(REPO_ROOT, '.claude/scripts/codex-run.sh');
  * not an exotic one). The Nexus route stays off unless `nexusAllow` gives the
  * allow list, so the machine's own list never changes a result.
  */
-function runWithStub({ stubBody, existingOut, nexusAllow, limitedAt, guard, args = [] }) {
-  const dir = mkdtempSync(join(tmpdir(), 'codex-run-test-'));
+function runWithStub({ stubBody, existingOut, nexusAllow, limitedAt, guard, dirName = 'codex-run-test-', args = [] }) {
+  const dir = mkdtempSync(join(tmpdir(), dirName));
   const bin = join(dir, 'bin');
   mkdirSync(bin);
   const stub = join(bin, 'codex');
@@ -147,6 +147,15 @@ test('invalid output from Nexus is exit 3, without a direct run', () => {
   const { status, calls } = runWithStub({ stubBody: `${recordingStub()}: > "$out"\n`, nexusAllow: REPO_ROOT });
   assert.equal(status, 3);
   assert.ok(calls.every((call) => !call.startsWith('direct')));
+});
+
+test('a path that contains an outage word is not an outage', () => {
+  // The wrapper logs its own command line and route, paths included, to the file it searches for codex's errors.
+  for (const nexusAllow of [undefined, REPO_ROOT]) {
+    const run = (stubBody) => runWithStub({ stubBody, dirName: 'billing-quota-429-', nexusAllow }).status;
+    assert.equal(run(EXIT_ZERO_WITHOUT_WRITING), 3);
+    assert.equal(run('#!/usr/bin/env bash\necho "401 Unauthorized" >&2\nexit 1\n'), 2, 'an outage codex reports still counts');
+  }
 });
 
 test('a usage limit of Nexus is remembered for an hour, and nothing else is', () => {
