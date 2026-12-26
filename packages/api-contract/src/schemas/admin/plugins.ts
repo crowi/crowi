@@ -23,6 +23,8 @@ export const PluginFieldSchema = z.object({
       path: z.string(),
     })
     .optional(),
+  /** A string-array field holding role ids of the named sign-in provider, which the form can offer by name. */
+  externalRoles: z.object({ provider: z.string() }).optional(),
   optional: z.boolean(),
 });
 export type PluginField = z.infer<typeof PluginFieldSchema>;

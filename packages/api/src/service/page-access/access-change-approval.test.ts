@@ -23,6 +23,7 @@ import {
   withPointerGateHeld,
 } from 'src/test/authorization-fixtures';
 import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
+import { insertRoleMapping, useAuthDrivers } from 'src/test/role-sync-fixtures';
 import {
   adminUser,
   approvalBody,
@@ -1066,6 +1067,33 @@ describe('access change approval (service)', () => {
       await ownedPage([binding('user', alice._id, 'manage'), binding('role', roleId, 'read')]);
       await expectRejected({ kind: 'role.delete', roleId: hexOf(roleId) }, 'role-in-use');
       expect(await collectionOf('roles').findOne({ _id: roleId })).toMatchObject({ status: 'active' });
+    });
+
+    it.each([
+      'membership.add',
+      'membership.remove',
+    ] as const)('role-owned: %s of a provider-managed Role approved despite its blocker is refused', async (kind) => {
+      const user = await makeUser(crowi);
+      const roleId = await makeRole(crowi);
+      if (kind === 'membership.remove') await joinRole(crowi, roleId, user._id);
+      await insertRoleMapping(roleId, 'fake');
+      useAuthDrivers(crowi, { syncing: ['fake'] });
+      await expectRejected({ kind, roleId: hexOf(roleId), userId: hexOf(user._id) }, 'role-owned');
+    });
+
+    it('is stale at the approval when a provider came to own the Role after the review, and changes no membership', async () => {
+      const admin = await adminUser();
+      const who = principal(admin._id, { admin: true });
+      const user = await makeUser(crowi);
+      const roleId = await makeRole(crowi);
+      const plan = await propose(who, { kind: 'membership.add', roleId: hexOf(roleId), userId: hexOf(user._id) });
+      const reviewed = await review(who, plan);
+      await insertRoleMapping(roleId, 'fake');
+      useAuthDrivers(crowi, { syncing: ['fake'] });
+
+      expect(refusalOf(await approve(who, plan, approvalBody(plan, reviewed))).code).toBe('PLAN_STALE');
+      expect((await reload(plan)).execution ?? null).toBeNull();
+      expect((await readUserAuthorizationState(crowi, user._id)).roleIds).toEqual([]);
     });
 
     it('role-limit-exceeded: a user who holds the most Roles a user may is not added to another', async () => {

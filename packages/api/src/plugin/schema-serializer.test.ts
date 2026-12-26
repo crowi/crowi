@@ -51,6 +51,31 @@ describe('serializeConfigSchema', () => {
     expect(field.kind).toBe('string-array');
   });
 
+  it('reads @externalRoles off a string-array field and keeps the rest of its description', () => {
+    const [described, bare] = serializeConfigSchema(
+      z.object({
+        roles: z.array(z.string()).describe('@externalRoles discord Roles allowed to sign in').default([]),
+        others: z.array(z.string()).describe('@externalRoles discord'),
+      }),
+    );
+    expect(described).toMatchObject({ kind: 'string-array', externalRoles: { provider: 'discord' }, description: 'Roles allowed to sign in' });
+    expect(bare).toMatchObject({ externalRoles: { provider: 'discord' } });
+    expect(bare.description).toBeUndefined();
+  });
+
+  it('ignores @externalRoles with an invalid driver name, or on a field that is not a string array', () => {
+    const fields = serializeConfigSchema(
+      z.object({
+        roles: z.array(z.string()).describe('@externalRoles Bad_Name Roles'),
+        role: z.string().describe('@externalRoles discord Role'),
+      }),
+    );
+    expect(fields.map((field) => [field.externalRoles, field.description])).toEqual([
+      [undefined, '@externalRoles Bad_Name Roles'],
+      [undefined, '@externalRoles discord Role'],
+    ]);
+  });
+
   it('falls back to "string" for an array of a non-string element type', () => {
     const [field] = serializeConfigSchema(z.object({ counts: z.array(z.number()) }));
     expect(field.kind).toBe('string');

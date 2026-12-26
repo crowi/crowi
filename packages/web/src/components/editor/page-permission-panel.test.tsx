@@ -134,7 +134,13 @@ const directoryPage = (users: unknown[]) =>
 /** The Roles the signed-in manager belongs to (GET /me/roles): never everyone, whose membership is implicit. */
 const WRITERS = { id: id('3'), name: 'Writers' };
 const MY_ROLES = [WRITERS, { id: id('5'), name: 'Editors' }];
-const adminRole = (roleId: string, displayName: string, membership: 'explicit' | 'implicit-all' = 'explicit') => ({
+const adminRole = (
+  roleId: string,
+  displayName: string,
+  membership: 'explicit' | 'implicit-all' = 'explicit',
+  ownership: Record<string, unknown> = { kind: 'unowned' },
+) => ({
+  ownership,
   id: roleId,
   displayName,
   normalizedName: displayName.toLowerCase(),
@@ -383,6 +389,38 @@ describe('U-3 の everyoneRoleId、Role/user、none、admin API を呼ばない'
     ]);
     expect(api.admin).not.toHaveBeenCalled();
     expect(api.adminRoles).not.toHaveBeenCalled();
+  });
+});
+
+describe('a Role whose members a sign-in provider manages says so in the chooser', () => {
+  const managed = [
+    adminRole(EVERYONE, 'everyone', 'implicit-all'),
+    adminRole(WRITERS.id, 'Writers', 'explicit', { kind: 'owned', provider: 'discord' }),
+    adminRole(id('5'), 'Editors', 'explicit', { kind: 'conflicted', providers: ['discord', 'other'] }),
+  ];
+  const openRoleRow = async () => {
+    renderPanel();
+    await ready();
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.create_own']() }));
+    fireEvent.click(button(m['edit.page_access.add_role']()));
+    await rolesLoaded();
+  };
+
+  it('adds the provider or the conflict to the name for an administrator', async () => {
+    useAuth.mockReturnValue({ user: { id: 'u1', admin: true }, isAuthenticated: true });
+    api.adminRoles.mockImplementation(() => respond(200, { items: managed, next: null }));
+    await openRoleRow();
+
+    expect(optionTexts(roleTrigger())).toEqual([
+      m['admin.access.role_owned_suffix']({ name: 'Writers', provider: 'discord' }),
+      m['admin.access.role_conflicted_suffix']({ name: 'Editors' }),
+    ]);
+  });
+
+  it('keeps the plain name for a manager who is not an administrator', async () => {
+    await openRoleRow();
+
+    expect(optionTexts(roleTrigger())).toEqual(MY_ROLES.map((role) => role.name));
   });
 });
 

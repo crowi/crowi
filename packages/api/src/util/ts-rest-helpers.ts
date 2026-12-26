@@ -2,7 +2,7 @@ import type { PageUser, UserPublic } from '@crowi/api-contract';
 import type { RenderActor } from '@crowi/plugin-api';
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
-import type { PageDocument } from 'src/models/page';
+import type { PageDocument, ReadAuthorizedPageRow } from 'src/models/page';
 import { isDraftStatusHiddenFrom, pageCreatorId } from 'src/models/page-visibility';
 import type { UserDocument } from 'src/models/user';
 import { INVALID_PAGE_ID_BODY, PAGE_NOT_FOUND_BODY } from 'src/hono/handlers/_helpers/errors';
@@ -153,7 +153,23 @@ interface PageModelLike {
   findPageByIdAndGrantedUser(pageId: string, user: UserDocument): Promise<PageDocument | null>;
 }
 
-export type LoadedGrantedPage = { page: PageDocument } | { error: typeof pageNotFoundResponse | typeof invalidPageIdResponse };
+type PageRefusal = { error: typeof pageNotFoundResponse | typeof invalidPageIdResponse };
+
+export type LoadedGrantedPage = { page: PageDocument } | PageRefusal;
+
+/** The one mapping from a by-id read to the standard 400 / 404, shared so that both loaders refuse alike. */
+const loadPageOrRefusal = async <T>(pageId: string, read: () => Promise<T | null>): Promise<{ page: T } | PageRefusal> => {
+  if (!isValidObjectId(pageId)) {
+    return { error: invalidPageIdResponse };
+  }
+  try {
+    const page = await read();
+    if (!page) return { error: pageNotFoundResponse };
+    return { page };
+  } catch {
+    return { error: pageNotFoundResponse };
+  }
+};
 
 /**
  * Validate `pageId` and resolve a granted Page document, or return the
@@ -162,18 +178,19 @@ export type LoadedGrantedPage = { page: PageDocument } | { error: typeof pageNot
  * pattern that ts-rest page-related routes (page / bookmark / comment /
  * revision / notification) all need.
  */
-export const loadGrantedPage = async (Page: PageModelLike, pageId: string, user: UserDocument): Promise<LoadedGrantedPage> => {
-  if (!isValidObjectId(pageId)) {
-    return { error: invalidPageIdResponse };
-  }
-  try {
-    const page = await Page.findPageByIdAndGrantedUser(pageId, user);
-    if (!page) return { error: pageNotFoundResponse };
-    return { page };
-  } catch {
-    return { error: pageNotFoundResponse };
-  }
-};
+export const loadGrantedPage = (Page: PageModelLike, pageId: string, user: UserDocument): Promise<LoadedGrantedPage> =>
+  loadPageOrRefusal(pageId, () => Page.findPageByIdAndGrantedUser(pageId, user));
+
+interface PageAuthorizeByIdLike {
+  authorizePageReadById(pageId: string, user: UserDocument): Promise<ReadAuthorizedPageRow>;
+}
+
+/**
+ * `loadGrantedPage` for a caller that needs only the decision or the Page row's own fields: the same 400 / 404, without
+ * reading the Page's users or Revision.
+ */
+export const loadReadablePageRow = (Page: PageAuthorizeByIdLike, pageId: string, user: UserDocument): Promise<{ page: ReadAuthorizedPageRow } | PageRefusal> =>
+  loadPageOrRefusal(pageId, () => Page.authorizePageReadById(pageId, user));
 
 /** Structural slice of the Page model `resolveGrantedRevisionOwner` needs. */
 interface PageFindByIdLike {

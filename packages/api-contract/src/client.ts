@@ -82,6 +82,8 @@ import { adminAiIntegrationsRoutes } from './contracts/admin/ai-integrations';
 import { adminAppRoutes } from './contracts/admin/app';
 import { adminArtifactRoutes } from './contracts/admin/artifact';
 import { adminAuthRoutes } from './contracts/admin/auth';
+import { adminAuthProvidersRoutes } from './contracts/admin/auth-providers';
+import { adminAuthTestSignInRoutes } from './contracts/admin/auth-test-sign-in';
 import { adminMailRoutes } from './contracts/admin/mail';
 import { adminPageDeletionRoutes } from './contracts/admin/page-deletion';
 import { adminPluginsRoutes } from './contracts/admin/plugins';
@@ -974,6 +976,40 @@ const adminUsersPluginsContractApp = new OpenAPIHono()
   .openapi(adminPluginsRoutes.clearRenderCacheAllRoute, (c) => c.json(stubClearRenderCache, 200))
   .openapi(adminPluginsRoutes.clearRenderCachePluginRoute, (c) => c.json(stubClearRenderCache, 200));
 
+/** `admin.auth-providers` — 5 routes, on their own chain (TS2589 mitigation, see the file header). */
+const adminAuthProvidersContractApp = new OpenAPIHono()
+  .openapi(adminAuthProvidersRoutes.listAuthProvidersRoute, (c) => c.json({ items: [] }, 200))
+  .openapi(adminAuthProvidersRoutes.listExternalRolesRoute, (c) => c.json({ status: 'ok' as const, roles: [] }, 200))
+  .openapi(adminAuthProvidersRoutes.createSyncRunRoute, (c) =>
+    c.json(
+      {
+        runId: '',
+        counts: { reconciled: 0, changed: 0, unchanged: 0, failed: 0, notReached: 0 },
+        deltas: { applied: 0, pending: 0, refused: 0, notSettled: 0, notStarted: 0 },
+        departed: [],
+        departedTruncated: false,
+        next: null,
+        stoppedBy: null,
+      },
+      200,
+    ),
+  )
+  .openapi(adminAuthTestSignInRoutes.startAuthTestSignInRoute, (c) => c.json({ authorizationUrl: '' }, 200))
+  .openapi(adminAuthTestSignInRoutes.getAuthTestSignInResultRoute, (c) =>
+    c.json(
+      {
+        provider: '',
+        exchange: { status: 'passed' as const },
+        profile: { status: 'not-run' as const },
+        group: null,
+        requiredRoles: null,
+        mappings: null,
+        roles: null,
+      },
+      200,
+    ),
+  );
+
 /**
  * Page authorization administration (RFC-0026): Roles, members, external keys, the root policy, the audit
  * trail, the recovery listing and the sweep — 17 routes on their own chain (TS2589 mitigation, see the
@@ -1005,6 +1041,7 @@ const adminAuthorizationContractApp = new OpenAPIHono()
   .openapi(adminRolesRoutes.getRoleUsageRoute, (c) => c.json({ items: [], next: null, members: false }, 200))
   .openapi(adminRolesRoutes.listRoleExternalKeysRoute, (c) => c.json({ items: [], next: null }, 200))
   .openapi(adminRolesRoutes.setRoleExternalKeyRoute, (c) => c.json(stubAdminExternalKey, 200))
+  .openapi(adminRolesRoutes.updateRoleExternalKeyLabelRoute, (c) => c.json(stubAdminExternalKey, 200))
   .openapi(adminRolesRoutes.unsetRoleExternalKeyRoute, (c) => c.json(stubAdminExternalKey, 200))
   .openapi(adminAccessRoutes.getRootPolicyRoute, (c) =>
     c.json(
@@ -1242,6 +1279,7 @@ const stubAccessRole = {
   protected: false,
   status: 'active' as const,
   memberCount: 0,
+  ownership: { kind: 'unowned' as const },
 };
 const accessRolesContractApp = new OpenAPIHono()
   .openapi(accessRoleRoutes.listAccessRolesRoute, (c) => c.json({ items: [stubAccessRole], next: null }, 200))
@@ -1367,6 +1405,7 @@ export type PageChain = typeof pageChain;
 export type LateContractApp = typeof lateContractApp;
 export type AdminSettingsContractApp = typeof adminSettingsContractApp;
 export type AdminUsersPluginsContractApp = typeof adminUsersPluginsContractApp;
+export type AdminAuthProvidersContractApp = typeof adminAuthProvidersContractApp;
 export type AdminPageDeletionContractApp = typeof adminPageDeletionContractApp;
 export type AdminAiIntegrationsContractApp = typeof adminAiIntegrationsContractApp;
 export type PageAccessContractApp = typeof pageAccessContractApp;
@@ -1416,6 +1455,7 @@ export type CrowiApiClient = ReturnType<typeof hc<AppAuthMeUserChain>> &
   ReturnType<typeof hc<LateContractApp>> &
   ReturnType<typeof hc<AdminSettingsContractApp>> &
   ReturnType<typeof hc<AdminUsersPluginsContractApp>> &
+  ReturnType<typeof hc<AdminAuthProvidersContractApp>> &
   ReturnType<typeof hc<AdminPageDeletionContractApp>> &
   ReturnType<typeof hc<AdminAiIntegrationsContractApp>> &
   ReturnType<typeof hc<PageAccessContractApp>> &

@@ -30,7 +30,7 @@ const DUPLICATE_GUARD_SELECTOR = {
 // are refused there. This steers authors to the entry point; it is not a proof
 // (a model received under another name, computed members and the like pass).
 const PAGE_READ_GUARD_MESSAGE =
-  'Read a Page in a handler through loadGrantedPage (src/util/ts-rest-helpers.ts), or Page.findPageByIdAndGrantedUser / findPage / findPageByIdForReentry / findPageByIdForSharedLinkAccess when you need 403-vs-404, a path, a re-entry or a shared link. A raw lookup bypasses PageAuthorizationService; if this one is legitimate, disable this line with "// eslint-disable-next-line no-restricted-syntax -- <why>".';
+  'Read a Page in a handler through loadGrantedPage or loadReadablePageRow (src/util/ts-rest-helpers.ts), or Page.authorizePageReadById / findPageByIdAndGrantedUser / findPage / findPageByIdForReentry / findPageByIdForSharedLinkAccess when you need 403-vs-404, a path, a re-entry or a shared link. A raw lookup bypasses PageAuthorizationService; if this one is legitimate, disable this line with "// eslint-disable-next-line no-restricted-syntax -- <why>".';
 
 const TS_WRAPPER = '/^TS(As|Satisfies|NonNull)Expression$/';
 // `crowi.model('Page')`, reached through `prefix` (a node's `callee.object`, `init`, ...).
@@ -709,7 +709,7 @@ export default defineConfig([
           "ImportDeclaration[source.value=/auto-watch$/]",
           "NewExpression[callee.name='Comment']",
           "CallExpression[callee.type='MemberExpression'][callee.object.name='Comment'][callee.property.name=/^(create|insertMany|startCommentCountRecalculation|findOne|removeCommentById|removeCommentForService)$/]",
-          "CallExpression[callee.type='MemberExpression'][callee.property.name='findPageByIdAndGrantedUser']",
+          "CallExpression[callee.type='MemberExpression'][callee.property.name=/^(findPageByIdAndGrantedUser|authorizePageReadById)$/]",
           "ImportDeclaration[source.value=/page-authorization-write$/]",
           "CallExpression[callee.type='MemberExpression'][callee.property.name=/^(save|createByPageComment|createCommentForService|startWatcherFanOut|createByParameters|removeByPageCommentDelete|removeByParameters)$/]",
         ].map((selector) => ({

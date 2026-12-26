@@ -1,5 +1,5 @@
 import { z } from 'zod/v3';
-import { getActionAnnotation, isSensitiveField } from './schema-markers';
+import { getActionAnnotation, getExternalRolesAnnotation, isSensitiveField } from './schema-markers';
 
 describe('isSensitiveField', () => {
   it('returns true for a field described with the @sensitive marker', () => {
@@ -57,5 +57,34 @@ describe('getActionAnnotation', () => {
   it('returns null for a malformed annotation missing the quoted label', () => {
     const field = z.string().describe('@action GET /test');
     expect(getActionAnnotation(field)).toBeNull();
+  });
+});
+
+describe('getExternalRolesAnnotation', () => {
+  it.each([
+    ['@externalRoles discord Roles allowed to sign in', 'discord'],
+    ['  @externalRoles discord', 'discord'],
+    ['@externalRoles my-provider-2\nHelp text', 'my-provider-2'],
+    [`@externalRoles ${'a'.repeat(50)}`, 'a'.repeat(50)],
+  ])('reads the driver name from %p', (description, provider) => {
+    expect(getExternalRolesAnnotation(z.array(z.string()).describe(description))).toEqual({ provider });
+  });
+
+  it.each([
+    '@externalRoles',
+    '@externalRoles ',
+    '@externalRoles Discord',
+    '@externalRoles -discord',
+    '@externalRoles dis_cord',
+    `@externalRoles ${'a'.repeat(51)}`,
+    '@externalRolesdiscord',
+    'Roles @externalRoles discord',
+    '@sensitive discord',
+  ])('returns null for %p', (description) => {
+    expect(getExternalRolesAnnotation(z.array(z.string()).describe(description))).toBeNull();
+  });
+
+  it('returns null when there is no description', () => {
+    expect(getExternalRolesAnnotation(z.array(z.string()))).toBeNull();
   });
 });

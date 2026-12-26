@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { UPLOAD_ALLOWED_MIME } from '@crowi/api-contract';
 import { Types } from 'mongoose';
+import { captureQueries } from 'src/test/authorization-fixtures';
 import { app, crowi, uploadRoot } from 'src/test/setup';
 import {
   bearerAuthHeaders as authHeaders,
@@ -938,6 +939,26 @@ describe('Routes /api attachments (Hono)', () => {
         // `'signedUrl' in driver` / `Object.hasOwn` results for later tests.
         if (hadOwnSignedUrl) driver.signedUrl = originalSignedUrl;
         else delete driver.signedUrl;
+      }
+    });
+
+    it('reads no Revision and only the requesting User to serve a file', async () => {
+      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}delivery-reads`, '# reads');
+      const upload = await request(app)
+        .post(`/api/pages/${page._id}/attachments`)
+        .set(authHeaders(accessToken))
+        .attach('file', pngBuffer, { filename: 'pixel.png', contentType: 'image/png' });
+      expect(upload.status).toBe(200);
+      await crowi.drainSideEffects();
+
+      const queries = captureQueries();
+      try {
+        const res = await request(app).get(`/api/attachments/${upload.body.attachment._id}`).set(authHeaders(accessToken)).buffer(true).parse(bufferParser);
+        expect((res.body as Buffer).equals(pngBuffer)).toBe(true);
+        const reads = (model: string) => queries.records.filter((record) => record.model === model).length;
+        expect({ Revision: reads('Revision'), User: reads('User'), Page: reads('Page') }).toEqual({ Revision: 0, User: 1, Page: 1 });
+      } finally {
+        queries.restore();
       }
     });
 

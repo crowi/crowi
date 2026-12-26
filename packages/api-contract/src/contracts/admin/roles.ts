@@ -21,6 +21,7 @@ import {
   AdminRoleMemberParamSchema,
   AdminRoleWriteResultSchema,
   CreateRoleRequestSchema,
+  ExternalKeyLabelRequestSchema,
   ExternalKeyLookupResponseSchema,
   ExternalKeyPairSchema,
   ListRoleExternalKeysResponseSchema,
@@ -28,6 +29,7 @@ import {
   ListRolesResponseSchema,
   RemoveRoleMemberRequestSchema,
   RoleUsageResponseSchema,
+  SetExternalKeyRequestSchema,
   UpdateRoleRequestSchema,
 } from '../../schemas/admin/roles';
 import { AdminRequiredErrorSchema, AuthenticationRequiredErrorSchema, InternalServerErrorSchema } from '../../schemas/common';
@@ -200,9 +202,22 @@ export const setRoleExternalKeyRoute = createRoute({
   tags: ['admin.roles'],
   security: [{ bearerAuth: [] }],
   summary: 'Map an external identity pair to this Role',
-  request: { params: AdminRoleIdParamSchema, headers: AdminIdempotencyHeaderSchema, body: { content: json(ExternalKeyPairSchema) } },
+  request: { params: AdminRoleIdParamSchema, headers: AdminIdempotencyHeaderSchema, body: { content: json(SetExternalKeyRequestSchema) } },
   responses: {
     200: { description: 'Mapped', content: json(AdminExternalKeyResultSchema) },
+    ...mutationErrors,
+  },
+});
+
+export const updateRoleExternalKeyLabelRoute = createRoute({
+  method: 'patch',
+  path: '/admin/roles/{id}/external-key',
+  tags: ['admin.roles'],
+  security: [{ bearerAuth: [] }],
+  summary: 'Change or remove the label of a mapping of this Role',
+  request: { params: AdminRoleIdParamSchema, headers: AdminIdempotencyHeaderSchema, body: { content: json(ExternalKeyLabelRequestSchema) } },
+  responses: {
+    200: { description: 'Label changed', content: json(AdminExternalKeyResultSchema) },
     ...mutationErrors,
   },
 });
@@ -232,5 +247,6 @@ export const adminRolesRoutes = {
   getRoleUsageRoute,
   listRoleExternalKeysRoute,
   setRoleExternalKeyRoute,
+  updateRoleExternalKeyLabelRoute,
   unsetRoleExternalKeyRoute,
 };

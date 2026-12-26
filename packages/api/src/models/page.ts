@@ -350,6 +350,14 @@ export type ModelPageReadTarget =
   | Readonly<{ kind: 'id'; pageId: string | Types.ObjectId; revisionId?: string | Types.ObjectId | null }>
   | Readonly<{ kind: 'path'; path: string; revisionId?: string | Types.ObjectId | null }>;
 
+/**
+ * A Page row that passed the read decision with nothing populated: `revision`, `creator` and `lastUpdateUser` are the
+ * stored references. It is not a `PageDocument`, so it cannot be handed to code that expects a populated Page.
+ */
+export type ReadAuthorizedPageRow = Readonly<
+  Pick<PageDocument, '_id' | 'path' | 'redirectTo' | 'status' | 'grant' | 'grantedUsers' | 'revision' | 'creator' | 'lastUpdateUser'>
+>;
+
 /** The Page row a direct read found, before anything has been decided about it. By id it is already populated, unless a revision was asked for. */
 export type LocatedPageRead = Readonly<{ target: ModelPageReadTarget; page: PageDocument }>;
 
@@ -401,6 +409,8 @@ export interface PageModel extends Model<PageDocument> {
     scope: PageListReadScope,
   ): Promise<{ kind: 'canonical'; authorized: AuthorizedLocatedPageRead } | { kind: 'historical'; located: LocatedPageRead } | null>;
   findPageByIdAndGrantedUser(id, userData, readOptions?: DirectPageReadOptions, revisionId?): Promise<PageDocument>;
+  /** Whether the caller may read the Page with this id: the decision of `findPageByIdAndGrantedUser`, reading only the Page row. */
+  authorizePageReadById(id, userData, readOptions?: DirectPageReadOptions): Promise<ReadAuthorizedPageRow>;
   /**
    * RFC-0021 §16 — the read a re-entering path-moving command uses instead
    * of `findPageByIdAndGrantedUser`. See the implementation below (right
@@ -1382,6 +1392,14 @@ export default (crowi: Crowi) => {
     if (located === null) throw new Error('Page not found');
     const page = await Page.completeLocatedPageRead(await Page.authorizeLocatedPageRead(located, userData, readOptions));
     if (page === null) throw pageNotFoundError();
+    return page;
+  };
+
+  pageSchema.statics.authorizePageReadById = async function (id, userData, readOptions = {}) {
+    if (!userData) throw pageNotFoundError();
+    const page = await Page.findOne({ _id: id });
+    if (page === null) throw new Error('Page not found');
+    throwUnlessAllowed(await authorizeFetchedPage(page, userData, readOptions));
     return page;
   };
 

@@ -47,8 +47,19 @@ export const AdminRoleResultSchema = z.object({
 });
 export type AdminRoleResult = z.infer<typeof AdminRoleResultSchema>;
 
-/** A Role in the admin list: its display fields and a display-only member count (no policy usage). */
-export const RoleSchema = AdminRoleResultSchema.extend({ memberCount: z.number().int() });
+/**
+ * Whether a role-syncing sign-in provider manages the Role's members. An `owned` or `conflicted` Role's
+ * members cannot be changed by hand; `conflicted` is a Role that two providers both map.
+ */
+export const RoleOwnershipSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('unowned') }),
+  z.object({ kind: z.literal('owned'), provider: z.string() }),
+  z.object({ kind: z.literal('conflicted'), providers: z.array(z.string()) }),
+]);
+export type RoleOwnership = z.infer<typeof RoleOwnershipSchema>;
+
+/** A Role in the admin list: its display fields, a display-only member count (no policy usage) and who manages its members. */
+export const RoleSchema = AdminRoleResultSchema.extend({ memberCount: z.number().int(), ownership: RoleOwnershipSchema });
 export type Role = z.infer<typeof RoleSchema>;
 
 export const ListRolesResponseSchema = z.object({ items: z.array(RoleSchema), next: z.string().nullable() });
@@ -136,6 +147,7 @@ export const RoleExternalKeySchema = z.object({
   provider: z.string(),
   externalId: z.string(),
   roleId: ObjectIdHexSchema,
+  label: z.string().nullable(),
   createdAt: z.string(),
 });
 export type RoleExternalKey = z.infer<typeof RoleExternalKeySchema>;
@@ -150,6 +162,22 @@ export type ListRoleExternalKeysResponse = z.infer<typeof ListRoleExternalKeysRe
  */
 export const ExternalKeyPairSchema = z.object({ provider: z.string(), externalId: z.string() });
 export type ExternalKeyPair = z.infer<typeof ExternalKeyPairSchema>;
+
+/**
+ * A mapping to create. `label` is display only: 1..64 characters after trimming leading and trailing ASCII
+ * spaces, without control or bidirectional formatting characters. `confirmation` is required for a Role's
+ * first mapping to a role-syncing provider: send the values a `MAPPING_CONFIRMATION_REQUIRED` refusal
+ * returned, under a new `Idempotency-Key`.
+ */
+export const SetExternalKeyRequestSchema = ExternalKeyPairSchema.extend({
+  label: z.string().optional(),
+  confirmation: z.object({ memberCount: z.number().int().min(0), managesPolicy: z.boolean() }).optional(),
+});
+export type SetExternalKeyRequest = z.infer<typeof SetExternalKeyRequestSchema>;
+
+/** A new label for an existing mapping; `null` removes it. */
+export const ExternalKeyLabelRequestSchema = ExternalKeyPairSchema.extend({ label: z.string().nullable() });
+export type ExternalKeyLabelRequest = z.infer<typeof ExternalKeyLabelRequestSchema>;
 
 export const ExternalKeyLookupResponseSchema = z.object({ item: RoleExternalKeySchema.nullable() });
 export type ExternalKeyLookupResponse = z.infer<typeof ExternalKeyLookupResponseSchema>;
@@ -177,13 +205,19 @@ export const ADMIN_AUTHORIZATION_ERROR_CODES = [
   'IDEMPOTENCY_KEY_CONFLICT',
   'EXTERNAL_KEY_STALE',
   'EXTERNAL_KEY_TAKEN',
+  'ROLE_OWNED',
+  'ROLE_OWNERSHIP_CONFLICT',
+  'EXTERNAL_KEY_OWNER_CONFLICT',
+  'MAPPING_CONFIRMATION_REQUIRED',
+  'MAPPING_CONFIRMATION_STALE',
   'CONFLICT',
 ] as const;
 export type AdminAuthorizationErrorCode = (typeof ADMIN_AUTHORIZATION_ERROR_CODES)[number];
 
 /**
  * An admin authorization refusal. A first refusal may carry `details` (the policies in use, the digest and
- * reason to confirm, the integrity code, the binding errors); a replayed refusal carries its code only.
+ * reason to confirm, the integrity code, the binding errors, the providers that own the Role, the values a
+ * mapping confirmation must echo); a replayed refusal carries its code only.
  */
 export const AdminRoleErrorSchema = z.object({
   error: z.object({
@@ -202,6 +236,10 @@ export const AdminRoleErrorSchema = z.object({
         userId: z.string().optional(),
         scope: z.string().optional(),
         bindingErrors: z.array(z.object({ index: z.number().int(), code: z.string() })).optional(),
+        provider: z.string().optional(),
+        providers: z.array(z.string()).optional(),
+        memberCount: z.number().int().optional(),
+        managesPolicy: z.boolean().optional(),
         fieldErrors: z.record(z.string(), z.array(z.string())).optional(),
         formErrors: z.array(z.string()).optional(),
       })
@@ -221,11 +259,20 @@ export type AdminAuthorizationPending = z.infer<typeof AdminAuthorizationPending
 export const AdminRoleWriteResultSchema = z.object({ operationId: ObjectIdHexSchema, outcome: z.literal('applied'), role: AdminRoleResultSchema });
 export type AdminRoleWriteResult = z.infer<typeof AdminRoleWriteResultSchema>;
 
-/** An external-key set (`present: true`) or unset (`present: false`) as this operation applied it. */
+/**
+ * An external-key set or label change (`present: true`) or unset (`present: false`) as this operation applied
+ * it. A set and a label change report the resulting `label` (`null` for none); an unset has no `label`.
+ */
 export const AdminExternalKeyResultSchema = z.object({
   operationId: ObjectIdHexSchema,
   outcome: z.literal('applied'),
-  externalKey: z.object({ provider: z.string(), externalId: z.string(), roleId: ObjectIdHexSchema, present: z.boolean() }),
+  externalKey: z.object({
+    provider: z.string(),
+    externalId: z.string(),
+    roleId: ObjectIdHexSchema,
+    present: z.boolean(),
+    label: z.string().nullable().optional(),
+  }),
 });
 export type AdminExternalKeyResult = z.infer<typeof AdminExternalKeyResultSchema>;
 

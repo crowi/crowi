@@ -6,6 +6,7 @@
     "packages/cli/src/**/*.test.ts",
     "packages/collab/src/**/*.test.ts",
     "packages/plugin-api/src/**/*.test.ts",
+    "packages/plugin-discord/src/**/*.test.ts",
     "packages/plugin-google/src/**/*.test.ts",
     "packages/plugin-renderer-crowi-legacy/src/**/*.test.ts",
     "packages/plugin-renderer-katex/src/**/*.test.ts",

@@ -126,6 +126,8 @@ export const AccessChangeBlockerSchema = z.union([
     limit: z.enum(['activeUsers', 'policies', 'pages', 'userPolicyPairs', 'userPagePairs', 'evidenceBytes', 'deadline', 'unstable']),
   }),
   z.strictObject({ code: z.literal('NO_CHANGES') }),
+  z.strictObject({ code: z.literal('ROLE_OWNED'), provider: z.string() }),
+  z.strictObject({ code: z.literal('ROLE_OWNERSHIP_CONFLICT'), providers: z.array(z.string()) }),
   z.strictObject({
     reason: z.enum([
       'anchor-changed',

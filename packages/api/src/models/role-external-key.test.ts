@@ -1,6 +1,13 @@
 import mongoose from 'mongoose';
 import { AuthorizationIndexError, ensureCollectionAndIndexes } from './authorization-model-support';
-import { cleanupRoleExternalKeys, ensureRoleExternalKeyIndexes, findRoleExternalKey, readRoleExternalKeys } from './role-external-key';
+import {
+  cleanupRoleExternalKeys,
+  ensureRoleExternalKeyIndexes,
+  findRoleExternalKey,
+  readProviderMappings,
+  readRoleExternalKeys,
+  readRoleMappingProviders,
+} from './role-external-key';
 import {
   applyRoleExternalKeyWrite,
   readRoleExternalKeyWriteEvidence,
@@ -131,6 +138,51 @@ describe('RoleExternalKey admin reads and the private pair evidence', () => {
     await states().deleteMany({});
   });
 
+  it('reads the label of a mapping, with null for a row that has none', async () => {
+    const roleId = new mongoose.Types.ObjectId();
+    await keys().insertMany([
+      { provider: 'okta', externalId: 'labelled', roleId, label: 'Editors', createdAt: new Date() },
+      { provider: 'okta', externalId: 'bare', roleId, createdAt: new Date() },
+    ]);
+    expect((await readRoleExternalKeys(crowi, { roleId })).items.map((e) => [e.externalId, e.label]).sort()).toEqual([
+      ['bare', null],
+      ['labelled', 'Editors'],
+    ]);
+    expect(await findRoleExternalKey(crowi, pair('labelled'))).toMatchObject({ label: 'Editors' });
+    expect(await findRoleExternalKey(crowi, pair('bare'))).toMatchObject({ label: null });
+  });
+
+  it('reads every mapping of a provider in externalId order across batches, and throws rather than return part of more than 5000', async () => {
+    const roleId = new mongoose.Types.ObjectId();
+    const rows = (from: number, to: number) =>
+      Array.from({ length: to - from }, (_, i) => ({ provider: 'bulk', externalId: `g-${String(from + i).padStart(5, '0')}`, roleId, createdAt: new Date() }));
+    await keys().insertMany([...rows(0, 1001), { provider: 'okta', externalId: 'other-provider', roleId, createdAt: new Date() }]);
+
+    const mappings = await readProviderMappings(crowi, 'bulk');
+    expect(mappings.map((m) => m.externalId)).toEqual(rows(0, 1001).map((r) => r.externalId));
+    expect(mappings[0].roleId).toEqual(roleId);
+
+    await keys().insertMany(rows(1001, 5000));
+    expect(await readProviderMappings(crowi, 'bulk')).toHaveLength(5000);
+    await keys().insertMany(rows(5000, 5001));
+    await expect(readProviderMappings(crowi, 'bulk')).rejects.toThrow('too many mappings');
+  });
+
+  it('reads the set of providers mapped to each Role, over more Roles than one query names', async () => {
+    const roleIds = Array.from({ length: 300 }, () => new mongoose.Types.ObjectId());
+    const [first, last] = [roleIds[0], roleIds[299]];
+    await keys().insertMany([
+      { provider: 'okta', externalId: 'a', roleId: first, createdAt: new Date() },
+      { provider: 'okta', externalId: 'b', roleId: first, createdAt: new Date() },
+      { provider: 'discord', externalId: 'c', roleId: first, createdAt: new Date() },
+      { provider: 'okta', externalId: 'd', roleId: last, createdAt: new Date() },
+    ]);
+    const providers = await readRoleMappingProviders(crowi, roleIds);
+    expect([...providers.keys()].sort()).toEqual([first.toHexString(), last.toHexString()].sort());
+    expect([...(providers.get(first.toHexString()) ?? [])].sort()).toEqual(['discord', 'okta']);
+    expect([...(providers.get(last.toHexString()) ?? [])]).toEqual(['okta']);
+  });
+
   it('D-2b の primary read / compound index / exclusive paging / pair lookup、物理 unset 後の消失、他 Role・inactive の対応先、private receipt の非露出', async () => {
     const roleId = new mongoose.Types.ObjectId();
     const otherRole = new mongoose.Types.ObjectId();
@@ -160,7 +212,7 @@ describe('RoleExternalKey admin reads and the private pair evidence', () => {
 
     // Entries are plain values: no Document methods, nothing of the private evidence.
     const [entry] = first.items;
-    expect(Object.keys(entry).sort()).toEqual(['createdAt', 'externalId', 'id', 'provider', 'roleId']);
+    expect(Object.keys(entry).sort()).toEqual(['createdAt', 'externalId', 'id', 'label', 'provider', 'roleId']);
     expect(Object.isFrozen(entry)).toBe(true);
 
     // A write through the private owner leaves the evidence out of every read; an unset removes the row itself.
@@ -169,7 +221,14 @@ describe('RoleExternalKey admin reads and the private pair evidence', () => {
     expect(await applyRoleExternalKeyWrite(crowi, { operationId, roleId, pair: pair('g-0'), action: 'external-key.unset' })).toMatchObject({ kind: 'applied' });
     expect(await findRoleExternalKey(crowi, pair('g-0'))).toBeNull();
     expect(await keys().countDocuments({ externalId: 'g-0' })).toBe(0);
-    expect(Object.keys((await readRoleExternalKeys(crowi, { roleId })).items[0]).sort()).toEqual(['createdAt', 'externalId', 'id', 'provider', 'roleId']);
+    expect(Object.keys((await readRoleExternalKeys(crowi, { roleId })).items[0]).sort()).toEqual([
+      'createdAt',
+      'externalId',
+      'id',
+      'label',
+      'provider',
+      'roleId',
+    ]);
 
     // The cleanup of a deleted Role removes its mappings only.
     expect(await cleanupRoleExternalKeys(crowi, roleId)).toEqual({ removed: 4 });
@@ -185,7 +244,7 @@ describe('RoleExternalKey admin reads and the private pair evidence', () => {
     expect(await reserveRoleExternalKeyWrite(crowi, { operationId: setOp, roleId, pair: pair('p'), action: 'external-key.set' })).toBe('reserved');
     const reserved = await states().findOne({ externalId: 'p' });
     const set = await applyRoleExternalKeyWrite(crowi, { operationId: setOp, roleId, pair: pair('p'), action: 'external-key.set' });
-    expect(set).toEqual({ kind: 'applied', result: { provider: 'okta', externalId: 'p', roleId: roleId.toHexString(), present: true } });
+    expect(set).toEqual({ kind: 'applied', result: { provider: 'okta', externalId: 'p', roleId: roleId.toHexString(), present: true, label: null } });
     expect((await keys().findOne({ externalId: 'p' }))?._id).toEqual(reserved?.newRowId);
     // Running it again replays the stored result and issues nothing.
     expect(await applyRoleExternalKeyWrite(crowi, { operationId: setOp, roleId, pair: pair('p'), action: 'external-key.set' })).toEqual(set);

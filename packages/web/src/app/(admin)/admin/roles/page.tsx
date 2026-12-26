@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronRight, Search, Users, X } from 'lucide-react';
 import { useId, useRef, useState } from 'react';
 import { AdminOperationPanel } from '@/components/admin/admin-operation-status';
+import { type MappingFlow, RoleExternalKeysSection, useMappingFlow } from '@/components/admin/role-external-keys-section';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import {
   AlertDialog,
@@ -63,6 +64,7 @@ export default function AdminRolesPage() {
   // and the answer to a membership change reopens the Role it was sent for, wherever the administrator has gone since.
   const [opened, setOpened] = useState<Role | null>(null);
   const memberFlow = useMemberChangeFlow(runner, setOpened);
+  const mappingFlow = useMappingFlow(runner, setOpened);
   const [newName, setNewName] = useState('');
   const selected = (opened && data?.items.find((role) => role.id === opened.id)) ?? opened;
 
@@ -70,6 +72,7 @@ export default function AdminRolesPage() {
   const closeDeleted = (roleId: string) => {
     setOpened((current) => (current?.id === roleId ? null : current));
     memberFlow.forget(roleId);
+    mappingFlow.forget(roleId);
   };
 
   const create = async (event: React.FormEvent) => {
@@ -90,8 +93,8 @@ export default function AdminRolesPage() {
         runner={runner}
         onRecheckOutcome={async (request, outcome) => {
           if (request.kind === 'role.delete' && outcome.kind === 'succeeded') closeDeleted(request.roleId);
-          if (request.kind !== 'member.add' && request.kind !== 'member.remove') return;
-          await memberFlow.followUp(request, outcome);
+          if (request.kind === 'external-key.set') await mappingFlow.followUp(request, outcome);
+          if (request.kind === 'member.add' || request.kind === 'member.remove') await memberFlow.followUp(request, outcome);
         }}
       />
 
@@ -157,7 +160,7 @@ export default function AdminRolesPage() {
         </CardContent>
       </Card>
 
-      {selected && <RoleDetail key={selected.id} role={selected} runner={runner} memberFlow={memberFlow} onDeleted={closeDeleted} />}
+      {selected && <RoleDetail key={selected.id} role={selected} runner={runner} memberFlow={memberFlow} mappingFlow={mappingFlow} onDeleted={closeDeleted} />}
     </div>
   );
 }
@@ -174,11 +177,13 @@ function RoleDetail({
   role,
   runner,
   memberFlow,
+  mappingFlow,
   onDeleted,
 }: {
   role: Role;
   runner: Runner;
   memberFlow: MemberChangeFlow;
+  mappingFlow: MappingFlow;
   onDeleted: (roleId: string) => void;
 }) {
   const displayNameId = useId();
@@ -214,8 +219,9 @@ function RoleDetail({
 
   return (
     <Card>
-      <CardHeader>
+      <CardHeader className="flex flex-row flex-wrap items-center gap-2">
         <CardTitle>{role.displayName}</CardTitle>
+        <OwnershipBadge ownership={role.ownership} />
       </CardHeader>
       <CardContent className="space-y-6">
         {!role.protected && (
@@ -255,11 +261,41 @@ function RoleDetail({
           </form>
         )}
         <MembersSection role={role} runner={runner} flow={memberFlow} />
+        <RoleExternalKeysSection role={role} runner={runner} flow={mappingFlow} />
         <UsageSection role={role} />
       </CardContent>
     </Card>
   );
 }
+
+function OwnershipBadge({ ownership }: { ownership: Role['ownership'] }) {
+  if (ownership.kind === 'unowned') return null;
+  return (
+    <span
+      className={cn(
+        'rounded-full border px-2 py-0.5 text-xs',
+        ownership.kind === 'conflicted' ? 'border-destructive text-destructive' : 'text-muted-foreground',
+      )}
+      data-testid="role-ownership"
+    >
+      {ownership.kind === 'owned'
+        ? m['admin.roles.ownership_owned']({ provider: ownership.provider })
+        : m['admin.roles.ownership_conflicted']({ providers: ownership.providers.join(', ') })}
+    </span>
+  );
+}
+
+/** Why this Role's members cannot be changed by hand, or `null` when they can. The server enforces it. */
+const managedMembersText = (ownership: Role['ownership']): string | null => {
+  switch (ownership.kind) {
+    case 'owned':
+      return m['admin.roles.ownership_owned_members']({ provider: ownership.provider });
+    case 'conflicted':
+      return m['admin.roles.ownership_conflicted_members']();
+    default:
+      return null;
+  }
+};
 
 type UserCheckResult = { kind: 'found'; status: number | undefined } | { kind: 'missing' } | { kind: 'failed' };
 type UserCheck = { roleId: string; userId: string; result: UserCheckResult } | null;
@@ -408,6 +444,10 @@ function MembersSection({ role, runner, flow }: { role: Role; runner: Runner; fl
   const members = useAdminRoleMembers(role.membership === 'implicit-all' ? null : role.id, { after, limit: 100 });
   const [filter, setFilter] = useState('');
   const [adding, setAdding] = useState(false);
+  const managedNoteId = useId();
+  const managedText = managedMembersText(role.ownership);
+  const managed = managedText !== null;
+  const describedBy = managed ? managedNoteId : undefined;
 
   if (role.membership === 'implicit-all') {
     return (
@@ -451,10 +491,15 @@ function MembersSection({ role, runner, flow }: { role: Role; runner: Runner; fl
             </button>
           )}
         </div>
-        <Button type="button" onClick={() => setAdding(true)}>
+        <Button type="button" disabled={managed} aria-describedby={describedBy} onClick={() => setAdding(true)}>
           {m['admin.roles.add_member']()}
         </Button>
       </div>
+      {managed && (
+        <p id={managedNoteId} className="text-muted-foreground text-sm">
+          {managedText}
+        </p>
+      )}
       {paged && <p className="text-muted-foreground text-xs">{m['admin.roles.member_filter_page_only']()}</p>}
 
       {members.isLoading && <LoadingSpinner />}
@@ -466,7 +511,7 @@ function MembersSection({ role, runner, flow }: { role: Role; runner: Runner; fl
         <div className="flex flex-col items-center gap-2 rounded-md border px-3 py-8 text-center text-sm" data-testid="members-no-match">
           <Users className="text-muted-foreground h-8 w-8" aria-hidden="true" />
           <p>{m['admin.roles.members_no_match']()}</p>
-          <Button type="button" variant="link" className="h-auto p-0" onClick={() => setAdding(true)}>
+          <Button type="button" variant="link" className="h-auto p-0" disabled={managed} aria-describedby={describedBy} onClick={() => setAdding(true)}>
             {m['admin.roles.members_no_match_add']()}
           </Button>
         </div>
@@ -474,7 +519,13 @@ function MembersSection({ role, runner, flow }: { role: Role; runner: Runner; fl
       {shown.length > 0 && (
         <ul className="divide-y rounded-md border" aria-label={m['admin.roles.members_heading']()}>
           {shown.map((member) => (
-            <MemberRow key={member.userId} member={member} disabled={runner.isPending} onRemove={() => void flow.remove(role, member.userId)} />
+            <MemberRow
+              key={member.userId}
+              member={member}
+              disabled={runner.isPending || managed}
+              describedBy={describedBy}
+              onRemove={() => void flow.remove(role, member.userId)}
+            />
           ))}
         </ul>
       )}
@@ -513,7 +564,7 @@ function MembersSection({ role, runner, flow }: { role: Role; runner: Runner; fl
         </p>
       )}
 
-      <AddMembersDialog open={adding} onOpenChange={setAdding} role={role} memberIds={memberIds} flow={flow} />
+      <AddMembersDialog open={adding && !managed} onOpenChange={setAdding} role={role} memberIds={memberIds} flow={flow} />
     </section>
   );
 }
@@ -525,7 +576,17 @@ const userCheckText = (userId: string, result: UserCheckResult): string =>
       ? m['admin.roles.user_recheck_missing']({ userId })
       : m['admin.roles.user_recheck_failed']({ userId });
 
-function MemberRow({ member, disabled, onRemove }: { member: RoleMemberRow; disabled: boolean; onRemove: () => void }) {
+function MemberRow({
+  member,
+  disabled,
+  describedBy,
+  onRemove,
+}: {
+  member: RoleMemberRow;
+  disabled: boolean;
+  describedBy: string | undefined;
+  onRemove: () => void;
+}) {
   const label = member.user ? userText({ state: 'found', user: member.user }, member.userId) : member.userId;
   return (
     <li className="flex items-center justify-between gap-2 px-3 py-2 text-sm">
@@ -542,6 +603,7 @@ function MemberRow({ member, disabled, onRemove }: { member: RoleMemberRow; disa
         variant="outline"
         className="h-8 w-8 shrink-0 rounded-full"
         aria-label={m['admin.roles.remove_member_named']({ name: label })}
+        aria-describedby={describedBy}
         disabled={disabled}
         onClick={onRemove}
       >

@@ -572,7 +572,7 @@ export type ApplyRoleWriteInput =
       expectedStateRevision?: Types.ObjectId | null;
       values: RoleWriteValues;
     }
-  | { action: 'external-key.set' | 'external-key.unset'; roleId: Types.ObjectId; receipt: Record<string, unknown> };
+  | { action: 'external-key.set' | 'external-key.unset' | 'external-key.label'; roleId: Types.ObjectId; receipt: Record<string, unknown> };
 
 export type ApplyRoleWriteResult =
   | { kind: 'applied'; result: Readonly<Record<string, unknown>> }
@@ -739,7 +739,7 @@ async function applyRoleUpdate(
 async function applyRoleExternalKeyReceipt(
   crowi: Crowi,
   operationId: Types.ObjectId,
-  intent: Extract<ApplyRoleWriteInput, { action: 'external-key.set' | 'external-key.unset' }>,
+  intent: Extract<ApplyRoleWriteInput, { receipt: Record<string, unknown> }>,
 ): Promise<ApplyRoleWriteResult> {
   if (!isRecord(intent.receipt)) throw new AuthorizationModelValidationError(MODULE, 'receipt must be an object');
   return guarded(MODULE, async () => {

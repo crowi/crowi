@@ -32,11 +32,12 @@ Storage, search and mail each let you pick one "driver" — registered by a load
 | Renderer | `@crowi/plugin-renderer-mermaid` | Renders Mermaid diagrams |
 | Renderer | `@crowi/plugin-renderer-crowi-legacy` | Reads the v1 writing habits |
 | Authentication | `@crowi/plugin-google` | Signing in with a Google account |
+| Authentication | `@crowi/plugin-discord` | Signing in as a member of a Discord server |
 | Integration | `@crowi/plugin-slack` | Expands Crowi page links shared in Slack into previews |
 | Shared base | `@crowi/plugin-aws` | Holds the credentials the AWS plugins read; configuration only |
 | SDK | `@crowi/plugin-api` | The types and interfaces for writing a plugin |
 
-For the syntax the renderer plugins add see [Markdown syntax](./markdown), and for configuring them [Renderer plugins](../operations/renderers). Authentication and integration are configured in [Signing in with an external account](../operations/federated-auth) and [Slack integration](../operations/slack).
+For the syntax the renderer plugins add see [Markdown syntax](./markdown), and for configuring them [Renderer plugins](../operations/renderers). Authentication and integration are configured in [Signing in with an external account](../operations/federated-auth), [Signing in with Discord](../operations/discord) and [Slack integration](../operations/slack).
 
 `@crowi/plugin-aws` is declared as a dependency by `@crowi/plugin-storage-aws-s3` and `@crowi/plugin-mail-aws-ses`, so there is no need to list it in [crowi.config.json](./config-file) yourself.
 

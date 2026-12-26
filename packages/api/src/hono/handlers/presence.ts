@@ -24,7 +24,7 @@
  * Unlike `pageCollab`, there is no draft-author gate: presence is
  * read-only viewer tracking, so any user with read grant can appear in
  * the viewer list. A non-author already gets the 404 from
- * `loadGrantedPage` when the page is private.
+ * `loadReadablePageRow` when the page is private.
  */
 import { getLikersRoute, getPresenceTokenRoute, PAGE_OPERATION_REQUIREMENTS } from '@crowi/api-contract';
 import Debug from 'debug';
@@ -32,7 +32,7 @@ import Debug from 'debug';
 import type Crowi from 'src/crowi';
 import type { GetLikers } from 'src/service/page-relations-read';
 import { createPresenceTokenUtil } from 'src/util/presence-token';
-import { isValidObjectId, loadGrantedPage } from 'src/util/ts-rest-helpers';
+import { isValidObjectId, loadReadablePageRow } from 'src/util/ts-rest-helpers';
 import { credentialRefOf } from 'src/util/ws-credential';
 
 import type { CrowiRouteApp } from '../app';
@@ -68,7 +68,7 @@ export const registerPresenceRoutes = (app: CrowiRouteApp, crowi: Crowi, reads: 
           return c.json(INVALID_PAGE_ID_BODY, 400);
         }
 
-        const loaded = await loadGrantedPage(Page, pageId, user);
+        const loaded = await loadReadablePageRow(Page, pageId, user);
         if ('error' in loaded) {
           return c.json(PAGE_NOT_FOUND_BODY, 404);
         }
