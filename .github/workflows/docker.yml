@@ -18,7 +18,8 @@ name: Docker
 #   listen for the `v*` tag Release pushes: that tag is pushed with the bot
 #   App's token, which does start `on: push: tags` workflows, so a tag trigger
 #   here would build every release a second time.
-#     - workflow_run: only when Release SUCCEEDED. If Release did not publish
+#     - workflow_run: only when a Release started by a push or by hand in this
+#       repository SUCCEEDED. If Release did not publish
 #       (a Version-PR-only run), it uploaded no `dist-version` artifact, so this
 #       workflow downloads nothing and exits cleanly without building — i.e.
 #       "build only when a publish happened" is the gate.
@@ -57,8 +58,13 @@ jobs:
   # has no dist-version artifact → should-build=false → the build job is skipped.
   resolve:
     runs-on: ubuntu-latest
-    # Only proceed for a successful Release (workflow_run) or a manual dispatch.
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    # Only proceed for a manual dispatch, or for a successful Release that a push
+    # or a manual run started in this repository.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') &&
+      github.event.workflow_run.head_repository.id == github.event.repository.id)
     permissions:
       actions: read
       contents: read
