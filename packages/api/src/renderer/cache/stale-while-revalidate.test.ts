@@ -2,7 +2,6 @@ import type { EmbedInput, EmbedRenderer, PluginLogger, RenderContext, RenderResu
 import { Types } from 'mongoose';
 import type { PluginRenderCacheModel } from 'src/models/plugin-render-cache';
 import { crowi } from 'src/test/setup';
-import { suspendTtlIndex } from 'src/test/ttl-index';
 import { createAuthContextStub } from '../registry';
 import {
   cachedRender,
@@ -110,8 +109,6 @@ const waitForCalls = async (renderer: { calls: number }, expectedCalls: number, 
 };
 
 describe('cachedRender stale-while-revalidate', () => {
-  suspendTtlIndex('PluginRenderCache');
-
   beforeEach(async () => {
     const PluginRenderCache = crowi.model('PluginRenderCache') as unknown as PluginRenderCacheModel;
     await PluginRenderCache.deleteMany({}).exec();
@@ -345,8 +342,6 @@ describe('errorHtml (RenderResult.errorHtml)', () => {
 });
 
 describe('stale-if-error (last-good retention)', () => {
-  suspendTtlIndex('PluginRenderCache');
-
   beforeEach(async () => {
     const PluginRenderCache = crowi.model('PluginRenderCache') as unknown as PluginRenderCacheModel;
     await PluginRenderCache.deleteMany({}).exec();

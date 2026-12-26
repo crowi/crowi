@@ -22,6 +22,7 @@ import { type AuthorizationInvalidationRuntime, createAuthorizationInvalidationR
 import { createRenderer, type Renderer } from 'src/renderer';
 import { MailService } from 'src/service/mail';
 import { installPageWriteBoundary } from 'src/models/page-write-boundary';
+import { ensureRenderCacheRetention } from 'src/models/plugin-render-cache';
 import { ensureAccessPolicyBootstrap } from 'src/service/page-access/access-policy-bootstrap';
 import { deriveLiveCommandStatics } from 'src/service/page-access/page-write-registry';
 import { type BootLayer, type BootReporter, createBootReporter, formatFailMarker } from 'src/util/boot-reporter';
@@ -771,6 +772,19 @@ class Crowi {
         this.bootNote(() => console.warn('Redis connection failed. Continuing without Redis...'));
         this.redis = null;
       }
+    }
+  }
+
+  /**
+   * Keep rendered embeds on disk for as long as the stale windows can use them, on a database an earlier version
+   * created too. It is only a cache: a failure is reported and boot goes on with the old, shorter retention.
+   */
+  async ensureRenderCacheRetention(): Promise<void> {
+    try {
+      const db = mongoose.connection.db;
+      if (db && (await ensureRenderCacheRetention(db))) debug('render cache TTL index moved to the current retention');
+    } catch (err) {
+      this.bootNote(() => console.warn(`[crowi] could not update the render cache retention; continuing: ${(err as Error).message}`));
     }
   }
 

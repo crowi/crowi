@@ -1,7 +1,6 @@
 import { Types } from 'mongoose';
 import type { PluginLogger, RenderContext } from '@crowi/plugin-api';
 import { crowi } from 'src/test/setup';
-import { suspendTtlIndex } from 'src/test/ttl-index';
 import type { PluginRenderCacheModel } from 'src/models/plugin-render-cache';
 import { createMongoCacheStorage, scopeForPlugin } from '../cache';
 import { createPipelineEsmDepsLoader, runPipeline } from '../pipeline';
@@ -34,8 +33,6 @@ const PLUGIN = '@crowi/plugin-fixture-diagram';
 const LANG = 'fake-diagram';
 
 describe('e2e: fetch-backed diagram CodeBlockRenderer (registry/cache/stale-if-error contract)', () => {
-  suspendTtlIndex('PluginRenderCache');
-
   let pageId: string;
 
   beforeEach(async () => {

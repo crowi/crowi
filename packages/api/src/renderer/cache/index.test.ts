@@ -1,7 +1,6 @@
 import { Types } from 'mongoose';
 import type { AdmissionControlConfig, EmbedInput, EmbedRenderer, PluginLogger, RenderContext, RenderResult } from '@crowi/plugin-api';
 import { crowi } from 'src/test/setup';
-import { suspendTtlIndex } from 'src/test/ttl-index';
 import type { PluginRenderCacheModel } from 'src/models/plugin-render-cache';
 import { RENDER_ERROR_TTL, cachedRenderOrPending, scopeForPlugin } from './index';
 import { MongoCacheStorage } from './mongodb-cache';
@@ -80,8 +79,6 @@ const waitUntil = async (predicate: () => boolean, timeoutMs = 5000): Promise<vo
 };
 
 describe('cachedRenderOrPending', () => {
-  suspendTtlIndex('PluginRenderCache');
-
   beforeEach(async () => {
     _resetAllPoolsForTest();
     await clearCache();
