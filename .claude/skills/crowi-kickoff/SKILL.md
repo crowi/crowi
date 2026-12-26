@@ -114,13 +114,15 @@ description: |
 
 ### Step 1.5: リリースラインの決定
 
+> **`dev-2.1` と書いた手順は、main 以外のすべてのライン (`$LINE`) に同じように当てはめる。** checkout・lock は `release-line.sh` に `$LINE` を渡して引く。ラインに取り込むのは main ではなく 1 つ前のライン (`dev-2.6` なら `dev-2.5`)。手元だけに置くラインは push しない (CLAUDE.md の「Release lines」)。
+
 worktree を切る元と統合先 (リリースライン) を spec の front matter から決める。ラインの正本は CLAUDE.md の「Release lines: main is 2.0, `dev-2.1` is 2.1」節で、ブランチとラインの対応・統合先の checkout・write lock の場所は `.claude/scripts/release-line.sh` だけが知っている (この skill の中で導き直さない)。
 
 ```bash
 LINE=$(bash .claude/scripts/release-line.sh spec ".feature-state/specs/<id>.md")   # release_line が無ければ main
 ```
 
-- 値は `main` か `dev-2.1`。それ以外 (typo など) は helper が exit 2 で拒むので、そのまま中止して報告する。
+- 値は `release-line.sh lines` が出すもののどれか。それ以外 (typo など) は helper が exit 2 で拒むので、そのまま中止して報告する。
 - 2.0 が凍結されている間、新しい feature の spec は `release_line: dev-2.1` を持つ前提。**`release_line` の無い feature の spec (`id` が `feature-` で始まり、fix・UI の改善・セキュリティの修正ではないもの) は、main で切ってよいかをユーザーに確かめてから main で kickoff する。** fix・UI の改善・セキュリティの修正は main に行くので、確かめずに main で進める。
 - 直列チェーンでは spec ごとにラインを決める。ラインの異なる spec が混ざっていても、各 spec はそれぞれのラインで kickoff される。
 - 以下の手順で「`<line>`」と書いたところは、この `LINE` の値を指す。

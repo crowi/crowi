@@ -195,3 +195,29 @@ test('an explicit model, an unlisted checkout and a sibling directory with the s
   assert.match(direct({ args: ['--tier', 'terra'] })[0], /^direct\|gpt-[^|]+\|$/);
   assert.match(direct({ nexusAllow: REPO_ROOT.replace(/\/$/, '').slice(0, -1), args: ['--tier', 'terra'] })[0], /^direct\|gpt-[^|]+\|$/);
 });
+
+test('codex gets the real git ahead of the macOS shim, and no login shell', () => {
+  const developer = mkdtempSync(join(tmpdir(), 'codex-run-developer-'));
+  mkdirSync(join(developer, 'usr/bin'), { recursive: true });
+  writeFileSync(join(developer, 'usr/bin/git'), '#!/bin/sh\n', { mode: 0o755 });
+  const tools = mkdtempSync(join(tmpdir(), 'codex-run-tools-'));
+  writeFileSync(join(tools, 'xcode-select'), `#!/bin/sh\necho '${developer}'\n`, { mode: 0o755 });
+
+  const stubBody = `#!/usr/bin/env bash\nprintf '%s\\n' "$PATH" "$*" > "$CALLS"\nout=""\nwhile [ $# -gt 0 ]; do [ "$1" = "-o" ] && out="$2"; shift; done\necho '{"ok":true}' > "$out"\n`;
+  const savedPath = process.env.PATH;
+  process.env.PATH = `${tools}:${savedPath}`;
+  let result;
+  try {
+    result = runWithStub({ stubBody });
+  } finally {
+    process.env.PATH = savedPath;
+  }
+
+  assert.equal(result.status, 0, result.stderr);
+  const [path, argv] = result.calls;
+  const dirs = path.split(':');
+  const real = dirs.indexOf(join(developer, 'usr/bin'));
+  assert.ok(real > 0, 'the real git is on PATH, but not first');
+  assert.equal(dirs[real + 1], '/usr/bin');
+  assert.match(argv, /-c allow_login_shell=false/);
+});
