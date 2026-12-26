@@ -4,6 +4,7 @@ import Debug from 'debug';
 import type { UserDocument } from 'src/models/user';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
 import { app, crowi } from 'src/test/setup';
+import { suspendTtlIndex } from 'src/test/ttl-index';
 import { createJwtUtil } from 'src/util/jwt';
 import request from 'supertest';
 
@@ -753,6 +754,8 @@ describe('Routes /api/oauth (Hono)', () => {
     });
 
     describe('family-less rows (AC-7)', () => {
+      suspendTtlIndex('OAuthRefreshToken');
+
       it.each([
         ['missing', {}],
         ['null', { familyId: null }],

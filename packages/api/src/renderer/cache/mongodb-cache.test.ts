@@ -1,5 +1,6 @@
 import { Types } from 'mongoose';
 import { crowi } from 'src/test/setup';
+import { suspendTtlIndex } from 'src/test/ttl-index';
 import type { PluginRenderCacheModel } from 'src/models/plugin-render-cache';
 import { MongoCacheStorage, SINGLE_ENTRY_REJECT_BYTES, PER_PAGE_REJECT_BYTES } from './mongodb-cache';
 
@@ -84,6 +85,8 @@ describe('MongoCacheStorage', () => {
   });
 
   describe('TTL handling', () => {
+    suspendTtlIndex('PluginRenderCache');
+
     it('returns expired entries to the caller (SWR wrapper decides freshness)', async () => {
       // get() does NOT filter on expiresAt — the SWR wrapper
       // (`cachedRender`) needs to see expired-but-within-stale-window

@@ -3,6 +3,7 @@ import type { Root } from 'mdast';
 import { Types } from 'mongoose';
 import type { PluginRenderCacheDocument, PluginRenderCacheModel } from 'src/models/plugin-render-cache';
 import { crowi } from 'src/test/setup';
+import { suspendTtlIndex } from 'src/test/ttl-index';
 import { createMongoCacheStorage, scopeForPlugin } from './cache';
 import { PER_PAGE_STRUCTURED_REJECT_BYTES, SINGLE_ENTRY_REJECT_BYTES } from './cache/mongodb-cache';
 import { makeCodeBlockDispatch, redispatchPendingCodeBlocks } from './core/code-block-dispatch';
@@ -130,6 +131,8 @@ describe('MongoCacheStorage — independent html / structured budgets (§11)', (
 });
 
 describe('dispatch effective results (§10) — asserted on the spliced AST node', () => {
+  suspendTtlIndex('PluginRenderCache');
+
   it('miss → render: html node carries the schema-validated sidecar from the SAME render outcome', async () => {
     const registry = new RendererRegistryImpl();
     const lang = nextLang();
