@@ -255,10 +255,12 @@ build_cmd() {
 # MCP-server connection noise (rmcp::transport lines carrying a third-party
 # server's "invalid_token") is excluded first — it appears on every run and
 # says nothing about codex's own auth/quota state (measured 2026-07-02).
+# The wrapper's own attempt/route lines are excluded too: they carry paths, and
+# a path may contain any of these words.
 UNAVAILABLE_RE='quota|rate.?limit|429|too many requests|usage_limit|usage limit|401|unauthorized|not logged in|login required|codex login|billing'
 
 is_unavailable() {
-  grep -hviE 'rmcp::transport' "$STDERR_FILE" "$LOG_FILE" 2>/dev/null | grep -qiE "$UNAVAILABLE_RE"
+  grep -hviE 'rmcp::transport|^--- \[.*\] (attempt [0-9]+|route): ' "$STDERR_FILE" "$LOG_FILE" 2>/dev/null | grep -qiE "$UNAVAILABLE_RE"
 }
 
 json_valid() {

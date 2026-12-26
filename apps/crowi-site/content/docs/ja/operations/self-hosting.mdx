@@ -54,7 +54,7 @@ runner プロジェクトを作って本番デプロイする運用者向けの�
     "start": "crowi-api"
   },
   "dependencies": {
-    "@crowi/api": "2.0.4",
+    "@crowi/api": "2.0.5",
     "@crowi/plugin-storage-local": "0.1.0",
     "@crowi/plugin-search-mongo": "0.1.1",
     "@crowi/plugin-mail-smtp": "0.1.1",
@@ -67,7 +67,7 @@ runner プロジェクトを作って本番デプロイする運用者向けの�
 ```
 
 <Callout type="warn">
-  `@crowi/api` と各プラグインは別々の版番号を持ちます。上の例は `2.0.4` の公式イメージに同梱された組み合わせです。新しい版は `npm view <パッケージ名> version` で確かめます。公式イメージに同梱された版を知りたいときは、イメージのラベル `org.crowi.bundle` を `docker buildx imagetools inspect` で読めます。
+  `@crowi/api` と各プラグインは別々の版番号を持ちます。上の例は `2.0.5` の公式イメージに同梱された組み合わせです。新しい版は `npm view <パッケージ名> version` で確かめます。公式イメージに同梱された版を知りたいときは、イメージのラベル `org.crowi.bundle` を `docker buildx imagetools inspect` で読めます。
 </Callout>
 
 `@crowi/plugin-storage-local`、`@crowi/plugin-search-mongo`、`@crowi/plugin-mail-smtp` の 3 つは、別のドライバを使う場合も起動時に必ず読み込まれます。**`package.json` から外すと起動に失敗します。** ローカルストレージ + MongoDB 検索 + SMTP のままでよければ、`@crowi/api` とこの 3 つだけを依存にすれば動きます。slim 相当を自前で組む形です。
