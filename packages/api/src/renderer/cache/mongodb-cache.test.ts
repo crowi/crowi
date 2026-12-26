@@ -1,7 +1,8 @@
 import { Types } from 'mongoose';
 import { crowi } from 'src/test/setup';
 import type { PluginRenderCacheModel } from 'src/models/plugin-render-cache';
-import { MongoCacheStorage, SINGLE_ENTRY_REJECT_BYTES, PER_PAGE_REJECT_BYTES } from './mongodb-cache';
+import { MongoCacheStorage, PER_PAGE_REJECT_BYTES, PER_PAGE_STRUCTURED_REJECT_BYTES, SINGLE_ENTRY_REJECT_BYTES } from './mongodb-cache';
+import { DEFAULT_STALE_MULTIPLIER, MAX_TTL_SEC, STALE_IF_ERROR_MAX_AGE_SEC } from './index';
 
 const silentLog = { warn: jest.fn(), debug: jest.fn() };
 
@@ -88,7 +89,7 @@ describe('MongoCacheStorage', () => {
       // get() does NOT filter on expiresAt — the SWR wrapper
       // (`cachedRender`) needs to see expired-but-within-stale-window
       // entries to serve them while a background re-render runs.
-      // MongoDB's TTL monitor is the disk-reclaim safety net.
+      // MongoDB's TTL monitor only removes the row once no reader can use it.
       const cache = buildCache();
       const key = buildKey();
       const PluginRenderCache = crowi.model('PluginRenderCache') as unknown as PluginRenderCacheModel;
@@ -109,6 +110,59 @@ describe('MongoCacheStorage', () => {
       expect(got?.html).toBe('expired');
       // The caller can compare `expiresAt` against `now` itself.
       expect(got!.expiresAt.getTime()).toBeLessThan(Date.now());
+    });
+  });
+
+  describe('retention past expiry', () => {
+    const TTL_INDEX = 'pluginRenderCache_ttl';
+    // The longest any reader can still use an expired row: the stale window of the longest TTL core writes.
+    const LONGEST_WINDOW_SEC = MAX_TTL_SEC * DEFAULT_STALE_MULTIPLIER;
+    const model = () => crowi.model('PluginRenderCache') as unknown as PluginRenderCacheModel;
+    const ttlSeconds = async () => (await model().collection.indexes()).filter((i) => i.name === TTL_INDEX).map((i) => i.expireAfterSeconds);
+    const installOldIndex = async () => {
+      await model().collection.dropIndex(TTL_INDEX);
+      await model().collection.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0, name: TTL_INDEX });
+    };
+
+    it('keeps a row on disk for as long as the stale windows can use it', async () => {
+      expect(LONGEST_WINDOW_SEC).toBeGreaterThanOrEqual(STALE_IF_ERROR_MAX_AGE_SEC);
+      expect(await ttlSeconds()).toEqual([LONGEST_WINDOW_SEC]);
+    });
+
+    it('moves an index left by an earlier version to the new retention, also when several replicas boot together', async () => {
+      await installOldIndex();
+      expect(await ttlSeconds()).toEqual([0]);
+
+      await Promise.all([1, 2, 3, 4].map(() => crowi.ensureRenderCacheRetention()));
+      expect(await ttlSeconds()).toEqual([LONGEST_WINDOW_SEC]);
+
+      await crowi.ensureRenderCacheRetention();
+      expect(await ttlSeconds()).toEqual([LONGEST_WINDOW_SEC]);
+    });
+
+    it('does nothing, and does not warn, when the collection does not exist yet', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      await model().collection.drop();
+      try {
+        await expect(crowi.ensureRenderCacheRetention()).resolves.toBeUndefined();
+        expect(warn).not.toHaveBeenCalled();
+      } finally {
+        await model().createCollection();
+        await model().createIndexes();
+      }
+    });
+
+    it('logs and goes on when the index cannot be changed', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      await installOldIndex();
+      const command = jest.spyOn(model().db.db!, 'command').mockRejectedValue(new Error('not authorized'));
+      await expect(crowi.ensureRenderCacheRetention()).resolves.toBeUndefined();
+      expect(command).toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('not authorized'));
+
+      command.mockRestore();
+      await crowi.ensureRenderCacheRetention();
+      expect(await ttlSeconds()).toEqual([LONGEST_WINDOW_SEC]);
     });
   });
 
@@ -214,6 +268,63 @@ describe('MongoCacheStorage', () => {
       const got = await cache.get(key);
       expect(got?.html.length).toBe(html.length);
       expect(silentLog.warn).toHaveBeenCalled();
+    });
+
+    describe('expired rows still on disk', () => {
+      const seedRow = async (pageId: string, embedKey: string, bytes: { htmlBytes?: number; structuredBytes?: number }, expiresInMs: number) => {
+        const PluginRenderCache = crowi.model('PluginRenderCache') as unknown as PluginRenderCacheModel;
+        await PluginRenderCache.create({
+          pluginName: '@crowi/plugin-test',
+          pluginCacheVersion: 1,
+          pageId: new Types.ObjectId(pageId),
+          embedKey,
+          html: 'seed',
+          fetchedAt: new Date(Date.now() - 600_000),
+          expiresAt: new Date(Date.now() + expiresInMs),
+          result: { html: 'seed' },
+          ...bytes,
+        });
+      };
+
+      it('make room for a new entry instead of using up the page html quota', async () => {
+        const cache = buildCache();
+        const pageId = new Types.ObjectId().toHexString();
+        await seedRow(pageId, 'expired', { htmlBytes: PER_PAGE_REJECT_BYTES - 10 }, -1_000);
+        await seedRow(pageId, 'live', { htmlBytes: 10 }, 60_000);
+
+        const key = buildKey({ pageId, embedKey: 'new' });
+        expect(await cache.setOrReject(key, buildEntry())).toEqual({ reject: null, structuredStripped: false });
+        expect(await cache.get(key)).not.toBeNull();
+        expect(await cache.get(buildKey({ pageId, embedKey: 'live' }))).not.toBeNull();
+        // Removed, not just left out of the sum: the page's rows on disk stay within the quota.
+        expect(await cache.get(buildKey({ pageId, embedKey: 'expired' }))).toBeNull();
+      });
+
+      it('make room for a new entry instead of using up the page structured quota', async () => {
+        const cache = buildCache();
+        const pageId = new Types.ObjectId().toHexString();
+        await seedRow(pageId, 'expired', { structuredBytes: PER_PAGE_STRUCTURED_REJECT_BYTES }, -1_000);
+
+        const key = buildKey({ pageId, embedKey: 'new' });
+        const entry = buildEntry();
+        const verdict = await cache.setOrReject(key, { ...entry, result: { ...entry.result, structured: { node: { type: 'crowiDiagram' } } } });
+        expect(verdict).toEqual({ reject: null, structuredStripped: false });
+        expect((await cache.get(key))?.result.structured).toBeDefined();
+        expect(await cache.get(buildKey({ pageId, embedKey: 'expired' }))).toBeNull();
+      });
+
+      it('are kept while the page is within its quota, or when dropping them would not make enough room', async () => {
+        const cache = buildCache();
+        const pageId = new Types.ObjectId().toHexString();
+        await seedRow(pageId, 'expired', { htmlBytes: 10 }, -1_000);
+        await cache.set(buildKey({ pageId, embedKey: 'new' }), buildEntry());
+        expect(await cache.get(buildKey({ pageId, embedKey: 'expired' }))).not.toBeNull();
+
+        await seedRow(pageId, 'live', { htmlBytes: PER_PAGE_REJECT_BYTES }, 60_000);
+        const verdict = await cache.setOrReject(buildKey({ pageId, embedKey: 'too-much' }), buildEntry());
+        expect(verdict.reject).toBe('page-quota-exceeded');
+        expect(await cache.get(buildKey({ pageId, embedKey: 'expired' }))).not.toBeNull();
+      });
     });
 
     it('refuses when per-page cumulative quota would be exceeded', async () => {
