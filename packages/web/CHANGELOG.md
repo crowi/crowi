@@ -1,5 +1,12 @@
 # @crowi/web
 
+## 2.1.0-rc.1
+
+### Patch Changes
+
+- 0496c77: Includes the changes released in 2.0.5: rendered diagrams and link cards stay on screen when the service behind them is briefly down, and each screen downloads only its own texts, so the first load is smaller.
+- @crowi/api-contract@2.1.0-rc.1
+
 ## 2.1.0-rc.0
 
 ### Minor Changes
