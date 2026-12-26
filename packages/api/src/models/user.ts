@@ -3,13 +3,22 @@ import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import Debug from 'debug';
 import type { PaginateModel, PaginateOptions, PaginateResult } from 'mongoose';
-import { Document, model, Schema, Types } from 'mongoose';
+import { Document, model, type PipelineStage, Schema, Types } from 'mongoose';
 import Crowi from 'src/crowi';
-import { githubLoginEnabled, googleLoginEnabled, isDisabledPasswordAuth } from 'src/models/config';
+import { NEXT_API_CREDENTIAL_VERSION } from 'src/service/api-credential-version';
+import { INITIAL_API_CREDENTIAL_VERSION } from 'src/util/jwt';
 import { createLogger } from 'src/util/logger';
 import { createMailTokenUtil } from 'src/util/mail-token';
 import { applyPaginatePlugin } from 'src/util/mongoose-paginate';
 import { guarded } from './authorization-model-support';
+import {
+  MFA_NO_ATTEMPTS,
+  type MfaAttemptState,
+  type MfaChallenge,
+  nextCounter,
+  type PasskeyCredential,
+  type TwoFactorState,
+} from './user-authentication-state';
 
 const STATUS_REGISTERED = 1;
 const STATUS_ACTIVE = 2;
@@ -26,6 +35,26 @@ const STATUS_INVITED = 5;
  * same locale/strength.
  */
 export const USER_UNIQUE_COLLATION = { locale: 'en', strength: 2 } as const;
+
+/** Index specs shared by the schema and the `user-passkey-indexes` migration. */
+export const PASSKEY_CREDENTIAL_INDEX = [
+  { 'mfa.passkeys.credentialId': 1 },
+  {
+    name: 'user_passkey_credential_unique',
+    unique: true,
+    partialFilterExpression: { 'mfa.passkeys.credentialId': { $type: 'string' } },
+    collation: { locale: 'simple' },
+  },
+] as const;
+export const PASSKEY_USER_HANDLE_INDEX = [
+  { 'mfa.passkeyUserHandle': 1 },
+  {
+    name: 'user_passkey_user_handle_unique',
+    unique: true,
+    partialFilterExpression: { 'mfa.passkeyUserHandle': { $type: 'string' } },
+    collation: { locale: 'simple' },
+  },
+] as const;
 
 /**
  * Build the tombstone identity for a user being logically deleted
@@ -104,6 +133,14 @@ export interface UserDocument extends Document {
    */
   authVersion?: number;
   /**
+   * Generation of the account's API credentials (PATs, OAuth tokens and codes,
+   * signed upload URLs), separate from `authVersion` so routine password changes
+   * leave CLI / MCP clients signed in. Raised only by
+   * `raiseApiCredentialVersion` and the password reset. Stamped as 1 on new
+   * accounts; readers treat a missing value as 1.
+   */
+  apiCredentialVersion?: number;
+  /**
    * Password-reset link generation. A reset mail token carries the value
    * as of issue time; `POST /auth/reset-password` requires it to still
    * match and increments it as it consumes the token, which is what makes
@@ -126,6 +163,21 @@ export interface UserDocument extends Document {
    * Optional for the same reason as `authVersion` above.
    */
   emailChangeGeneration?: number;
+  /** Raised by every two-factor security transition; challenges carry the value they were issued under. Missing reads as 0. */
+  mfaFenceVersion?: number;
+  /** Generation of the account's activation links. Missing reads as 0. */
+  activationGeneration?: number;
+  /** Highest TOTP time step already accepted, so a code is never accepted twice. */
+  lastUsedTotpStep?: number | null;
+  /** Second-factor attempts spent in the current window. */
+  mfaAttempts?: MfaAttemptState;
+  /** Sign-in challenges awaiting a second factor. Not selected by default. */
+  mfaChallenges?: MfaChallenge[];
+  /**
+   * Passkeys are independent of TOTP. `passkeyUserHandle` is what a passkey returns at sign-in; it is kept when the
+   * last key is removed. None of the three is selected by default.
+   */
+  mfa?: { totp?: TwoFactorState | null; passkeys?: PasskeyCredential[]; passkeyUserHandle?: string };
 
   isPasswordSet(): boolean;
   isPasswordValid(password: string): boolean;
@@ -133,16 +185,14 @@ export interface UserDocument extends Document {
   isEmailSet(): boolean;
   updatePassword(password: string, callback: (err: Error | null, userData: UserDocument) => void): void;
   updateImage(image, callback: (err: Error | null, userData: UserDocument) => void): void;
-  updateEmail(email: string): any;
+  /** Signs the web sessions out and voids pending links; `null` when the account is gone. */
+  updateEmail(email: string): Promise<UserDocument | null>;
   updateNameAndEmail(name: string, email: string): any;
   deleteImage(callback: (err: Error | null, userData: UserDocument) => void): void;
   updateGoogleId(googleId): Promise<UserDocument>;
   deleteGoogleId(): Promise<UserDocument>;
   updateGitHubId(githubId): Promise<UserDocument>;
   deleteGitHubId(): Promise<UserDocument>;
-  countValidThirdPartyIds(): number;
-  hasValidThirdPartyId(): boolean;
-  canDisconnectThirdPartyId(): boolean;
   activateInvitedUser(username, name, password, callback: (err: Error | null, userData: UserDocument) => void): void;
   removeFromAdmin(callback: (err: Error | null, userData: UserDocument) => void): void;
   makeAdmin(callback: (err: Error | null, userData: UserDocument) => void): void;
@@ -177,6 +227,13 @@ export interface UserModel extends PaginateModel<UserDocument> {
   findUserByGoogleId(googleId): Promise<UserDocument | null>;
   findUserByGitHubId(githubId): Promise<UserDocument | null>;
   findUserByEmail(email): Promise<UserDocument | null>;
+  /** REGISTERED to ACTIVE for one activation link; `null` when another request already won or the link is stale. */
+  activateRegisteredUser(input: { userId: string; email: string; activationGeneration: number }, now: Date): Promise<UserDocument | null>;
+  /** INVITED to ACTIVE for one invitation; `null` when it was already accepted. */
+  acceptInvitedUser(
+    input: { userId: Types.ObjectId; username: string; name: string; passwordHash: string; lang?: string },
+    now: Date,
+  ): Promise<UserDocument | null>;
   findUserByEmailAndPassword(email: string, password: string): Promise<UserDocument | null>;
   isRegisterableUsername(username, callback: (registerable: boolean) => void): void;
   isRegisterable(email, username, callback: (registerable: boolean, detail: { email?: boolean; username?: boolean }) => void): void;
@@ -248,6 +305,74 @@ export async function findUserNamesByIds(
   });
 }
 
+// No defaults (see the `authVersion` note below), including the arrays' implicit `[]`.
+const mfaAttemptSchema = new Schema({ windowStartedAt: { type: Date }, count: { type: Number } }, { _id: false });
+const mfaChallengeSchema = new Schema(
+  {
+    tokenHash: { type: String },
+    bindingHash: { type: String },
+    purpose: { type: String },
+    firstFactorAmr: { type: [String], default: undefined },
+    fenceVersion: { type: Number },
+    stagedPasswordHash: { type: String },
+    expiresAt: { type: Date },
+    createdAt: { type: Date },
+  },
+  { _id: false },
+);
+const pendingEnrollmentSchema = new Schema({ secretEncrypted: { type: String, select: false }, expiresAt: { type: Date } }, { _id: false });
+const totpStateSchema = new Schema(
+  {
+    enabledAt: { type: Date },
+    secretEncrypted: { type: String, select: false },
+    backupCodeHashes: { type: [String], select: false, default: undefined },
+    backupCodesGeneratedAt: { type: Date },
+    backupCodesConfirmedAt: { type: Date },
+    pendingEnrollment: { type: pendingEnrollmentSchema },
+  },
+  { _id: false },
+);
+
+const passkeySchema = new Schema(
+  {
+    id: { type: String },
+    credentialId: { type: String },
+    publicKey: { type: Buffer },
+    rpId: { type: String },
+    counter: { type: Number },
+    deviceType: { type: String },
+    backedUp: { type: Boolean },
+    transports: { type: [String], default: undefined },
+    name: { type: String },
+    createdAt: { type: Date },
+    lastUsedAt: { type: Date },
+  },
+  { _id: false, id: false },
+);
+
+interface SerializedMfaSecrets {
+  mfaChallenges?: unknown;
+  mfa?: {
+    totp?: { secretEncrypted?: unknown; backupCodeHashes?: unknown; pendingEnrollment?: { secretEncrypted?: unknown } | null } | null;
+    passkeys?: unknown;
+    passkeyUserHandle?: unknown;
+  };
+}
+
+/** `select: false` does not keep a field out of a document that selected it explicitly, so serialization drops them too. */
+function omitMfaSecrets<T extends SerializedMfaSecrets>(_doc: unknown, ret: T): T {
+  delete ret.mfaChallenges;
+  delete ret.mfa?.passkeys;
+  delete ret.mfa?.passkeyUserHandle;
+  const totp = ret.mfa?.totp;
+  if (totp) {
+    delete totp.secretEncrypted;
+    delete totp.backupCodeHashes;
+    delete totp.pendingEnrollment?.secretEncrypted;
+  }
+  return ret;
+}
+
 export default (crowi: Crowi) => {
   const debug = Debug('crowi:models:user');
 
@@ -317,9 +442,27 @@ export default (crowi: Crowi) => {
     // normalises with `?? 0`; `$inc` treats a missing field as 0 too, so
     // "absent" and "0" stay interchangeable everywhere.
     authVersion: { type: Number },
+    apiCredentialVersion: { type: Number },
     passwordResetGeneration: { type: Number },
     emailChangeGeneration: { type: Number },
+    mfaFenceVersion: { type: Number },
+    activationGeneration: { type: Number },
+    lastUsedTotpStep: { type: Number },
+    mfaAttempts: { type: mfaAttemptSchema },
+    mfaChallenges: { type: [mfaChallengeSchema], select: false, default: undefined },
+    mfa: {
+      totp: { type: totpStateSchema },
+      passkeys: { type: [passkeySchema], select: false, default: undefined },
+      passkeyUserHandle: { type: String, select: false },
+    },
   });
+  userSchema.set('toJSON', { transform: omitMfaSecrets });
+  userSchema.set('toObject', { transform: omitMfaSecrets });
+  // Not unique: the token's 256 bits of entropy give uniqueness, and a unique multikey index would buy nothing.
+  userSchema.index({ 'mfaChallenges.tokenHash': 1 });
+  // Unique across accounts; MongoDB does not reject a duplicate within one document, so adding a key also checks that.
+  userSchema.index(...PASSKEY_CREDENTIAL_INDEX);
+  userSchema.index(...PASSKEY_USER_HANDLE_INDEX);
   applyPaginatePlugin(userSchema);
 
   // feature-user-identity-uniqueness — DB-level uniqueness on username / email
@@ -345,6 +488,11 @@ export default (crowi: Crowi) => {
   // side effect survives a crash between the save and the 'activated' listener and is drained from the marker.
   // A brand-new account saved active by registration records its marker in `createUserByEmailAndPassword` itself.
   userSchema.pre('save', async function () {
+    // Stamped here, not as a schema default: see the `authVersion` note above.
+    if (this.isNew && this.apiCredentialVersion == null) this.apiCredentialVersion = INITIAL_API_CREDENTIAL_VERSION;
+    // Stamped so the `user-mfa-state` boot migration stays a one-time pass over older rows.
+    if (this.isNew && this.mfaFenceVersion == null) this.mfaFenceVersion = 0;
+    if (this.isNew && this.activationGeneration == null) this.activationGeneration = 0;
     if (this.isNew || this.status !== STATUS_ACTIVE || !this.isModified('status')) return;
     await crowi.model('UserActivation').ensurePendingMarker(this._id);
   });
@@ -516,8 +664,11 @@ export default (crowi: Crowi) => {
   };
 
   userSchema.methods.updateEmail = function (email) {
-    this.email = email;
-    return this.save();
+    return User.findOneAndUpdate(
+      { _id: this._id },
+      { $set: { email }, $inc: { authVersion: 1, passwordResetGeneration: 1, mfaFenceVersion: 1 } },
+      { returnDocument: 'after' },
+    ).exec();
   };
 
   userSchema.methods.updateNameAndEmail = function (name, email) {
@@ -548,23 +699,6 @@ export default (crowi: Crowi) => {
     return this.updateGitHubId(null);
   };
 
-  userSchema.methods.countValidThirdPartyIds = function () {
-    const config = crowi.getConfig();
-    const googleId = googleLoginEnabled(config) && this.googleId;
-    const githubId = githubLoginEnabled(config) && this.githubId;
-    const validIds = [googleId, githubId].filter(Boolean);
-    return validIds.length;
-  };
-
-  userSchema.methods.hasValidThirdPartyId = function () {
-    return this.countValidThirdPartyIds() > 0;
-  };
-
-  userSchema.methods.canDisconnectThirdPartyId = function () {
-    const config = crowi.getConfig();
-    return !isDisabledPasswordAuth(config) || this.countValidThirdPartyIds() > 1;
-  };
-
   userSchema.methods.activateInvitedUser = function (username, name, password, callback) {
     this.setPassword(password);
     this.name = name;
@@ -593,51 +727,93 @@ export default (crowi: Crowi) => {
     bridgeSave(this.save(), this, callback);
   };
 
+  // A conditional update skips the `pre('save')` marker hook, so each activating path records the marker first.
+  async function activateIf(userId: Types.ObjectId | string, filter: Record<string, unknown>, update: Record<string, unknown>): Promise<UserDocument | null> {
+    await crowi.model('UserActivation').ensurePendingMarker(userId);
+    const activated = await User.findOneAndUpdate({ _id: userId, ...filter }, update, { returnDocument: 'after' });
+    if (activated) userEvent.emit('activated', activated);
+    return activated;
+  }
+
   userSchema.methods.statusActivate = function (callback) {
     debug('Activate User', this);
-    this.status = STATUS_ACTIVE;
-    this.save().then(
-      (userData) => {
-        userEvent.emit('activated', userData);
-        return callback(null, userData);
+    // The generation bump ends any activation link still pending. An account that is already active is left as it is.
+    activateIf(this._id, { status: { $ne: STATUS_ACTIVE } }, { $set: { status: STATUS_ACTIVE }, $inc: { activationGeneration: 1 } })
+      .then(async (activated) => callback(null, (activated ?? (await User.findById(this._id))) as UserDocument))
+      .catch((err) => callback(err as Error, this as unknown as UserDocument));
+  };
+
+  userSchema.statics.activateRegisteredUser = function ({ userId, email, activationGeneration }, now) {
+    return activateIf(
+      userId,
+      {
+        email,
+        status: STATUS_REGISTERED,
+        emailConfirmedAt: null,
+        // Accounts written before the counter existed carry none, which is the generation their links carry.
+        activationGeneration: activationGeneration === 0 ? { $in: [0, null] } : activationGeneration,
       },
-      (err) => callback(err as Error, this as unknown as UserDocument),
+      { $set: { status: STATUS_ACTIVE, emailConfirmedAt: now }, $inc: { activationGeneration: 1 } },
     );
   };
 
+  userSchema.statics.acceptInvitedUser = function ({ userId, username, name, passwordHash, lang }, now) {
+    // Clicking the invite link proves control of the email address.
+    const set = { status: STATUS_ACTIVE, username, name, password: passwordHash, emailConfirmedAt: now, ...(lang ? { lang } : {}) };
+    return activateIf(userId, { status: STATUS_INVITED }, { $set: set });
+  };
+
+  // One update each, so a sign-in or a registration that read the account before cannot write after it. A conditional
+  // update skips the `pre('save')` marker hook, so the marker is recorded first.
+  async function endAccount(userId: Types.ObjectId, update: PipelineStage.Set['$set'], unset: string[] = []): Promise<UserDocument> {
+    await crowi.model('UserActivation').ensurePendingMarker(userId);
+    const updated = await User.findOneAndUpdate({ _id: userId }, [{ $set: update }, ...(unset.length > 0 ? [{ $unset: unset }] : [])], {
+      returnDocument: 'after',
+      updatePipeline: true,
+    });
+    if (!updated) throw new Error('user no longer exists');
+    return updated;
+  }
+
   userSchema.methods.statusSuspend = function (callback) {
     debug('Suspend User', this);
-    this.status = STATUS_SUSPENDED;
-    if (this.email === undefined || this.email === null) {
+    const update = {
+      status: STATUS_SUSPENDED,
       // migrate old data
-      this.email = '-';
-    }
-    if (this.name === undefined || this.name === null) {
-      // migrate old data
-      this.name = '-' + Date.now();
-    }
-    if (this.username === undefined || this.username === null) {
-      // migrate old data
-      this.username = '-';
-    }
-    bridgeSave(this.save(), this, callback);
+      email: { $ifNull: ['$email', '-'] },
+      name: { $ifNull: ['$name', { $literal: `-${Date.now()}` }] },
+      username: { $ifNull: ['$username', '-'] },
+      authVersion: nextCounter('authVersion'),
+      mfaFenceVersion: nextCounter('mfaFenceVersion'),
+    };
+    bridgeSave(endAccount(this._id, update), this, callback);
   };
 
   userSchema.methods.statusDelete = function (callback) {
     debug('Delete User', this);
-    this.status = STATUS_DELETED;
-    this.password = '';
     // Tombstone the identity: discard the original username / email and write
     // per-id sentinels so the plain unique indexes free the name for re-use and
     // never collide this departed user against a living one (Phase 5 tombstone
     // approach). The former fixed `deleted@deleted` email collided across every
     // deleted user under a plain unique index.
     const tombstone = tombstoneIdentity(this._id);
-    this.username = tombstone.username;
-    this.email = tombstone.email;
-    this.googleId = null;
-    this.image = null;
-    bridgeSave(this.save(), this, callback);
+    const update = {
+      status: STATUS_DELETED,
+      password: { $literal: '' },
+      username: { $literal: tombstone.username },
+      email: { $literal: tombstone.email },
+      googleId: null,
+      image: null,
+      authVersion: nextCounter('authVersion'),
+      mfaFenceVersion: nextCounter('mfaFenceVersion'),
+      passwordResetGeneration: nextCounter('passwordResetGeneration'),
+      activationGeneration: nextCounter('activationGeneration'),
+      apiCredentialVersion: NEXT_API_CREDENTIAL_VERSION,
+      mfaChallenges: [],
+      mfaAttempts: MFA_NO_ATTEMPTS,
+      lastUsedTotpStep: null,
+    };
+    bridgeSave(endAccount(this._id, update, ['mfa.totp', 'mfa.passkeys', 'mfa.passkeyUserHandle']), this, callback);
   };
 
   userSchema.methods.populateSecrets = async function () {

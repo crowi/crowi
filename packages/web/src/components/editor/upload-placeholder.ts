@@ -2,6 +2,7 @@ import type { EditorView } from '@codemirror/view';
 import { UploadAttachmentErrorCodeSchema, UploadAttachmentErrorSchema } from '@crowi/api-contract';
 import { acquireRefreshedToken, apiBaseUrl } from '@/lib/api-client';
 import { getAccessToken } from '@/lib/auth-token';
+import { allowEditorToken } from '@/lib/editor-reauth-account';
 import { notify } from '@/lib/notify';
 import { isImageFile } from './upload-policy';
 
@@ -245,10 +246,11 @@ export function makeProgressUpdater(view: EditorView, uploadId: string, filename
 export function uploadAttachment(file: File, filename: string, pageId: string, onProgress: (percent: number) => void): Promise<UploadOutcome> {
   const existingToken = getAccessToken();
   if (existingToken) {
+    if (!allowEditorToken(existingToken)) return Promise.reject(new Error('Authentication is required.'));
     return sendUpload(existingToken, file, filename, pageId, onProgress, { renewOnUnauthorized: true });
   }
   return acquireRefreshedToken().then((accessToken) => {
-    if (!accessToken) {
+    if (!accessToken || !allowEditorToken(accessToken)) {
       throw new Error('Authentication is required.');
     }
     return sendUpload(accessToken, file, filename, pageId, onProgress);
@@ -335,7 +337,7 @@ function sendUpload(
           : 'Upload failed.';
       if (xhr.status === 401 && renewOnUnauthorized) {
         acquireRefreshedToken().then((renewedToken) => {
-          if (renewedToken) resolve(sendUpload(renewedToken, file, filename, pageId, onProgress));
+          if (renewedToken && allowEditorToken(renewedToken)) resolve(sendUpload(renewedToken, file, filename, pageId, onProgress));
           else reject(new Error(message));
         }, reject);
         return;

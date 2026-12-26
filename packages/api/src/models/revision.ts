@@ -218,7 +218,8 @@ export interface PrepareRevisionOptions {
 export interface RevisionModel extends Model<RevisionDocument> {
   findRevisionIdList(evidence: Readonly<PageVersionEvidence>): Promise<RevisionDocument[]>;
   findRevisionList(evidence: Readonly<PageVersionEvidence>): Promise<RevisionDocument[]>;
-  updateRevisionListByPath(path, updateData): Promise<RevisionDocument>;
+  /** With `pageId`, only that Page's Revisions (and ones that name no Page) follow. */
+  updateRevisionListByPath(path, updateData, pageId?: Types.ObjectId): Promise<RevisionDocument>;
   prepareRevision(pageData: PrepareRevisionPage, body: string, user: { _id: Types.ObjectId }, options?: PrepareRevisionOptions): Promise<RevisionDocument>;
   removeRevisionsByPageId(pageId: Types.ObjectId): Promise<{ deletedCount: number }>;
   findAuthorsByPage(page): Promise<RevisionDocument['author'][]>;
@@ -451,8 +452,8 @@ export default (crowi: Crowi) => {
       .exec();
   };
 
-  revisionSchema.statics.updateRevisionListByPath = function (path, updateData) {
-    return Revision.updateMany({ path: path }, { $set: updateData }).exec();
+  revisionSchema.statics.updateRevisionListByPath = function (path, updateData, pageId) {
+    return Revision.updateMany({ path: path, ...(pageId ? { page: { $in: [pageId, null] } } : {}) }, { $set: updateData }).exec();
   };
 
   revisionSchema.statics.prepareRevision = async function (pageData, body, user, options) {

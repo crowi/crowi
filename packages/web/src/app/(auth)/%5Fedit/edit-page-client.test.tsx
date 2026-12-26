@@ -44,9 +44,20 @@ vi.mock('@/lib/use-drafts', async () => {
 });
 
 // --- auth ------------------------------------------------------------
-const { authUser } = vi.hoisted(() => ({ authUser: { value: { id: 'me' } as { id: string } | null } }));
+const { authUser, authQuery, authRefetch } = vi.hoisted(() => ({
+  authRefetch: vi.fn(),
+  authUser: { value: { id: 'me' } as { id: string } | null },
+  authQuery: { isVerifying: false, isVerificationError: false, signedIn: null as boolean | null },
+}));
 vi.mock('@/lib/use-auth', () => ({
-  useAuth: () => ({ user: authUser.value, isAuthenticated: authUser.value != null }),
+  useAuth: () => ({
+    user: authUser.value,
+    isAuthenticated: authQuery.signedIn ?? authUser.value != null,
+    isVerifying: authQuery.isVerifying,
+    isVerificationError: authQuery.isVerificationError,
+    refetch: authRefetch,
+  }),
+  authKeys: { all: ['auth'], me: () => ['auth', 'me'] },
 }));
 
 // --- heavy editor / collab deps (only the update branch needs them) --
@@ -275,7 +286,16 @@ import { type NotifyPayload, setNotifyBackend } from '@/lib/notify';
 import { levelLabel } from '@/lib/page-access-labels';
 import { DraftPathConflictError } from '@/lib/use-drafts';
 import type { PageGrantController } from '@/lib/use-page-grant-control';
+import { notifyAuthTokenChange } from '@/lib/auth-token-store';
+import { getEditorOwner } from '@/lib/editor-reauth-account';
+import { mkAccessToken } from '@/lib/test-utils/mocks';
 import { EditorSettingsDrawer, EditPageClient } from './edit-page-client';
+
+/** The stored token the editor compares the confirmed user against. */
+function signInAs(userId: string) {
+  localStorage.setItem('accessToken', mkAccessToken(userId));
+  notifyAuthTokenChange();
+}
 
 /** The editor reads the viewer's access level through react-query, so a render that may reach it needs a provider. */
 function renderWithClient(ui: ReactElement) {
@@ -300,6 +320,11 @@ beforeEach(() => {
   createDraftMutateAsync.mockReset();
   draftsData.value = { drafts: [] };
   authUser.value = { id: 'me' };
+  authQuery.isVerifying = false;
+  authQuery.isVerificationError = false;
+  authQuery.signedIn = null;
+  localStorage.clear();
+  signInAs('me');
   // Default: `?path=/new/page`, no `page_id`, and that path is free (an explicit 404).
   searchParamsGet.mockImplementation((key: string) => (key === 'path' ? '/new/page' : null));
   pageResults.byPath.set('/new/page', { page: null, isLoading: false, isError: false, error: null, notFound: true, notGranted: false });
@@ -962,14 +987,6 @@ describe('EditPageClient — a viewer known to be below edit is sent to the page
     ['legacy authority', () => authority('legacy'), () => summaryAnswers(200, modelSummary('read'))],
     ['a failed summary read', () => authority('model'), () => summaryAnswers(500, {})],
     ['a summary still loading', () => authority('model'), () => accessSummary.mockReturnValue(new Promise(() => undefined))],
-    [
-      'an anonymous viewer',
-      () => {
-        authority('model');
-        authUser.value = null;
-      },
-      () => summaryAnswers(200, modelSummary('read')),
-    ],
   ])('the level is not known under %s: the editor opens as before', async (_label, setAuthority, setSummary) => {
     setAuthority();
     setSummary();
@@ -1122,6 +1139,7 @@ describe('EditPageClient — unsynced text across two token swaps (RBAC-WEB-001)
 
   beforeEach(() => {
     window.localStorage.clear();
+    signInAs('me');
     toastCalls.length = 0;
     sessionControl.swap = null;
     sessionControl.stop = null;
@@ -1236,5 +1254,127 @@ describe('EditPageClient — unsynced text across two token swaps (RBAC-WEB-001)
     expect(swap()).toBe('swapped');
     expect(JSON.parse(window.localStorage.getItem(KEY)!)).toMatchObject({ text: 'typed in the first document' });
     expect(window.localStorage.getItem(`${KEY}:next`)).toBeNull();
+  });
+});
+
+describe('EditPageClient — the account the editor is opened for', () => {
+  const found = (id: string) => ({
+    page: { _id: id, path: `/team/${id}`, grant: 1, revision: { _id: `rev-${id}`, path: `/team/${id}`, body: '# body', contentType: 'markdown' } },
+    isLoading: false,
+    isError: false,
+    error: null,
+    notFound: false,
+    notGranted: false,
+  });
+  const openPage = (id: string) => searchParamsGet.mockImplementation((key: string) => (key === 'page_id' ? id : null));
+  const otherTabSignsIn = (userId: string) =>
+    act(() => {
+      localStorage.setItem('accessToken', mkAccessToken(userId));
+      window.dispatchEvent(new StorageEvent('storage', { key: 'accessToken', newValue: localStorage.getItem('accessToken') }));
+    });
+  const editor = () => screen.queryAllByTestId('body-mock');
+
+  beforeEach(() => {
+    pageResults.byId.set('page-1', found('page-1'));
+    pageResults.byId.set('page-2', found('page-2'));
+    openPage('page-1');
+  });
+
+  it('starts nothing until the user is confirmed, then pins that account and keeps the body through auth changes', () => {
+    authUser.value = null;
+    authQuery.signedIn = true;
+    authQuery.isVerifying = true;
+    const view = renderWithClient(<EditPageClient />);
+    expect(usePage).not.toHaveBeenCalled();
+    expect(presenceMounts.value).toBe(0);
+    expect(getEditorOwner()).toBeUndefined();
+
+    authUser.value = { id: 'me' };
+    authQuery.isVerifying = false;
+    view.rerender(<EditPageClient />);
+    expect(getEditorOwner()).toBe('me');
+    expect(editor().length).toBeGreaterThan(0);
+
+    authUser.value = null;
+    authQuery.signedIn = false;
+    otherTabSignsIn('other');
+    view.rerender(<EditPageClient />);
+    expect(editor().length).toBeGreaterThan(0);
+    expect(getEditorOwner()).toBe('me');
+  });
+
+  it('waits for the new account to be confirmed after a direct move to another page', async () => {
+    const view = renderWithClient(<EditPageClient />);
+    expect(getEditorOwner()).toBe('me');
+    // Like the real one, the reset settles only once `/auth/me` has answered; here the test plays that answer.
+    const resetSpy = vi.spyOn(useQueryClient(), 'resetQueries').mockImplementation(() => new Promise<void>(() => undefined));
+
+    otherTabSignsIn('b');
+    openPage('page-2');
+    usePage.mockClear();
+    view.rerender(<EditPageClient />);
+
+    // The cached user is still the previous one: nothing starts, and the cache is re-checked.
+    expect(editor()).toHaveLength(0);
+    expect(usePage).not.toHaveBeenCalled();
+    expect(getEditorOwner()).toBeUndefined();
+    await waitFor(() => expect(resetSpy).toHaveBeenCalledWith({ queryKey: ['auth', 'me'] }));
+
+    // Yet another account signs in while B is being confirmed.
+    otherTabSignsIn('c');
+    authUser.value = { id: 'b' };
+    view.rerender(<EditPageClient />);
+    expect(usePage).not.toHaveBeenCalled();
+    expect(getEditorOwner()).toBeUndefined();
+
+    authUser.value = { id: 'c' };
+    view.rerender(<EditPageClient />);
+    expect(getEditorOwner()).toBe('c');
+    expect(editor().length).toBeGreaterThan(0);
+    resetSpy.mockRestore();
+  });
+
+  it('offers a retry when the account could not be fetched, and opens the editor once it is', () => {
+    authRefetch.mockReset();
+    authUser.value = null;
+    authQuery.signedIn = true;
+    authQuery.isVerificationError = true;
+    const view = renderWithClient(<EditPageClient />);
+
+    expect(screen.getByText(m['edit.account_load_failed']())).toBeTruthy();
+    expect(screen.queryByText(m['edit.reauth_owner_unknown']())).toBeNull();
+    expect(usePage).not.toHaveBeenCalled();
+    expect(getEditorOwner()).toBeUndefined();
+    fireEvent.click(screen.getByRole('button', { name: m['common.retry']() }));
+    expect(authRefetch).toHaveBeenCalledTimes(1);
+
+    authUser.value = { id: 'me' };
+    authQuery.isVerificationError = false;
+    view.rerender(<EditPageClient />);
+    expect(screen.queryByText(m['edit.account_load_failed']())).toBeNull();
+    expect(getEditorOwner()).toBe('me');
+    expect(editor().length).toBeGreaterThan(0);
+  });
+
+  const expectOnlyDiscard = () => {
+    expect(screen.getByText(m['edit.reauth_owner_unknown']())).toBeTruthy();
+    expect(usePage).not.toHaveBeenCalled();
+    expect(presenceMounts.value).toBe(0);
+    expect(getEditorOwner()).toBeNull();
+  };
+
+  it('offers only to discard when the re-checked account is still someone else', async () => {
+    const resetSpy = vi.spyOn(useQueryClient(), 'resetQueries').mockResolvedValue(undefined);
+    signInAs('other');
+    renderWithClient(<EditPageClient />);
+    await waitFor(expectOnlyDiscard);
+    resetSpy.mockRestore();
+  });
+
+  it('offers only to discard when the stored token names nobody', () => {
+    localStorage.setItem('accessToken', 'unreadable');
+    notifyAuthTokenChange();
+    renderWithClient(<EditPageClient />);
+    expectOnlyDiscard();
   });
 });

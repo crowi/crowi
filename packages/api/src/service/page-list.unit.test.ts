@@ -1,5 +1,6 @@
 import type { PageCallerAccess } from '@crowi/api-contract';
 
+import type { BacklinkRepository } from 'src/repository/backlink-repository';
 import type { PageViewRow, PortalCandidate } from 'src/repository/page-repository';
 import type { CallerAccessCredential } from 'src/service/page-caller-access';
 import type { ListAccessBatch, PageListAccessAuthorizer, PageListReadAuthorizer } from 'src/service/page-list-read-authorizer';
@@ -153,6 +154,9 @@ const build = (world: World = {}) => {
     renderedAst: { type: 'root', children: [] },
     renderedAstArtifactKey: 'key',
   }));
+  const countReadableByTargets = jest.fn<ReturnType<BacklinkRepository['countReadableByTargets']>, Parameters<BacklinkRepository['countReadableByTargets']>>(
+    async () => new Map([[P.dotted, 3]]),
+  );
   const list = createPathListService({
     authorizer,
     access: accessPort,
@@ -160,9 +164,10 @@ const build = (world: World = {}) => {
     likes: { countByPageIds, findLikedPageIds },
     seen: { countByPageIds: seenCounts },
     computeRenderArtifacts,
+    backlinks: { countReadableByTargets },
   });
   const run = (selection: PathListInput['selection'], window: PathListInput['window'] = WINDOW) => list({ actorId: U.bob, credential, selection, window });
-  return { run, calls, issued, pages, accessPort, countByPageIds, findLikedPageIds, seenCounts, computeRenderArtifacts, authorizer };
+  return { run, calls, issued, pages, accessPort, countReadableByTargets, countByPageIds, findLikedPageIds, seenCounts, computeRenderArtifacts, authorizer };
 };
 
 const pathSelection = (path: string, extra: Partial<{ revisionId: string | null; lifecycle: PageListLifecycle; isTrashPath: boolean }> = {}) =>
@@ -395,5 +400,28 @@ describe('path list service', () => {
     const empty = await build().run({ kind: 'all', prefix: '/nothing', lifecycle: 'live', isTrashPath: false });
     expect(empty).toMatchObject({ rows: [], total: 0, appliedPathPrefix: '/nothing' });
     expect('appliedPathPrefix' in (await build().run(pathSelection(ALICE_HOME)))).toBe(false);
+  });
+
+  it('counts backlinks once for the listed ids, under an any scope of the same request, only for a prefix listing', async () => {
+    const prefixed = build();
+    const result = await prefixed.run({ kind: 'all', prefix: '/user/', lifecycle: 'live', isTrashPath: false });
+    const ids = result.rows.map((row) => row.row.id);
+    expect(prefixed.countReadableByTargets).toHaveBeenCalledTimes(1);
+    expect(prefixed.countReadableByTargets.mock.calls[0][0]).toEqual(ids);
+    expect(prefixed.countReadableByTargets.mock.calls[0][1]).toBe(prefixed.issued[1].scope);
+    expect(prefixed.issued[1]).toMatchObject({ lifecycle: 'any', sameRequestAs: prefixed.issued[0].scope });
+    expect(result.rows.map((row) => row.backlinkCount)).toEqual(ids.map((id) => (id === P.dotted ? 3 : 0)));
+
+    for (const selection of [pathSelection(ALICE_HOME), { kind: 'all', prefix: undefined, lifecycle: 'live', isTrashPath: false } as const]) {
+      const other = build();
+      const listed = await other.run(selection);
+      expect(listed.rows.length).toBeGreaterThan(0);
+      expect(other.countReadableByTargets).not.toHaveBeenCalled();
+      expect(listed.rows.some((row) => 'backlinkCount' in row)).toBe(false);
+    }
+
+    const empty = build();
+    await empty.run({ kind: 'all', prefix: '/nothing', lifecycle: 'live', isTrashPath: false });
+    expect(empty.countReadableByTargets).not.toHaveBeenCalled();
   });
 });

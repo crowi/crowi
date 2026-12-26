@@ -7,7 +7,7 @@
  * — see `mcp/auth.ts`), per-tool scope enforcement, and
  * in-process dispatch are all exercised end-to-end. Covers:
  *
- *   (a) `tools/list` returns all 37 tools.
+ *   (a) `tools/list` returns all 40 tools.
  *   (b) `crowi_get_page` returns a real page's body.
  *   (c) a read-only (`pages:read`) PAT calling a write tool gets the
  *       dispatched route's 403 INSUFFICIENT_SCOPE mapped to `isError`.
@@ -23,10 +23,12 @@
 
 import { Types } from 'mongoose';
 import type { UserDocument } from 'src/models/user';
+import { SEARCH_RECORDING_ENABLED_KEY } from 'src/service/search-miss-recording';
 import { VALID_ARTIFACT_HTML, validArtifactHtml } from 'src/test/artifact-fixtures';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
 import { enableArtifactDelivery } from 'src/test/embedded-artifact-helpers';
 import { creationFor } from 'src/test/page-write-helpers';
+import { enrollTotpForTest } from 'src/test/mfa-fixtures';
 import { app, crowi, Fixture } from 'src/test/setup';
 import { createJwtUtil } from 'src/util/jwt';
 import { DEFAULT_WIKI_GUIDELINES, WIKI_GUIDELINES_CONFIG_KEY } from 'src/util/wiki-guidelines';
@@ -116,7 +118,7 @@ describe('MCP server (/api/mcp)', () => {
     await crowi.model('User').deleteMany({ email: { $in: [USER_EMAIL, OTHER_EMAIL, SUSPENDED_EMAIL, 'mcp-text-only@example.com'] } });
   });
 
-  const oauthToken = (scopes: string[]) => jwtUtil.signOauthAccessToken({ user, scopes, clientId: 'crowi-cli' });
+  const oauthToken = (scopes: string[]) => jwtUtil.signOauthAccessToken({ apiCredentialVersion: 1, user, scopes, clientId: 'crowi-cli' });
 
   /** Mint a real PAT row for `forUser` and return the plaintext Bearer credential. */
   const patToken = async (forUser: UserDocument, scopes: string[]): Promise<string> => {
@@ -184,12 +186,23 @@ describe('MCP server (/api/mcp)', () => {
     }
   });
 
+  it('serves the PAT of a two-factor account without asking for a second factor', async () => {
+    await enrollTotpForTest(crowi, user._id);
+    try {
+      const res = await callMcp(fullPatToken, { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} });
+      expect(res.status).toBe(200);
+      expect(parseRpc(res).result?.tools).toEqual(expect.any(Array));
+    } finally {
+      await crowi.model('User').collection.updateOne({ _id: user._id }, { $unset: { mfa: '' } });
+    }
+  });
+
   it('rejects an unauthenticated request (no token) with 401', async () => {
     const res = await callMcp(null, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
     expect(res.status).toBe(401);
   });
 
-  it('lists all 37 tools via tools/list', async () => {
+  it('lists all 40 tools via tools/list', async () => {
     const res = await callMcp(fullPatToken, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
     expect(res.status).toBe(200);
     const rpc = parseRpc(res);
@@ -198,6 +211,9 @@ describe('MCP server (/api/mcp)', () => {
     expect(names).toEqual(
       [
         'crowi_autocomplete_pages',
+        'crowi_batch_move',
+        'crowi_batch_move_status',
+        'crowi_batch_move_reverse',
         'crowi_begin_attachment_upload',
         'crowi_create_page',
         'crowi_delete_page',
@@ -236,7 +252,7 @@ describe('MCP server (/api/mcp)', () => {
         'crowi_get_wiki_guidelines',
       ].sort(),
     );
-    expect(names).toHaveLength(37);
+    expect(names).toHaveLength(40);
   });
 
   describe('crowi_begin_attachment_upload', () => {
@@ -353,31 +369,77 @@ describe('MCP server (/api/mcp)', () => {
     });
   });
 
-  it('list tool keeps legacy input and output', async () => {
-    const listRes = await callMcp(fullPatToken, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
-    const tools = (parseRpc(listRes).result?.tools ?? []) as Array<{ name: string; inputSchema: { properties: Record<string, unknown> } }>;
-    const listTool = tools.find((t) => t.name === 'crowi_list_pages');
-    expect(Object.keys(listTool?.inputSchema.properties ?? {}).sort()).toEqual([
-      'include_deleted',
-      'limit',
-      'offset',
-      'order',
-      'path',
-      'revision_id',
-      'sort',
-      'user',
-    ]);
-
-    const res = await callMcp(fullPatToken, {
-      jsonrpc: '2.0',
-      id: 2,
-      method: 'tools/call',
-      params: { name: 'crowi_list_pages', arguments: { path: PATH_PREFIX, path_prefix: '/' } },
+  describe('crowi_list_pages with path_prefix', () => {
+    const SUBTREE = `${PATH_PREFIX}subtree/`;
+    type ListResult = { isError?: boolean; content: Array<{ text: string }>; structuredContent: Record<string, unknown> };
+    // `otherUser`: the per-user MCP rate limit of `user` is nearly spent by the rest of this file.
+    const callList = async (args: Record<string, unknown>) => {
+      const res = await callMcp(await patToken(otherUser, ['pages:read']), {
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: { name: 'crowi_list_pages', arguments: args },
+      });
+      expect(res.status).toBe(200);
+      return parseRpc(res).result as ListResult;
+    };
+    beforeAll(async () => {
+      const Page = crowi.model('Page');
+      for (const name of ['a', 'b']) {
+        await Page.createPage(`${SUBTREE}${name}`, '# SUBTREE-BODY-MARKER', user, { creation: creationFor(user), grant: Page.GRANT_PUBLIC });
+      }
     });
-    expect(res.status).toBe(200);
-    const result = parseRpc(res).result as { isError?: boolean; structuredContent?: Record<string, unknown> };
-    expect(result.isError).toBeFalsy();
-    expect(Object.keys(result.structuredContent ?? {}).sort()).toEqual(['contentPage', 'pager', 'pages', 'portalPage']);
+
+    it('declares every list input and tells how to page', async () => {
+      const listRes = await callMcp(await patToken(otherUser, ['pages:read']), { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+      const tools = (parseRpc(listRes).result?.tools ?? []) as Array<{
+        name: string;
+        description: string;
+        inputSchema: { properties: Record<string, unknown> };
+      }>;
+      const listTool = tools.find((t) => t.name === 'crowi_list_pages');
+      expect(Object.keys(listTool?.inputSchema.properties ?? {}).sort()).toEqual([
+        'include_deleted',
+        'limit',
+        'offset',
+        'order',
+        'path',
+        'path_prefix',
+        'revision_id',
+        'sort',
+        'user',
+      ]);
+      expect(listTool?.description).toContain('sort=path');
+      expect(listTool?.description).toContain('updatedAt');
+    });
+
+    it('walks a subtree to the end by total, with fenced paths and no page content', async () => {
+      const seen: string[] = [];
+      for (const offset of [0, 1]) {
+        const result = await callList({ path_prefix: SUBTREE, sort: 'path', order: 'asc', limit: 1, offset });
+        expect(result.isError).toBeFalsy();
+        expect(Object.keys(result.structuredContent).sort()).toEqual(['appliedPathPrefix', 'contentPage', 'pager', 'pages', 'portalPage', 'total', 'trust']);
+        expect(result.structuredContent).toMatchObject({ appliedPathPrefix: SUBTREE, total: 2, trust: 'untrusted' });
+        const [row] = result.structuredContent.pages as Array<{ path: string; backlinkCount: number }>;
+        expect(row.backlinkCount).toBe(0);
+        seen.push(row.path);
+        expect(offset + 1 >= (result.structuredContent.total as number)).toBe(offset === 1);
+
+        const text = result.content[0].text;
+        const fenced = /<untrusted-data id="([0-9a-f]+)">\n([\s\S]*)\n<\/untrusted-data id="\1">/.exec(text);
+        expect(fenced?.[2]).toBe(`- ${row.path}`);
+        expect(text.replace(fenced?.[0] ?? '', '')).not.toContain(SUBTREE);
+        expect(JSON.stringify(result)).not.toContain('SUBTREE-BODY-MARKER');
+        expect(JSON.stringify(result)).not.toContain('renderedAst');
+      }
+      expect(seen).toEqual([`${SUBTREE}a`, `${SUBTREE}b`]);
+    });
+
+    it('answers a combination with path as an isError 400', async () => {
+      const result = await callList({ path: PATH_PREFIX, path_prefix: '/' });
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent).toMatchObject({ status: 400, error: { code: 'VALIDATION_ERROR' } });
+    });
   });
 
   it('list tool rows carry no revision body while get_page keeps it', async () => {
@@ -510,6 +572,62 @@ describe('MCP server (/api/mcp)', () => {
         ['crowi_get_page_access', 'GET', '/pages/{pageId}/access/summary', 'pages:read'],
         ['crowi_check_page_access', 'GET', '/pages/{pageId}/access/check', 'pages:read (roles:read for another user)'],
       ]);
+    });
+  });
+
+  describe('search recording', () => {
+    let snapshot: ConfigRow[];
+    let token: string;
+
+    beforeAll(async () => {
+      snapshot = await snapshotCrowiConfig(crowi);
+      // A caller of its own: the per-user MCP rate limit of `user` is nearly spent by the rest of this file.
+      const searcher = await createTestUser({ name: 'MCP Searcher', username: 'mcpSearcher', email: 'mcp-searcher@example.com' });
+      token = await patToken(searcher, ['pages:read']);
+      await crowi.getConfigService().saveConfigValue('crowi', SEARCH_RECORDING_ENABLED_KEY, true);
+    });
+
+    afterAll(async () => {
+      await crowi.model('SearchQueryRecord').deleteMany({});
+      await restoreCrowiConfig(crowi, snapshot);
+    });
+
+    it('records a crowi_search_pages call as an mcp search, with no preview input on the tool', async () => {
+      const listed = parseRpc(await callMcp(token, { jsonrpc: '2.0', id: 91, method: 'tools/list' })).result as {
+        tools: Array<{ name: string; inputSchema: { properties: Record<string, unknown> } }>;
+      };
+      const tool = listed.tools.find((t) => t.name === 'crowi_search_pages');
+      expect(Object.keys(tool?.inputSchema.properties ?? {})).not.toContain('preview');
+
+      const registries = crowi.pluginRegistries;
+      if (!registries) throw new Error('pluginRegistries not initialized');
+      const original = registries.active.search;
+      registries.active.search = {
+        supportsAuthorizationFilter: true,
+        async index() {},
+        async remove() {},
+        async query() {
+          return { total: 0, hits: [] };
+        },
+      };
+      try {
+        const called = await callMcp(token, {
+          jsonrpc: '2.0',
+          id: 92,
+          method: 'tools/call',
+          params: { name: 'crowi_search_pages', arguments: { q: 'via mcp' } },
+        });
+        const { result, error } = parseRpc(called);
+        expect({ status: called.status, error, isError: result?.isError ?? false }).toEqual({ status: 200, error: undefined, isError: false });
+        // The tool runs inside the streamed response, after the harness's response barrier.
+        await crowi.drainSideEffects();
+      } finally {
+        registries.active.search = original;
+      }
+
+      const rows = await crowi.model('SearchQueryRecord').find({ normalized: 'via mcp' }).lean();
+      expect(rows).toHaveLength(1);
+      expect(rows[0].source).toBe('mcp');
     });
   });
 
@@ -1213,7 +1331,7 @@ describe('MCP server (/api/mcp)', () => {
         expect(revertDescription).toContain(step);
       }
       expect(revertDescription).not.toMatch(/retry the (same )?revert/i);
-      expect(tools).toHaveLength(37);
+      expect(tools).toHaveLength(40);
       // Negative checks alone would pass on an emptied-out description too —
       // assert the replacement text actually mentions the discriminator.
       expect(byName('crowi_get_page')).not.toMatch(/^Read a wiki page \(markdown body/);

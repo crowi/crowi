@@ -5,7 +5,9 @@ import { Save } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
+import { Textarea } from '@/components/ui/textarea';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { formatLineList, parseLineList, sameList } from '@/lib/line-list';
 import { useUpdateAdminSecuritySettings } from '@/lib/use-admin-security';
 import type { SecuritySettings, UpdateSecuritySettingsRequest } from '@crowi/api-contract';
 import * as m from '@paraglide/messages.js';
@@ -17,12 +19,14 @@ interface SecurityFormProps {
 type FormData = {
   linkCardEnabled: boolean;
   htmlSanitizationEnabled: boolean;
+  trustedProxyCidrsRaw: string;
 };
 
 // An API that predates the setting omits it; the instance default is ON.
 const toFormData = (settings: SecuritySettings): FormData => ({
   linkCardEnabled: settings.linkCardEnabled,
   htmlSanitizationEnabled: (settings as Partial<SecuritySettings>).htmlSanitizationEnabled ?? true,
+  trustedProxyCidrsRaw: formatLineList((settings as Partial<SecuritySettings>).trustedProxyCidrs ?? []),
 });
 
 /**
@@ -34,6 +38,8 @@ const buildChanges = (formData: FormData, baseline: FormData): UpdateSecuritySet
   const changes: UpdateSecuritySettingsRequest = {};
   if (formData.linkCardEnabled !== baseline.linkCardEnabled) changes.linkCardEnabled = formData.linkCardEnabled;
   if (formData.htmlSanitizationEnabled !== baseline.htmlSanitizationEnabled) changes.htmlSanitizationEnabled = formData.htmlSanitizationEnabled;
+  const trustedProxyCidrs = parseLineList(formData.trustedProxyCidrsRaw);
+  if (!sameList(trustedProxyCidrs, parseLineList(baseline.trustedProxyCidrsRaw))) changes.trustedProxyCidrs = trustedProxyCidrs;
   return changes;
 };
 
@@ -48,6 +54,12 @@ export function SecurityForm({ settings }: SecurityFormProps) {
   const isPending = updateSettings.isPending;
   const changes = buildChanges(formData, baseline);
   const isDirty = Object.keys(changes).length > 0;
+
+  const handleTrustedProxyCidrsChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    setFormData((prev) => ({ ...prev, trustedProxyCidrsRaw: e.target.value }));
+    setErrors([]);
+    setSuccessMessage(null);
+  };
 
   const handleLinkCardEnabledChange = (checked: boolean) => {
     setFormData((prev) => ({ ...prev, linkCardEnabled: checked }));
@@ -68,8 +80,8 @@ export function SecurityForm({ settings }: SecurityFormProps) {
     setSuccessMessage(null);
 
     try {
-      const updated = await updateSettings.mutateAsync(changes);
-      const next = toFormData(updated);
+      // The server trims and drops empty entries; show what it stored.
+      const next = toFormData(await updateSettings.mutateAsync(changes));
       setFormData(next);
       setBaseline(next);
       setSuccessMessage(m['admin.security.success_saved']());
@@ -146,6 +158,20 @@ export function SecurityForm({ settings }: SecurityFormProps) {
             </div>
           </div>
         </div>
+      </section>
+
+      <section className="space-y-2">
+        <Label htmlFor="trustedProxyCidrsRaw">{m['admin.security.field_trusted_proxy_cidrs_label']()}</Label>
+        <Textarea
+          id="trustedProxyCidrsRaw"
+          name="trustedProxyCidrsRaw"
+          value={formData.trustedProxyCidrsRaw}
+          onChange={handleTrustedProxyCidrsChange}
+          placeholder={m['admin.security.field_trusted_proxy_cidrs_placeholder']()}
+          rows={3}
+          disabled={isPending}
+        />
+        <p className="text-xs text-muted-foreground">{m['admin.security.field_trusted_proxy_cidrs_help']()}</p>
       </section>
 
       <div className="flex justify-end">

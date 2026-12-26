@@ -1,7 +1,9 @@
-import { cleanup, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { useMailSettings, idle, usersTable } = vi.hoisted(() => ({
+const { useMailSettings, idle, usersTable, resetMutate, dialogs } = vi.hoisted(() => ({
+  resetMutate: vi.fn(),
+  dialogs: { confirm: undefined as undefined | { user: unknown; onConfirm: () => void; onOpenChange: (open: boolean) => void } },
   useMailSettings: vi.fn(),
   idle: () => ({ mutate: vi.fn(), reset: vi.fn(), isPending: false, error: null, data: undefined }),
   usersTable: vi.fn((_props: { mailUnavailable?: boolean }) => null),
@@ -13,7 +15,7 @@ vi.mock('@/lib/use-admin-mail-settings', () => ({ useMailSettings }));
 vi.mock('@/lib/use-admin-users', () => ({
   useAdminUsers: () => ({ data: { users: [], pager: {} }, isLoading: false, error: null, isFetching: false }),
   useDeleteAdminUser: idle,
-  useResetAdminUserPassword: idle,
+  useResetAdminUserPassword: () => ({ ...idle(), mutate: resetMutate }),
   useRetryUserHome: idle,
   useToggleAdminRole: idle,
   useToggleAdminStatus: idle,
@@ -23,6 +25,10 @@ vi.mock('@/components/admin/user-action-dialogs', () => ({
   ConfirmActionDialog: () => null,
   EditUserDialog: () => null,
   InviteUsersDialog: () => null,
+  ResetPasswordConfirmDialog: (props: { user: unknown; onConfirm: () => void; onOpenChange: (open: boolean) => void }) => {
+    dialogs.confirm = props;
+    return null;
+  },
   ResetPasswordResultDialog: () => null,
   UnlinkIdentityDialog: () => null,
   UpdateEmailDialog: () => null,
@@ -50,5 +56,35 @@ describe('AdminUsersPage mail readiness', () => {
       expect(invite).toHaveAccessibleDescription(new RegExp(m['admin.users.action.mail_unavailable_hint']()));
       expect(link).toHaveAttribute('href', '/admin/mail');
     }
+  });
+});
+
+describe('AdminUsersPage password reset (AC-17)', () => {
+  const user = { _id: 'u2' };
+  const choose = () => {
+    useMailSettings.mockReturnValue({ data: { ready: true } });
+    render(<AdminUsersPage />);
+    act(() => {
+      (usersTable.mock.lastCall![0] as unknown as { onAction: (a: unknown) => void }).onAction({ kind: 'reset-password', user });
+    });
+  };
+
+  beforeEach(() => resetMutate.mockReset());
+
+  it('sends nothing until confirmed, and nothing at all on cancel', () => {
+    choose();
+    expect(dialogs.confirm?.user).toBe(user);
+    act(() => dialogs.confirm!.onOpenChange(false));
+
+    expect(resetMutate).not.toHaveBeenCalled();
+    expect(dialogs.confirm?.user).toBeNull();
+  });
+
+  it('resets the same user once confirmed, and closes the confirmation', () => {
+    choose();
+    act(() => dialogs.confirm!.onConfirm());
+
+    expect(resetMutate).toHaveBeenCalledWith({ id: 'u2' });
+    expect(dialogs.confirm?.user).toBeNull();
   });
 });

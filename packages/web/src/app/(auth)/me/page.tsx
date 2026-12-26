@@ -2,21 +2,23 @@
 
 import * as m from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
-import { useSearchParams } from 'next/navigation';
-import { Suspense, useEffect, useRef, useState } from 'react';
+import { Suspense } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { usePageTitle } from '@/lib/use-page-title';
 import { useProfile } from '@/lib/use-profile';
 import { AccessTokensSection } from './access-tokens-section';
-import { LinkedAccountsSection, type PendingLinkCompletion, PendingLinkCompletionContainer } from './linked-accounts-section';
+import { LinkedAccountsSection, PendingLinkCompletionContainer } from './linked-accounts-section';
 import { McpSetupSection } from './mcp-setup-section';
 import { OAuthSessionsSection } from './oauth-sessions-section';
+import { PasskeySection } from './passkey-section';
 import { PasswordForm } from './password-form';
 import { ProfileForm } from './profile-form';
 import { ProfilePicture } from './profile-picture';
 import { SettingsLayout } from './settings-layout';
+import { TwoFactorSection } from './two-factor-section';
+import { useCapturedLinkCompletion } from './use-captured-link-completion';
 
 function LoadingBody() {
   return (
@@ -45,33 +47,7 @@ function LoadingBody() {
  * regardless of what the Profile/Security tabs are doing.
  */
 function SettingsPageContent() {
-  const searchParams = useSearchParams();
-  const [pending, setPending] = useState<PendingLinkCompletion | null>(null);
-  // One-shot: a later re-render (e.g. profile finishing its own fetch)
-  // must never re-capture/re-strip the URL a second time.
-  const captured = useRef(false);
-
-  useEffect(() => {
-    if (captured.current) return;
-    const provider = searchParams.get('provider');
-    const code = searchParams.get('link_completion');
-    // Both or neither — a bare `?provider=` with no code (or vice versa)
-    // is not a completion redirect and is left alone.
-    if (!provider || !code) return;
-    captured.current = true;
-    // Capturing a one-time arrival value off the URL, paired with an
-    // unavoidable imperative `history.replaceState` right below — this is
-    // exactly the "synchronize with an external system" case `useEffect`
-    // exists for, not state derivable during render (the ref guard makes
-    // it run at most once per mount).
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setPending({ provider, code });
-
-    const url = new URL(window.location.href);
-    url.searchParams.delete('link_completion');
-    url.searchParams.set('tab', 'security');
-    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
-  }, [searchParams]);
+  const [pending, setPending] = useCapturedLinkCompletion('security');
 
   const { data: profile, isLoading, error } = useProfile();
   usePageTitle(m['me.heading']());
@@ -188,6 +164,18 @@ function ProfileSettingsLayout({ profile, dateLocale }: { profile: NonNullable<R
               <PasswordForm profile={profile} />
             </CardContent>
           </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>{m['me.two_factor.heading']()}</CardTitle>
+              <CardDescription>{m['me.two_factor.lead']()}</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <TwoFactorSection ownerId={profile.id} />
+            </CardContent>
+          </Card>
+
+          <PasskeySection ownerId={profile.id} currentEmail={profile.email} />
 
           <LinkedAccountsSection />
 

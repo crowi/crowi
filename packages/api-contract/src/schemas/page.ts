@@ -222,6 +222,12 @@ const requiredCallerAccess = { access: PageCallerAccessSchema.nullable().describ
 // recently viewed, profile): the latest revision carries no body.
 export const PageListRowSchema = PageSchema.extend({
   revision: z.union([z.string(), RevisionListRowSchema]).optional(),
+  backlinkCount: z
+    .number()
+    .int()
+    .nonnegative()
+    .optional()
+    .openapi({ description: 'Only on `path_prefix` listings: the number of backlinks from pages the caller may read with this credential.' }),
 });
 export type PageListRow = z.infer<typeof PageListRowSchema>;
 
@@ -667,6 +673,160 @@ export const MovePreviewSchema = z
   .openapi('MovePreview');
 export type MovePreview = z.infer<typeof MovePreviewSchema>;
 
+/**
+ * `POST /pages/batch-moves*`: one request moves many Pages by a mapping table. Only moves that change nobody's access
+ * are accepted. The schema is strict about unknown fields only: how many entries there are and which source an entry
+ * names are answered by the planner as `BATCH_MOVE_ENTRY_INVALID`, not as a generic validation error.
+ */
+export const BatchMoveEntrySchema = z
+  .object({
+    page_id: z.string().optional(),
+    from_path: z.string().optional(),
+    to_path: z.string(),
+    include_descendants: z.boolean().optional(),
+    create_redirect: z.boolean().optional(),
+  })
+  .strict()
+  .openapi('BatchMoveEntry');
+export type BatchMoveEntry = z.infer<typeof BatchMoveEntrySchema>;
+
+export const BatchMovePreviewRequestSchema = z.object({ moves: z.array(BatchMoveEntrySchema) }).strict();
+export type BatchMovePreviewRequest = z.infer<typeof BatchMovePreviewRequestSchema>;
+
+export const BatchMoveExecuteRequestSchema = z.object({ moves: z.array(BatchMoveEntrySchema), previewToken: z.string() }).strict();
+export type BatchMoveExecuteRequest = z.infer<typeof BatchMoveExecuteRequestSchema>;
+
+/** The fixed message of every batch-move code. Clients branch on the code, never on the message. */
+export const BATCH_MOVE_CONFLICT_MESSAGES = {
+  BATCH_MOVE_ENTRY_INVALID: 'Each entry needs exactly one of page_id or from_path, and a request takes 1 to 100 entries.',
+  BATCH_MOVE_TOO_LARGE: 'This batch moves more than 500 pages. Split it into smaller batches.',
+  BATCH_MOVE_PAGE_NOT_FOUND: 'Page not found.',
+  BATCH_MOVE_NOT_PERMITTED: 'You are not permitted to move this page to this destination.',
+  BATCH_MOVE_POLICY_UNUSABLE: 'Hierarchy policy is unavailable.',
+  BATCH_MOVE_ACCESS_CHANGE:
+    'This move would change who can read or edit a page. Move this entry on its own with the single-page move, which previews the access change.',
+  BATCH_MOVE_DUPLICATE_SOURCE: 'Two entries name the same source. Keep one of them.',
+  BATCH_MOVE_OVERLAPPING_RULE: 'Two entries cover some of the same pages. Split them into separate batches.',
+  BATCH_MOVE_DESTINATION_IN_SOURCE: 'The destination is inside the page or folder being moved.',
+  BATCH_MOVE_DUPLICATE_DESTINATION: 'Two pages would end up at the same path.',
+  BATCH_MOVE_REDIRECT_COLLISION: 'A redirect left behind would sit at the same path as another destination or redirect.',
+  BATCH_MOVE_INVALID_NAME: 'A page cannot be moved from or to this path name.',
+  BATCH_MOVE_DESTINATION_TWIN: 'A page whose path differs only by a trailing slash exists at the destination.',
+  BATCH_MOVE_DESTINATION_OCCUPIED: 'A page that this batch does not move already exists at the destination.',
+  BATCH_MOVE_CYCLE: 'These entries form a cycle, such as a swap. Move one page to a temporary path in a first batch, then to its final path in a second.',
+} as const;
+export type BatchMoveConflictCode = keyof typeof BATCH_MOVE_CONFLICT_MESSAGES;
+export const BATCH_MOVE_CONFLICT_CODES = Object.keys(BATCH_MOVE_CONFLICT_MESSAGES) as [BatchMoveConflictCode, ...BatchMoveConflictCode[]];
+
+/** Returned by every preview, whether or not the folders hold Pages the caller cannot read. */
+export const BATCH_MOVE_HIDDEN_PAGES_NOTICE = 'If a folder you are moving contains pages that are not shown to you, they are moved with it.';
+
+export const BatchMoveConflictSchema = z
+  .object({
+    code: z.enum(BATCH_MOVE_CONFLICT_CODES),
+    entryIndexes: z.array(nonNegativeCount),
+    path: z.string().nullable(),
+    message: z.string(),
+  })
+  .strict()
+  .openapi('BatchMoveConflict');
+export type BatchMoveConflict = z.infer<typeof BatchMoveConflictSchema>;
+
+export const BatchMoveEntryPreviewSchema = z
+  .object({
+    index: nonNegativeCount,
+    source: z.object({ pageId: z.string().nullable(), path: z.string().nullable() }).strict(),
+    toPath: z.string(),
+    includeDescendants: z.boolean(),
+    createRedirect: z.boolean(),
+    pageCount: nonNegativeCount,
+    redirectPaths: z.array(z.string()),
+  })
+  .strict()
+  .openapi('BatchMoveEntryPreview');
+export type BatchMoveEntryPreview = z.infer<typeof BatchMoveEntryPreviewSchema>;
+
+export const BatchMovePreviewSchema = z
+  .object({
+    notice: z.string(),
+    canExecute: z.boolean(),
+    previewToken: z.string().nullable(),
+    accessChange: z.literal('none').nullable(),
+    limits: z.object({ maxEntries: nonNegativeCount, maxPages: nonNegativeCount, entries: nonNegativeCount, pages: nonNegativeCount }).strict(),
+    entries: z.array(BatchMoveEntryPreviewSchema),
+    conflicts: z.array(BatchMoveConflictSchema),
+  })
+  .strict()
+  .openapi('BatchMovePreview');
+export type BatchMovePreview = z.infer<typeof BatchMovePreviewSchema>;
+
+/** 202: not a success. Resend the same body with the same key; `retryAt` is the earliest useful time, null for now. */
+export const BatchMovePendingSchema = z
+  .object({
+    outcome: z.literal('pending'),
+    operationId: z.string(),
+    retryAt: z.string().nullable(),
+  })
+  .strict()
+  .openapi('BatchMovePending');
+export type BatchMovePending = z.infer<typeof BatchMovePendingSchema>;
+
+export const BatchMoveResultSchema = z
+  .object({
+    outcome: z.literal('succeeded'),
+    operationId: z.string(),
+    accessChange: z.literal('none'),
+    counts: z.object({ entries: nonNegativeCount, pages: nonNegativeCount, moved: nonNegativeCount, redirects: nonNegativeCount }).strict(),
+    entries: z.array(
+      z
+        .object({
+          index: nonNegativeCount,
+          fromPath: z.string(),
+          toPath: z.string(),
+          pageCount: nonNegativeCount,
+          redirectPaths: z.array(z.string()),
+        })
+        .strict(),
+    ),
+  })
+  .strict()
+  .openapi('BatchMoveResult');
+export type BatchMoveResult = z.infer<typeof BatchMoveResultSchema>;
+
+export const BatchMoveStatusSchema = z
+  .object({
+    operationId: z.string(),
+    state: z.enum(['pending', 'succeeded', 'failed']),
+    counts: z
+      .object({
+        entries: nonNegativeCount,
+        pages: nonNegativeCount,
+        sealed: nonNegativeCount,
+        moved: nonNegativeCount,
+        released: nonNegativeCount,
+        redirects: nonNegativeCount,
+      })
+      .strict(),
+    blocked: z.object({ code: z.string() }).strict().nullable(),
+    resumable: z.boolean(),
+    undoable: z.boolean(),
+  })
+  .strict()
+  .openapi('BatchMoveStatus');
+export type BatchMoveStatus = z.infer<typeof BatchMoveStatusSchema>;
+
+/** 400 bodies the planner raises before it lists any conflict. */
+export const BatchMoveBadRequestErrorSchema = z
+  .object({
+    error: z
+      .object({
+        code: z.enum(['BATCH_MOVE_ENTRY_INVALID', 'BATCH_MOVE_TOO_LARGE']),
+        message: z.string(),
+      })
+      .strict(),
+  })
+  .strict();
+
 /** 202: an accepted path operation that did not finish in this request. Resend the same body with the same key to continue. Not a success. */
 export const HierarchyPendingResponseSchema = z
   .object({
@@ -680,7 +840,76 @@ export type HierarchyPendingResponse = z.infer<typeof HierarchyPendingResponseSc
 const fixedConflict = <C extends string, M extends string>(code: C, message: M) =>
   z.object({ error: z.object({ code: z.literal(code), message: z.literal(message) }).strict() }).strict();
 
+/**
+ * `GET /pages/batch-moves/{operationId}/reverse`: the mapping table that moves a finished batch back, read-only. The
+ * caller previews and executes `moves` like any other table.
+ */
+
+/** How many entries one batch (and so one reverse table) takes. */
+export const BATCH_MOVE_MAX_ENTRIES = 100;
+
+export const BATCH_MOVE_REVERSE_MESSAGES = {
+  TOP_PAGE_NOT_THERE: 'The top page of this folder is no longer where the batch put it, so only the pages still in place are returned, one by one.',
+  OTHER_PAGES_INSIDE:
+    'Other pages, possibly including pages you cannot see, are also under the new path, so only the pages this batch moved are returned, one by one. Everything else stays.',
+  RETURNS_BELOW_ITSELF:
+    'This entry moved a folder up one or more levels, so its pages are returned one by one. A page that would return below its own path has to be moved on its own.',
+  NOTHING_TO_RETURN: 'No page of this entry can be returned with this table. See the reason given for each page.',
+} as const;
+export type BatchMoveReverseReason = keyof typeof BATCH_MOVE_REVERSE_MESSAGES;
+const BATCH_MOVE_REVERSE_REASONS = Object.keys(BATCH_MOVE_REVERSE_MESSAGES) as [BatchMoveReverseReason, ...BatchMoveReverseReason[]];
+
+/** Returned with every table, whether or not any page was left out of it. */
+export const BATCH_MOVE_REVERSE_NOTICE =
+  'Pages that no longer exist or that you cannot see are not listed here. They may stay at the new path, or move together with their folder. Up to 501 newly created pages are listed per folder. Preview the table to check the move limit.';
+
+export const BATCH_MOVE_NOT_FINISHED_MESSAGE =
+  'This batch has not finished yet. Continue it with the same request and Idempotency-Key, or ask an administrator to repair it, then try again.';
+
+export const BatchMoveNotFinishedErrorSchema = fixedConflict('BATCH_MOVE_NOT_FINISHED', BATCH_MOVE_NOT_FINISHED_MESSAGE);
+
+export const BatchMoveReverseEntrySchema = z
+  .object({
+    index: nonNegativeCount,
+    fromPath: z.string(),
+    toPath: z.string(),
+    form: z.enum(['folder', 'pages', 'left-out']),
+    reason: z.enum(BATCH_MOVE_REVERSE_REASONS).nullable(),
+    message: z.string().nullable(),
+    moveIndexes: z.array(nonNegativeCount),
+    remaining: nonNegativeCount,
+    pageCount: nonNegativeCount,
+    comesAlong: z.array(z.object({ path: z.string(), returnsTo: z.string() }).strict()),
+    renamedInside: z.array(z.object({ path: z.string(), originalPath: z.string(), returnsTo: z.string() }).strict()),
+    notReturned: z.array(
+      z
+        .object({
+          path: z.string(),
+          originalPath: z.string(),
+          reason: z.enum(['MOVED_AWAY', 'TRASHED', 'ALREADY_BACK', 'RETURNS_BELOW_ITSELF', 'OWN_ACCESS_AREA', 'TOO_MANY_TO_SWAP']),
+        })
+        .strict(),
+    ),
+  })
+  .strict()
+  .openapi('BatchMoveReverseEntry');
+export type BatchMoveReverseEntry = z.infer<typeof BatchMoveReverseEntrySchema>;
+
+export const BatchMoveReverseSchema = z
+  .object({
+    operationId: z.string(),
+    notice: z.string(),
+    state: z.enum(['succeeded', 'failed']),
+    moves: z.array(BatchMoveEntrySchema).max(BATCH_MOVE_MAX_ENTRIES),
+    remaining: nonNegativeCount,
+    entries: z.array(BatchMoveReverseEntrySchema),
+  })
+  .strict()
+  .openapi('BatchMoveReverse');
+export type BatchMoveReverse = z.infer<typeof BatchMoveReverseSchema>;
+
 export const HierarchyBusyErrorSchema = fixedConflict('AUTHORIZATION_OPERATION_IN_PROGRESS', 'Another authorization operation is in progress');
+export const PolicyModelRequiredErrorSchema = fixedConflict('POLICY_MODEL_REQUIRED', 'Page access policies are not in effect on this server yet');
 export const HierarchyPolicyUnusableErrorSchema = fixedConflict('POLICY_UNUSABLE', 'Hierarchy policy is unavailable');
 export const PreviewStaleErrorSchema = fixedConflict('PREVIEW_STALE', 'Move preview is stale');
 export const PolicyChoiceRequiredErrorSchema = fixedConflict('POLICY_CHOICE_REQUIRED', 'A permitted move strategy is required');

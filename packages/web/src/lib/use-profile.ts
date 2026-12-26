@@ -1,10 +1,12 @@
 'use client';
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { getLocale, setLocale, locales, type Locale } from '@paraglide/runtime.js';
 import type { Theme, UpdatePasswordRequest, UpdateProfileRequest } from '@crowi/api-contract';
+import { getLocale, type Locale, locales, setLocale } from '@paraglide/runtime.js';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from './api-client';
 import { storeTokens } from './auth-token';
+import { passkeyKeys } from './passkey-keys';
+import { twoFactorKeys } from './two-factor-keys';
 
 function profileLangToLocale(lang: string | undefined | null): Locale | null {
   if (!lang) return null;
@@ -138,6 +140,8 @@ export function useDeletePicture() {
 }
 
 export function useUpdatePassword() {
+  const queryClient = useQueryClient();
+
   return useMutation({
     mutationFn: async (data: UpdatePasswordRequest) => {
       const response = await apiClient.me.password.$put({ json: data });
@@ -158,6 +162,11 @@ export function useUpdatePassword() {
         throw new Error(errors.length > 0 ? errors.join(', ') : body.message || 'Failed to update password');
       }
       throw new Error('Failed to update password');
+    },
+    // Whether the account has a password decides what the two-factor card offers.
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: twoFactorKeys.status() });
+      queryClient.invalidateQueries({ queryKey: passkeyKeys.statuses() });
     },
   });
 }

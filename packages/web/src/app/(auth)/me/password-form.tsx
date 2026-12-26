@@ -2,10 +2,12 @@
 
 import { useState, useMemo } from 'react';
 import { Save, Eye, EyeOff, Check, X } from 'lucide-react';
+import { PasskeyReviewLink } from '@/components/passkey/passkey-review-link';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { useHasPasskeys } from '@/lib/use-passkeys';
 import { useUpdatePassword } from '@/lib/use-profile';
 import type { UserProfileResponse } from '@crowi/api-contract';
 import * as m from '@paraglide/messages.js';
@@ -87,6 +89,9 @@ export function PasswordForm({ profile }: PasswordFormProps) {
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
   const updatePassword = useUpdatePassword();
+  const hasPasskeys = useHasPasskeys(profile.id);
+  // Setting a first password is not a change: there is no key to speak of then.
+  const [changedPassword, setChangedPassword] = useState(false);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value } = e.target;
@@ -139,6 +144,7 @@ export function PasswordForm({ profile }: PasswordFormProps) {
         newPassword: formData.newPassword,
         newPasswordConfirm: formData.newPasswordConfirm,
       });
+      setChangedPassword(profile.hasPassword);
       setSuccessMessage(m['me.password.success_save']());
       setFormData({ oldPassword: '', newPassword: '', newPasswordConfirm: '' });
     } catch (err) {
@@ -169,7 +175,15 @@ export function PasswordForm({ profile }: PasswordFormProps) {
 
       {successMessage && (
         <Alert>
-          <AlertDescription>{successMessage}</AlertDescription>
+          <AlertDescription>
+            <p>{successMessage}</p>
+            {changedPassword && hasPasskeys && (
+              <>
+                <p>{m['passkey.s46']()}</p>
+                <PasskeyReviewLink />
+              </>
+            )}
+          </AlertDescription>
         </Alert>
       )}
 

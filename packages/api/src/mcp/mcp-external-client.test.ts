@@ -35,6 +35,7 @@ describe('MCP external clients', () => {
   const Client = () => crowi.model('OAuthClient');
   const bound = (scopes: string[], clientId = CLIENT_ID) =>
     jwtUtil.signOauthAccessToken({
+      apiCredentialVersion: 1,
       user,
       scopes,
       clientId,

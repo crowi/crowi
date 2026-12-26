@@ -193,3 +193,19 @@ export function makeApiResponse<T>(status: number, body: T): { ok: boolean; stat
     json: () => Promise.resolve(body),
   };
 }
+
+// ---------------------------------------------------------------------------
+// access token
+// ---------------------------------------------------------------------------
+
+/**
+ * A fake access-token JWT (header.payload.sig) carrying a `userId` claim, the
+ * shape the api issues (util/jwt.ts). `iat` varies the string so a same-user
+ * refresh produces a DIFFERENT token with the SAME userId.
+ */
+export const mkAccessToken = (userId: string, iat = 1): string => mkToken(userId, 'access', iat);
+
+export function mkToken(userId: string, type: 'access' | 'refresh' = 'access', iat = 1, claims: Record<string, unknown> = {}): string {
+  const b64url = (o: unknown) => btoa(JSON.stringify(o)).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+  return `${b64url({ alg: 'HS256', typ: 'JWT' })}.${b64url({ userId, type, iat, ...claims })}.sig`;
+}

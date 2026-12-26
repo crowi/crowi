@@ -221,7 +221,7 @@ describe('OAuth authorization context (/api/oauth/authorize)', () => {
     const PersonalAccessToken = crowi.model('PersonalAccessToken');
     const { token: pat, tokenHash } = PersonalAccessToken.generateToken();
     await PersonalAccessToken.create({ tokenHash, userId: user._id, name: 'oauth-context-pat', scopes: ['pages:read'] });
-    const oauthToken = jwtUtil.signOauthAccessToken({ user, scopes: ['pages:read'], clientId: 'crowi-cli' });
+    const oauthToken = jwtUtil.signOauthAccessToken({ apiCredentialVersion: 1, user, scopes: ['pages:read'], clientId: 'crowi-cli' });
     const calls: Array<[string, Record<string, unknown>]> = [
       [CONTEXT, claudeRequest()],
       [APPROVE, { context: 'any' }],

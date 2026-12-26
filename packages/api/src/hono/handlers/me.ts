@@ -58,7 +58,8 @@ import { readEveryoneRole } from 'src/models/role';
 import { readOwnRoleNames } from 'src/service/page-access/active-roles';
 import { authorizePagesRead } from 'src/service/page-authorization-read';
 import FileUploader from 'src/util/file-uploader';
-import { createJwtUtil } from 'src/util/jwt';
+import { versionMatch } from 'src/models/user-authentication-state';
+import { reissueSession, unixSeconds } from 'src/service/interactive-auth';
 import { mapDuplicateKeyError } from 'src/util/map-duplicate-key-error';
 import { createMailTokenUtil } from 'src/util/mail-token';
 import { PAGE_LIST_PAGE_SELECT } from 'src/util/page-list-projection';
@@ -162,7 +163,6 @@ const cleanupTmp = (tmpPath: string): void => {
 export const registerMeRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const User = crowi.model('User');
   const Page = crowi.model('Page');
-  const jwtUtil = createJwtUtil(crowi);
 
   // Every `/me/*` endpoint requires auth. Install the middleware before
   // `.openapi(...)` so the path matcher sees the route (consistent with
@@ -545,6 +545,7 @@ export const registerMeRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
       //  - `passwordResetGeneration` kills any password-reset link still
       //    in flight, which would otherwise let a stale mail link undo the
       //    change.
+      //  - `mfaFenceVersion` voids any pending second-factor challenge.
       //
       // Personal access tokens and OAuth grants deliberately survive: they
       // are separate credentials with their own revocation UI, and killing
@@ -552,9 +553,10 @@ export const registerMeRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
       // rotation.
       try {
         userWithSecrets.setPassword(newPassword);
-        const updated = await User.findByIdAndUpdate(
-          user._id,
-          { $set: { password: userWithSecrets.password }, $inc: { authVersion: 1, passwordResetGeneration: 1 } },
+        // `user` is what the middleware authenticated: a session revoked or an account disabled since then writes nothing.
+        const updated = await User.findOneAndUpdate(
+          { _id: user._id, status: User.STATUS_ACTIVE, authVersion: versionMatch(user.authVersion ?? 0) },
+          { $set: { password: userWithSecrets.password }, $inc: { authVersion: 1, passwordResetGeneration: 1, mfaFenceVersion: 1 } },
           { returnDocument: 'after' },
         );
         if (!updated) {
@@ -570,7 +572,13 @@ export const registerMeRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         // The revocation above also invalidated the caller's own token, so
         // hand back a pair minted under the new generation — otherwise the
         // tab that just changed the password would be signed out.
-        const tokens = jwtUtil.generateTokens(updated);
+        // The session keeps the way it signed in; one older than that record carries no MFA assurance.
+        const session = c.get('authContext');
+        const tokens = reissueSession(crowi, {
+          user: updated,
+          amr: (session.kind === 'web' && session.amr) || [],
+          authTime: (session.kind === 'web' && session.authTime) || unixSeconds(new Date()),
+        });
         return c.json({ status: 'ok' as const, message: 'Password updated', ...tokens }, 200);
       } catch (err) {
         debug('Error updating password:', err);

@@ -11,14 +11,21 @@
 import { passwordResetRoutes } from '@crowi/api-contract';
 import Debug from 'debug';
 
+import { resolveInteractiveSessionOutcome, signInSetupFlag } from 'src/auth/sign-in-policy';
 import type Crowi from 'src/crowi';
+import { CREDENTIAL_FENCE_COUNTERS, credentialFenceUpdate } from 'src/service/mfa-reset';
+import { recordPasskeyRecovery } from 'src/service/passkey-notice';
+import { PASSKEY_IDS_SELECT, recoveryPostImage } from 'src/service/recovery-image';
+import { completeInteractiveAuth } from 'src/service/interactive-auth';
 import { mintPasswordResetUrl } from 'src/service/password-reset-link';
-import { createJwtUtil } from 'src/util/jwt';
+import { isTotpEnabled, MFA_NO_ATTEMPTS, versionMatch } from 'src/models/user-authentication-state';
 import { createMailTokenUtil } from 'src/util/mail-token';
 
 import type { CrowiRouteApp } from '../app';
 
 import { INTERNAL_ERROR_BODY, USER_NO_LONGER_EXISTS_BODY } from './_helpers/errors';
+import { pendingChallengeBody, readPreauthBinding, requestOriginOf } from './_helpers/two-factor-challenge';
+import { AUTH_REQUEST_REJECTED_BODY } from './_helpers/two-factor-errors';
 import { toAuthUser } from './_helpers/user-shape';
 
 const debug = Debug('crowi:hono:handlers:passwordReset');
@@ -29,7 +36,6 @@ const INVALID_TOKEN_BODY = {
 
 export const registerPasswordResetRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const User = crowi.model('User');
-  const jwtUtil = createJwtUtil(crowi);
   const mailTokenUtil = createMailTokenUtil();
 
   return app
@@ -97,6 +103,7 @@ export const registerPasswordResetRoutes = (app: CrowiRouteApp, crowi: Crowi) =>
     })
     .openapi(passwordResetRoutes.selfResetPasswordRoute, async (c) => {
       const { token, password } = c.req.valid('json');
+      c.header('Cache-Control', 'no-store');
 
       try {
         const payload = mailTokenUtil.verifyMailToken(token, 'reset');
@@ -139,15 +146,39 @@ export const registerPasswordResetRoutes = (app: CrowiRouteApp, crowi: Crowi) =>
           return c.json(INVALID_TOKEN_BODY, 401);
         }
 
-        // OAuth sign-ins and personal access tokens are exempt from
-        // `authVersion`, so the bump below would leave them working for
-        // whoever took the account. Revoke them before the link is consumed:
-        // if this fails the link is still good for a retry. The generation
-        // check keeps an already-used link from revoking anything. An OAuth
-        // access token already issued still lives until it expires.
+        // A used link must neither issue a challenge nor revoke anything.
         if ((user.passwordResetGeneration ?? 0) !== tokenGeneration) {
           return c.json(INVALID_TOKEN_BODY, 401);
         }
+
+        const requestOrigin = requestOriginOf(c);
+        user.setPassword(password);
+
+        // With two-factor on, nothing changes until the second factor succeeds:
+        // the new password is only staged on the challenge, so a mailbox alone
+        // cannot take the account over or sign anyone out.
+        if (isTotpEnabled(user)) {
+          const bindingValue = readPreauthBinding(c);
+          const result = await completeInteractiveAuth(crowi, {
+            user,
+            source: { kind: 'password_reset', amr: ['recovery'] },
+            challengePurpose: 'password_reset',
+            bindingSecret: bindingValue,
+            requestOrigin,
+            stagedPasswordHash: user.password,
+          });
+          if (result.kind === 'two_factor_required') {
+            return c.json(pendingChallengeBody(c, crowi.node_env, bindingValue, result), 202);
+          }
+          if (result.kind === 'origin_rejected') return c.json(AUTH_REQUEST_REJECTED_BODY, 403);
+          return c.json(INVALID_TOKEN_BODY, 401);
+        }
+
+        // OAuth sign-ins and personal access tokens are exempt from
+        // `authVersion`, so revoke their rows before the link is consumed:
+        // if this fails the link is still good for a retry. OAuth
+        // access tokens have no row; raising `apiCredentialVersion` in the
+        // consuming update below ends them.
         await crowi.model('OAuthRefreshToken').revokeAllByUser(user._id);
         await crowi.model('PersonalAccessToken').revokeAllByUser(user._id);
 
@@ -161,35 +192,70 @@ export const registerPasswordResetRoutes = (app: CrowiRouteApp, crowi: Crowi) =>
         // Hashing goes through the model's `setPassword` on the in-memory
         // doc; only the resulting hash is handed to the atomic update, so
         // there is no second write that could land without the guard.
-        user.setPassword(password);
-        const saved = await User.findOneAndUpdate(
+        const before = await User.findOneAndUpdate(
           // Rows written before the field existed carry no
           // `passwordResetGeneration`; `null` matches those as well as an
           // explicit 0, which is the generation their links carry.
+          // Two-factor must still be off and no credential change may have landed since the account was read.
           {
             _id: user._id,
-            passwordResetGeneration: tokenGeneration === 0 ? { $in: [0, null] } : tokenGeneration,
+            status: User.STATUS_ACTIVE,
+            passwordResetGeneration: versionMatch(tokenGeneration),
+            'mfa.totp.enabledAt': null,
+            mfaFenceVersion: versionMatch(user.mfaFenceVersion ?? 0),
           },
-          // `authVersion` moves too: a reset is the "I lost control of this
-          // account" door, so it has to evict whoever else is holding a
-          // session exactly like the self-service change does. Leaving it
-          // out would mean changing your password logs an attacker out but
-          // resetting it does not.
-          { $set: { password: user.password }, $inc: { passwordResetGeneration: 1, authVersion: 1 } },
-          { returnDocument: 'after' },
-        );
-        if (!saved) {
+          // Every fence moves: a reset is the "I lost control of this account" door, so it has to evict whoever
+          // else holds a session or a passkey exactly like the self-service change evicts sessions.
+          // `$literal`: a bcrypt hash starts with `$`, which the pipeline would otherwise read as a field path.
+          [
+            { $set: { ...credentialFenceUpdate(), password: { $literal: user.password }, mfaChallenges: [], mfaAttempts: MFA_NO_ATTEMPTS } },
+            { $unset: 'mfa.passkeys' },
+          ],
+          { returnDocument: 'before', updatePipeline: true },
+        ).select(PASSKEY_IDS_SELECT);
+        if (!before) {
+          return c.json(INVALID_TOKEN_BODY, 401);
+        }
+        const { user: saved, passkeysRemoved } = recoveryPostImage(crowi, before, {
+          raise: CREDENTIAL_FENCE_COUNTERS,
+          set: { password: user.password, mfaChallenges: [], mfaAttempts: MFA_NO_ATTEMPTS },
+        });
+        await recordPasskeyRecovery(crowi, { user: saved, removed: passkeysRemoved, source: 'web', actorId: saved._id });
+
+        // Security notification — best-effort, never blocks/fails the reset.
+        const notifyPasswordChanged = () =>
+          void crowi
+            .getMailer()
+            .sendPasswordChangedNotice(saved.email, saved.lang)
+            .catch((err) => debug('failed to send password-changed notice:', err));
+
+        // Judged on the account as the reset left it: the passkeys are already gone.
+        // The password is already changed, so the notice goes out even when the judgement fails.
+        const outcome = await resolveInteractiveSessionOutcome(crowi, saved, ['recovery']).catch((err) => {
+          notifyPasswordChanged();
+          throw err;
+        });
+        if (outcome.kind === 'no-session') {
+          notifyPasswordChanged();
+          return c.json({ user: toAuthUser(saved), signInMethodRequired: true as const }, 200);
+        }
+
+        // Not enrolled when read above. An enrollment that landed in between yields
+        // a challenge or rejection instead of tokens, which is a plain failure here.
+        const result = await completeInteractiveAuth(crowi, {
+          user: saved,
+          source: { kind: 'password_reset', amr: outcome.amr },
+          challengePurpose: 'password_reset',
+          bindingSecret: '',
+          requestOrigin,
+        });
+        if (result.kind !== 'tokens') {
           return c.json(INVALID_TOKEN_BODY, 401);
         }
 
-        // Security notification — best-effort, never blocks/fails the reset.
-        void crowi
-          .getMailer()
-          .sendPasswordChangedNotice(saved.email, saved.lang)
-          .catch((err) => debug('failed to send password-changed notice:', err));
+        notifyPasswordChanged();
 
-        const tokens = jwtUtil.generateTokens(saved);
-        return c.json({ ...tokens, user: toAuthUser(saved) }, 200);
+        return c.json({ ...result.tokens, user: toAuthUser(saved), ...signInSetupFlag(outcome.amr) }, 200);
       } catch (error) {
         debug('reset-password error:', error);
         return c.json(INTERNAL_ERROR_BODY, 500);

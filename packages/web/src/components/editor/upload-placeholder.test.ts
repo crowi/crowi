@@ -1,6 +1,8 @@
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setEditorOwner } from '@/lib/editor-reauth-account';
+import { mkAccessToken } from '@/lib/test-utils/mocks';
 import {
   buildPlaceholderText,
   buildSuccessText,
@@ -281,6 +283,36 @@ describe('uploadAttachment — token-missing send-avoidance', () => {
     expect(outcome.url).toBe('/api/attachments/x');
     expect(xhrInstances).toBe(1);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  describe('inside an editor', () => {
+    afterEach(() => setEditorOwner(undefined));
+
+    it.each([
+      ['another account', mkAccessToken('user-b')],
+      ['an unreadable token', 'not-a-jwt'],
+    ])('never opens an XHR with %s, loaded or refreshed', async (_label, token) => {
+      setEditorOwner('user-a');
+      localStorage.setItem('accessToken', token);
+      await expect(uploadAttachment(file, 'a.png', 'page-1', () => {})).rejects.toThrow('Authentication is required.');
+
+      localStorage.removeItem('accessToken');
+      localStorage.setItem('refreshToken', mkAccessToken('user-a'));
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify({ accessToken: token, refreshToken: token, expiresIn: 3600 }), { headers: { 'content-type': 'application/json' } }),
+      );
+      await expect(uploadAttachment(file, 'a.png', 'page-1', () => {})).rejects.toThrow('Authentication is required.');
+      expect(xhrInstances).toBe(0);
+    });
+
+    it('uploads with the editor account', async () => {
+      setEditorOwner('user-a');
+      localStorage.setItem('accessToken', mkAccessToken('user-a'));
+
+      await uploadAttachment(file, 'a.png', 'page-1', () => {});
+
+      expect(xhrInstances).toBe(1);
+    });
   });
 
   it('renews an expired token and sends the file again', async () => {

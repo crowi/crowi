@@ -1,5 +1,6 @@
 import type { ListPagesRequest, PageCallerAccess } from '@crowi/api-contract';
 
+import type { BacklinkRepository } from 'src/repository/backlink-repository';
 import type { PageListRowSource, PageRepository, PageViewRow, PortalCandidate, SortedPageListWindow } from 'src/repository/page-repository';
 import type { CallerAccessCredential } from 'src/service/page-caller-access';
 import { type ListAccessMap, type PageListAccessAuthorizer, type PageListReadAuthorizer, issuePageListScope } from 'src/service/page-list-read-authorizer';
@@ -28,7 +29,13 @@ export type PathListInput = Readonly<{
   window: SortedPageListWindow;
 }>;
 
-export type PathListRow = Readonly<{ row: PageListRowSource; relations: PageListRelationCounts; access: PageCallerAccess | null }>;
+export type PathListRow = Readonly<{
+  row: PageListRowSource;
+  relations: PageListRelationCounts;
+  access: PageCallerAccess | null;
+  /** Only on `path_prefix` listings. */
+  backlinkCount?: number;
+}>;
 export type PathListDetail = Extract<PageViewResult, { kind: 'ok' }>;
 export type PathListResult = Readonly<{
   rows: readonly PathListRow[];
@@ -64,6 +71,7 @@ export type PathListDependencies = PageListRelationDependencies &
     access: PageListAccessAuthorizer;
     pages: Pick<PageRepository, 'listByPath' | 'listReadable' | 'locatePortal' | 'completePortal' | 'readPortalRow'>;
     computeRenderArtifacts: ComputeRevisionRenderArtifacts;
+    backlinks: Pick<BacklinkRepository, 'countReadableByTargets'>;
   }>;
 
 const NO_ACCESS: ListAccessMap = new Map();
@@ -125,7 +133,16 @@ export const createPathListService =
     const rows = listed.rows.filter((row) => !excluded.has(row.id));
 
     const portalRows = [portalRow, contentRow].filter((row): row is PageViewRow => row !== null);
-    const [relationsOf, accessMaps] = await Promise.all([
+    // A backlink source may be a deleted Page, so the count reads under an any-lifecycle scope of this same request.
+    const countBacklinks = async (): Promise<ReadonlyMap<string, number> | null> => {
+      if (selection.kind !== 'all' || selection.prefix === undefined || rows.length === 0) return null;
+      const scope = await issue('any', listScope);
+      return deps.backlinks.countReadableByTargets(
+        rows.map((row) => row.id),
+        scope,
+      );
+    };
+    const [relationsOf, accessMaps, backlinkCounts] = await Promise.all([
       readPageRelationCounts(
         deps,
         [...rows, ...portalRows].map((row) => row.id),
@@ -138,6 +155,7 @@ export const createPathListService =
         ],
         credential,
       ),
+      countBacklinks(),
     ]);
     const [listAccess = NO_ACCESS, portalAccess = NO_ACCESS] = accessMaps;
 
@@ -146,7 +164,12 @@ export const createPathListService =
     // Only the portal is rendered, after every projection above; the content Page is shown as a stored row.
     const portalArtifacts = portalRow === null ? null : await computePageViewArtifacts(deps.computeRenderArtifacts, portalRow, actorId);
     return {
-      rows: rows.map((row) => ({ row, relations: relationsOf(row.id), access: listAccess.get(row.id) ?? null })),
+      rows: rows.map((row) => ({
+        row,
+        relations: relationsOf(row.id),
+        access: listAccess.get(row.id) ?? null,
+        ...(backlinkCounts ? { backlinkCount: backlinkCounts.get(row.id) ?? 0 } : {}),
+      })),
       total: listed.total,
       pager: pagerByTotal({ offset: window.offset, limit: window.limit, total: listed.total }),
       portalPage: detailOf(portalRow, portalArtifacts),

@@ -58,6 +58,8 @@ import { resolveRedisKeyspaceIfEnabled } from '../util/redis-keyspace';
 import { createHonoApp, createJwtAuth } from './app';
 import { registerAccessTokenRoutes } from './handlers/access-token';
 import { registerActivationRoutes } from './handlers/activation';
+import { registerBatchMoveRoutes } from './handlers/batch-move';
+import { registerBatchMoveReverseRoute } from './handlers/batch-move-reverse';
 import { createAdminAuthorizationDispatcher } from '../service/page-access/admin-operations';
 import { registerAdminAccessRoutes } from './handlers/admin/access';
 import { registerAdminAppRoutes } from './handlers/admin/app';
@@ -68,6 +70,7 @@ import { registerAdminAuthProvidersRoutes } from './handlers/admin/auth-provider
 import { registerAdminAuthTestSignInRoutes } from './handlers/admin/auth-test-sign-in';
 import { registerAdminMailRoutes } from './handlers/admin/mail';
 import { registerPageDeletionRoutes } from './handlers/admin/page-deletion';
+import { registerAdminPasswordSignInRoutes } from './handlers/admin/password-sign-in';
 import { registerAdminPluginsRoutes } from './handlers/admin/plugins';
 import { registerAccessChangeApprovalRoutes } from './handlers/access-change-approval';
 import { registerAccessChangePlanRoutes } from './handlers/access-change-plans';
@@ -75,6 +78,7 @@ import { registerAccessChangeRestoreRoutes } from './handlers/access-change-rest
 import { registerAccessRoleRoutes } from './handlers/access-roles';
 import { registerAdminRolesRoutes } from './handlers/admin/roles';
 import { registerAdminSearchRoutes } from './handlers/admin/search';
+import { registerAdminSearchMissRoutes } from './handlers/admin/search-misses';
 import { registerAdminSecurityRoutes } from './handlers/admin/security';
 import { registerAdminWikiGuidelinesRoutes } from './handlers/admin/wiki-guidelines';
 import { registerAdminStorageRoutes } from './handlers/admin/storage';
@@ -100,6 +104,8 @@ import { registerHealthRoutes } from './handlers/health';
 import { registerInstallerRoutes } from './handlers/installer';
 import { registerInviteAcceptRoutes } from './handlers/invite-accept';
 import { registerMeRoutes } from './handlers/me';
+import { registerMeTwoFactorRoutes } from './handlers/me-two-factor';
+import { registerMePasskeyRoutes } from './handlers/me-passkeys';
 import { registerMemberListRoutes } from './handlers/member-list-route';
 import { registerNotificationRoutes } from './handlers/notification';
 import { registerOAuthRoutes } from './handlers/oauth';
@@ -117,6 +123,8 @@ import { registerRevisionRoutes } from './handlers/revision';
 import { registerSearchRoutes } from './handlers/search';
 import { registerSelfAccessRoutes } from './handlers/self-access';
 import { registerTokenAuthRoutes } from './handlers/token-auth';
+import { registerTwoFactorRoutes } from './handlers/two-factor';
+import { registerPasskeyAuthRoutes } from './handlers/passkeys';
 import { registerUserRoutes } from './handlers/user';
 import { createAstNegotiation } from './middleware/ast-negotiation';
 import { createCors } from './middleware/cors';
@@ -249,6 +257,8 @@ export const buildHonoApp = (crowi: Crowi) => {
   const withApp = registerAppRoutes(base, crowi);
   const withInstaller = registerInstallerRoutes(withApp, crowi);
   const withTokenAuth = registerTokenAuthRoutes(withInstaller, crowi);
+  const withTwoFactor = registerTwoFactorRoutes(withTokenAuth, crowi);
+  const withPasskeys = registerPasskeyAuthRoutes(withTwoFactor, crowi);
   // RFC-0014 phase 1/2 — the handoff-code store MUST be a single shared
   // instance across BOTH route families below: the in-memory fallback
   // backend (no REDIS_URL) holds its record `Map` in-process, so two
@@ -267,7 +277,7 @@ export const buildHonoApp = (crowi: Crowi) => {
   // terminal replaces Phase 1's always-decline default so an unknown
   // federated identity reaches the registration screen instead of a
   // `registration_unavailable` login error.
-  const withFederatedAuth = registerFederatedAuthRoutes(withTokenAuth, crowi, {
+  const withFederatedAuth = registerFederatedAuthRoutes(withPasskeys, crowi, {
     terminal: createAuthRegistrationTerminal(crowi),
     handoffStore: federatedHandoffStore,
     getAuthTestResultStore,
@@ -297,15 +307,18 @@ export const buildHonoApp = (crowi: Crowi) => {
   // jwtAuth apply, so it registers right after `registerAccessTokenRoutes`
   // for the same reason.
   const withOAuthSession = registerOAuthSessionRoutes(withAccessToken, crowi);
+  // Self-service two-factor settings (`/me/two-factor*`), also on the `/me/*` jwtAuth apply.
+  const withMeTwoFactor = registerMeTwoFactorRoutes(withOAuthSession, crowi);
   // `/me/mcp-connection`, on the same `/me/*` jwtAuth apply.
-  const withMcpConnection = registerMcpConnectionRoutes(withOAuthSession, crowi);
+  const withMcpConnection = registerMcpConnectionRoutes(withMeTwoFactor, crowi);
   // RFC-0010 Phase 3/4 — OAuth authorization-server endpoints. `/oauth/token`,
   // `/oauth/revoke`, `/.well-known/oauth-authorization-server`,
   // `/oauth/device/authorize` and `GET /oauth/device` are public;
   // `/oauth/authorize/context`, `/oauth/authorize`, `/oauth/authorize/deny` and `/oauth/device/verify` install their own per-path
   // `createJwtAuth` (no prefix overlap with any other handler's broad apply,
   // so they are self-contained).
-  const withOAuth = registerOAuthRoutes(withMcpConnection, crowi);
+  const withMePasskeys = registerMePasskeyRoutes(withMcpConnection, crowi);
+  const withOAuth = registerOAuthRoutes(withMePasskeys, crowi);
   // The repositories below are built once, before the first register call that takes them, and shared by the user page
   // lists and the page relation reads.
   const userRepository = createMongooseUserRepository(crowi.model('User'));
@@ -427,6 +440,7 @@ export const buildHonoApp = (crowi: Crowi) => {
     likes: likeRepository,
     seen: seenRepository,
     computeRenderArtifacts,
+    backlinks: backlinkRepository,
   });
   const listPagesByCreator = createCreatorPageListService({
     users: userRepository,
@@ -470,7 +484,9 @@ export const buildHonoApp = (crowi: Crowi) => {
   );
   // A Page's access policy rides on the same `/pages/*` JWT apply.
   const withPageAccess = registerPageAccessRoutes(withPage, crowi);
-  const withPagePreview = registerPagePreviewRoutes(withPageAccess, crowi);
+  const withBatchMove = registerBatchMoveRoutes(withPageAccess, crowi);
+  const withBatchMoveReverse = registerBatchMoveReverseRoute(withBatchMove, crowi);
+  const withPagePreview = registerPagePreviewRoutes(withBatchMoveReverse, crowi);
   // `/pages/section` is one fixed segment, so no `/pages/{id}` route can shadow it.
   const withPageSection = registerPageSectionRoutes(withPagePreview, crowi);
   // pageCollab (RFC-0003 wsToken) + presence (RFC-0005 token + likers)
@@ -534,7 +550,8 @@ export const buildHonoApp = (crowi: Crowi) => {
   // so the broad apply pattern is safe.
   const withAdminApp = registerAdminAppRoutes(withPageDeletion, crowi);
   const withAdminAuth = registerAdminAuthRoutes(withAdminApp, crowi);
-  const withAdminAuthProviders = registerAdminAuthProvidersRoutes(withAdminAuth, crowi);
+  const withAdminPasswordSignIn = registerAdminPasswordSignInRoutes(withAdminAuth, crowi);
+  const withAdminAuthProviders = registerAdminAuthProvidersRoutes(withAdminPasswordSignIn, crowi);
   const withAdminAuthTestSignIn = registerAdminAuthTestSignInRoutes(withAdminAuthProviders, crowi, { getAuthTestResultStore });
   const withAdminSecurity = registerAdminSecurityRoutes(withAdminAuthTestSignIn, crowi);
   const withAdminWikiGuidelines = registerAdminWikiGuidelinesRoutes(withAdminSecurity, crowi);
@@ -542,7 +559,8 @@ export const buildHonoApp = (crowi: Crowi) => {
   const withAdminMail = registerAdminMailRoutes(withAdminAiIntegrations, crowi);
   const withAdminStorage = registerAdminStorageRoutes(withAdminMail, crowi);
   const withAdminSearch = registerAdminSearchRoutes(withAdminStorage, crowi);
-  const withAdminUsers = registerAdminUsersRoutes(withAdminSearch, crowi);
+  const withAdminSearchMisses = registerAdminSearchMissRoutes(withAdminSearch, crowi);
+  const withAdminUsers = registerAdminUsersRoutes(withAdminSearchMisses, crowi);
   const withAdminPlugins = registerAdminPluginsRoutes(withAdminUsers, crowi);
   const withAdminArtifact = registerAdminArtifactRoutes(withAdminPlugins, crowi);
   // RFC-0026 — Role and access administration. One dispatcher serves both, so a mutation begun on one

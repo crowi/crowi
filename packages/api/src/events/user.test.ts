@@ -99,6 +99,20 @@ describe('events/user — the activation marker and the home Page (S-1 / AC-18)'
     for (const id of [registered._id, invited._id, created._id]) expect(await UserActivation().countDocuments({ userId: id })).toBe(1);
   });
 
+  it('the conditional activations record the marker before the account is stored ACTIVE', async () => {
+    const watched = watchMarker();
+    const registered = await makeUser(crowi, { status: User().STATUS_REGISTERED });
+    await users().updateOne({ _id: registered._id }, { $set: { emailConfirmedAt: null } });
+    const invited = await makeUser(crowi, { status: User().STATUS_INVITED });
+    const stored = (await users().findOne({ _id: registered._id }))!;
+
+    await User().activateRegisteredUser({ userId: String(registered._id), email: stored.email as string, activationGeneration: 0 }, new Date());
+    await User().acceptInvitedUser({ userId: invited._id, username: `acc${Date.now()}`, name: 'Accepted', passwordHash: 'hash' }, new Date());
+
+    expect(watched.seen).toEqual([User().STATUS_REGISTERED, User().STATUS_INVITED]);
+    for (const id of [registered._id, invited._id]) expect(await UserActivation().countDocuments({ userId: id })).toBe(1);
+  });
+
   it('an activation whose home creation failed is completed by an administrator retry', async () => {
     const Page = crowi.model('Page');
     const [user] = await Fixture.generate('User', [{ name: 'Retry Home', username: 'retry-home-user', email: 'retry-home-user@example.com' }]);

@@ -1,5 +1,5 @@
 /**
- * One set of expectations for the backlink repository port (`BacklinkRepository.listReadableByTarget`), run against
+ * One set of expectations for the backlink repository port (`BacklinkRepository.listReadableByTarget` / `countReadableByTargets`), run against
  * a real storage by a harness. This file imports no Crowi, Mongo driver or Hono code: ids are strings, scopes are
  * issued values, and the harness supplies the repository, the fixture it stored and the rows that fixture must answer
  * (written from the fixture's own meaning, never produced by the repository under test).
@@ -14,6 +14,10 @@ export type BacklinkRepositoryContractHarness = Readonly<{
   targetId: string;
   scopes: Readonly<Record<'legacy' | 'model' | 'denied', PageListReadScope>>;
   expected: Readonly<{ legacy: readonly BacklinkReadRow[]; model: readonly BacklinkReadRow[] }>;
+  /** Target ids to count in one call, among them some without any backlink and some that are not 24-hex. */
+  countTargets: readonly string[];
+  /** Readable backlinks per target; a target that must be absent from the answer is not a key. */
+  expectedCounts: Readonly<Record<'legacy' | 'model', Readonly<Record<string, number>>>>;
   /** Aggregation executions since the harness was made. */
   readAggregates: () => number;
   /** Author queries since the harness was made. */
@@ -71,7 +75,39 @@ export function describeBacklinkRepositoryContract(
       });
     });
 
+    const expectCounts = async (h: BacklinkRepositoryContractHarness) => {
+      for (const kind of KINDS) {
+        const aggregates = h.readAggregates();
+        const counts = await h.repository.countReadableByTargets(h.countTargets, h.scopes[kind]);
+        expect(h.readAggregates() - aggregates).toBe(1);
+        expect(Object.fromEntries(counts)).toEqual(h.expectedCounts[kind]);
+      }
+    };
+
+    scenario('sources', (get) => {
+      it('counts the readable sources of several targets in one aggregate, keyed by hex id', async () => {
+        const h = get();
+        await expectCounts(h);
+        expect(h.countTargets.length).toBeGreaterThan(Object.keys(h.expectedCounts.legacy).length);
+      });
+
+      it('counts nothing and reads nothing without a countable target or with a denied scope, and refuses another lifecycle', async () => {
+        const h = get();
+        const aggregates = h.readAggregates();
+        expect((await h.repository.countReadableByTargets([], h.scopes.legacy)).size).toBe(0);
+        expect((await h.repository.countReadableByTargets(['not-an-id', 'aaaaaaaaaaaa'], h.scopes.legacy)).size).toBe(0);
+        expect((await h.repository.countReadableByTargets(h.countTargets, h.scopes.denied)).size).toBe(0);
+        const live = { ...h.scopes.legacy, lifecycle: 'live' } as PageListReadScope;
+        await expect(h.repository.countReadableByTargets(h.countTargets, live)).rejects.toThrow();
+        expect(h.readAggregates() - aggregates).toBe(0);
+      });
+    });
+
     scenario('revisions', (get) => {
+      it('does not count an unreachable recorded revision', async () => {
+        await expectCounts(get());
+      });
+
       it('returns only the reachable recorded revision', async () => {
         const h = get();
         for (const kind of KINDS) expectSameRows(await h.repository.listReadableByTarget(h.targetId, h.scopes[kind], FULL), h.expected[kind]);

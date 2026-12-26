@@ -558,6 +558,8 @@ describe('recent is discoverable from root and sibling help', () => {
 
   it('points ls and search help at recent', () => {
     expect(helpOf('ls')).toContain('For recently updated pages, use crowi recent.');
+    expect(helpOf('ls')).toContain('--recursive');
+    expect(helpOf('ls')).toContain('crowi ls --recursive /team/ --json');
     expect(helpOf('search')).toContain('For recently updated pages without a search query, use crowi recent.');
   });
 });

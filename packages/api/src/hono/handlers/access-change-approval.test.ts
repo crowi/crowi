@@ -46,6 +46,7 @@ describe('Routes /api/access-change-plans review, approve, resume and reject (Ho
 
   const oauthToken = (user: Actor) =>
     createJwtUtil(crowi).signOauthAccessToken({
+      apiCredentialVersion: 1,
       user: { _id: user._id } as never,
       scopes: ['page-access:propose', 'pages:read'] as never,
       clientId: 'crowi-cli',

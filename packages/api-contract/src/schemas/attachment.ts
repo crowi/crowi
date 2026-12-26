@@ -383,6 +383,8 @@ export const AttachmentUploadTokenPayloadSchema = z.object({
   mime: z.string(),
   size: z.number().int().positive(),
   artifact: z.literal(true).optional(),
+  // Absent on URLs issued before the claim existed; those count as version 1.
+  apiCredentialVersion: z.number().int().nonnegative().optional(),
   // iat / exp are injected and verified by the JWT layer.
   iat: z.number().optional(),
   exp: z.number().optional(),

@@ -414,6 +414,8 @@ export function UnlinkIdentityDialog({ target, onOpenChange }: UnlinkIdentityDia
             <AlertDialogHeader>
               <AlertDialogTitle>{m['admin.users.action.unlink_identity_result_title']()}</AlertDialogTitle>
               <AlertDialogDescription>{unlinkResultText(unlink.data)}</AlertDialogDescription>
+              {unlink.data.passwordSetup !== null && <p className="text-muted-foreground text-sm">{m['passkey.s42']()}</p>}
+              {unlink.data.passwordSetup === 'mail-failed' && <p className="text-muted-foreground text-sm">{m['passkey.s43']()}</p>}
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogAction onClick={handleClose}>{m['admin.users.action.reset_password_close']()}</AlertDialogAction>
@@ -429,6 +431,7 @@ export function UnlinkIdentityDialog({ target, onOpenChange }: UnlinkIdentityDia
                   provider: target?.providerLabel ?? '',
                 })}
               </AlertDialogDescription>
+              <p className="text-muted-foreground text-sm">{m['passkey.s47']()}</p>
             </AlertDialogHeader>
             {unlink.isError && (
               <p className="text-xs text-destructive" role="alert">
@@ -497,6 +500,7 @@ export function ResetPasswordResultDialog({ sentTo, pending, errorMessage, onOpe
           ) : (
             <DialogDescription>{m['admin.users.action.reset_password_sent']({ email: sentTo ?? '' })}</DialogDescription>
           )}
+          {!pending && <p className="text-muted-foreground text-sm">{errorMessage ? m['passkey.s43']() : m['passkey.s42']()}</p>}
         </DialogHeader>
 
         <DialogFooter>
@@ -506,6 +510,29 @@ export function ResetPasswordResultDialog({ sentTo, pending, errorMessage, onOpe
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Resetting disables the password and removes every passkey at once, so it asks first. */
+export function ResetPasswordConfirmDialog({
+  user,
+  onConfirm,
+  onOpenChange,
+}: {
+  user: AdminUserListItem | null;
+  onConfirm: () => void;
+  onOpenChange: (open: boolean) => void;
+}) {
+  return (
+    <ConfirmActionDialog
+      open={user !== null}
+      title={m['admin.users.action.reset_password']()}
+      description={user ? m['passkey.s41']({ name: userLabel(user) }) : ''}
+      destructive
+      pending={false}
+      onConfirm={onConfirm}
+      onOpenChange={onOpenChange}
+    />
   );
 }
 

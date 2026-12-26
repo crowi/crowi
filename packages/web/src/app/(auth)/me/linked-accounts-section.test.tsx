@@ -16,6 +16,8 @@ const {
   unlinkMutate,
   completeMutate,
   refetchConfirmation,
+  useConfirmProviderLink,
+  confirmRun,
 } = vi.hoisted(() => ({
   useAuthProviders: vi.fn(),
   useLinkedAuthProviders: vi.fn(),
@@ -27,6 +29,8 @@ const {
   unlinkMutate: vi.fn(),
   completeMutate: vi.fn(),
   refetchConfirmation: vi.fn(),
+  useConfirmProviderLink: vi.fn(),
+  confirmRun: vi.fn(),
 }));
 
 vi.mock('@/lib/use-auth-providers', () => ({
@@ -36,6 +40,13 @@ vi.mock('@/lib/use-auth-providers', () => ({
   useStartProviderLink,
   usePendingLinkCompletion,
   useCompleteProviderLink,
+}));
+
+vi.mock('@/lib/use-two-factor', () => ({
+  useConfirmProviderLink,
+  useRegenerateBackupCodes: () => ({ pending: false, error: null, cancel: vi.fn(), run: vi.fn() }),
+  useDisableTwoFactor: () => ({ pending: false, error: null, cancel: vi.fn(), run: vi.fn() }),
+  useAcknowledgeBackupCodes: vi.fn(),
 }));
 
 import { LinkedAccountsSection, PendingLinkCompletionContainer } from './linked-accounts-section';
@@ -55,6 +66,7 @@ beforeEach(() => {
   useStartProviderLink.mockReturnValue({ mutate: startMutate, isPending: false, isError: false });
   usePendingLinkCompletion.mockReturnValue({ isLoading: false, isError: false, error: null, data: undefined, refetch: refetchConfirmation });
   useCompleteProviderLink.mockReturnValue({ mutate: completeMutate, isPending: false });
+  useConfirmProviderLink.mockReturnValue({ pending: false, error: null, cancel: vi.fn(), run: confirmRun });
 });
 
 afterEach(cleanup);
@@ -65,6 +77,18 @@ const confirmUnlink = () => {
 };
 
 describe('LinkedAccountsSection', () => {
+  it('keeps a connected provider that cannot be used now, offering only to disconnect it', () => {
+    useAuthProviders.mockReturnValue({ data: [] });
+    useLinkedAuthProviders.mockReturnValue({ data: [{ provider: 'google', label: 'Google' }] });
+    render(<LinkedAccountsSection />);
+
+    expect(screen.getByText('Google')).toBeInTheDocument();
+    expect(screen.getByText('今は使えません')).toBeInTheDocument();
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    confirmUnlink();
+    expect(unlinkMutate).toHaveBeenCalledWith('google');
+  });
+
   it('renders nothing when the instance has no federated providers', () => {
     useAuthProviders.mockReturnValue({ data: [] });
     const { container } = render(<LinkedAccountsSection />);
@@ -81,7 +105,7 @@ describe('LinkedAccountsSection', () => {
   });
 
   it('offers Unlink for a connected provider', () => {
-    useLinkedAuthProviders.mockReturnValue({ data: ['google'] });
+    useLinkedAuthProviders.mockReturnValue({ data: [{ provider: 'google', label: 'Google' }] });
     render(<LinkedAccountsSection />);
 
     expect(screen.getByText('連携済み')).toBeInTheDocument();
@@ -104,6 +128,51 @@ describe('LinkedAccountsSection', () => {
     expect(startMutate).toHaveBeenCalledWith('google', expect.anything());
   });
 
+  describe('two-factor confirmation', () => {
+    const needsConfirmation = () => {
+      const error = makeLinkError(409, 'TWO_FACTOR_CONFIRMATION_REQUIRED', 'confirm');
+      startMutate.mockImplementation((_provider: string, opts?: { onError?: (e: unknown) => void }) => opts?.onError?.(error));
+      useStartProviderLink.mockReturnValue({ mutate: startMutate, isPending: false, isError: true, error });
+    };
+    const open = () => {
+      render(<LinkedAccountsSection />);
+      fireEvent.click(screen.getByRole('button', { name: /連携する/ }));
+    };
+
+    it('opens a dialog, and navigates once the confirmation passes', async () => {
+      const assign = vi.fn();
+      vi.spyOn(window, 'location', 'get').mockReturnValue({ ...window.location, assign } as unknown as Location);
+      needsConfirmation();
+      confirmRun.mockResolvedValue({ authorizationUrl: 'https://idp.example.com/authorize' });
+      open();
+
+      expect(screen.getByRole('heading', { name: 'Google を連携する' })).toBeInTheDocument();
+      expect(screen.queryByText('連携を開始できませんでした。')).not.toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText('現在のパスワード'), { target: { value: 'secret-password' } });
+      fireEvent.change(screen.getByLabelText('確認コード'), { target: { value: '123456' } });
+      fireEvent.click(screen.getByRole('button', { name: '確認して続ける' }));
+
+      await waitFor(() => expect(assign).toHaveBeenCalledWith('https://idp.example.com/authorize'));
+      expect(confirmRun).toHaveBeenCalledWith({ password: 'secret-password', method: 'totp', code: '123456' });
+      expect(useConfirmProviderLink).toHaveBeenCalledWith('google', undefined);
+      // The page may be restored from the back/forward cache: neither the password nor the spent code stays.
+      expect(screen.getByLabelText('現在のパスワード')).toHaveValue('');
+      expect(screen.getByLabelText('確認コード')).toHaveValue('');
+    });
+
+    it('does nothing when closed', () => {
+      const assign = vi.fn();
+      vi.spyOn(window, 'location', 'get').mockReturnValue({ ...window.location, assign } as unknown as Location);
+      needsConfirmation();
+      open();
+
+      fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(confirmRun).not.toHaveBeenCalled();
+      expect(assign).not.toHaveBeenCalled();
+    });
+  });
+
   it('reports a failure to start linking without navigating', () => {
     const assign = vi.fn();
     vi.spyOn(window, 'location', 'get').mockReturnValue({ ...window.location, assign } as unknown as Location);
@@ -116,7 +185,7 @@ describe('LinkedAccountsSection', () => {
   });
 
   it('only unlinks after the confirmation is accepted', () => {
-    useLinkedAuthProviders.mockReturnValue({ data: ['google'] });
+    useLinkedAuthProviders.mockReturnValue({ data: [{ provider: 'google', label: 'Google' }] });
     render(<LinkedAccountsSection />);
 
     fireEvent.click(screen.getByRole('button', { name: /連携を解除/ }));
@@ -127,7 +196,7 @@ describe('LinkedAccountsSection', () => {
   });
 
   it('unlinks the confirmed provider', () => {
-    useLinkedAuthProviders.mockReturnValue({ data: ['google'] });
+    useLinkedAuthProviders.mockReturnValue({ data: [{ provider: 'google', label: 'Google' }] });
     render(<LinkedAccountsSection />);
 
     confirmUnlink();
@@ -139,7 +208,7 @@ describe('LinkedAccountsSection', () => {
   // message is shown verbatim and the row stays as it was — no optimistic
   // flip to "not linked".
   it('shows the server refusal and keeps the provider linked', () => {
-    useLinkedAuthProviders.mockReturnValue({ data: ['google'] });
+    useLinkedAuthProviders.mockReturnValue({ data: [{ provider: 'google', label: 'Google' }] });
     useUnlinkAuthProvider.mockReturnValue({
       mutate: unlinkMutate,
       isPending: false,

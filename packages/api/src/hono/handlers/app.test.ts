@@ -340,9 +340,11 @@ describe('GET /api/app/info (Hono)', () => {
           'artifactDelivery',
           'authorityMode',
           'canSelfRegister',
+          'registration',
           'capabilities',
           'confidential',
           'htmlSanitizationEnabled',
+          'passwordSignIn',
           'rendererStylesheets',
           'title',
           'version',
@@ -350,6 +352,30 @@ describe('GET /api/app/info (Hono)', () => {
       );
       expect(JSON.stringify(res.body)).not.toMatch(/policy|pageId|bindings|everyone/i);
       expect(() => AppInfoResponseSchema.parse(res.body)).not.toThrow();
+    });
+  });
+
+  describe('passwordSignIn', () => {
+    const KEY = 'auth:passwordSignInScope';
+    const setRaw = async (value: string) => {
+      await Config.updateOne({ ns: 'crowi', key: KEY }, { $set: { value } }, { upsert: true }).exec();
+      await reloadConfigCache();
+    };
+
+    afterEach(async () => {
+      await Config.deleteMany({ ns: 'crowi', key: KEY });
+      await reloadConfigCache();
+    });
+
+    it('is all without a row and follows the stored value', async () => {
+      expect((await request(app).get('/api/app/info')).body.passwordSignIn).toBe('all');
+      await setRaw('"admins-only"');
+      expect((await request(app).get('/api/app/info')).body.passwordSignIn).toBe('admins-only');
+    });
+
+    it('fails instead of guessing when the stored value cannot be read', async () => {
+      await setRaw('"true"');
+      expect((await request(app).get('/api/app/info')).status).toBe(500);
     });
   });
 

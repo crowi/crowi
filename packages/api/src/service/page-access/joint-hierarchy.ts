@@ -222,7 +222,7 @@ export function acquireJointHierarchyContext(input: {
 // Evidence
 // ---------------------------------------------------------------------------------------------
 
-const progressOf = (child: Pick<PageHistoryOperationDocument, 'jointProgress'>): Record<string, unknown> =>
+export const progressOf = (child: Pick<PageHistoryOperationDocument, 'jointProgress'>): Record<string, unknown> =>
   isRecord(child.jointProgress) ? child.jointProgress : {};
 
 /**

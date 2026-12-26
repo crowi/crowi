@@ -7,8 +7,12 @@ import type { UserDocument } from 'src/models/user';
 import type { FederatedHandoffStore } from 'src/service/federated-handoff';
 import { createLinkCompletionStore } from 'src/service/link-completion';
 import * as externalRoleSync from 'src/service/page-access/external-role-sync';
+import { saveTwoFactorRequirement } from 'src/service/two-factor-requirement';
 import { failQueriesOf } from 'src/test/authorization-fixtures';
+import { enrollTotpForTest, totpCodeForTest } from 'src/test/mfa-fixtures';
+import { setPasswordSignInScope } from 'src/test/password-sign-in';
 import { app, crowi, Fixture, randomUsername } from 'src/test/setup';
+import { withOrigin } from 'src/test/two-factor-http';
 import {
   buildHandoffCanonicalMessage,
   buildStartCanonicalMessage,
@@ -817,6 +821,47 @@ describe('federated auth (RFC-0014 phase 1)', () => {
       expect(secondRes.status).toBe(409);
     });
 
+    describe('session generation and two-factor', () => {
+      /** Runs the flow up to the handoff code, then lets the caller change the account before redeeming it. */
+      async function redeemAfter(tag: string, between: (user: UserDocument) => Promise<unknown>) {
+        const user = await seedActiveUser(`${tag}@example.com`, tag);
+        await seedResolvedIdentity(user, 'fed-oauth2', 'oauth2-user-1');
+        await enrollTotpForTest(crowi, user._id);
+        const localApp = buildLocalApp({ resolve: async () => ({ kind: 'resolved', user }) });
+        const keyPair = await createSenderKeyPair();
+        const startRes = await localApp.request(`/auth/providers/fed-oauth2/start?${await buildStartQuery('fed-oauth2', '/dashboard', keyPair)}`);
+        const cookie = extractStateCookie({ headers: Object.fromEntries(startRes.headers.entries()) });
+        const state = new URL(startRes.headers.get('location') as string).searchParams.get('state') as string;
+        const restoreFetch = mockFetch(jest.fn(async () => new Response(JSON.stringify({ access_token: 'tok' }), { status: 200 })) as unknown as typeof fetch);
+        let callbackRes: Response;
+        try {
+          callbackRes = await localApp.request(`/auth/providers/fed-oauth2/callback?code=abc&state=${state}`, { headers: { cookie } });
+        } finally {
+          restoreFetch();
+        }
+        const code = new URL(callbackRes.headers.get('location') as string).searchParams.get('code') as string;
+        await between(user);
+        return localApp.request('/auth/handoff', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ code, proof: await buildHandoffProof(code, keyPair) }),
+        });
+      }
+
+      test('a two-factor account signs in through the provider with amr ext and no Crowi challenge', async () => {
+        const res = await redeemAfter('fed-handoff-ext', async () => undefined);
+        expect(res.status).toBe(200);
+        const body = (await res.json()) as { accessToken: string };
+        expect(createJwtUtil(crowi).verifyToken(body.accessToken, 'access')).toMatchObject({ amr: ['ext'], authTime: expect.any(Number) });
+      });
+
+      test('a code issued before the session generation moved is refused like any other invalid code', async () => {
+        const res = await redeemAfter('fed-handoff-stale', (user) => crowi.model('User').collection.updateOne({ _id: user._id }, { $inc: { authVersion: 1 } }));
+        expect(res.status).toBe(401);
+        expect(((await res.json()) as { error: { code: string } }).error.code).toBe('FEDERATED_HANDOFF_INVALID');
+      });
+    });
+
     test('AC-6 — an attacker who steals the start URL and completes the IdP flow with their OWN account cannot redeem the handoff without the victim sender key', async () => {
       const attackerUser = await seedActiveUser('fed-ac6-attacker@example.com', 'fed-ac6-attacker');
       await seedResolvedIdentity(attackerUser, 'fed-oauth2', 'oauth2-user-1');
@@ -969,6 +1014,7 @@ describe('federated auth (RFC-0014 phase 1)', () => {
         terminal: { resolve: async () => ({ kind: 'redirect_error' as const, code: 'registration_unavailable' as const }) },
         linkingTerminal: { link: async () => ({ kind: 'linked' as const }) },
         getEnabledDriver: () => null,
+        getConfiguredDriver: () => null,
         getLinkCompletionRuntime: async () => ({
           store: {
             issue: async () => ({ ok: false as const, reason: 'state_expired' as const }),
@@ -999,6 +1045,8 @@ describe('federated auth (RFC-0014 phase 1)', () => {
       const user = await seedActiveUser(email, username);
       return { user, token: webTokenFor(user) };
     };
+
+    const seedReload = async (user: UserDocument) => (await crowi.model('User').findById(user._id)) as UserDocument;
 
     const mockTokenFetch = () =>
       mockFetch(jest.fn(async () => new Response(JSON.stringify({ access_token: 'tok' }), { status: 200 })) as unknown as typeof fetch);
@@ -1108,6 +1156,207 @@ describe('federated auth (RFC-0014 phase 1)', () => {
     // that expects a fresh identity insert).
     beforeEach(async () => {
       await crowi.model('UserIdentity').deleteMany({ provider: 'fed-oauth2', providerUserId: 'oauth2-user-1' });
+    });
+
+    describe('a session limited to setting up a sign-in method', () => {
+      const CONTINUE = '/oauth/authorize?client_id=crowi-cli';
+      const setupTokenFor = (user: UserDocument) =>
+        createJwtUtil(crowi).generateTokens(user, { amr: ['pwd', 'password_setup'], authTime: Math.floor(Date.now() / 1000) }).accessToken;
+      let sequence = 0;
+      const seedSetupUser = async () => {
+        sequence += 1;
+        const user = await seedActiveUser(`fed-setup-${sequence}@example.com`, `fed-setup-${sequence}`);
+        return { user, token: setupTokenFor(user) };
+      };
+      const start = (token: string, body: object = { continuePath: CONTINUE }) =>
+        request(app).post('/api/auth/providers/fed-oauth2/link-start').set('authorization', `Bearer ${token}`).send(body);
+      const complete = (token: string, code: string) =>
+        request(app).post(`/api/auth/providers/fed-oauth2/link-completions/${code}`).set('authorization', `Bearer ${token}`);
+      async function callback(startRes: request.Response, query = 'code=idp-code') {
+        const state = new URL(startRes.body.authorizationUrl).searchParams.get('state') as string;
+        const restoreFetch = mockTokenFetch();
+        try {
+          const res = await request(app)
+            .get(`/api/auth/providers/fed-oauth2/callback?${query}&state=${state}`)
+            .set('Cookie', extractLinkCookiePair(startRes))
+            .redirects(0);
+          return new URL(locationOf(res));
+        } finally {
+          restoreFetch();
+        }
+      }
+
+      it('returns to the setup screen with its destination and is replaced by an ordinary session, also on a replay', async () => {
+        const { token } = await seedSetupUser();
+        const started = await start(token);
+        expect(started.status).toBe(200);
+        const landing = await callback(started);
+        expect(landing.pathname).toBe('/_sign-in-setup');
+        expect(landing.searchParams.get('continue')).toBe(CONTINUE);
+        const code = landing.searchParams.get('link_completion') as string;
+
+        for (const attempt of ['first', 'replay']) {
+          const res = await complete(token, code);
+          expect([attempt, res.status, res.body.result]).toEqual([attempt, 200, 'linked']);
+          expect(createJwtUtil(crowi).verifyToken(res.body.tokens.accessToken, 'access')).toMatchObject({ amr: ['ext'] });
+          expect((await request(app).get('/api/me').set('authorization', `Bearer ${res.body.tokens.accessToken}`)).status).toBe(200);
+        }
+      });
+
+      it('can be finished while two-step verification is required too, and then reaches ordinary routes', async () => {
+        const { token } = await seedSetupUser();
+        await saveTwoFactorRequirement(crowi, true);
+        try {
+          const started = await start(token);
+          expect(started.status).toBe(200);
+          const landing = await callback(started);
+          const res = await complete(token, landing.searchParams.get('link_completion') as string);
+
+          expect([res.status, res.body.result]).toEqual([200, 'linked']);
+          const { accessToken } = res.body.tokens;
+          expect(createJwtUtil(crowi).verifyToken(accessToken, 'access')).toMatchObject({ amr: ['ext'] });
+          const pages = await request(app).get('/api/pages/list').query({ path: '/' }).set('authorization', `Bearer ${accessToken}`);
+          expect(pages.status).toBe(200);
+        } finally {
+          await saveTwoFactorRequirement(crowi, false);
+        }
+      });
+
+      it('lands a failed callback on the setup screen and keeps the limited session when the account is taken', async () => {
+        const { token } = await seedSetupUser();
+        const failed = await callback(await start(token), 'error=access_denied');
+        expect([failed.pathname, failed.searchParams.get('link'), failed.searchParams.get('continue')]).toEqual(['/_sign-in-setup', 'link_failed', CONTINUE]);
+
+        const { user: owner } = await seedSetupUser();
+        await crowi.model('UserIdentity').create({ userId: owner._id, provider: 'fed-oauth2', providerUserId: 'oauth2-user-1' });
+        const landing = await callback(await start(token));
+        const res = await complete(token, landing.searchParams.get('link_completion') as string);
+        expect([res.status, res.body.error.code]).toEqual([409, 'FEDERATED_IDENTITY_IN_USE']);
+        expect(res.body.tokens).toBeUndefined();
+      });
+
+      it('returns an ordinary session to /me with no new tokens', async () => {
+        const { user } = await seedSetupUser();
+        const token = webTokenFor(user);
+        const landing = await callback(await start(token));
+        expect([landing.pathname, landing.searchParams.get('continue')]).toEqual(['/me', null]);
+        const res = await complete(token, landing.searchParams.get('link_completion') as string);
+        expect(res.body).toEqual({ result: 'linked' });
+      });
+
+      it('asks a two-factor account to confirm before the link starts', async () => {
+        const { user } = await seedSetupUser();
+        const { backupCodes } = await enrollTotpForTest(crowi, user._id);
+        const token = setupTokenFor(await seedReload(user));
+        const bare = await start(token);
+        expect([bare.status, bare.body.error.code]).toEqual([409, 'TWO_FACTOR_CONFIRMATION_REQUIRED']);
+        const confirmed = await start(token, { factor: { password: 'Password!1', method: 'backup_code', code: backupCodes[0] }, continuePath: CONTINUE });
+        expect(confirmed.status).toBe(200);
+      });
+    });
+
+    describe('DELETE identity while password sign-in is for administrators only', () => {
+      afterAll(async () => {
+        await setPasswordSignInScope('all');
+      });
+
+      it('refuses to disconnect the only way in, and disconnects it once there is another', async () => {
+        const { user, token } = await seedWebUser('fed-last@example.com', 'fed-last');
+        await crowi.model('UserIdentity').create({ userId: user._id, provider: 'fed-oauth2', providerUserId: 'oauth2-user-1' });
+        await setPasswordSignInScope('admins-only');
+        const unlink = () => request(app).delete('/api/auth/providers/fed-oauth2/identity').set('authorization', `Bearer ${token}`);
+
+        const refused = await unlink();
+        expect([refused.status, refused.body.error.code]).toEqual([409, 'LAST_SIGN_IN_METHOD_REQUIRED']);
+
+        await crowi
+          .model('User')
+          .collection.updateOne({ _id: user._id }, { $set: { 'mfa.passkeys': [{ id: 'k', rpId: 'web.test.example', credentialId: `c-${user._id}` }] } });
+        expect((await unlink()).status).toBe(204);
+      });
+    });
+
+    describe('POST link-start with two-factor enabled', () => {
+      const PASSWORD = 'correct horse 1!';
+      let sequence = 0;
+
+      // A user per test: the rate limit bucket is per user.
+      async function enrolled() {
+        sequence += 1;
+        const { user, token } = await seedWebUser(`fed-link-mfa-${sequence}@example.com`, `fed-link-mfa-${sequence}`);
+        user.setPassword(PASSWORD);
+        await user.save();
+        return { user, token, ...(await enrollTotpForTest(crowi, user._id)) };
+      }
+
+      const start = (token: string, body?: object) => {
+        const req = request(app).post('/api/auth/providers/fed-oauth2/link-start').set('authorization', `Bearer ${token}`);
+        return body ? req.send(body) : req;
+      };
+      const factor = (method: 'totp' | 'backup_code', code: string, password = PASSWORD) => ({ factor: { password, method, code } });
+      const codeOf = (res: request.Response) => res.body.error?.code;
+
+      it('asks for confirmation, setting no cookie and counting no attempt', async () => {
+        const { token, backupCodes } = await enrolled();
+        for (let i = 0; i < 11; i++) {
+          const res = await start(token);
+          expect([res.status, codeOf(res)]).toEqual([409, 'TWO_FACTOR_CONFIRMATION_REQUIRED']);
+          expect(res.headers['set-cookie']).toBeUndefined();
+        }
+        expect((await start(token, factor('backup_code', backupCodes[0]))).status).toBe(200);
+      });
+
+      it('accepts an authenticator code once', async () => {
+        const { token, secret } = await enrolled();
+        const code = await totpCodeForTest(secret, new Date());
+        expect((await start(token, factor('totp', code))).status).toBe(200);
+        const again = await start(token, factor('totp', code));
+        expect([again.status, codeOf(again)]).toEqual([400, 'TWO_FACTOR_CODE_INVALID']);
+      });
+
+      it('refuses a wrong password without spending the code, and a wrong or used code', async () => {
+        const { token, backupCodes } = await enrolled();
+        const wrongPassword = await start(token, factor('backup_code', backupCodes[0], 'not the password'));
+        expect([wrongPassword.status, codeOf(wrongPassword)]).toEqual([400, 'CURRENT_PASSWORD_INVALID']);
+        const wrongCode = await start(token, factor('totp', 'abcdef'));
+        expect([wrongCode.status, codeOf(wrongCode)]).toEqual([400, 'TWO_FACTOR_CODE_INVALID']);
+        expect((await start(token, factor('backup_code', backupCodes[0]))).status).toBe(200);
+        const used = await start(token, factor('backup_code', backupCodes[0]));
+        expect([used.status, codeOf(used)]).toEqual([400, 'TWO_FACTOR_CODE_INVALID']);
+        expect(used.headers['set-cookie']).toBeUndefined();
+      });
+
+      it('spends no code when the link cannot be started', async () => {
+        const { token, backupCodes } = await enrolled();
+        const localApp = registerFederatedAuthRoutes(createHonoApp(), crowi, {
+          linkCompletionRuntimeFactory: async () => ({
+            store: buildSpiedLinkStore(),
+            now: async () => {
+              throw new Error('down');
+            },
+          }),
+        });
+        const res = await localApp.request('/auth/providers/fed-oauth2/link-start', {
+          method: 'POST',
+          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+          body: JSON.stringify(factor('backup_code', backupCodes[0])),
+        });
+        expect(res.status).toBe(500);
+        expect((await start(token, factor('backup_code', backupCodes[0]))).status).toBe(200);
+      });
+
+      it('shares its attempt budget with the /me/two-factor routes', async () => {
+        const { token, backupCodes } = await enrolled();
+        for (let i = 0; i < 5; i++) {
+          expect((await start(token, factor('totp', 'abcdef'))).status).toBe(400);
+          const viaMe = await withOrigin(request(app).delete('/api/me/two-factor'))
+            .set('authorization', `Bearer ${token}`)
+            .send(factor('totp', 'abcdef').factor);
+          expect(viaMe.status).not.toBe(429);
+        }
+        const res = await start(token, factor('backup_code', backupCodes[0]));
+        expect([res.status, codeOf(res)]).toEqual([429, 'TWO_FACTOR_RATE_LIMITED']);
+      });
     });
 
     describe('POST link-start (AC-1, AC-2)', () => {
@@ -1823,7 +2072,7 @@ describe('federated auth (RFC-0014 phase 1)', () => {
           expect(getRes.body.error.code).toBe('LINK_COMPLETION_CONSUMED');
         });
 
-        it('the fresh read SUCCEEDS (ACTIVE, matching authVersion) but a suspend/authVersion-bump lands AFTER that read and BEFORE the terminal insert: the insert still lands, no compensating delete (design decision 15, the sanctioned few-ms window)', async () => {
+        it('the fresh read SUCCEEDS (ACTIVE, matching authVersion) but a suspend/authVersion-bump lands AFTER that read and BEFORE the terminal insert: 409 FEDERATED_LINK_AUTH_STATE_CHANGED, and the identity it inserted does not stay', async () => {
           crowi
             .getPlugins()
             .auth.register(
@@ -1840,9 +2089,7 @@ describe('federated auth (RFC-0014 phase 1)', () => {
             async link(input) {
               // Simulates a suspend/authVersion bump landing in the tiny
               // window AFTER this request's own fresh-read fence already
-              // passed (it is that fence's job to catch a change BEFORE the
-              // insert, not one that happens strictly after — see design
-              // decision 15).
+              // passed: only the second read, after the insert, sees it.
               await User.updateOne({ _id: user._id }, { $inc: { authVersion: 1 }, status: User.STATUS_SUSPENDED });
               return realTerminal.link(input);
             },
@@ -1855,16 +2102,13 @@ describe('federated auth (RFC-0014 phase 1)', () => {
               method: 'POST',
               headers: { authorization: `Bearer ${token}` },
             });
-            expect(res.status).toBe(200);
-            expect(await res.json()).toEqual({ result: 'linked' });
+            expect(res.status).toBe(409);
+            expect((await res.json()).error.code).toBe('FEDERATED_LINK_AUTH_STATE_CHANGED');
           } finally {
             await User.updateOne({ _id: user._id }, { status: User.STATUS_ACTIVE });
           }
 
-          // The row inserted by the terminal is NOT compensating-deleted —
-          // it remains, even though the user is (as of just now) suspended.
-          const identity = await crowi.model('UserIdentity').findOne({ provider: 'fed-ac11-interleave', providerUserId: 'ac11-interleave-sub' });
-          expect(String(identity?.userId)).toBe(String(user._id));
+          expect(await crowi.model('UserIdentity').exists({ provider: 'fed-ac11-interleave', providerUserId: 'ac11-interleave-sub' })).toBeNull();
         });
       });
 

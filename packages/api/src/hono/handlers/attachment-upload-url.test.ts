@@ -149,6 +149,44 @@ describe('signed-URL attachment upload (Hono)', () => {
     await cleanup();
   });
 
+  describe('API credential version', () => {
+    const put = (putPath: string) => rawRequest({ method: 'PUT', path: putPath, body: pngBuffer });
+    const setVersion = (version: number) => crowi.model('User').updateOne({ _id: owner._id }, { $set: { apiCredentialVersion: version } });
+
+    afterEach(async () => {
+      await setVersion(1);
+    });
+
+    it('refuses a URL issued before the version was raised, and accepts it while the versions match', async () => {
+      const page = await newPage();
+      const putPath = await beginPng(page._id);
+      expect((await put(putPath)).status).toBe(201);
+
+      await setVersion(2);
+
+      const refused = await put(putPath);
+      expect(refused.status).toBe(401);
+      expect((refused.json().error as { code: string }).code).toBe('UPLOAD_URL_INVALID');
+      expect(await attachmentCount(page._id)).toBe(1);
+    });
+
+    it('treats a URL without the claim as version 1', async () => {
+      const page = await newPage();
+      // Signed as before the claim existed.
+      const { token } = createAttachmentUploadTokenUtil().signUploadToken({
+        sub: owner._id.toString(),
+        pageId: page._id,
+        filename: 'pixel.png',
+        mime: 'image/png',
+        size: pngBuffer.length,
+      } as never);
+      expect((await put(`/api/attachment-uploads/${token}`)).status).toBe(201);
+
+      await setVersion(2);
+      expect((await put(`/api/attachment-uploads/${token}`)).status).toBe(401);
+    });
+  });
+
   describe('POST /api/pages/:pageId/attachment-uploads (begin)', () => {
     it('AC-1: issues an upload URL on CLIENT_URL, ignoring Host / X-Forwarded-Host, and writes nothing', async () => {
       const page = await newPage();
@@ -426,6 +464,7 @@ describe('signed-URL attachment upload (Hono)', () => {
       const page = await newPage();
       const oversize = UPLOAD_MAX_BYTES_DEFAULT + 1;
       const { token } = createAttachmentUploadTokenUtil().signUploadToken({
+        apiCredentialVersion: 1,
         sub: owner._id.toString(),
         pageId: page._id,
         filename: 'huge.bin',
@@ -520,6 +559,7 @@ describe('signed-URL attachment upload (Hono)', () => {
     it('AC-8: 415 DISALLOWED_MIME when the signed MIME is not in the allow-list', async () => {
       const page = await newPage();
       const { token } = createAttachmentUploadTokenUtil().signUploadToken({
+        apiCredentialVersion: 1,
         sub: owner._id.toString(),
         pageId: page._id,
         filename: 'tool.exe',
@@ -645,6 +685,7 @@ describe('signed-URL attachment upload (Hono)', () => {
     it.each(['read', 'comment'] as const)('refuses a %s holder with 404 at begin and at PUT, storing nothing', async (level) => {
       const pageId = await anchored(`level-${level}`, level);
       const { token } = createAttachmentUploadTokenUtil().signUploadToken({
+        apiCredentialVersion: 1,
         sub: other._id.toString(),
         pageId,
         filename: 'pixel.png',

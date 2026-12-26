@@ -148,9 +148,9 @@ export async function createJointRedirectStub(
 ): Promise<boolean> {
   const Page = crowi.model('Page');
   const occupant = (await Page.findOne({ path: input.fromPath }).read('primary').exec()) as PageDocument | null;
-  if (occupant) return occupant._id.equals(input.stubId);
-  try {
-    await Page.createPage(input.fromPath, `redirect ${input.toPath}`, input.user as UserDocument | null, {
+  if (occupant && (!occupant._id.equals(input.stubId) || occupant.revision)) return occupant._id.equals(input.stubId);
+  const create = () =>
+    Page.createPage(input.fromPath, `redirect ${input.toPath}`, input.user as UserDocument | null, {
       creation: systemPageCreation('redirect-stub'),
       redirectTo: input.toPath,
       allowNonExistentUserPage: true,
@@ -161,10 +161,16 @@ export async function createJointRedirectStub(
         authorizationPath: input.authority === 'model' ? (input.sourceAuthorizationPath ?? input.fromPath) : input.fromPath,
       },
     });
+  try {
+    await create();
     return true;
   } catch {
     const readBack = (await Page.findById(input.stubId).read('primary').exec()) as PageDocument | null;
-    return readBack !== null && readBack.path === input.fromPath && readBack.redirectTo === input.toPath;
+    if (readBack === null || readBack.path !== input.fromPath || readBack.redirectTo !== input.toPath) return false;
+    // One more try gives a stub a stopped call inserted its first Revision. A stub without one is still this move's
+    // stub: failing here would leave the moved Page sealed with nothing that can resume it.
+    if (!readBack.revision) await create().catch(() => undefined);
+    return true;
   }
 }
 
@@ -174,7 +180,8 @@ export async function createJointRedirectStub(
  */
 export async function runJointRenameEffects(crowi: Crowi, input: { pageId: Types.ObjectId; fromPath: string; toPath: string }): Promise<void> {
   crowi.model('Page').invalidateLiveCollabDoc(input.pageId, 'page-renamed');
-  await crowi.model('Revision').updateRevisionListByPath(input.fromPath, { path: input.toPath });
+  // By Page too: a drive that lost its lease may run this after another Page has arrived at `fromPath`.
+  await crowi.model('Revision').updateRevisionListByPath(input.fromPath, { path: input.toPath }, input.pageId);
 }
 
 export async function renamePageCommand(crowi: Crowi, input: RenamePageCommandInput): Promise<RenamePageCommandOutcome> {

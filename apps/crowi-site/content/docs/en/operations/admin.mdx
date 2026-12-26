@@ -66,6 +66,18 @@ At `/admin/wiki-guidelines`, edit as Markdown the policy for where and under wha
 - They are given to AI assistants connected through MCP when they connect, and `crowi guidelines` prints them in the CLI.
 - **Everyone who can read pages (`pages:read`) while signed in, and every MCP / CLI client, can read this text.** Do not write the names or contents of projects whose viewing is restricted.
 
+## Search misses
+
+At `/admin/search-misses`, record searches and see what people looked for and did not find.
+
+- **Recording is off by default.** Turn it on to record the searches made from then on.
+- **Stored**: the query (up to 200 characters), the number of results, the time and the kind of client (web, MCP, CLI or another API client). **Not stored**: user IDs, IP addresses, result pages or page content.
+- The number of results is what the searcher was allowed to see, so 0 results can also be caused by permissions.
+- Searches made while still typing (the suggestions in the header, and `/_search` before Enter is pressed) are not recorded.
+- The list groups queries regardless of case and spacing. By default it shows only queries whose most recent search returned no result; "Show all queries" lists every recorded query.
+- Records are kept for 90 days by default (1 to 3650 days) and then deleted. Saving a new period also applies it to the existing records.
+- Turning recording off stops new records and keeps the existing ones. "Delete stored records" removes all of them.
+
 ## Security
 
 How external content and HTML in pages are displayed.
@@ -79,6 +91,7 @@ How external content and HTML in pages are displayed.
   - Ordinary Web pages (wiki, admin, login, editor) can never be displayed inside an `iframe`, whether the setting is on or off (the response headers refuse it). The only exception is the artifact relay document. A redirect from an external site therefore cannot show the admin UI inside a frame.
   - The change applies **from the next time a page or the edit preview is opened**. Tabs that are already open do not switch by themselves; reload them.
   - With multiple API replicas, stop viewing, keep a single replica for administration and confirm the save and GET, stop that replica too, restart all replicas so they re-read the setting, then resume viewing. Skipping this leaves a period in which replicas display differently.
+- **Trusted proxy CIDRs (trustedProxyCidrs)**: The addresses of the reverse proxies in front of the API, one IP address or CIDR per line. Empty by default, in which case `X-Forwarded-For` is not read and there is no per-IP limit. When set, the client address is the first hop in `X-Forwarded-For`, read from the right, that is not in the list, and two-step verification attempts (`POST /auth/two-factor/verify`) are limited to 20 per 5 minutes for each address. Passkey sign-in gets a per-address limit as well.
 
 > **Note**: If you need a site-wide Basic-auth gate, configure it at the
 > **reverse proxy** in front of Crowi (e.g. nginx), not in Crowi itself.
@@ -131,7 +144,8 @@ propagation alone.
 
 How people sign in, and who can create an account.
 
-- **Login methods**: The methods the login screen offers now. Email and password is always available. An external account such as Google joins this list and the login screen once its client ID and secret are saved in the plugin settings (`/admin/plugins`). See [Signing in with an external account](./federated-auth) for the setup and the environment variables it needs.
+- **Login methods**: The ways to sign in to this wiki: a row for email and password, a "Passkey" row when the wiki can use passkeys, and a row for each external account. Every external account whose plugin is installed is listed, each with an on/off switch. Only the ones that are set up and switched on appear on the login screen (a row that is not set up says so and links to the plugin settings). The client ID and secret are saved in the plugin settings (`/admin/plugins`). See [Signing in with an external account](./federated-auth) for the setup, the environment variables it needs and what switching off does.
+- **Ways to register**: "Email and password, or an external account" (the default) or "External accounts only". With external accounts only, the registration page shows just the external account buttons and the login screen folds the password fields. Accepting an invitation, signing in for existing users and creating the first administrator are unchanged. It cannot be chosen while no external account is usable. While [password sign-in is limited to administrators](#limiting-password-sign-in-to-administrators), it is fixed to "External accounts only".
 - **Registration mode (registrationMode)**: Controls how new users register.
   - `Open` — anyone can register; usable right after email confirmation.
   - `Restricted` — anyone can apply, but an **administrator must approve** the
@@ -150,7 +164,80 @@ How people sign in, and who can create an account.
   - `@example.com` — any local-part at that domain
   - `example.com` — that domain or any subdomain of it
 
+With external accounts only, the `Restricted` mode still waits for approval and the `Closed` mode still refuses registration through an external account. In the `Open` mode with an empty whitelist, anyone with an external account can register.
+
 The registration mode and the whitelist apply both to sign-up with an email address and password and to a first sign-in with an external account. The confirmation email is sent only for the former.
+
+### Limiting password sign-in to administrators
+
+On the Authentication page, the **Password sign-in** card offers "Available to everyone" (the default) or "Administrators only". With "Administrators only", administrators still sign in with a password as before (including the code if they have two-step verification), and everyone else signs in with an external account or a passkey. Saving it closes no existing sign-ins, personal access tokens, authorized apps, CLI or MCP connections, and deletes no passwords. The change is kept in the security record.
+
+#### When it can be saved
+
+Switching from "everyone" to "administrators only" needs both of these.
+
+- At least one external account is usable, or passkeys are usable on this wiki.
+- Every active administrator has a password. If some do not, the card shows how many. Have them set one from "Forgot your password?" on the sign-in screen first (this needs mail to be configured).
+
+Saving it **also fixes Ways to register to "External accounts only"** (even on a wiki with passkeys and no usable external account; invitations still work). The lock lasts only while password sign-in is limited, and going back to "everyone" does not change the registration setting back. While it is limited, you cannot make someone without a password an administrator.
+
+Before switching, check the card's count of active non-administrators with neither an external account nor a passkey, and tell them what will happen.
+
+#### What happens to people
+
+- **Someone with an external account or a passkey** is refused even with the correct password, and is shown the methods they can use.
+- **Someone with neither** can sign in with their password, but is taken to the sign-in method setup screen and can do nothing else until they link an external account or register a passkey. If they use two-step verification, they enter their password and code for this too. Afterwards they go on to the screen they were opening. Required two-step verification is not asked of them here. Sign-ins made by accepting an invitation, activating an account or resetting a password are treated the same way.
+- Administrators get a normal sign-in from an invitation, an activation or a password reset. For anyone else who already has a usable external account or a passkey, accepting an invitation or activating an account does not sign them in, and they are told to sign in with that method. On a password reset only a usable external account counts: the password is changed without signing them in. A reset removes every passkey, so someone who only had a passkey lands on the setup screen.
+
+#### If no external account is usable
+
+If a plugin or credential problem leaves no usable external account, the setting stays at "administrators only" and the card shows a warning. Where passkeys are usable, passkey sign-in and invitations keep working. If neither is usable, non-administrators cannot newly sign in to use the wiki (existing sign-ins and tokens keep working), so fix the external account or switch back to "everyone". While password sign-in is limited, the last usable external account cannot be switched off. When you switch off one of several, the confirmation shows how many people would have no way to sign in and how many would have to set up a method at their next sign-in.
+
+#### Restoring someone who lost a passkey device or an external account
+
+The setting never loosens by itself.
+
+- **Passkey**: **Remove two-step verification** under [Users](#users) removes their passkeys (no mail needed; it also removes the authenticator app and backup codes). Someone with a password and no other usable method sets one up again at their next sign-in. With mail available, resetting the password from "Forgot your password?" removes every passkey too.
+- **External account**: unlink it from the row menu under [Users](#users). For someone with a password this needs no mail.
+- **Someone without a password**: with mail and `CLIENT_URL` configured, they can set one from the reset mail and get back in (unlinking has the same requirement). **On a wiki that cannot send mail there is no way to restore them.** Set up mail first.
+
+#### Getting back in as an administrator
+
+Administrators can always use their password, so a broken external account or passkey does not lock them out. An administrator may still have no password after being reactivated from suspension, or after another administrator reset their password. If the card warns about it, sign in with an external account or a passkey, or set a password from the reset mail. If the saved value is damaged and cannot be read, the card offers a button to set it back to "everyone".
+
+#### Multiple API replicas
+
+When you upgrade to this version, **stop every api replica and then start the new version**. An old replica in a mixed deployment does not know about this limit. Without Redis, also restart every replica after changing the setting.
+
+### Requiring two-step verification
+
+Turn on **Require two-step verification for everyone who signs in with a password** on the Authentication page to make it mandatory for password sign-ins (off by default).
+
+Before turning it on, check the following.
+
+- **Tell your users**: once it is on, people who have not set it up are taken to the setup screen at once. An open editor keeps its text and asks for the setup in a dialog, but input typed in the few seconds between the connection closing and the editor becoming read-only, and other unfinished input, can be lost. Ask people to save first.
+- **Your own two-step verification and backup codes**: it must be on for your account, and you must have confirmed that your backup codes are saved.
+- **The encryption key and HTTPS**: `CROWI_ENCRYPTION_KEY` has to be set. Serve the wiki over HTTPS in production, or people cannot finish the setup.
+- **How many people**: the page shows the number of active accounts that have a password and no two-step verification.
+
+Turning it on also needs a sign-in within the last five minutes; you can sign in again on the same page. Turning it off has no conditions.
+
+What your users see:
+
+- Someone who signs in with a password and has not set it up is taken to the setup screen and can do nothing else until they finish, then goes on to the screen they were opening. The same applies to sign-ins made by accepting an invitation, activating an account or resetting a password.
+- Sign-ins with a passkey or an external service are not asked. Personal access tokens, authorized apps, the CLI and MCP keep working.
+- While it is on, two-step verification cannot be turned off. The authenticator app can still be set up again (remove it and enroll right away).
+- Open collaborative editing, presence and notification connections of a password sign-in that has not set it up are closed (editing and notifications within 15 seconds, presence within about 75 seconds).
+
+If someone loses their device and there is another administrator, use **Remove two-step verification** under [Users](#users); the person sets it up again at the next sign-in. Otherwise use [`mfa disable`](#recovering-an-account-locked-out-of-two-factor-authentication-mfa-disable).
+
+To stop requiring it, switch it off on the Authentication page. If the only administrator is locked out and cannot use the admin settings, run this on the server and then **restart every api process**.
+
+```bash
+crowi-admin mfa require-off
+```
+
+The command only writes the setting in the database. It does not connect to Redis, and it works after `CROWI_ENCRYPTION_KEY` was lost.
 
 ## AI integrations
 
@@ -192,10 +279,11 @@ Inviting, resetting a password and resending an invite need [mail to be configur
 | Edit profile | Change a user's display name and email address |
 | Admin permission | Grant or revoke admin permission |
 | Status change | Activate (ACTIVE) or suspend (SUSPENDED) a user |
-| Reset password | Mail an **active** user a password-reset link (valid for 1 hour, single use). Their current password stops working as soon as it is sent. Neither a password nor the link is shown to the administrator. Suspended, pending and invited users cannot be sent one, and neither can you yourself (change your own password in your personal settings). It is also refused while `CLIENT_URL` is not set on the server |
+| Reset password | Mail an **active** user a password-reset link (valid for 1 hour, single use). Their current password stops working and **every passkey is removed** as soon as it is sent. Neither a password nor the link is shown to the administrator. Suspended, pending and invited users cannot be sent one, and neither can you yourself (change your own password in your personal settings). It is also refused while `CLIENT_URL` is not set on the server |
+| Remove two-step verification | Removes the authenticator app, backup codes and every passkey of someone who, for example, lost both their phone and their backup codes. Each row of the user list shows whether two-step verification is on, whether the backup codes were saved and how many passkeys there are. Before you run it, confirm by phone or in person that the request comes from the account's owner, and write a reason (it is kept in the security record; do not put secrets in it). If you have not signed in within the last 5 minutes, you sign in again inside the dialog. **Removed**: the authenticator app, backup codes and passkeys. They are signed out on every device, their personal access tokens and authorized apps stop working, and password reset links already sent stop working. **Kept**: the password, the account status, admin permission and linked external accounts. They are notified by email (if it cannot be sent, the screen says so; let them know another way). You cannot use it on your own account |
 | Resend invite | Resend the invitation email to an **INVITED** user (a fresh invite token is issued) |
 | Delete | Physically remove an **INVITED** user (users who have ever activated cannot be deleted) |
-| View / unlink a federated identity | A row shows that provider's brand mark when the account is linked to an external provider, and the row menu can unlink it. If the target is an active user with no password, unlinking also mails them a password-reset link and signs them out (the unlink is refused unless both mail and `CLIENT_URL` are configured). Otherwise refused are **unlinking your own identity** and **an instance with password sign-in disabled** |
+| View / unlink a federated identity | A row shows that provider's brand mark when the account is linked to an external provider, and the row menu can unlink it. If the target is an active user with no password, unlinking also mails them a password-reset link and signs them out (the unlink is refused unless both mail and `CLIENT_URL` are configured). Otherwise only **unlinking your own identity** is refused |
 
 ### How suspended and deleted users appear
 
@@ -227,7 +315,9 @@ are hidden).
 
 Clicking "Resend invite" issues a new invite token and resends the invitation email. The invite token is valid for **7 days**. There is no need to explicitly invalidate the old token — the status check on acceptance prevents a double acceptance. A send failure surfaces an inline error.
 
-> **Note**: An admin-initiated password reset **signs that account out of every existing login session and disables its current password** at the moment the link is sent, so when you suspect an account has been taken over the reset is itself what evicts the intruder. The user gets back in by setting a new password from the link in the mail. The reset also kills password-reset links already mailed to the user, and an email-address change they requested but have not confirmed yet (they can request it again after signing in). If the mail cannot be sent, reset again, or have the user use "Forgot your password?" on the sign-in screen. **Personal access tokens and OAuth-connected apps are revoked when the user uses the link to set the new password**. If you need them cut off before that, set the account's status to **SUSPENDED**: a suspended user's requests are refused whatever credential they present.
+> **Note**: An admin-initiated password reset **signs that account out of every existing login session and disables its current password** at the moment the link is sent, so when you suspect an account has been taken over the reset is itself what evicts the intruder. The user gets back in by setting a new password from the link in the mail. The reset also kills password-reset links already mailed to the user, and an email-address change they requested but have not confirmed yet (they can request it again after signing in). Two-factor authentication and backup codes stay as they are. If the mail cannot be sent, the password and passkeys are already disabled: fix the mail setup and reset again, or have the user use "Forgot your password?" on the sign-in screen. **Personal access tokens and OAuth-connected apps are revoked when the user uses the link to set the new password**. If you need them cut off before that, set the account's status to **SUSPENDED**: a suspended user's requests are refused whatever credential they present.
+
+Changing a user's email address from the admin panel signs that user out of every browser session and invalidates the password-reset links already sent. Personal access tokens, OAuth-connected apps (such as the CLI and the mobile app) and registered passkeys keep working, so whoever holds one of the passkeys can sign in again. To cut all of them off, set the account's status to **SUSPENDED**; to remove only the passkeys, reset the password.
 
 Password resets, external-account unlinks and email-address changes are recorded in the change history on the admin "Access" screen, with the administrator who did it, the target and the time. Cancelling a pending page creation is recorded in the same list.
 
@@ -360,6 +450,19 @@ When a permanent delete is refused for one of these reasons, nothing was changed
 
 When you switch a stage (activation arm), follow [Upgrading](./upgrade): stop every replica, repair every pending operation, apply the migration, and start the same build. Do not switch with an operation still pending repair. Running old and new builds side by side by skipping these steps leaves problems that only the procedure avoids.
 
+### A batch move that stopped
+
+A batch move (`crowi batch-move`, or `POST /pages/batch-moves`) hides the pages it is moving until it finishes, so a stopped one leaves them hidden. Try these in order.
+
+1. The person who ran it sends the same request again with the same Idempotency-Key (for the CLI, `crowi batch-move --resume <file>`).
+2. Run the recovery sweep (`POST /api/admin/access/recovery/sweep`). It picks the batch up once its 30-second lease has expired.
+3. Stop every api replica and run `resume-operation` with `crowi-admin access-repair` (see [Repairing what the recovery listing reports](./upgrade#repairing-what-the-recovery-listing-reports)).
+4. If it stops for the same reason, run `close-unproven-operation` in the same maintenance stop. Each page becomes visible where it is now, and who can read it does not change.
+
+A page whose permission fields were rewritten outside Crowi stays hidden. Settle it with `adopt-marker`, then close the operation again.
+
+After a batch has been closed, the person who ran it can return the pages that moved with the reverse table (`crowi batch-move --reverse <operationId>`), or write a table that moves the rest. Do not use `repoint-page` on the pages that stayed behind: it gives them the nearest parent's permissions and can make them public.
+
 ## Search
 
 A page to check the status of the search driver.
@@ -445,3 +548,78 @@ Read the `blocked` entries. Each one names the operation, the page and the path:
 The command is **deliberately not exhaustive**. Rewriting a page it cannot classify would risk damaging a page nobody asked it to touch, so it stops at telling you which one to look at.
 
 Grant changes and draft publishes do not move a path, so they are never part of this sweep.
+
+## Recovering an account locked out of two-factor authentication (mfa disable)
+
+A user who has lost both the authenticator device and the backup codes cannot sign in. Use **Remove two-step verification** in the row menu under [Users](#users) in the admin panel first. The command is for when the only administrator is locked out, or the admin panel cannot be reached. `crowi-admin mfa disable` removes two-factor authentication, backup codes and every passkey from that one account, including an account that only has passkeys (one with neither is left unchanged). The password and linked external accounts stay. It is also the way back after `CROWI_ENCRYPTION_KEY` was lost or changed, when authenticator codes no longer verify.
+
+```bash
+crowi-admin mfa disable --user alice@example.com --reason "lost phone, identity checked by phone"
+```
+
+### Before you run it
+
+This command bypasses two-factor authentication, so treat a request for it as a request to take over the account.
+
+- Confirm through a separate channel that the person asking is the owner of the account.
+- Check that the account shown in the confirmation prompt is theirs.
+- Check that they can sign in with their password, or have a way to reset it. The command does not change the password.
+- Check that two-factor authentication really is what stops them.
+- Tell them that all their sessions and API credentials will stop working.
+- Do not put secrets in `--reason`. It is stored in the security event.
+
+### Command, flags and exit codes
+
+| Flag | What it does |
+| --- | --- |
+| `--user <identifier>` | Required. A user id, email address or username (case-insensitive) |
+| `--reason <text>` | Required. 1 to 500 characters |
+| `--yes` | Skip the confirmation prompt. Needed when stdin is not a terminal |
+| `--json` | Print the result as one line of JSON. It does not skip the confirmation |
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | The account has no two-factor authentication now: it was removed, or there was none (nothing is changed then) |
+| `1` | Refused or failed: no such user, confirmation declined, no terminal, initialization failure, unexpected error |
+| `2` | Invalid input: a blank `--user` or `--reason`, or a `--reason` over 500 characters |
+
+The `--json` line has an `outcome` of `reset`, `no-two-factor`, `refused`, `invalid` or `failed`. A missing required flag is reported before the command starts and prints no JSON.
+
+A failure prints a fixed message only, never the underlying error. On an initialization failure, check that:
+
+- `SECRET_TOKEN` and `MONGO_URI` are set in this command's environment to the same values the api uses
+- MongoDB is reachable from here
+- `CROWI_ENCRYPTION_KEY` is not a malformed value. A lost or different key is fine, but a value that is not a valid key stops the start. Empty it for this run only: `CROWI_ENCRYPTION_KEY= crowi-admin mfa disable ...`
+
+On `mfa disable failed.`, run the same command again.
+
+### What happens afterwards
+
+- The account's web sessions, personal access tokens, OAuth tokens and pending password recoveries are rejected immediately. Open realtime connections (the editor, presence, notifications) close within 15 seconds.
+- Password reset links already sent to the account stop working too. If the user needs to reset their password, request a new link after running the command.
+- The user signs in with their password as before, without a second factor, and can set up two-factor authentication again from `/me`.
+- Linked external accounts (Google and so on) stay and can still sign in. The command names the ones that remain (`linkedProviders` with `--json`; `null` if they could not be read). Unlink any the owner does not recognize from the row menu under [Users](#users).
+- When passkeys were removed, the command prints their number and tries to notify the owner by mail (`passkey notice: sent` or `unavailable`). The reset succeeds either way, also when mail or the encryption key is not working.
+- A `two_factor.admin_reset` security event is recorded with your reason. The command prints `audit: recorded` or `audit: not recorded`; the removal stands either way.
+
+### No downtime needed
+
+Run it while the api is up. Redis is not used, and no Crowi administrator account is required, so the only administrator can be recovered this way too.
+
+### If it stops partway
+
+The removal is a single update of the user. If the process dies before it, nothing has changed. If it dies after it, the removal is in effect but the security event may be missing. Running the command again then reports that two-factor authentication is not enabled, changes nothing and records no event.
+
+## Going back to a version without passkeys (mfa purge-passkeys)
+
+An older build does not know about passkeys: resetting a password there does **not** revoke them, and they would come back after upgrading again. Remove them all before you start an older version.
+
+1. Tell users that every passkey will be removed, and make sure they can still sign in: a password, two-factor codes or backup codes, mail for a password reset, or an external sign-in.
+2. Stop **every** api replica.
+3. With the **new** version's CLI, run `crowi-admin mfa purge-passkeys --yes` (add `--json` for one line of JSON).
+4. Check that the exit code is `0` and that both `remainingPasskeys` and `remainingChallenges` are `0`.
+5. Start the older version.
+
+The command removes the keys of every account, whatever its status or address, and the pending passkey challenges, and ends the web sessions of the accounts that had keys. Passwords, two-factor settings, backup codes and linked external accounts stay. Everyone has to register again after you upgrade.
+
+Exit code `1` means it did not finish (including an interruption): run it again, or stay on a version that knows passkeys. Exit code `2` means an invalid option. Do not start an older version before the purge completes. Run it again after restoring a backup or importing a database that may hold keys.

@@ -64,6 +64,7 @@ const listedUser = (id: string, name: string, username: string) => ({
   createdAt: '2026-09-01T00:00:00.000Z',
   linkedProviders: [],
   home: { state: 'done', code: null },
+  twoFactor: { enabled: false, passkeyCount: 0, backupCodesSaved: null },
 });
 const role = (id: string, displayName: string, membership: 'explicit' | 'implicit-all', memberCount = 0) => ({
   ownership: { kind: 'unowned' } as Record<string, unknown>,

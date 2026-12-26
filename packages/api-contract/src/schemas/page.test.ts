@@ -135,6 +135,21 @@ describe('schemas/page', () => {
       }
     });
 
+    it('accepts a row with a backlinkCount of zero or more and refuses a negative or fractional one', () => {
+      const listing = (row: Record<string, unknown>) => ({
+        pages: [{ ...basePage, access: null, ...row }],
+        pager: { prev: null, next: null, offset: 0 },
+        total: 1,
+        portalPathOccupied: false,
+      });
+      for (const row of [{}, { backlinkCount: 0 }, { backlinkCount: 3 }]) {
+        assert.equal(ListPagesResponseSchema.safeParse(listing(row)).success, true, JSON.stringify(row));
+      }
+      for (const backlinkCount of [-1, 1.5, '2', null]) {
+        assert.equal(ListPagesResponseSchema.safeParse(listing({ backlinkCount })).success, false, String(backlinkCount));
+      }
+    });
+
     it('keeps appliedPathPrefix optional on the response', () => {
       const base = { pages: [], pager: { prev: null, next: null, offset: 0 }, total: 0, portalPathOccupied: false };
       assert.equal(ListPagesResponseSchema.safeParse(base).success, true);

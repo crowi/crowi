@@ -79,6 +79,44 @@ ChatGPT and Claude.ai can now connect over OAuth (see [AI integrations](./ai-int
 
 Existing OAuth client records are migrated automatically at boot, with nothing extra for the operator to do. External connections are off by default, so upgrading alone does not open the wiki to them.
 
+### The release that added two-step verification
+
+<Callout type="warn">
+  **Once users have turned two-step verification on, do not go back to a version without it.** An older version does not ask for a code, so those accounts can be signed in to with the password alone.
+</Callout>
+
+If you have to go back, revoke credentials **before rolling back** and **again after upgrading to a version that has it**. Every user signs in again, and personal access tokens and authorized apps have to be recreated or reconnected.
+
+1. Stop every replica.
+2. Set `SECRET_TOKEN` to a new value (and `WS_TOKEN_SECRET` to the same value if you set it), identical on every replica. This ends web sessions and OAuth access tokens already issued.
+3. Revoke personal access tokens and OAuth refresh tokens in MongoDB.
+
+```js
+db.personalaccesstokens.updateMany({ revokedAt: null }, { $set: { revokedAt: new Date() } })
+db.oauthrefreshtokens.updateMany({ revokedAt: null }, { $set: { revokedAt: new Date() } })
+```
+
+4. Start.
+
+### The release that added passkeys
+
+Passkey sign-in is available as soon as you upgrade (see "Passkeys" in [Deployment](./deployment) for the conditions on the public URL).
+
+1. **Stop every api replica**, then start web and api together on the same version. Do not replace them one at a time.
+2. The indexes that passkey storage needs are created automatically by a boot-time migration (`user-passkey-indexes`) before the server listens; there is nothing to run. If it fails, boot fails and the log names the index.
+3. Ask people to reload any tab they had open from before the upgrade.
+
+A replica left on the old version cannot answer passkey sign-in, and a password reset completed on it (or a similar action) leaves passkeys usable. Always replace all replicas together.
+
+To go back to a version without passkeys, delete every passkey **before** starting the old version, following "Going back to a version without passkeys" in [Admin](./admin).
+
+### The release that added switches for external accounts
+
+The admin "Authentication" page can now switch each external account on or off and limit registration to external accounts. Upgrading alone changes nothing. For what stays in place when you switch one off, and how to undo it, see [Signing in with an external account](./federated-auth).
+
+- **Stop every api replica**, then start web and api together on the same version. A replica left on the old version still accepts sign-in with an external account you switched off.
+- The settings carried over from v1 that require an external login or stop password sign-in are no longer read. On a database migrated from v1 where they were on, users with a password can now unlink accounts, and passkeys become available.
+
 ### A release that bumps the renderer version
 
 Rendered page output is stored on the revision and reused only when the renderer version that produced it matches the running one exactly. After a bump, older pages are re-rendered on every read and the result is not stored. Rebuild the stored output once, **immediately after** deploying.

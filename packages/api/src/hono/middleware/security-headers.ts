@@ -14,10 +14,10 @@ import type { MiddlewareHandler } from 'hono';
  * app-wide rather than on the attachment routes alone because sniffing is never
  * wanted on any response this API produces.
  *
- * A `Content-Security-Policy` is deliberately NOT set here: the editor's
- * `renderMdast` path intentionally allows dangerous HTML (`iframe` / `script` /
- * `style` / `foreignObject` are in its known-tags list), so a CSP needs its own
- * design pass rather than riding along with this middleware.
+ * No `Content-Security-Policy` is set here: the app documents get theirs from the
+ * web app (`packages/web/src/proxy.ts`), on top of the HTML sanitizer
+ * (`@crowi/api-contract`'s `sanitizeWebHast`), and the attachment routes set
+ * their own.
  */
 export const createSecurityHeaders = (): MiddlewareHandler => async (c, next) => {
   await next();

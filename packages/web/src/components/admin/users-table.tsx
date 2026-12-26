@@ -31,6 +31,7 @@ export type UserRowActionKind =
   | 'activate'
   | 'suspend'
   | 'reset-password'
+  | 'reset-two-factor'
   | 'update-email'
   | 'unlink-identity'
   | 'retry-home'
@@ -90,6 +91,19 @@ function statusPillClass(status: number | undefined): string {
     default:
       return 'bg-muted text-muted-foreground';
   }
+}
+
+/** Which second factors an account has. Not shown for accounts that are invited or deleted. */
+function TwoFactorCell({ user }: { user: AdminUserListItem }) {
+  if (user.status === UserStatusEnum.INVITED || user.status === UserStatusEnum.DELETED) return null;
+  const { enabled, passkeyCount, backupCodesSaved } = user.twoFactor;
+  return (
+    <div className="mt-1 text-xs text-muted-foreground whitespace-nowrap" data-testid="user-two-factor">
+      <p>{enabled ? m['admin.users.two_factor.status_on']() : m['admin.users.two_factor.status_off']()}</p>
+      {backupCodesSaved !== null && <p>{backupCodesSaved ? m['admin.users.two_factor.codes_saved']() : m['admin.users.two_factor.codes_unsaved']()}</p>}
+      <p>{m['admin.users.two_factor.passkey_count']({ count: passkeyCount })}</p>
+    </div>
+  );
 }
 
 /**
@@ -216,6 +230,7 @@ function RowActionMenu({ user, isSelf, providerLabels, onAction, mailUnavailable
   // A federated identity locks the email to the IdP-verified address — the
   // admin has to unlink first (spec: "変更が必要な場合は先に連携を解除します").
   const hasLinkedIdentity = user.linkedProviders.length > 0;
+  const hasSecondFactor = user.twoFactor.enabled || user.twoFactor.passkeyCount > 0;
 
   // Invited (never-activated) users have a deliberately minimal menu: the only
   // meaningful operations are correcting the invite email or removing the
@@ -266,6 +281,15 @@ function RowActionMenu({ user, isSelf, providerLabels, onAction, mailUnavailable
         >
           {m['admin.users.action.reset_password']()}
         </DropdownMenuItem>
+        {hasSecondFactor && (
+          <DropdownMenuItem
+            disabled={isSelf}
+            title={isSelf ? m['admin.users.action.self_disabled_hint']() : undefined}
+            onSelect={() => !isSelf && onAction({ kind: 'reset-two-factor', user })}
+          >
+            {m['admin.users.two_factor.menu']()}
+          </DropdownMenuItem>
+        )}
         <DropdownMenuSeparator />
         {user.admin ? (
           <DropdownMenuItem
@@ -332,6 +356,7 @@ export function UsersTable({ users, pager, onPageChange, onAction, currentUserId
     <div className="space-y-4">
       <div className="text-muted-foreground text-sm">{m['admin.users.pager_total']({ total: pager.total })}</div>
 
+      {/* `relative` keeps the screen-reader-only text of wide rows inside this scroll box instead of widening the page. */}
       <div className="relative overflow-x-auto rounded-md border">
         <table className="w-full text-sm">
           <thead className="bg-muted/50">
@@ -357,6 +382,7 @@ export function UsersTable({ users, pager, onPageChange, onAction, currentUserId
                     {formatStatus(user.status)}
                   </span>
                   <HomeStateCell user={user} onAction={onAction} />
+                  <TwoFactorCell user={user} />
                 </td>
                 <td className="px-4 py-3">
                   {user.admin && (

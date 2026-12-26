@@ -7,6 +7,7 @@ import { readAuthorizationOperationByIdentity, readAuthorizationOperationPrimary
 import { readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
 import * as roleModel from 'src/models/role';
 import { assessManagerLoss, compareAndSetRoleIds, readUserAuthorizationState } from 'src/models/user-authorization-state';
+import { raiseApiCredentialVersion } from 'src/service/api-credential-version';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import {
   binding,
@@ -347,6 +348,25 @@ describe('access change approval (service)', () => {
       const row = await readAccessChangePlan(crowi, new Types.ObjectId(plan.planId));
       // The token id names nothing: the token was revoked (or never existed) by the time of the review.
       expect(refusalOf(await reviewAccessChange(crowi, principal(alice._id), row as AccessChangePlanDocument)).code).toBe('PLAN_STALE');
+    });
+
+    it('refuses a plan proposed with a personal access token once the API credential version is raised', async () => {
+      const alice = await makeUser(crowi);
+      const bob = await makeUser(crowi);
+      const { pageId } = await ownedPage([binding('user', alice._id, 'manage'), binding('user', bob._id, 'read')]);
+      const Pat = crowi.model('PersonalAccessToken');
+      const { tokenHash } = Pat.generateToken();
+      const scopes = ['page-access:propose' as const, 'pages:read' as const];
+      const token = await Pat.create({ tokenHash, userId: alice._id, name: 'plan', scopes, apiCredentialVersion: 1 });
+      const plan = await propose(
+        principal(alice._id, { credential: { kind: 'pat', tokenId: token._id.toString(), scopes } }),
+        replace(pageId, [binding('user', alice._id, 'manage')]),
+      );
+
+      await review(principal(alice._id), plan);
+      await raiseApiCredentialVersion(crowi, alice._id);
+      expect(refusalOf(await reviewAccessChange(crowi, principal(alice._id), await reload(plan))).code).toBe('PLAN_STALE');
+      await Pat.deleteMany({ userId: alice._id });
     });
 
     it('lets only the stored approver resume, and answers the stored failure of an admission refusal without calling the domain', async () => {

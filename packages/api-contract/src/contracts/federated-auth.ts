@@ -47,10 +47,12 @@ import {
  * both collapse to the protocol-relative `//evil.example` this schema is
  * meant to reject, even though neither literally starts with `//`.
  */
-const ContinuePathSchema = z
+export const ContinuePathSchema = z
   .string()
   .regex(/^\/(?!\/)[^\\\x00-\x1F\x7F]*$/, 'continue must be a local path starting with a single "/" and contain no backslash or control characters')
   .max(2000, 'continue must be at most 2000 characters');
+
+import { TwoFactorFactorRequestSchema, TwoFactorSelfServiceErrorSchema } from '../schemas/me-two-factor';
 
 export const listFederatedProvidersRoute = createRoute({
   method: 'get',
@@ -141,6 +143,14 @@ export const startProviderLinkRoute = createRoute({
   summary: 'Mint an IdP authorization URL + flow-specific state cookie for the current web session (stage 1 of 3)',
   request: {
     params: z.object({ name: z.string() }),
+    body: {
+      required: false,
+      description:
+        '`factor` (the current password and a second factor) is needed when the account has two-factor on, and ignored otherwise. `continuePath` is where to go once a sign-in method setup is done (default `/`).',
+      content: {
+        'application/json': { schema: z.object({ factor: TwoFactorFactorRequestSchema.optional(), continuePath: ContinuePathSchema.optional() }) },
+      },
+    },
   },
   responses: {
     200: {
@@ -149,8 +159,20 @@ export const startProviderLinkRoute = createRoute({
     },
     400: {
       description:
-        'The signed link-state cookie value would exceed its per-cookie byte limit, or the aggregate Cookie-header admission budget cannot be satisfied even after pruning — no Set-Cookie or authorizationUrl is returned.',
+        'The current password or verification code is wrong, the signed link-state cookie value would exceed its per-cookie byte limit, or the aggregate Cookie-header admission budget cannot be satisfied even after pruning — no Set-Cookie or authorizationUrl is returned.',
       content: { 'application/json': { schema: ApiErrorSchema } },
+    },
+    409: {
+      description: 'Two-factor is on and no confirmation was sent, or the account has no password to confirm with',
+      content: { 'application/json': { schema: TwoFactorSelfServiceErrorSchema } },
+    },
+    429: {
+      description: 'Too many verification attempts',
+      content: { 'application/json': { schema: TwoFactorSelfServiceErrorSchema } },
+    },
+    503: {
+      description: 'Secret encryption is not available',
+      content: { 'application/json': { schema: TwoFactorSelfServiceErrorSchema } },
     },
     401: {
       description: "Authentication required (credential missing/invalid — resolved by middleware before this route's own validation)",
@@ -292,7 +314,8 @@ export const unlinkAuthProviderRoute = createRoute({
       content: { 'application/json': { schema: ApiErrorSchema } },
     },
     409: {
-      description: 'Refused: password auth is disabled instance-wide, or this user has no password set',
+      description:
+        'Refused: this user has no password set (PASSWORD_REQUIRED), or it is the last sign-in method while password sign-in is limited to administrators (LAST_SIGN_IN_METHOD_REQUIRED)',
       content: { 'application/json': { schema: UnlinkAuthProviderErrorSchema } },
     },
     500: {

@@ -295,6 +295,28 @@ describe('util/federated-auth-state', () => {
     });
   });
 
+  describe('sign-in method setup links', () => {
+    const util = createFederatedAuthStateUtil({ node_env: 'test' });
+    const payload = { flow: 'link' as const, state: generateLinkStateValue(), provider: 'google', userId: 'u', authVersion: 0 };
+
+    test('carries the destination and the setup flag through the signed state', () => {
+      const value = util.issueLink({ ...payload, continuePath: '/oauth/authorize?a=1', signInSetup: true }, 1000);
+      expect(util.verifyLink(value, { state: payload.state, provider: 'google' }, 2000)).toMatchObject({
+        continuePath: '/oauth/authorize?a=1',
+        signInSetup: true,
+      });
+    });
+
+    test('lands a setup on its own screen with the destination, and an ordinary link on /me', () => {
+      const web = 'https://web.example.com';
+      const setup = { signInSetup: true as const, continuePath: '/a b' };
+      expect(buildLinkCompletionUrl(web, 'google', 'c', setup)).toBe(`${web}/_sign-in-setup?provider=google&continue=%2Fa+b&link_completion=c`);
+      expect(buildLinkFailureUrl(web, 'google', { ...setup, continuePath: '/' })).toBe(`${web}/_sign-in-setup?provider=google&link=link_failed`);
+      expect(buildLinkCompletionUrl(web, 'google', 'c', { continuePath: '/a' })).toBe(`${web}/me?provider=google&link_completion=c`);
+      expect(buildLinkFailureUrl(web, 'google')).toBe(`${web}/me?provider=google&link=link_failed`);
+    });
+  });
+
   describe('issueLink / verifyLink (link state cookie)', () => {
     const basePayload = () => ({
       flow: 'link' as const,
@@ -302,6 +324,7 @@ describe('util/federated-auth-state', () => {
       provider: 'google',
       userId: 'user-1',
       authVersion: 0,
+      continuePath: '/',
       codeVerifier: 'a-verifier',
       oidcNonce: 'a-nonce',
     });
@@ -441,7 +464,7 @@ describe('util/federated-auth-state', () => {
       const test = util.issueTest(value);
       const expected = { state: value.state, provider: 'discord' };
       const signIn = util.issue({ state: value.state, provider: 'discord', continuePath: '/', handoffJkt: 'jkt' });
-      const link = util.issueLink({ ...value, flow: 'link' }, Date.now());
+      const link = util.issueLink({ ...value, flow: 'link', continuePath: '/' }, Date.now());
 
       expect(util.verify(test, 'discord')).toBeNull();
       expect(util.verifyLink(test, expected, Date.now())).toBeNull();
@@ -476,7 +499,7 @@ describe('util/federated-auth-state', () => {
 
     function issueNamedLinkCookie(util: ReturnType<typeof makeUtil>, now: number, provider = 'google'): { name: string; token: string; state: string } {
       const state = generateLinkStateValue();
-      const value = util.issueLink({ flow: 'link', state, provider, userId: 'user-1', authVersion: 0 }, now);
+      const value = util.issueLink({ flow: 'link', state, provider, userId: 'user-1', authVersion: 0, continuePath: '/' }, now);
       const name = linkCookieNameFor(state) as string;
       return { name, token: `${name}=${value}`, state };
     }

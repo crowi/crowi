@@ -10,6 +10,7 @@
 import { API_SURFACE_VERSION, type AppInfoResponse, type Capability, DYNAMIC_CAPABILITIES, getAppInfoRoute, STATIC_CAPABILITIES } from '@crowi/api-contract';
 
 import { resolveArtifactPolicySnapshot } from 'src/artifact/policy';
+import { readPasswordSignInScope, readRegistrationMethods } from 'src/auth/sign-in-policy';
 import type Crowi from 'src/crowi';
 import { readRequestAuthority } from 'src/service/page-authorization-evaluator';
 import { isHtmlSanitizationEnabled, isLinkCardEnabled } from 'src/util/admin-config';
@@ -83,7 +84,10 @@ export const registerAppRoutes = (app: CrowiRouteApp, crowi: Crowi) =>
     // lives in `POST /auth/register` (403 REGISTRATION_CLOSED); the web
     // may fail-open on this flag.
     const registrationMode = config?.crowi?.['security:registrationMode'] as string | undefined;
-    const canSelfRegister = registrationMode !== 'Closed';
+    const externalOnly = readRegistrationMethods(crowi) === 'external-only';
+    let registration: AppInfoResponse['registration'] = externalOnly ? 'external-only' : 'open';
+    if (registrationMode === 'Closed') registration = 'closed';
+    const canSelfRegister = registration === 'open';
     // Version-skew / feature-detection signal for the @crowi/cli end-user
     // CLI (and any other client). `crowi.version` is the @crowi/api
     // package.json version read at boot.
@@ -115,10 +119,12 @@ export const registerAppRoutes = (app: CrowiRouteApp, crowi: Crowi) =>
         apiVersion: API_SURFACE_VERSION,
         capabilities: buildCapabilities(crowi),
         canSelfRegister,
+        registration,
         rendererStylesheets,
         artifactDelivery,
         authorityMode: readRequestAuthority(crowi).mode,
         htmlSanitizationEnabled: isHtmlSanitizationEnabled(crowi),
+        passwordSignIn: readPasswordSignInScope(crowi),
       } satisfies AppInfoResponse,
       200,
     );

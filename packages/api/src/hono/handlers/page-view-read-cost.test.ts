@@ -285,6 +285,23 @@ describe('GET /api/pages: database reads per page view', () => {
       if (mode === 'model') await asModel(run);
       else await cutover.withCutoverSnapshot(crowi, { mode }, run);
     });
+
+    it('model authority: a path_prefix listing runs the Like, Seen and Backlink aggregates and reads the same for 1 row and for 10', async () => {
+      await asModel(async () => {
+        const measured: Awaited<ReturnType<typeof measurePageList>>[] = [];
+        for (const limit of [1, ROWS]) {
+          clearVerifiedBindingsForTests(crowi);
+          const cold = await measurePageList({ path_prefix: `${LIST_PATH}child-`, limit });
+          expect(cold.body.pages).toHaveLength(limit);
+          expect(cold.body.pages.every((row: { backlinkCount: number }) => row.backlinkCount === 0)).toBe(true);
+          expect(cold.aggregates).toBe(3);
+          measured.push(cold);
+        }
+        const [one, many] = measured;
+        expect(many.byModelOp).toEqual(one.byModelOp);
+        expect({ total: many.total, reads: many.resolveReads }).toEqual({ total: one.total, reads: one.resolveReads });
+      });
+    });
   });
   describe('GET /api/user/:username and GET /api/pages/list?user=: database reads per profile and creator listing', () => {
     const ROOT = '/screen-read-cost';

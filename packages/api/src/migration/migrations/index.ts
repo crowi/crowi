@@ -1,5 +1,6 @@
 import type { MigrationDefinition } from '../types';
 import { activityUniqueIndexRekey } from './activity-unique-index-rekey';
+import { apiCredentialVersion } from './api-credential-version';
 import { enableModelAuthority, enablePageMarkerProducers, enableRevisionStaging } from './authorization-activation';
 import { authorizationBackfill, authorizationCompare, authorizationCutover, authorizationFreeze, authorizationPrepareCutover } from './authorization-cutover';
 import { collabLifecycleVersion } from './collab-lifecycle-version';
@@ -11,6 +12,8 @@ import { pageStatusDefault } from './page-status-default';
 import { relocateReservedApiPaths } from './relocate-reserved-api-paths';
 import { revisionPageRefBackfill } from './revision-page-ref-backfill';
 import { revisionsSchemaUnify } from './revisions-schema-unify';
+import { userMfaState } from './user-mfa-state';
+import { userPasskeyIndexes } from './user-passkey-indexes';
 import { userUniquePrepare } from './user-unique-prepare';
 import { wikilinkFormat } from './wikilink-format';
 import { wikilinkHtmlRecover } from './wikilink-html-recover';
@@ -47,4 +50,7 @@ export const allMigrations: MigrationDefinition[] = [
   authorizationCutover, // feature-rbac cutover (preflight, explicit --id only)
   activityUniqueIndexRekey, // feature-activity-index-rekey (boot)
   oauthClientSourceStatus, // feature-mcp-oauth-client-records (boot) — source / status on existing OAuth clients
+  apiCredentialVersion, // feature-api-credential-version (preflight, blocking) — stamp version 1 on users and API credential rows
+  userMfaState, // feature-totp-auth-core (boot) — explicit two-factor counters on users that predate them
+  userPasskeyIndexes, // feature-passkey-server (boot) — passkey unique indexes and the challenge TTL index
 ];

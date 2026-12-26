@@ -153,6 +153,16 @@ export const ALL_BOOT_STEPS: BootStep[] = [
     },
   },
   {
+    name: 'passkeyCapability',
+    layer: 'config',
+    // After the migrations, so the count of stored keys is read from indexed data.
+    after: ['config', 'models', 'bootMigrations'],
+    debugLabel: 'reportPasskeyCapabilityAtBoot',
+    run: async (crowi) => {
+      await crowi.reportPasskeyCapabilityAtBoot();
+    },
+  },
+  {
     name: 'relationUniqueIndexes',
     layer: 'config',
     // Only reachable once every blocking preflight migration has been
@@ -244,12 +254,21 @@ export const CLI_SKIP_STEPS: ReadonlySet<string> = new Set([
   // artifacts and reserves stdout for command output, not boot notes.
   'artifactPolicy',
   'bootMigrations',
+  // A server diagnostic, like `artifactPolicy`.
+  'passkeyCapability',
   'relationUniqueIndexes',
   'accessPolicyBootstrap',
   'seedOAuthClients',
   'mailer',
   'lru',
 ]);
+
+/**
+ * `initForCli({ withoutConfig: true })`: nothing reads the Config collection, so a deployment whose
+ * `CROWI_ENCRYPTION_KEY` was lost or changed still boots. `plugins` needs the config and `renderer`
+ * is only there for them, so both go with it.
+ */
+export const CLI_NO_CONFIG_SKIP_STEPS: ReadonlySet<string> = new Set([...CLI_SKIP_STEPS, 'config', 'renderer', 'plugins']);
 
 /**
  * Topologically sort `steps` by their `after` edges. Mirrors

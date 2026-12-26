@@ -1,0 +1,9 @@
+{{ t.passkeyRemoved.heading }}
+
+{{ t.passkeyRemoved.intro }}
+
+{{ t.passkeyRemoved.ignoreNote }}
+
+--
+{{ appTitle }}
+{{ appUrl }}

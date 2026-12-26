@@ -171,7 +171,7 @@ The tools a client sees after connecting to `/api/mcp`.
 | `crowi_search_pages` | Full-text search | `pages:read` |
 | `crowi_get_page` | Read a page body by path or id | `pages:read` |
 | `crowi_get_wiki_guidelines` | Read the wiki's page-organization guidelines, to decide where and under what name to create or move a page | `pages:read` |
-| `crowi_list_pages` | List pages under a path or by user | `pages:read` |
+| `crowi_list_pages` | List pages under a path, by user, or by literal path prefix | `pages:read` |
 | `crowi_list_child_pages` | List child pages | `pages:read` |
 | `crowi_get_page_history` | List a page's revisions | `pages:read` |
 | `crowi_get_revision` | Read the body of one revision | `pages:read` |
@@ -182,6 +182,9 @@ The tools a client sees after connecting to `/api/mcp`.
 | `crowi_create_page` | Create a page (optional `content_type`: `markdown` or `artifact`) | `pages:write` |
 | `crowi_update_page` | Update a page (optional `content_type`: `markdown` or `artifact`) | `pages:write` |
 | `crowi_rename_page` | Rename or move a page | `pages:write` |
+| `crowi_batch_move` | Preview or run a batch move by a mapping table | `pages:write` |
+| `crowi_batch_move_status` | Read where a batch move you ran stands | `pages:write` |
+| `crowi_batch_move_reverse` | Get the table that moves a finished batch of yours back | `pages:write` |
 | `crowi_delete_page` | Move a page to the trash (or delete it outright) | `pages:write` |
 | `crowi_revert_page` | Restore a page from the trash | `pages:write` |
 | `crowi_revert_to_revision` | Roll a page back to a past revision | `pages:write` |

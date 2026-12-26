@@ -343,6 +343,79 @@ Keep the following in mind when renaming:
 > when part of the destination is under a different access policy; in that
 > case, move those pages separately.
 
+## Moving many pages at once
+
+To reorganize an area, write a mapping table that says where each page or folder goes, and move everything in one batch. There is no screen for this: use the [command line](./cli#moving-many-pages-at-once-batch-move), an [AI tool](./mcp#moving-many-pages-at-once) or the HTTP API. It needs page access policies to be in effect on the server.
+
+### Tidying up one area
+
+Say `/old-team` holds a few pages and a folder that now belong under `/teams/platform`. Write this as `reorg.csv`:
+
+```csv
+source,to_path,include_descendants,create_redirect
+/old-team/onboarding,/teams/platform/onboarding,false,true
+/old-team/notes,/teams/platform/meeting-notes,false,true
+/old-team/runbooks,/teams/platform/runbooks,true,true
+```
+
+- Every row says where something goes **as the wiki looks before the batch**. Do not write a row against a path another row of the same table is about to create.
+- `include_descendants` moves the folder with everything under it. `create_redirect` leaves a redirect at the old path.
+- A batch takes up to 100 rows and moves up to 500 pages.
+- Only moves that leave everyone's access as it was are accepted. A move that would change who can read or edit a page is refused: move that page or folder on its own with the single-page move, which shows the access change first.
+
+Preview it, then run it. The preview changes nothing and reports every collision. Running the command shows the preview again and asks before it moves anything.
+
+```bash
+crowi batch-move reorg.csv --preview
+crowi batch-move reorg.csv
+```
+
+While the batch runs, the pages being moved cannot be opened, do not appear in lists or search, and cannot be edited. When it finishes, they appear at their new paths.
+
+When it finishes, the command prints how to move the pages back:
+
+```bash
+crowi batch-move --reverse <operationId>
+```
+
+### Moving a batch back
+
+Moving back is an ordinary batch. From a finished batch, Crowi builds a reverse table, and you preview, confirm and run it like any other table. Only the person who ran the batch can get its reverse table; anyone else has to write a table by hand. A batch that has not finished has to be continued or repaired first. A batch an administrator closed part-way can be reversed too: only the pages that did move are in the table.
+
+If you want to undo several batches, start with the newest.
+
+Each entry of the original batch is returned in one of these ways:
+
+- **As a folder.** A folder you moved goes back as a folder, together with the pages created in it since. Pages renamed inside it keep their current names. Pages edited since keep the edits.
+- **Page by page.** This happens when the entry moved single pages, when it moved a folder up one or more levels, when the folder's top page is no longer where the batch put it, or when other pages (possibly ones you cannot see) are also under the new path, for example because the destination already had pages. Only the pages the batch moved go back, so pages created since stay where they are, and pages renamed inside the folder are not returned.
+- **Not at all**, when no page of it can go back with a table.
+
+The notes on the table name what is left behind, among the pages you can read:
+
+| Page | What to do |
+| --- | --- |
+| Moved somewhere else since, in the trash, or already back | Nothing, or move it by hand |
+| Would have to move below its own path (it was moved up a level) | Move it back with `crowi mv` |
+| Belongs to an area with its own access settings (the page at its top, or one under it). A page with its own settings and nothing under it goes back normally | Move the folder back with `crowi mv --recursive` |
+| Belongs to two swapped folders that need more than 100 rows together | Move it through a temporary path with `crowi mv` |
+
+Pages that no longer exist or that you cannot see are not listed. They may stay at the new path, or move together with their folder. The preview can still refuse the table, for example when another page now holds an original path, or when permissions have changed since.
+
+One table holds up to 100 rows. A larger one is returned in parts: run the table, then get the next one with the same operation ID until none is left. The CLI does this for you. When moving back would move more than 500 pages (pages added to a folder since can do that), save the table, split its rows into several files and run them in order, or move one large folder back with `crowi mv --recursive`.
+
+A moved-back page replaces the redirect left at its original path, and no new redirect is left behind. To leave redirects, set `create_redirect` to `true` in a saved table before running it.
+
+### Links after moving back
+
+| Link | After moving back |
+| --- | --- |
+| To an original path | Opens the page that actually went back to that path. A redirect that a later, different move left at that path is gone too, so it no longer leads there. A page renamed inside a folder returns under its current name (`/a/x`, moved to `/b/x` and renamed to `/b/y`, goes back as `/a/y`), so a link to `/a/x` may not reach it |
+| By page ID (what the share button copies) | Works |
+| To a new path, created while the pages were there | Stops working. If another page returns to that path, it opens that page |
+| Relative links in a moved-back page | Resolve from its restored location. One written while the page was at the new location may point somewhere else |
+| To a redirect the original batch removed at its destination | Stays broken: it is not created again |
+| Redirect at the original path of a page that did not return | Stays, and keeps pointing at the batch's destination |
+
 ## Deleting a page
 
 Deletion in Crowi has two stages.

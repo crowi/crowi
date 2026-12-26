@@ -699,7 +699,8 @@ describe('Routes /api/user (Hono)', () => {
     });
 
     it.each(routes)('requires both profile:read and pages:read on %s', async (route) => {
-      const sign = (scopes: string[]) => createJwtUtil(crowi).signOauthAccessToken({ user: targetUser, scopes, clientId: 'crowi-cli' });
+      const sign = (scopes: string[]) =>
+        createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user: targetUser, scopes, clientId: 'crowi-cli' });
       expect((await get(route, TARGET_USERNAME, sign(['profile:read']))).status).toBe(403);
       expect((await get(route, TARGET_USERNAME, sign(['pages:read']))).status).toBe(403);
       expect((await get(route, TARGET_USERNAME, sign(['profile:read', 'pages:read']))).status).toBe(200);
@@ -794,7 +795,8 @@ describe('Routes /api/user (Hono)', () => {
     });
 
     it('requires both profile:read and pages:read', async () => {
-      const sign = (scopes: string[]) => createJwtUtil(crowi).signOauthAccessToken({ user: targetUser, scopes, clientId: 'crowi-cli' });
+      const sign = (scopes: string[]) =>
+        createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user: targetUser, scopes, clientId: 'crowi-cli' });
       expect((await getProfile(TARGET_USERNAME, sign(['profile:read']))).status).toBe(403);
       expect((await getProfile(TARGET_USERNAME, sign(['pages:read']))).status).toBe(403);
       expect((await getProfile(TARGET_USERNAME, sign(['profile:read', 'pages:read']))).status).toBe(200);
@@ -1123,7 +1125,12 @@ describe('Routes /api/user (Hono)', () => {
 
     describe('scope boundary (RFC-0010) — profile:read AND pages:read, tested against the real expanded URL', () => {
       it('403 INSUFFICIENT_SCOPE with a profile:read-only token', async () => {
-        const oauthToken = createJwtUtil(crowi).signOauthAccessToken({ user: subpagesOwner, scopes: ['profile:read'], clientId: 'crowi-cli' });
+        const oauthToken = createJwtUtil(crowi).signOauthAccessToken({
+          apiCredentialVersion: 1,
+          user: subpagesOwner,
+          scopes: ['profile:read'],
+          clientId: 'crowi-cli',
+        });
         const res = await request(app).get(`/api/user/${SUBPAGES_USERNAME}/subpages`).set('Authorization', `Bearer ${oauthToken}`);
         expect(res.status).toBe(403);
         expect(res.body.error.code).toBe('INSUFFICIENT_SCOPE');
@@ -1131,7 +1138,12 @@ describe('Routes /api/user (Hono)', () => {
       });
 
       it('403 INSUFFICIENT_SCOPE with a pages:read-only token', async () => {
-        const oauthToken = createJwtUtil(crowi).signOauthAccessToken({ user: subpagesOwner, scopes: ['pages:read'], clientId: 'crowi-cli' });
+        const oauthToken = createJwtUtil(crowi).signOauthAccessToken({
+          apiCredentialVersion: 1,
+          user: subpagesOwner,
+          scopes: ['pages:read'],
+          clientId: 'crowi-cli',
+        });
         const res = await request(app).get(`/api/user/${SUBPAGES_USERNAME}/subpages`).set('Authorization', `Bearer ${oauthToken}`);
         expect(res.status).toBe(403);
         expect(res.body.error.code).toBe('INSUFFICIENT_SCOPE');
@@ -1139,13 +1151,18 @@ describe('Routes /api/user (Hono)', () => {
       });
 
       it('200 with a token holding both profile:read and pages:read', async () => {
-        const oauthToken = createJwtUtil(crowi).signOauthAccessToken({ user: subpagesOwner, scopes: ['profile:read', 'pages:read'], clientId: 'crowi-cli' });
+        const oauthToken = createJwtUtil(crowi).signOauthAccessToken({
+          apiCredentialVersion: 1,
+          user: subpagesOwner,
+          scopes: ['profile:read', 'pages:read'],
+          clientId: 'crowi-cli',
+        });
         const res = await request(app).get(`/api/user/${SUBPAGES_USERNAME}/subpages`).set('Authorization', `Bearer ${oauthToken}`);
         expect(res.status).toBe(200);
       });
 
       it('200 with the umbrella read scope (implies both profile:read and pages:read)', async () => {
-        const oauthToken = createJwtUtil(crowi).signOauthAccessToken({ user: subpagesOwner, scopes: ['read'], clientId: 'crowi-cli' });
+        const oauthToken = createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user: subpagesOwner, scopes: ['read'], clientId: 'crowi-cli' });
         const res = await request(app).get(`/api/user/${SUBPAGES_USERNAME}/subpages`).set('Authorization', `Bearer ${oauthToken}`);
         expect(res.status).toBe(200);
       });
@@ -1154,7 +1171,7 @@ describe('Routes /api/user (Hono)', () => {
 
   it('user page, bookmarks and created pages need profile:read and pages:read', async () => {
     const tokenWith = (...scopes: ('profile:read' | 'pages:read' | 'read')[]) =>
-      createJwtUtil(crowi).signOauthAccessToken({ user: targetUser, scopes, clientId: 'crowi-cli' });
+      createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user: targetUser, scopes, clientId: 'crowi-cli' });
     const get = (path: string, token: string) => request(app).get(path).set('Authorization', `Bearer ${token}`);
 
     for (const path of [`/api/user/${TARGET_USERNAME}`, `/api/user/${TARGET_USERNAME}/bookmarks`, `/api/user/${TARGET_USERNAME}/pages`]) {
@@ -1326,7 +1343,7 @@ describe('Routes /api/user (Hono)', () => {
     describe('access, validation and failures', () => {
       const get = (token: string, query: Record<string, unknown> = {}) => request(app).get('/api/users').query(query).set('Authorization', `Bearer ${token}`);
       const oauth = (...scopes: ('profile:read' | 'pages:read' | 'read')[]) =>
-        createJwtUtil(crowi).signOauthAccessToken({ user: targetUser, scopes, clientId: 'crowi-cli' });
+        createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user: targetUser, scopes, clientId: 'crowi-cli' });
       // Only the member-list repository's count and page query: populate and by-id reads are not list queries.
       const listQueries = (records: { op: string; model: string; filter: Record<string, unknown> }[]) =>
         records.filter(

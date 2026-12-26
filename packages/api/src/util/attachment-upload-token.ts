@@ -17,6 +17,8 @@ export const ATTACHMENT_UPLOAD_TOKEN_TTL_SECONDS = 600;
 export interface AttachmentUploadTokenClaims {
   /** Issuing user id. */
   sub: string;
+  /** Issuer's `apiCredentialVersion`; the PUT refuses the URL once it moves. */
+  apiCredentialVersion: number;
   pageId: string;
   filename: string;
   /** Effective MIME resolved at issue time; the PUT stores exactly this. */

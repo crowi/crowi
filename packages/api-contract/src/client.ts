@@ -75,20 +75,25 @@
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { hc } from 'hono/client';
 import type { z } from 'zod';
+import { accessChangeApprovalRoutes } from './contracts/access-change-approval';
+import { accessChangePlanRoutes } from './contracts/access-change-plans';
+import { accessChangeRestoreRoutes } from './contracts/access-change-restore';
+import { accessRoleRoutes } from './contracts/access-roles';
 import { accessTokenRoutes } from './contracts/access-token';
 import { activationRoutes } from './contracts/activation';
 import { adminAccessRoutes } from './contracts/admin/access';
 import { adminAiIntegrationsRoutes } from './contracts/admin/ai-integrations';
 import { adminAppRoutes } from './contracts/admin/app';
 import { adminArtifactRoutes } from './contracts/admin/artifact';
-import { adminAuthRoutes } from './contracts/admin/auth';
 import { adminAuthProvidersRoutes } from './contracts/admin/auth-providers';
 import { adminAuthTestSignInRoutes } from './contracts/admin/auth-test-sign-in';
 import { adminMailRoutes } from './contracts/admin/mail';
 import { adminPageDeletionRoutes } from './contracts/admin/page-deletion';
+import { adminPasswordSignInRoutes } from './contracts/admin/password-sign-in';
 import { adminPluginsRoutes } from './contracts/admin/plugins';
 import { adminRolesRoutes } from './contracts/admin/roles';
 import { adminSearchRoutes } from './contracts/admin/search';
+import { adminSearchMissRoutes } from './contracts/admin/search-misses';
 import { adminSecurityRoutes } from './contracts/admin/security';
 import { adminStorageRoutes } from './contracts/admin/storage';
 import { adminUsersRoutes } from './contracts/admin/users';
@@ -107,33 +112,32 @@ import { federatedAuthRoutes } from './contracts/federated-auth';
 import { federatedRegistrationRoutes } from './contracts/federated-registration';
 import { installerRoutes } from './contracts/installer';
 import { inviteAcceptRoutes } from './contracts/invite-accept';
+import { mcpConnectionRoutes } from './contracts/mcp-connection';
 import { meRoutes } from './contracts/me';
+import { meTwoFactorRoutes } from './contracts/me-two-factor';
 import { notificationRoutes } from './contracts/notification';
 import { oauthRoutes } from './contracts/oauth';
 import { oauthSessionRoutes } from './contracts/oauth-session';
-import { mcpConnectionRoutes } from './contracts/mcp-connection';
-import { pageRoutes } from './contracts/page';
-import { accessChangeApprovalRoutes } from './contracts/access-change-approval';
-import { accessChangePlanRoutes } from './contracts/access-change-plans';
-import { accessChangeRestoreRoutes } from './contracts/access-change-restore';
-import { accessRoleRoutes } from './contracts/access-roles';
-import { selfAccessRoutes } from './contracts/self-access';
+import { batchMoveRoutes, pageRoutes } from './contracts/page';
 import { pageAccessRoutes } from './contracts/page-access';
 import { pageCollabRoutes } from './contracts/page-collab';
 import { getPageHistoryRoute } from './contracts/page-history';
 import { pagePreviewRoutes } from './contracts/page-preview';
+import { passkeyRoutes } from './contracts/passkeys';
 import { passwordResetRoutes } from './contracts/password-reset';
 import { presenceRoutes } from './contracts/presence';
 import { revisionRoutes } from './contracts/revision';
 import { searchRoutes } from './contracts/search';
+import { selfAccessRoutes } from './contracts/self-access';
 import { tokenAuthRoutes } from './contracts/token-auth';
-import { wikiGuidelinesRoutes } from './contracts/wiki-guidelines';
+import { twoFactorRoutes } from './contracts/two-factor';
 import { userRoutes } from './contracts/user';
+import { wikiGuidelinesRoutes } from './contracts/wiki-guidelines';
 import type { AccessTokenSchema, CreateAccessTokenResponseSchema, ListAccessTokensResponseSchema } from './schemas/access-token';
 import type { GetAppSettingsResponseSchema, UpdateAppSettingsResponseSchema } from './schemas/admin/app';
 import type { GetArtifactSettingsResponseSchema } from './schemas/admin/artifact';
-import type { GetAuthSettingsResponseSchema, UpdateAuthSettingsResponseSchema } from './schemas/admin/auth';
 import type { GetMailSettingsResponseSchema, SendTestMailResponseSchema, UpdateMailSettingsResponseSchema } from './schemas/admin/mail';
+import type { PasswordSignInStatusResponse } from './schemas/admin/password-sign-in';
 import type {
   ClearRenderCacheResponseSchema,
   ConfigReadinessResponseSchema,
@@ -142,7 +146,8 @@ import type {
   UpdatePluginConfigResponseSchema,
 } from './schemas/admin/plugins';
 import type { GetSearchStatusResponseSchema } from './schemas/admin/search';
-import type { GetSecuritySettingsResponseSchema, UpdateSecuritySettingsResponseSchema } from './schemas/admin/security';
+import type { AdminSearchMissQueryList, AdminSearchMissSettings, DeleteAdminSearchMissQueriesResponse } from './schemas/admin/search-misses';
+import type { GetSecuritySettingsResponseSchema, TwoFactorRequirementResponseSchema, UpdateSecuritySettingsResponseSchema } from './schemas/admin/security';
 import type { GetStorageStatusResponseSchema } from './schemas/admin/storage';
 import type {
   AdminUserMutationResponseSchema,
@@ -151,6 +156,7 @@ import type {
   ListAdminUsersResponseSchema,
   PendingUsersCountResponseSchema,
   ResetPasswordResponseSchema,
+  ResetTwoFactorResponseSchema,
   SearchAdminUsersByEmailResponseSchema,
   UnlinkUserIdentityResponseSchema,
 } from './schemas/admin/users';
@@ -171,7 +177,6 @@ import type {
 import type { TokenAuthResponseSchema } from './schemas/auth';
 import type { AutocompleteResponseSchema } from './schemas/autocomplete';
 import type { GetBacklinksResponseSchema } from './schemas/backlink';
-import type { WikiGuidelinesResponseSchema } from './schemas/wiki-guidelines';
 import type { BookmarkResponseSchema, GetBookmarkResponseSchema, ListMyBookmarksResponseSchema, RemoveBookmarkResponseSchema } from './schemas/bookmark';
 import type { WsTokenResponseSchema } from './schemas/collab';
 import type { AddCommentResponseSchema, DeleteCommentResponseSchema, ListCommentsResponseSchema } from './schemas/comment';
@@ -179,6 +184,7 @@ import type { CreateDraftResponseSchema, ListDraftsResponseSchema } from './sche
 import type { ProviderListResponseSchema } from './schemas/federated-auth';
 import type { FederatedRegistrationSnapshotSchema } from './schemas/federated-registration';
 import type { CreateAdminResponseSchema, InstallerStatusResponseSchema } from './schemas/installer';
+import type { McpConnectionResponseSchema } from './schemas/mcp-connection';
 import type {
   PasswordUpdateSuccessSchema,
   PictureUploadResponseSchema,
@@ -205,7 +211,6 @@ import type {
   TokenResponseSchema,
 } from './schemas/oauth-endpoints';
 import type { ListOAuthSessionsResponseSchema, OAuthSessionSchema } from './schemas/oauth-session';
-import type { McpConnectionResponseSchema } from './schemas/mcp-connection';
 import type {
   GetPageResponseSchema,
   ListPageChildrenResponseSchema,
@@ -221,6 +226,7 @@ import type { LikersResponseSchema, PresenceTokenResponseSchema } from './schema
 import type { GetRevisionResponseSchema, GetRevisionsResponseSchema, ListRevisionsResponseSchema } from './schemas/revision';
 import type { SearchPagesResponseSchema } from './schemas/search';
 import type { ListUsersResponseSchema, UserBookmarksResponseSchema, UserPageResponseSchema, UserPagesResponseSchema } from './schemas/user';
+import type { WikiGuidelinesResponseSchema } from './schemas/wiki-guidelines';
 
 type AppInfoResponse = z.infer<typeof AppInfoResponseSchema>;
 type InstallerStatusResponse = z.infer<typeof InstallerStatusResponseSchema>;
@@ -299,9 +305,8 @@ type PutAttachmentUploadResponse = z.infer<typeof PutAttachmentUploadResponseSch
 // admin sub-contract response types
 type GetAppSettingsResponse = z.infer<typeof GetAppSettingsResponseSchema>;
 type UpdateAppSettingsResponse = z.infer<typeof UpdateAppSettingsResponseSchema>;
-type GetAuthSettingsResponse = z.infer<typeof GetAuthSettingsResponseSchema>;
-type UpdateAuthSettingsResponse = z.infer<typeof UpdateAuthSettingsResponseSchema>;
 type GetSecuritySettingsResponse = z.infer<typeof GetSecuritySettingsResponseSchema>;
+type TwoFactorRequirementResponse = z.infer<typeof TwoFactorRequirementResponseSchema>;
 type GetArtifactSettingsResponse = z.infer<typeof GetArtifactSettingsResponseSchema>;
 type UpdateSecuritySettingsResponse = z.infer<typeof UpdateSecuritySettingsResponseSchema>;
 type GetMailSettingsResponse = z.infer<typeof GetMailSettingsResponseSchema>;
@@ -314,6 +319,7 @@ type SearchAdminUsersByEmailResponse = z.infer<typeof SearchAdminUsersByEmailRes
 type InviteUsersResponse = z.infer<typeof InviteUsersResponseSchema>;
 type AdminUserMutationResponse = z.infer<typeof AdminUserMutationResponseSchema>;
 type ResetPasswordResponse = z.infer<typeof ResetPasswordResponseSchema>;
+type ResetTwoFactorResponse = z.infer<typeof ResetTwoFactorResponseSchema>;
 type UnlinkUserIdentityResponse = z.infer<typeof UnlinkUserIdentityResponseSchema>;
 type DeleteAdminUserResponse = z.infer<typeof DeleteAdminUserResponseSchema>;
 type PendingUsersCountResponse = z.infer<typeof PendingUsersCountResponseSchema>;
@@ -666,12 +672,18 @@ const stubGetAppSettings: GetAppSettingsResponse = {
   setupChecklistDismissed: false,
 };
 const stubUpdateAppSettings: UpdateAppSettingsResponse = { ok: true };
-const stubAuthSettings: GetAuthSettingsResponse = { requireThirdPartyAuth: false, disablePasswordAuth: false };
 const stubSecuritySettings: GetSecuritySettingsResponse = {
+  trustedProxyCidrs: [],
   registrationMode: 'Open',
   registrationWhiteList: [],
   linkCardEnabled: true,
   htmlSanitizationEnabled: true,
+  registrationMethods: 'all',
+};
+const stubTwoFactorRequirement: TwoFactorRequirementResponse = {
+  required: false,
+  conditions: { encryption: false, twoFactor: false, backupCodes: false, recentSignIn: false },
+  usersToBeAsked: 0,
 };
 const stubArtifactSettings: GetArtifactSettingsResponse = {
   deliveryMode: 'disabled',
@@ -691,6 +703,9 @@ const stubUpdateMailSettings: UpdateMailSettingsResponse = { ok: true };
 const stubSendTestMail: SendTestMailResponse = { ok: true, to: '' };
 const stubStorageStatus: GetStorageStatusResponse = { active: null, drivers: [] };
 const stubSearchStatus: GetSearchStatusResponse = { active: null, drivers: [] };
+const stubSearchMissSettings: AdminSearchMissSettings = { enabled: false, retentionDays: 90, storedCount: 0 };
+const stubSearchMissQueries: AdminSearchMissQueryList = { meta: { groups: 0, truncated: false }, data: [] };
+const stubDeleteSearchMissQueries: DeleteAdminSearchMissQueriesResponse = { deleted: 0 };
 const stubAdminPager = {
   page: 1,
   pagesCount: 0,
@@ -706,6 +721,7 @@ const stubSearchAdminUsersByEmail: SearchAdminUsersByEmailResponse = { users: []
 const stubInviteUsers: InviteUsersResponse = { results: [] };
 const stubAdminUserMutation: AdminUserMutationResponse = { user: stubUserPublic };
 const stubResetPassword: ResetPasswordResponse = { user: stubUserPublic };
+const stubResetTwoFactor: ResetTwoFactorResponse = { removed: false };
 const stubUnlinkUserIdentity: UnlinkUserIdentityResponse = { user: stubUserPublic, passwordSetup: null };
 const stubDeleteAdminUser: DeleteAdminUserResponse = { deletedId: '' };
 const stubPendingUsersCount: PendingUsersCountResponse = { count: 0 };
@@ -729,10 +745,12 @@ const appAuthMeUserChain = new OpenAPIHono()
         apiVersion: 'v2',
         capabilities: [],
         canSelfRegister: true,
+        registration: 'open' as const,
         rendererStylesheets: [],
         artifactDelivery: { enabled: false, origin: null },
         authorityMode: 'legacy',
         htmlSanitizationEnabled: true,
+        passwordSignIn: 'all',
       } satisfies AppInfoResponse,
       200,
     ),
@@ -871,6 +889,40 @@ const pageChain = new OpenAPIHono()
   .openapi(presenceRoutes.getPresenceTokenRoute, (c) => c.json(stubPresenceToken, 200))
   .openapi(presenceRoutes.getLikersRoute, (c) => c.json(stubLikers, 200));
 
+// Batch move (`/pages/batch-moves*`). Its own chain so `pageChain` does not grow toward TS2589.
+const batchMoveChain = new OpenAPIHono()
+  .openapi(batchMoveRoutes.batchMovePreviewRoute, (c) =>
+    c.json(
+      {
+        notice: '',
+        canExecute: false,
+        previewToken: null,
+        accessChange: null,
+        limits: { maxEntries: 0, maxPages: 0, entries: 0, pages: 0 },
+        entries: [],
+        conflicts: [],
+      },
+      200,
+    ),
+  )
+  .openapi(batchMoveRoutes.batchMoveExecuteRoute, (c) => c.json({ outcome: 'pending' as const, operationId: '', retryAt: null }, 202))
+  .openapi(batchMoveRoutes.batchMoveStatusRoute, (c) =>
+    c.json(
+      {
+        operationId: '',
+        state: 'pending' as const,
+        counts: { entries: 0, pages: 0, sealed: 0, moved: 0, released: 0, redirects: 0 },
+        blocked: null,
+        resumable: false,
+        undoable: false,
+      },
+      200,
+    ),
+  )
+  .openapi(batchMoveRoutes.batchMoveReverseRoute, (c) =>
+    c.json({ operationId: '', notice: '', state: 'succeeded' as const, moves: [], remaining: 0, entries: [] }, 200),
+  );
+
 const lateContractApp = new OpenAPIHono()
   // Batch 6 — draft / autocomplete / attachment (RFC-0004). The
   // literal sub-paths (`/pages/drafts`, `/pages/autocomplete`,
@@ -920,7 +972,7 @@ const lateContractApp = new OpenAPIHono()
  *
  * - `adminSettingsContractApp`: the read+write settings sub-contracts
  *   (app / artifact / auth / security / wiki-guidelines / mail / storage /
- *   search) = 14 routes.
+ *   search / search-misses) = 18 routes.
  * - `adminUsersPluginsContractApp`: the larger users (10) + plugins (6)
  *   sub-contracts = 16 routes.
  *
@@ -934,10 +986,10 @@ const lateContractApp = new OpenAPIHono()
 const adminSettingsContractApp = new OpenAPIHono()
   .openapi(adminAppRoutes.getAppSettingsRoute, (c) => c.json(stubGetAppSettings, 200))
   .openapi(adminAppRoutes.updateAppSettingsRoute, (c) => c.json(stubUpdateAppSettings, 200))
-  .openapi(adminAuthRoutes.getAuthSettingsRoute, (c) => c.json(stubAuthSettings, 200))
-  .openapi(adminAuthRoutes.updateAuthSettingsRoute, (c) => c.json(stubAuthSettings, 200))
   .openapi(adminSecurityRoutes.getSecuritySettingsRoute, (c) => c.json(stubSecuritySettings, 200))
   .openapi(adminSecurityRoutes.updateSecuritySettingsRoute, (c) => c.json(stubSecuritySettings, 200))
+  .openapi(adminSecurityRoutes.getTwoFactorRequirementRoute, (c) => c.json(stubTwoFactorRequirement, 200))
+  .openapi(adminSecurityRoutes.updateTwoFactorRequirementRoute, (c) => c.json(stubTwoFactorRequirement, 200))
   .openapi(adminWikiGuidelinesRoutes.updateWikiGuidelinesRoute, (c) => c.json(stubWikiGuidelines, 200))
   .openapi(adminArtifactRoutes.getArtifactSettingsRoute, (c) => c.json(stubArtifactSettings, 200))
   .openapi(adminArtifactRoutes.updateArtifactSettingsRoute, (c) => c.json(stubArtifactSettings, 200))
@@ -945,10 +997,14 @@ const adminSettingsContractApp = new OpenAPIHono()
   .openapi(adminMailRoutes.updateMailSettingsRoute, (c) => c.json(stubUpdateMailSettings, 200))
   .openapi(adminMailRoutes.sendTestMailRoute, (c) => c.json(stubSendTestMail, 200))
   .openapi(adminStorageRoutes.getStorageStatusRoute, (c) => c.json(stubStorageStatus, 200))
-  .openapi(adminSearchRoutes.getSearchStatusRoute, (c) => c.json(stubSearchStatus, 200));
+  .openapi(adminSearchRoutes.getSearchStatusRoute, (c) => c.json(stubSearchStatus, 200))
+  .openapi(adminSearchMissRoutes.getSearchMissSettingsRoute, (c) => c.json(stubSearchMissSettings, 200))
+  .openapi(adminSearchMissRoutes.updateSearchMissSettingsRoute, (c) => c.json(stubSearchMissSettings, 200))
+  .openapi(adminSearchMissRoutes.listSearchMissQueryGroupsRoute, (c) => c.json(stubSearchMissQueries, 200))
+  .openapi(adminSearchMissRoutes.deleteSearchMissQueriesRoute, (c) => c.json(stubDeleteSearchMissQueries, 200));
 
 const adminUsersPluginsContractApp = new OpenAPIHono()
-  // admin.users — 14 endpoints. Literal `/admin/users/search` and
+  // admin.users — 15 endpoints. Literal `/admin/users/search` and
   // `/admin/users/pending-count` register before `/admin/users/{id}`
   // paths so they do not collide with the id-template routes (Hono
   // matches first-defined).
@@ -963,6 +1019,7 @@ const adminUsersPluginsContractApp = new OpenAPIHono()
   .openapi(adminUsersRoutes.activateUserRoute, (c) => c.json(stubAdminUserMutation, 200))
   .openapi(adminUsersRoutes.suspendUserRoute, (c) => c.json(stubAdminUserMutation, 200))
   .openapi(adminUsersRoutes.resetPasswordRoute, (c) => c.json(stubResetPassword, 200))
+  .openapi(adminUsersRoutes.resetTwoFactorRoute, (c) => c.json(stubResetTwoFactor, 200))
   .openapi(adminUsersRoutes.resendInviteRoute, (c) => c.json(stubAdminUserMutation, 200))
   .openapi(adminUsersRoutes.updateUserEmailRoute, (c) => c.json(stubAdminUserMutation, 200))
   .openapi(adminUsersRoutes.unlinkUserIdentityRoute, (c) => c.json(stubUnlinkUserIdentity, 200))
@@ -976,9 +1033,38 @@ const adminUsersPluginsContractApp = new OpenAPIHono()
   .openapi(adminPluginsRoutes.clearRenderCacheAllRoute, (c) => c.json(stubClearRenderCache, 200))
   .openapi(adminPluginsRoutes.clearRenderCachePluginRoute, (c) => c.json(stubClearRenderCache, 200));
 
-/** `admin.auth-providers` — 5 routes, on their own chain (TS2589 mitigation, see the file header). */
+const stubPasswordSignInStatus: PasswordSignInStatusResponse = {
+  scope: 'all',
+  canEnable: false,
+  hasUsableProvider: false,
+  passkeyAvailable: false,
+  usersWithoutSignInMethod: 0,
+  adminsWithoutPassword: 0,
+  canSendPasswordReset: false,
+};
+
+const stubAuthProvider = {
+  name: '',
+  plugin: '',
+  kind: 'oauth2' as const,
+  buttonLabel: '',
+  configured: true,
+  syncsExternalRoles: false,
+  directory: 'absent' as const,
+  enabled: true,
+  linkedUsers: 0,
+  usersWithoutOtherSignIn: 0,
+  usersNeedingSetup: 0,
+};
+
+/** `admin.auth-providers` and `admin.password-sign-in` — 8 routes, on their own chain (TS2589 mitigation, see the file header). */
 const adminAuthProvidersContractApp = new OpenAPIHono()
-  .openapi(adminAuthProvidersRoutes.listAuthProvidersRoute, (c) => c.json({ items: [] }, 200))
+  .openapi(adminPasswordSignInRoutes.getPasswordSignInRoute, (c) => c.json(stubPasswordSignInStatus, 200))
+  .openapi(adminPasswordSignInRoutes.updatePasswordSignInRoute, (c) => c.json(stubPasswordSignInStatus, 200))
+  .openapi(adminAuthProvidersRoutes.listAuthProvidersRoute, (c) =>
+    c.json({ items: [], canSendPasswordReset: true, passwordSignInScope: 'all' as const, passkeyAvailable: false }, 200),
+  )
+  .openapi(adminAuthProvidersRoutes.updateAuthProviderRoute, (c) => c.json(stubAuthProvider, 200))
   .openapi(adminAuthProvidersRoutes.listExternalRolesRoute, (c) => c.json({ status: 'ok' as const, roles: [] }, 200))
   .openapi(adminAuthProvidersRoutes.createSyncRunRoute, (c) =>
     c.json(
@@ -1318,6 +1404,55 @@ const adminAiIntegrationsContractApp = new OpenAPIHono()
   .openapi(adminAiIntegrationsRoutes.revokeAiIntegrationClientRoute, (c) => c.json({ clientId: '', status: 'revoked' as const }, 200))
   .openapi(adminAiIntegrationsRoutes.listAiIntegrationConnectionsRoute, (c) => c.json({ connections: [], truncated: false }, 200));
 
+/** `POST /auth/two-factor/verify`, on its own chain (TS2589 mitigation, see the file header). */
+const twoFactorContractApp = new OpenAPIHono().openapi(twoFactorRoutes.twoFactorVerifyRoute, (c) => c.json(stubTokens, 200));
+
+/** `/me/two-factor*`, on its own chain (same TS2589 mitigation). */
+const meTwoFactorContractApp = new OpenAPIHono()
+  .openapi(meTwoFactorRoutes.getTwoFactorStatusRoute, (c) =>
+    c.json(
+      {
+        enabled: false,
+        enabledAt: null,
+        backupCodesRemaining: 0,
+        backupCodesConfirmed: false,
+        hasPassword: true,
+        encryptionAvailable: true,
+        required: false,
+        setupRequired: false,
+      },
+      200,
+    ),
+  )
+  .openapi(meTwoFactorRoutes.startTwoFactorSetupRoute, (c) => c.json({ otpauthUri: '', manualEntrySecret: '', expiresAt: '' }, 200))
+  .openapi(meTwoFactorRoutes.confirmTwoFactorSetupRoute, (c) => c.json({ ...stubTokens, backupCodes: [], backupCodesGeneratedAt: '' }, 200))
+  .openapi(meTwoFactorRoutes.acknowledgeBackupCodesRoute, (c) => c.json({ backupCodesConfirmed: true }, 200))
+  .openapi(meTwoFactorRoutes.regenerateBackupCodesRoute, (c) => c.json({ ...stubTokens, backupCodes: [], backupCodesGeneratedAt: '' }, 200))
+  .openapi(meTwoFactorRoutes.disableTwoFactorRoute, (c) => c.json({ disabled: true as const }, 200));
+
+/** `/auth/passkeys/*` and `/me/passkeys*`, on their own chain (same TS2589 mitigation). */
+const stubPasskeyOptions = { challengeToken: '', expiresIn: 0, options: { challenge: '' } };
+const stubPasskeySummary = { id: '', name: '', rpId: '', usableHere: true, createdAt: '', lastUsedAt: null };
+
+const passkeyContractApp = new OpenAPIHono()
+  .openapi(passkeyRoutes.passkeyCapabilityRoute, (c) => c.json({ available: true as const, rpId: '', origin: '' }, 200))
+  .openapi(passkeyRoutes.passkeyOptionsRoute, (c) => c.json(stubPasskeyOptions, 200))
+  .openapi(passkeyRoutes.passkeyVerifyRoute, (c) => c.json(stubTokens, 200))
+  .openapi(passkeyRoutes.passkeyStatusRoute, (c) =>
+    c.json({ capability: { available: true as const, rpId: '', origin: '' }, passkeys: [], hasPassword: true, totpEnabled: false }, 200),
+  )
+  .openapi(passkeyRoutes.passkeyRegistrationStartRoute, (c) => c.json({ intentToken: '', expiresIn: 0, proofOptions: null, totpEnabled: false }, 200))
+  .openapi(passkeyRoutes.passkeyRegistrationAuthorizeRoute, (c) =>
+    c.json(
+      { authorization: '', expiresIn: 0, options: { rp: { name: '' }, user: { id: '', name: '', displayName: '' }, challenge: '', pubKeyCredParams: [] } },
+      200,
+    ),
+  )
+  .openapi(passkeyRoutes.passkeyRegistrationFinishRoute, (c) => c.json({ ...stubTokens, passkeys: [] }, 200))
+  .openapi(passkeyRoutes.passkeyRegistrationCancelRoute, (c) => c.body(null, 204))
+  .openapi(passkeyRoutes.passkeyRenameRoute, (c) => c.json(stubPasskeySummary, 200))
+  .openapi(passkeyRoutes.passkeyRemoveRoute, (c) => c.json({ ...stubTokens, passkeys: [] }, 200));
+
 /**
  * OAuth 2.0 authorization-server endpoints (RFC-0010 Phase 3) plus the
  * self-service OAuth session list/revoke endpoints — 12 routes. Kept on
@@ -1402,6 +1537,7 @@ const federatedRegistrationContractApp = new OpenAPIHono()
 export type AppAuthMeUserChain = typeof appAuthMeUserChain;
 export type BookmarkBacklinkCommentRevisionChain = typeof bookmarkBacklinkCommentRevisionChain;
 export type PageChain = typeof pageChain;
+export type BatchMoveContractApp = typeof batchMoveChain;
 export type LateContractApp = typeof lateContractApp;
 export type AdminSettingsContractApp = typeof adminSettingsContractApp;
 export type AdminUsersPluginsContractApp = typeof adminUsersPluginsContractApp;
@@ -1416,6 +1552,9 @@ export type AccessRolesContractApp = typeof accessRolesContractApp;
 export type SelfAccessContractApp = typeof selfAccessContractApp;
 export type AdminAuthorizationContractApp = typeof adminAuthorizationContractApp;
 export type OAuthContractApp = typeof oauthContractApp;
+export type TwoFactorContractApp = typeof twoFactorContractApp;
+export type MeTwoFactorContractApp = typeof meTwoFactorContractApp;
+export type PasskeyContractApp = typeof passkeyContractApp;
 export type FederatedAuthContractApp = typeof federatedAuthContractApp;
 export type FederatedRegistrationContractApp = typeof federatedRegistrationContractApp;
 
@@ -1452,6 +1591,7 @@ export interface ClientOptions {
 export type CrowiApiClient = ReturnType<typeof hc<AppAuthMeUserChain>> &
   ReturnType<typeof hc<BookmarkBacklinkCommentRevisionChain>> &
   ReturnType<typeof hc<PageChain>> &
+  ReturnType<typeof hc<BatchMoveContractApp>> &
   ReturnType<typeof hc<LateContractApp>> &
   ReturnType<typeof hc<AdminSettingsContractApp>> &
   ReturnType<typeof hc<AdminUsersPluginsContractApp>> &
@@ -1466,6 +1606,9 @@ export type CrowiApiClient = ReturnType<typeof hc<AppAuthMeUserChain>> &
   ReturnType<typeof hc<SelfAccessContractApp>> &
   ReturnType<typeof hc<AdminAuthorizationContractApp>> &
   ReturnType<typeof hc<OAuthContractApp>> &
+  ReturnType<typeof hc<TwoFactorContractApp>> &
+  ReturnType<typeof hc<MeTwoFactorContractApp>> &
+  ReturnType<typeof hc<PasskeyContractApp>> &
   ReturnType<typeof hc<FederatedAuthContractApp>> &
   ReturnType<typeof hc<FederatedRegistrationContractApp>>;
 

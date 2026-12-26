@@ -7,11 +7,12 @@
  *
  * Both are public (no JWT): the signed invite token is the credential.
  */
-import { createRoute } from '@hono/zod-openapi';
+import { createRoute, z } from '@hono/zod-openapi';
 
-import { TokenAuthResponseSchema } from '../schemas/auth';
+import { SignInMethodRequiredResponseSchema, TokenAuthResponseSchema } from '../schemas/auth';
 import { ApiErrorSchema, InternalServerErrorSchema } from '../schemas/common';
 import { InviteAcceptRequestSchema, InvitePreviewResponseSchema } from '../schemas/invite-accept';
+import { AuthRequestRejectedErrorSchema, TwoFactorChallengeResponseSchema } from '../schemas/two-factor';
 
 export const invitePreviewRoute = createRoute({
   method: 'get',
@@ -53,8 +54,12 @@ export const acceptInviteRoute = createRoute({
   },
   responses: {
     200: {
-      description: 'Invite accepted; account activated and signed in',
-      content: { 'application/json': { schema: TokenAuthResponseSchema } },
+      description: 'Invite accepted; account activated and signed in, or (signInMethodRequired) done without a session',
+      content: { 'application/json': { schema: z.union([TokenAuthResponseSchema, SignInMethodRequiredResponseSchema]) } },
+    },
+    202: {
+      description: 'Second factor required; a pending challenge was issued',
+      content: { 'application/json': { schema: TwoFactorChallengeResponseSchema } },
     },
     400: {
       description: 'Validation failed',
@@ -63,6 +68,10 @@ export const acceptInviteRoute = createRoute({
     401: {
       description: 'Invite token is invalid or expired',
       content: { 'application/json': { schema: ApiErrorSchema } },
+    },
+    403: {
+      description: 'The request was rejected (the Origin is not allowed for an account with two-factor authentication)',
+      content: { 'application/json': { schema: AuthRequestRejectedErrorSchema } },
     },
     404: {
       description: 'Invited user no longer exists',

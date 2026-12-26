@@ -289,6 +289,15 @@ describe('page transition', () => {
       expect((await pages().findOne({ _id: pageId }))?.accessGeneration).toBe(2);
     });
 
+    it('keeps a valid list of region prefixes and reads an empty list or a relative element as malformed', () => {
+      const read = (prefixes: unknown) =>
+        readPageTransitionIntent({
+          intent: { transition: { kind: 'hierarchy', targetDigest: TARGET, region: { kind: 'path-prefix', prefix: '/a', prefixes } } },
+        });
+      expect(read(['/a', '/b/c'])?.region).toEqual({ kind: 'path-prefix', prefix: '/a', prefixes: ['/a', '/b/c'] });
+      for (const bad of [[], ['/a', 'b'], ['/a', 1], '/a']) expect(read(bad)).toBeNull();
+    });
+
     it('uses Page-only transitions while policy and actor operations remain marker-free', async () => {
       expect(Object.keys(PAGE_TRANSITION_OVERWRITES).sort()).toEqual(['hierarchy', 'lifecycle', 'pointer', 'visibility']);
       // Only a Page transition intent is readable as one; a policy or an actor operation has no such shape.

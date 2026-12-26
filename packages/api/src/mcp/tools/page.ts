@@ -45,7 +45,7 @@ import {
 import { z } from 'zod';
 
 import { ApiToolError } from '../dispatch';
-import { errorResult, okResult, okResultWithBody } from '../result';
+import { errorResult, generateNonce, okResult, okResultWithBody, wrapUntrusted } from '../result';
 import type { ToolDescriptor } from '../server';
 import { PLAN_TOOL_SENTENCE } from './access-plans';
 import { ARTIFACT_HTML_RULES_NOTE } from './artifact-note';
@@ -174,7 +174,7 @@ const routeCreateVariant: NonNullable<ToolDescriptor['routeFrom']> = (args) => {
 };
 
 /** E-5: the key (and no other dry-run field) leaves the body as the `Idempotency-Key` header. */
-const requestFromIdempotencyKey: NonNullable<ToolDescriptor['requestFrom']> = (args) => {
+export const requestFromIdempotencyKey: NonNullable<ToolDescriptor['requestFrom']> = (args) => {
   const headers: Record<string, string> = {};
   if (typeof args.idempotencyKey === 'string') headers['Idempotency-Key'] = args.idempotencyKey;
   return { headers, omitFromBody: ['idempotencyKey', 'preview'] };
@@ -343,18 +343,25 @@ const listMapper =
     return okResult(text, { [opts.field]: items, ...(opts.extra?.(env) ?? {}) });
   };
 
-/** Compact `path` list + full array for `{ pages }` listings. */
-const mapPageListResult = listMapper({
-  field: 'pages',
-  noun: 'page',
-  empty: 'No pages found.',
-  formatLine: (p) => `- ${String(p.path)}`,
-  extra: (env) => ({
+/**
+ * `{ pages }` listings. The paths are user-chosen text, so the whole list sits inside one untrusted fence in
+ * `content[0].text`, and the raw rows in `structuredContent` are flagged `trust: 'untrusted'`.
+ */
+const mapPageListResult = (body: unknown) => {
+  const env = (body ?? {}) as Json;
+  const pages = (env.pages as Array<Json> | undefined) ?? [];
+  const lines = pages.map((p) => `- ${String(p.path)}`).join('\n');
+  const text = pages.length ? `${pages.length} page(s):\n${wrapUntrusted(lines, generateNonce())}` : 'No pages found.';
+  return okResult(text, {
+    pages,
+    trust: 'untrusted',
+    total: env.total,
     pager: env.pager,
+    ...(env.appliedPathPrefix !== undefined ? { appliedPathPrefix: env.appliedPathPrefix } : {}),
     ...(env.portalPage !== undefined ? { portalPage: pageIdentityWithAccess(env.portalPage) } : {}),
     ...(env.contentPage !== undefined ? { contentPage: pageIdentityWithAccess(env.contentPage) } : {}),
-  }),
-});
+  });
+};
 
 /** `{ children }` segment list. */
 const mapChildrenResult = listMapper({
@@ -435,10 +442,10 @@ export const pageTools: ToolDescriptor[] = [
   {
     name: 'crowi_list_pages',
     description:
-      'List wiki pages under a `path` or created by a `user`, paginated. Returns page paths and metadata, not bodies. Each `pages[].access` is what this token may do on that page (null: unknown); `portalPage` / `contentPage` carry only `_id`, `path` and `access`.',
+      'List wiki pages under a `path` or created by a `user`, paginated. Returns page paths and metadata, not bodies. A `path` ending in `/` already lists the whole subtree, but lists its portal page separately (`portalPage` / `contentPage`, carrying only `_id`, `path` and `access`). For a flat list of every page whose path literally starts with a prefix (case-sensitive; `/team` also matches `/teamwork`, `/team/` only what is under it, the portal page included), pass `path_prefix` instead: it cannot be combined with `path` / `user` / `revision_id`, takes `limit` 1-100 and `offset`, and each row carries `backlinkCount`. The list is complete once `offset + pages.length >= total`. When paging, use `sort=path`: with the default `updatedAt`, pages updated at the same time have no defined order, so offset paging can repeat or skip them. Each `pages[].access` is what this token may do on that page (null: unknown).',
     method: 'GET',
     path: '/pages/list',
-    schema: ListPagesRequestSchema.omit({ path_prefix: true }).shape,
+    schema: ListPagesRequestSchema.shape,
     kind: 'query',
     scope: 'pages:read',
     resultMapper: mapPageListResult,

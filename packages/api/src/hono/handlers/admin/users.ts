@@ -17,10 +17,11 @@ import { adminUsersRoutes, type InvitedUserResult } from '@crowi/api-contract';
 import Debug from 'debug';
 
 import { hasLinkedFederatedIdentity, removeIdentityAndJournal } from 'src/auth/auth-provider-linking';
+import { isPasswordSignInAdminOnly } from 'src/auth/sign-in-policy';
 import type Crowi from 'src/crowi';
-import { isDisabledPasswordAuth } from 'src/models/config';
 import type { UserDocument, UserModel } from 'src/models/user';
 import { appendAdminActionAudit } from 'src/service/admin-action-audit';
+import { disableTwoFactorByOperator, readTwoFactorSummaries } from 'src/service/mfa-operator-recovery';
 import { issueAdminPasswordResetLink } from 'src/service/password-reset-link';
 import { drainUserActivation } from 'src/services/auth-registration';
 import { createPager, MAX_PAGE_LIST } from 'src/util/admin-pager';
@@ -30,6 +31,7 @@ import { isValidObjectId, toAdminUserPublic } from 'src/util/ts-rest-helpers';
 import type { CrowiRouteApp } from '../../app';
 import { createJwtAdminRequired } from '../../middleware/admin';
 import { INTERNAL_ERROR_BODY } from '../_helpers/errors';
+import { hasRecentSignIn, RECENT_AUTH_BODY } from '../_helpers/passkey-http';
 
 const debug = Debug('crowi:hono:handlers:admin:users');
 
@@ -71,10 +73,10 @@ const emailLockedByFederatedIdentityBody = {
 const cannotUnlinkSelfBody = {
   error: { code: 'CANNOT_UNLINK_SELF' as const, message: 'An admin cannot unlink their own federated identity from here' as const },
 } as const;
-const passwordAuthDisabledUnlinkBody = {
+const adminPasswordRequiredBody = {
   error: {
-    code: 'PASSWORD_AUTH_DISABLED' as const,
-    message: 'Password sign-in is disabled on this instance, so this identity cannot be unlinked' as const,
+    code: 'ADMIN_PASSWORD_REQUIRED' as const,
+    message: 'Password sign-in is for administrators only, so an administrator needs a password' as const,
   },
 } as const;
 const notLinkedBody = {
@@ -92,6 +94,12 @@ const clientUrlNotConfiguredBody = {
 const cannotResetSelfBody = {
   error: { code: 'CANNOT_RESET_SELF' as const, message: 'Change your own password in your personal settings' as const },
 } as const;
+const cannotResetOwnTwoFactorBody = {
+  error: { code: 'CANNOT_RESET_SELF' as const, message: 'Change your own two-step verification in your personal settings' as const },
+} as const;
+const invalidReasonBody = { error: { code: 'VALIDATION_ERROR' as const, message: 'The reason must be 1 to 500 characters' } } as const;
+/** A mail server that does not answer must not outlast the screen's own timeout: the removal has already happened. */
+const TWO_FACTOR_NOTICE_TIMEOUT_MS = 10_000;
 const mailDeliveryFailedBody = {
   error: { code: 'MAIL_DELIVERY_FAILED' as const, message: 'The password reset mail could not be sent' as const },
 } as const;
@@ -147,8 +155,8 @@ export const registerAdminUsersRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
    * Sign the user out, remove their password and mail them a reset link. `inactive` changed nothing;
    * `mail-failed` leaves the user without a password or a link. The sender's error goes to the debug log only.
    */
-  const sendAdminResetLink = async (userId: UserDocument['_id']) => {
-    const issued = await issueAdminPasswordResetLink(crowi, userId);
+  const sendAdminResetLink = async (userId: UserDocument['_id'], actorId: UserDocument['_id']) => {
+    const issued = await issueAdminPasswordResetLink(crowi, userId, actorId);
     if (!issued) return { kind: 'inactive' as const };
     try {
       await crowi.getMailer().sendAdminPasswordResetLink(issued.user.email, issued.user.lang, issued.url);
@@ -157,6 +165,27 @@ export const registerAdminUsersRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
       return { kind: 'mail-failed' as const };
     }
     return { kind: 'mailed' as const, user: issued.user };
+  };
+
+  const sendTwoFactorRemovedNotice = async (user: Pick<UserDocument, 'email' | 'lang'>, passkeysRemoved: boolean): Promise<'sent' | 'failed'> => {
+    const mailer = crowi.getMailer();
+    if (!user.email || !mailer.isConfigured()) return 'failed';
+    let timer: NodeJS.Timeout | undefined;
+    const deadline = new Promise<'failed'>((resolve) => {
+      timer = setTimeout(() => resolve('failed'), TWO_FACTOR_NOTICE_TIMEOUT_MS);
+    });
+    const attempt = mailer.sendTwoFactorRemovedNotice(user.email, user.lang, passkeysRemoved).then(
+      () => 'sent' as const,
+      (err: Error) => {
+        debug('failed to send the two-factor removal mail: %s', err.name);
+        return 'failed' as const;
+      },
+    );
+    try {
+      return await Promise.race([attempt, deadline]);
+    } finally {
+      clearTimeout(timer);
+    }
   };
 
   return app
@@ -205,12 +234,15 @@ export const registerAdminUsersRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
           ]),
         );
 
+        const twoFactorByUserId = await readTwoFactorSummaries(crowi, userIds);
+
         return c.json(
           {
             users: result.docs.map((doc) => ({
               ...toAdminUserPublic(doc),
               linkedProviders: providersByUserId.get(doc._id.toString()) ?? [],
               home: homeByUserId.get(doc._id.toString()) ?? { state: 'none' as const, code: null },
+              twoFactor: twoFactorByUserId.get(doc._id.toString()) ?? { enabled: false, passkeyCount: 0, backupCodesSaved: null },
             })),
             pager,
           },
@@ -300,6 +332,10 @@ export const registerAdminUsersRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
       try {
         const user = (await User.findById(id)) as UserDocument | null;
         if (!user) return c.json(userNotFoundBody, 404);
+        // Checked at promotion time only: an administrator who has no password later is not demoted.
+        if (!user.admin && isPasswordSignInAdminOnly(crowi) && !(await user.populateSecrets()).isPasswordSet()) {
+          return c.json(adminPasswordRequiredBody, 409);
+        }
         const updated = await promisifyMethod<UserDocument>((cb) => user.makeAdmin(cb));
         return c.json({ user: toAdminUserPublic(updated) }, 200);
       } catch (err) {
@@ -361,12 +397,35 @@ export const registerAdminUsersRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         // Recorded before the user is touched: a reset that cannot be recorded does not happen.
         await appendAdminActionAudit(crowi, { actorId: c.get('user')._id, kind: 'user.password-reset', target: { userId: exists._id } });
 
-        const outcome = await sendAdminResetLink(exists._id);
+        const outcome = await sendAdminResetLink(exists._id, c.get('user')._id);
         if (outcome.kind === 'inactive') return c.json(notActiveResetConflictBody, 409);
         if (outcome.kind === 'mail-failed') return c.json(mailDeliveryFailedBody, 502);
         return c.json({ user: toAdminUserPublic(outcome.user) }, 200);
       } catch (err) {
         debug('resetPassword error: %s', (err as Error).message);
+        return c.json(INTERNAL_ERROR_BODY, 500);
+      }
+    })
+    .openapi(adminUsersRoutes.resetTwoFactorRoute, async (c) => {
+      const { id } = c.req.valid('param');
+      const { reason } = c.req.valid('json');
+      if (!isValidObjectId(id)) return c.json(invalidIdBody(id), 400);
+      const operator = c.get('user');
+      if (String(operator._id) === id) return c.json(cannotResetOwnTwoFactorBody, 409);
+      if (!hasRecentSignIn(c)) return c.json(RECENT_AUTH_BODY, 409);
+
+      try {
+        const target = (await User.findById(id).select('email lang status').read('primary')) as UserDocument | null;
+        if (!target || target.status === User.STATUS_DELETED) return c.json(userNotFoundBody, 404);
+
+        const result = await disableTwoFactorByOperator(crowi, { userId: id, reason, actorId: String(operator._id) });
+        if (!result.ok) return result.reason === 'invalid-reason' ? c.json(invalidReasonBody, 400) : c.json(userNotFoundBody, 404);
+        if (!result.changed) return c.json({ removed: false as const }, 200);
+
+        const mail = await sendTwoFactorRemovedNotice(target, result.passkeysRemoved > 0);
+        return c.json({ removed: true as const, auditRecorded: result.auditRecorded, mail, linkedProviders: result.linkedProviders }, 200);
+      } catch (err) {
+        debug('resetTwoFactor error: %s', (err as Error).name);
         return c.json(INTERNAL_ERROR_BODY, 500);
       }
     })
@@ -416,12 +475,14 @@ export const registerAdminUsersRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
 
         if (duplicate && !user.equals(duplicate)) return c.json(emailConflictBody, 409);
 
-        // Whoever can move the address can receive the reset link, so the change itself is recorded.
-        if (body.email !== user.email) {
-          await appendAdminActionAudit(crowi, { actorId: c.get('user')._id, kind: 'user.email-change', target: { userId: user._id } });
-        }
+        // Resubmitting the current address must not sign the user out.
+        if (body.email === user.email) return c.json({ user: toAdminUserPublic(user) }, 200);
 
-        const updated = (await user.updateEmail(body.email)) as UserDocument;
+        // Whoever can move the address can receive the reset link, so the change itself is recorded.
+        await appendAdminActionAudit(crowi, { actorId: c.get('user')._id, kind: 'user.email-change', target: { userId: user._id } });
+
+        const updated = await user.updateEmail(body.email);
+        if (!updated) return c.json(userNotFoundBody, 404);
         return c.json({ user: toAdminUserPublic(updated) }, 200);
       } catch (err) {
         // The findUserByEmail pre-check can be raced; the unique index is the
@@ -438,17 +499,10 @@ export const registerAdminUsersRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         const user = (await User.findById(id)) as UserDocument | null;
         if (!user) return c.json(userNotFoundBody, 404);
 
-        // Self-check before the password-auth-disabled check (spec step
-        // order): a password-less admin locking themselves out is a
-        // structural risk this route refuses before consulting instance
-        // policy, not because of it.
+        // A password-less admin locking themselves out is a structural risk this route refuses.
         const operatingUser = c.get('user');
         if (String(operatingUser._id) === String(user._id)) {
           return c.json(cannotUnlinkSelfBody, 409);
-        }
-
-        if (isDisabledPasswordAuth(crowi.getConfig())) {
-          return c.json(passwordAuthDisabledUnlinkBody, 409);
         }
 
         const identity = await crowi.model('UserIdentity').findOne({ userId: user._id, provider });
@@ -474,7 +528,7 @@ export const registerAdminUsersRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
 
         // After the removal: signing the user out also cuts a session opened through the removed identity,
         // which could otherwise set a password without knowing an old one.
-        const outcome = needsReset ? await sendAdminResetLink(user._id) : null;
+        const outcome = needsReset ? await sendAdminResetLink(user._id, c.get('user')._id) : null;
         const passwordSetup = outcome === null || outcome.kind === 'inactive' ? null : outcome.kind;
         const current = outcome?.kind === 'mailed' ? outcome.user : user;
 

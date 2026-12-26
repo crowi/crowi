@@ -45,6 +45,7 @@ import type Crowi from 'src/crowi';
 import { ARTIFACT_HTML_RULES_NOTE } from 'src/mcp/tools/artifact-note';
 import { createAttachmentUploadTokenUtil } from 'src/util/attachment-upload-token';
 import FileUploader from 'src/util/file-uploader';
+import { INITIAL_API_CREDENTIAL_VERSION, isCurrentApiCredentialVersion } from 'src/util/jwt';
 import { DEV_CLIENT_BASE_URL } from 'src/util/oauth-resource';
 import { createRateLimiter } from 'src/util/rate-limit';
 import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
@@ -193,7 +194,7 @@ export const registerAttachmentUploadUrlRoutes = (app: CrowiRouteApp, crowi: Cro
       return c.json(UPLOAD_URL_INVALID_BODY, 401);
     }
     const user = await User.findById(claims.sub);
-    if (!user) {
+    if (!user || !isCurrentApiCredentialVersion(claims.apiCredentialVersion, user)) {
       return c.json(UPLOAD_URL_INVALID_BODY, 401);
     }
     if (user.status !== User.STATUS_ACTIVE) {
@@ -250,6 +251,7 @@ export const registerAttachmentUploadUrlRoutes = (app: CrowiRouteApp, crowi: Cro
 
         const { token, expiresAt } = tokenUtil.signUploadToken({
           sub: user._id.toString(),
+          apiCredentialVersion: user.apiCredentialVersion ?? INITIAL_API_CREDENTIAL_VERSION,
           pageId: grant.page._id.toString(),
           filename,
           mime,

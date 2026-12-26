@@ -28,6 +28,7 @@ export const CREDENTIAL_VAULT_MODEL_NAMES: ReadonlySet<string> = new Set([
   'OAuthTokenFamilyRevocation',
   'Share',
   'ShareAccess',
+  'WebAuthnChallenge',
 ]);
 
 /** `true` when `name` is a credential-vault model — see {@link CREDENTIAL_VAULT_MODEL_NAMES}. */

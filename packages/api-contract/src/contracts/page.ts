@@ -57,7 +57,20 @@ import {
   HierarchyExecuteFieldsSchema,
   HierarchyIdentityConflictSchema,
   HierarchyMoveConflictSchema,
+  BatchMoveBadRequestErrorSchema,
+  BatchMoveExecuteRequestSchema,
+  BatchMoveNotFinishedErrorSchema,
+  BatchMovePendingSchema,
+  BatchMovePreviewRequestSchema,
+  BatchMovePreviewSchema,
+  BatchMoveResultSchema,
+  BatchMoveReverseSchema,
+  BatchMoveStatusSchema,
+  HierarchyBusyErrorSchema,
   HierarchyPendingResponseSchema,
+  HierarchyPolicyUnusableErrorSchema,
+  PolicyModelRequiredErrorSchema,
+  PreviewStaleErrorSchema,
   HierarchyPolicyInUseErrorSchema,
   HierarchyPreviewConflictSchema,
   IdempotencyKeyConflictErrorSchema,
@@ -328,7 +341,7 @@ export const listPagesRoute = createRoute({
   responses: {
     200: {
       description:
-        'Page list (newest first) with optional portal page and an accurate `total` (the full, unpaginated count of the same viewer-visible set `pages` is a page of). The portal document is the only row carrying `revision.renderedAst`; its shape is content-negotiated via the `X-Crowi-Ast-Version` request header (RFC-0023, same semantics as GET /pages). The response varies on this header (`Vary: X-Crowi-Ast-Version`). A successful `path_prefix` request lists the viewer-visible pages whose path literally starts with the prefix (portalPage/contentPage are null) and echoes it as `appliedPathPrefix`, even for an empty result. Each page carries `access`, the access of the caller with this credential; `access: null` means it could not be evaluated (unknown: neither permission nor denial) and never fails the request. `portalPage` / `contentPage` carry `access` too.',
+        'Page list (newest first) with optional portal page and an accurate `total` (the full, unpaginated count of the same viewer-visible set `pages` is a page of). The portal document is the only row carrying `revision.renderedAst`; its shape is content-negotiated via the `X-Crowi-Ast-Version` request header (RFC-0023, same semantics as GET /pages). The response varies on this header (`Vary: X-Crowi-Ast-Version`). A successful `path_prefix` request lists the viewer-visible pages whose path literally starts with the prefix (portalPage/contentPage are null) and echoes it as `appliedPathPrefix`, even for an empty result. Its rows also carry `backlinkCount`, the number of backlinks from pages the caller may read; the listing is complete once `offset + pages.length >= total`. Each page carries `access`, the access of the caller with this credential; `access: null` means it could not be evaluated (unknown: neither permission nor denial) and never fails the request. `portalPage` / `contentPage` carry `access` too.',
       content: { 'application/json': { schema: ListPagesResponseSchema } },
     },
     400: {
@@ -1106,6 +1119,152 @@ export const renameSubtreeRoute = createRoute({
     500: internalErrorResponse,
   },
 });
+
+const batchMoveBadRequestResponse = {
+  description: 'VALIDATION_ERROR / BATCH_MOVE_ENTRY_INVALID / BATCH_MOVE_TOO_LARGE',
+  content: { 'application/json': { schema: z.union([ValidationErrorSchema, BatchMoveBadRequestErrorSchema]) } },
+} as const;
+
+const unauthorizedResponse = {
+  description: 'Authentication required',
+  content: { 'application/json': { schema: AuthenticationRequiredErrorSchema } },
+} as const;
+
+export const batchMovePreviewRoute = createRoute({
+  method: 'post',
+  path: '/pages/batch-moves/preview',
+  tags: ['page'],
+  security: [{ bearerAuth: [] }],
+  summary: 'Preview moving many pages by a mapping table',
+  request: {
+    body: {
+      content: { 'application/json': { schema: BatchMovePreviewRequestSchema } },
+    },
+  },
+  responses: {
+    200: {
+      description: 'What the batch would do, and every conflict the caller may know about. Nothing is written.',
+      content: { 'application/json': { schema: BatchMovePreviewSchema } },
+    },
+    400: batchMoveBadRequestResponse,
+    401: unauthorizedResponse,
+    403: forbiddenResponse,
+    409: {
+      description: 'POLICY_MODEL_REQUIRED / AUTHORIZATION_OPERATION_IN_PROGRESS / PAGE_TRANSITION_IN_PROGRESS',
+      content: { 'application/json': { schema: z.union([PolicyModelRequiredErrorSchema, HierarchyBusyErrorSchema, PageTransitionInProgressErrorSchema]) } },
+    },
+    500: internalErrorResponse,
+  },
+});
+
+export const batchMoveExecuteRoute = createRoute({
+  method: 'post',
+  path: '/pages/batch-moves',
+  tags: ['page'],
+  security: [{ bearerAuth: [] }],
+  summary: 'Move many pages by a previewed mapping table',
+  request: {
+    // Required at runtime; optional here so the handler answers IDEMPOTENCY_KEY_REQUIRED instead of VALIDATION_ERROR.
+    headers: z.object({ 'idempotency-key': z.string().optional() }),
+    body: {
+      content: { 'application/json': { schema: BatchMoveExecuteRequestSchema } },
+    },
+  },
+  responses: {
+    200: {
+      description: 'Every page is at its final path',
+      content: { 'application/json': { schema: BatchMoveResultSchema } },
+    },
+    202: {
+      description: 'Accepted and not finished yet. Resend the same body with the same Idempotency-Key to continue, or ask an administrator to run the repair.',
+      content: { 'application/json': { schema: BatchMovePendingSchema } },
+    },
+    400: {
+      description: 'VALIDATION_ERROR / BATCH_MOVE_ENTRY_INVALID / BATCH_MOVE_TOO_LARGE / IDEMPOTENCY_KEY_REQUIRED',
+      content: {
+        'application/json': { schema: z.union([ValidationErrorSchema, BatchMoveBadRequestErrorSchema, IdempotencyKeyRequiredErrorSchema]) },
+      },
+    },
+    401: unauthorizedResponse,
+    403: forbiddenResponse,
+    404: {
+      description: 'Page not found (also covers a Page the caller cannot read)',
+      content: { 'application/json': { schema: PageNotFoundErrorSchema } },
+    },
+    409: {
+      description:
+        'POLICY_MODEL_REQUIRED / AUTHORIZATION_OPERATION_IN_PROGRESS / PAGE_TRANSITION_IN_PROGRESS / PREVIEW_STALE / POLICY_UNUSABLE / IDEMPOTENCY_KEY_CONFLICT',
+      content: {
+        'application/json': {
+          schema: z.union([
+            PolicyModelRequiredErrorSchema,
+            HierarchyBusyErrorSchema,
+            PageTransitionInProgressErrorSchema,
+            PreviewStaleErrorSchema,
+            HierarchyPolicyUnusableErrorSchema,
+            IdempotencyKeyConflictErrorSchema,
+          ]),
+        },
+      },
+    },
+    500: internalErrorResponse,
+  },
+});
+
+export const batchMoveStatusRoute = createRoute({
+  method: 'get',
+  path: '/pages/batch-moves/{operationId}',
+  tags: ['page'],
+  security: [{ bearerAuth: [] }],
+  summary: "Where the caller's own batch move stands",
+  request: { params: z.object({ operationId: z.string() }) },
+  responses: {
+    200: {
+      description: 'Counts and whether the batch can be resumed or undone',
+      content: { 'application/json': { schema: BatchMoveStatusSchema } },
+    },
+    401: unauthorizedResponse,
+    403: forbiddenResponse,
+    404: {
+      description: 'No batch of this id belongs to the caller',
+      content: { 'application/json': { schema: PageNotFoundErrorSchema } },
+    },
+    500: internalErrorResponse,
+  },
+});
+
+export const batchMoveReverseRoute = createRoute({
+  method: 'get',
+  path: '/pages/batch-moves/{operationId}/reverse',
+  tags: ['page'],
+  security: [{ bearerAuth: [] }],
+  summary: "The mapping table that moves the caller's own finished batch back",
+  request: { params: z.object({ operationId: z.string() }) },
+  responses: {
+    200: {
+      description: 'A table to preview and execute like any other, with what it leaves behind. Nothing is written.',
+      content: { 'application/json': { schema: BatchMoveReverseSchema } },
+    },
+    401: unauthorizedResponse,
+    403: forbiddenResponse,
+    404: {
+      description: 'No batch of this id belongs to the caller',
+      content: { 'application/json': { schema: PageNotFoundErrorSchema } },
+    },
+    409: {
+      description: 'BATCH_MOVE_NOT_FINISHED',
+      content: { 'application/json': { schema: BatchMoveNotFinishedErrorSchema } },
+    },
+    500: internalErrorResponse,
+  },
+});
+
+export const batchMoveRoutes = {
+  batchMovePreviewRoute,
+  batchMoveExecuteRoute,
+  batchMoveStatusRoute,
+  batchMoveReverseRoute,
+};
 
 /**
  * Ordered export for the runtime handler chain and the stub chain in

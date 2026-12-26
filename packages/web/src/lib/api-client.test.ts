@@ -6,7 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const envMock = vi.fn<(key: string) => string | undefined>();
 vi.mock('./runtime-env', () => ({ env: (key: string) => envMock(key) }));
 
-import { apiBaseUrl, apiFetch, apiFetchWithTimeout, apiOrigin, resolveApiUrl } from './api-client';
+import { apiBaseUrl, apiFetch, apiFetchForPasskeys, apiFetchWithTimeout, apiOrigin, resolveApiUrl } from './api-client';
+import { setEditorOwner } from './editor-reauth-account';
+import { mkAccessToken, mkToken } from './test-utils/mocks';
 import { subscribeTokenRefreshed } from './token-refresh-notifier';
 
 describe('api base resolution', () => {
@@ -362,5 +364,404 @@ describe('apiFetch — token-missing send-avoidance', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [, init] = fetchMock.mock.calls[0] as [unknown, RequestInit];
     expect(new Headers(init.headers).get('authorization')).toBe('Bearer explicit-caller-token');
+  });
+});
+
+describe('apiFetch — two-factor sign-in', () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+  const respond = (status = 200) => new Response('{}', { status, headers: { 'content-type': 'application/json' } });
+  const sentInit = () => (fetchMock.mock.calls[0] as [unknown, RequestInit])[1];
+
+  beforeEach(() => {
+    envMock.mockReset();
+    envMock.mockReturnValue(undefined);
+    localStorage.clear();
+    fetchMock = vi.fn(async () => respond());
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it.each([
+    ['both tokens', { accessToken: 'access-1', refreshToken: 'refresh-1' }],
+    ['only a refresh token', { refreshToken: 'refresh-1' }],
+    ['no token', {}],
+  ])('sends the verify request once, unauthenticated and without any refresh, with %s', async (_label, tokens) => {
+    for (const [key, value] of Object.entries(tokens)) localStorage.setItem(key, value);
+    fetchMock.mockImplementation(async () => respond(401));
+
+    const res = await apiFetch('/api/auth/two-factor/verify', { method: 'POST' });
+
+    expect(res.status).toBe(401);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/auth/two-factor/verify');
+    expect(new Headers(sentInit().headers).has('authorization')).toBe(false);
+  });
+
+  it.each([
+    '/auth/login',
+    '/auth/reset-password',
+    '/auth/activate',
+    '/invite/accept',
+    '/auth/two-factor/verify',
+    '/me/two-factor',
+    '/me/two-factor/setup',
+  ])('sends %s with credentials, with or without the /api prefix', async (path) => {
+    // `/me/*` is not sent at all without a session.
+    localStorage.setItem('accessToken', 'access-1');
+    for (const target of [`/api${path}`, path]) {
+      fetchMock.mockClear();
+      await apiFetch(target, { method: 'POST' });
+      expect(sentInit().credentials).toBe('include');
+    }
+  });
+
+  it('leaves other paths alone and lets the caller override', async () => {
+    localStorage.setItem('accessToken', 'access-1');
+    await apiFetch('/api/me', { method: 'GET' });
+    expect(sentInit().credentials).toBeUndefined();
+
+    fetchMock.mockClear();
+    await apiFetch('/api/auth/login', { method: 'POST', credentials: 'omit' });
+    expect(sentInit().credentials).toBe('omit');
+  });
+});
+
+describe('apiFetch — passkeys', () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+  const respond = (status = 200, body: object = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const callOf = (index: number) => fetchMock.mock.calls[index] as [unknown, RequestInit];
+  const headersOf = (index: number) => new Headers(callOf(index)[1].headers);
+
+  beforeEach(() => {
+    envMock.mockReset();
+    envMock.mockReturnValue(undefined);
+    localStorage.clear();
+    fetchMock = vi.fn(async () => respond());
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it.each([
+    '/auth/passkeys/capability',
+    '/auth/passkeys/options',
+    '/auth/passkeys/verify',
+  ])('really sends %s with no token at all, with credentials', async (path) => {
+    for (const target of [`/api${path}`, path]) {
+      fetchMock.mockClear();
+      await apiFetch(target, { method: 'POST' });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(callOf(0)[1].credentials).toBe('include');
+    }
+  });
+
+  it.each(['/auth/passkeys/options', '/auth/passkeys/verify'])('never authenticates, refreshes or replays %s', async (path) => {
+    localStorage.setItem('accessToken', 'access-1');
+    localStorage.setItem('refreshToken', 'refresh-1');
+    fetchMock.mockImplementation(async () => respond(401));
+
+    expect((await apiFetch(`/api${path}`, { method: 'POST' })).status).toBe(401);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(headersOf(0).has('authorization')).toBe(false);
+  });
+
+  it.each(['start', 'authorize', 'finish', 'cancel'])('refreshes once and resends registration/%s after a 401, with credentials', async (step) => {
+    localStorage.setItem('accessToken', 'access-1');
+    localStorage.setItem('refreshToken', 'refresh-1');
+    fetchMock.mockImplementationOnce(async () => respond(401));
+    fetchMock.mockImplementationOnce(async () => respond(200, { accessToken: 'access-2', refreshToken: 'refresh-2', expiresIn: 3600 }));
+
+    const res = await apiFetch(`/api/me/passkeys/registration/${step}`, { method: 'POST' });
+
+    expect(res.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(headersOf(2).get('authorization')).toBe('Bearer access-2');
+    for (const index of [0, 2]) expect(callOf(index)[1].credentials).toBe('include');
+  });
+});
+
+describe('apiFetch — inside an editor', () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+  let onExpired: ReturnType<typeof vi.fn<(event: Event) => void>>;
+  const respond = (status = 200, body: object = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const pairOf = (user: string, iat = 1) => ({ accessToken: mkAccessToken(user, iat), refreshToken: mkAccessToken(user, iat + 100) });
+  const store = (pair: { accessToken: string; refreshToken: string }) => {
+    localStorage.setItem('accessToken', pair.accessToken);
+    localStorage.setItem('refreshToken', pair.refreshToken);
+  };
+  const storedPair = () => ({ accessToken: localStorage.getItem('accessToken'), refreshToken: localStorage.getItem('refreshToken') });
+  const authorizationOf = (index: number) => new Headers((fetchMock.mock.calls[index] as [unknown, RequestInit])[1].headers).get('authorization');
+  const reasons = () => onExpired.mock.calls.map(([event]) => (event as CustomEvent<{ reason: string } | null>).detail?.reason);
+  const deferred = () => {
+    let resolve!: (response: Response) => void;
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<Response>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  };
+
+  beforeEach(() => {
+    envMock.mockReset();
+    envMock.mockReturnValue(undefined);
+    localStorage.clear();
+    fetchMock = vi.fn(async () => respond());
+    vi.stubGlobal('fetch', fetchMock);
+    onExpired = vi.fn();
+    window.addEventListener('auth:session-expired', onExpired);
+    setEditorOwner('user-a');
+  });
+
+  afterEach(() => {
+    window.removeEventListener('auth:session-expired', onExpired);
+    setEditorOwner(undefined);
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  it.each([
+    ['another account', mkAccessToken('user-b'), 'account-changed'],
+    ['an unreadable token', 'not-a-jwt', 'account-unknown'],
+  ])('sends nothing with %s and keeps it stored', async (_label, token, reason) => {
+    localStorage.setItem('accessToken', token);
+
+    expect((await apiFetch('/api/pages')).status).toBe(401);
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(localStorage.getItem('accessToken')).toBe(token);
+    expect(reasons()).toEqual([reason]);
+  });
+
+  it('answers 401 and raises the notice when both tokens are gone', async () => {
+    expect((await apiFetch('/api/pages')).status).toBe(401);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(reasons()).toEqual(['expired']);
+  });
+
+  it('raises the notice on a 401 with no refresh token', async () => {
+    localStorage.setItem('accessToken', mkAccessToken('user-a'));
+    fetchMock.mockResolvedValue(respond(401));
+
+    expect((await apiFetch('/api/pages')).status).toBe(401);
+    expect(reasons()).toEqual(['expired']);
+  });
+
+  it('refreshes and resends for the editor account', async () => {
+    store(pairOf('user-a'));
+    const next = pairOf('user-a', 2);
+    fetchMock.mockResolvedValueOnce(respond(401)).mockResolvedValueOnce(respond(200, { ...next, expiresIn: 3600 }));
+
+    expect((await apiFetch('/api/pages')).status).toBe(200);
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(authorizationOf(2)).toBe(`Bearer ${next.accessToken}`);
+    expect(storedPair()).toEqual(next);
+    expect(reasons()).toEqual([]);
+  });
+
+  it('does not store a refresh answer for another account', async () => {
+    const mine = pairOf('user-a');
+    store(mine);
+    fetchMock.mockResolvedValueOnce(respond(401)).mockResolvedValueOnce(respond(200, { ...pairOf('user-b'), expiresIn: 3600 }));
+
+    expect((await apiFetch('/api/pages')).status).toBe(401);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(storedPair()).toEqual(mine);
+  });
+
+  it.each(['success', 'failure', 'network error'] as const)('keeps a pair written by another tab while the refresh is out (%s)', async (outcome) => {
+    store(pairOf('user-a'));
+    const refresh = deferred();
+    fetchMock
+      .mockResolvedValueOnce(respond(401))
+      .mockResolvedValueOnce(respond(401))
+      .mockImplementationOnce(() => refresh.promise);
+    const requests = [apiFetch('/api/pages'), apiFetch('/api/pages')];
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+
+    const theirs = pairOf('user-b');
+    store(theirs);
+    if (outcome === 'success') refresh.resolve(respond(200, { ...pairOf('user-a', 2), expiresIn: 3600 }));
+    else if (outcome === 'failure') refresh.resolve(respond(401));
+    else refresh.reject(new TypeError('offline'));
+
+    const responses = await Promise.all(requests);
+    expect(responses.map((response) => response.status)).toEqual([401, 401]);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/auth/refresh'))).toHaveLength(1);
+    expect(storedPair()).toEqual(theirs);
+    expect(reasons()).toEqual(['account-changed']);
+  });
+
+  it('keeps the other pair, resends nothing and stays quiet when the answer lands after the editor is gone', async () => {
+    store(pairOf('user-a'));
+    const refresh = deferred();
+    fetchMock.mockResolvedValueOnce(respond(401)).mockImplementationOnce(() => refresh.promise);
+    const request = apiFetch('/api/pages');
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+
+    const theirs = pairOf('user-b');
+    store(theirs);
+    setEditorOwner(undefined);
+    refresh.resolve(respond(401));
+
+    expect((await request).status).toBe(401);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(storedPair()).toEqual(theirs);
+    expect(reasons()).toEqual([]);
+  });
+
+  it('does not refresh with another account once a request it started is resolved after release', async () => {
+    store(pairOf('user-a'));
+    const first = deferred();
+    fetchMock.mockImplementationOnce(() => first.promise);
+    const request = apiFetch('/api/pages');
+
+    store(pairOf('user-b'));
+    setEditorOwner(undefined);
+    first.resolve(respond(401));
+
+    expect((await request).status).toBe(401);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(reasons()).toEqual([]);
+  });
+
+  it.each(['/api/auth/login', '/auth/login'])('sends %s without the stored session and never retries it', async (path) => {
+    store(pairOf('user-b'));
+    fetchMock.mockResolvedValue(respond(401));
+
+    expect((await apiFetch(path, { method: 'POST' })).status).toBe(401);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(authorizationOf(0)).toBeNull();
+    expect((fetchMock.mock.calls[0] as [unknown, RequestInit])[1].credentials).toBe('include');
+    expect(reasons()).toEqual([]);
+  });
+});
+
+describe('apiFetch — sign-in and passkey requests', () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+  const respond = (status: number, body: unknown = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const bearer = (call: number) => new Headers((fetchMock.mock.calls[call]?.[1] as RequestInit).headers).get('authorization');
+  const signIn = (userId: string, iat = 1) => {
+    localStorage.setItem('accessToken', mkToken(userId, 'access', iat));
+    localStorage.setItem('refreshToken', mkToken(userId, 'refresh', iat));
+  };
+
+  beforeEach(() => {
+    envMock.mockReturnValue(undefined);
+    localStorage.clear();
+    fetchMock = vi.fn(async () => respond(401));
+    vi.stubGlobal('fetch', fetchMock);
+  });
+  afterEach(() => localStorage.clear());
+
+  it.each([
+    '/api/auth/login',
+    '/api/auth/passkeys/capability',
+    '/api/auth/passkeys/options',
+    '/api/auth/passkeys/verify',
+  ])('sends %s without the stored session, and neither refreshes nor resends after a 401', async (path) => {
+    signIn('user-a');
+    await apiFetch(path, { method: 'POST' });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(bearer(0)).toBeNull();
+  });
+
+  it.each(['/api/auth/login', '/api/me/passkeys/registration/finish'])('keeps the cookie on %s', async (path) => {
+    fetchMock.mockImplementation(async () => respond(200));
+    signIn('user-a');
+    await apiFetch(path);
+    expect((fetchMock.mock.calls[0]?.[1] as RequestInit).credentials).toBe('include');
+  });
+
+  const management = (isActive: () => boolean = () => true) => apiFetchForPasskeys('user-a', isActive);
+  const refreshing = (userId: string) =>
+    fetchMock.mockImplementation(async (url: string) => {
+      if (String(url).endsWith('/auth/refresh')) {
+        return respond(200, { accessToken: mkToken(userId, 'access', 2), refreshToken: mkToken(userId, 'refresh', 2), expiresIn: 60 });
+      }
+      return respond(fetchMock.mock.calls.length > 2 ? 200 : 401);
+    });
+
+  it('refreshes and resends once for the same account', async () => {
+    signIn('user-a');
+    refreshing('user-a');
+
+    expect((await management()('/api/me/passkeys')).status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(bearer(2)).toBe(`Bearer ${mkToken('user-a', 'access', 2)}`);
+  });
+
+  it('does not resend when the refresh answers for another account', async () => {
+    signIn('user-a');
+    refreshing('user-b');
+
+    expect((await management()('/api/me/passkeys')).status).toBe(401);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['the stored session is another account', () => signIn('user-b'), () => true],
+    ['the stored refresh token is another account', () => localStorage.setItem('refreshToken', mkToken('user-b', 'refresh')), () => true],
+    ['the operation is over', () => {}, () => false],
+  ])('sends nothing when %s', async (_label, arrange, isActive) => {
+    signIn('user-a');
+    arrange();
+
+    expect((await management(isActive)('/api/me/passkeys')).status).toBe(401);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('apiFetch — two-step verification setup notice', () => {
+  const refusal = (code: string, status = 403) => new Response(JSON.stringify({ error: { code, message: 'server text' } }), { status });
+
+  beforeEach(() => {
+    envMock.mockReset();
+    localStorage.clear();
+    localStorage.setItem('accessToken', mkAccessToken('user-a'));
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  it('announces a session that may only set up a sign-in method, keeping the tokens', async () => {
+    const listener = vi.fn();
+    window.addEventListener('auth:sign-in-method-setup-required', listener);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(refusal('SIGN_IN_METHOD_SETUP_REQUIRED')));
+
+    await apiFetch('/api/pages/list');
+
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem('accessToken')).toBe(mkAccessToken('user-a'));
+    window.removeEventListener('auth:sign-in-method-setup-required', listener);
+  });
+
+  it.each([
+    ['a 403 with the setup code', refusal('TWO_FACTOR_SETUP_REQUIRED'), 1],
+    ['another 403', refusal('ADMIN_REQUIRED'), 0],
+    ['the setup code on another status', refusal('TWO_FACTOR_SETUP_REQUIRED', 409), 0],
+    ['a 403 that is not JSON', new Response('<html>', { status: 403 }), 0],
+  ])('announces only %s, and leaves the body for the caller', async (_label, response, announced) => {
+    const listener = vi.fn();
+    window.addEventListener('auth:two-factor-setup-required', listener);
+    const text = await response.clone().text();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response));
+
+    const res = await apiFetch('/api/pages/list');
+
+    expect(await res.text()).toBe(text);
+    expect(listener).toHaveBeenCalledTimes(announced);
+    window.removeEventListener('auth:two-factor-setup-required', listener);
   });
 });

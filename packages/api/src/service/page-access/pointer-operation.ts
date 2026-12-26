@@ -11,6 +11,7 @@ import {
   readAuthorizationOperationPrimary,
   readPrimaryServerTime,
   readRepairCorrelation,
+  releaseAuthorizationOperationLease,
 } from 'src/models/authorization-operation';
 import { canonicalizeBindings, isLowercaseObjectIdHex, type LowercaseObjectIdHex, objectIdHex, type PrincipalKey } from 'src/models/page-access-canonical';
 import { readSnapshotGrants } from 'src/models/page-access-grant';
@@ -303,6 +304,18 @@ export interface ExtensionMarkedPage {
   marker: PageAccessTransition;
 }
 
+/** How an extension's own loops reach the lease and the request's deadline. */
+export interface ExtensionLeaseControl {
+  renew: LeaseRenewer;
+}
+export interface ExtensionScanControl extends ExtensionLeaseControl {
+  /** Whether the request's deadline has passed; never true for a drive without one. */
+  expired(): boolean;
+}
+
+/** One page of a region scan, or why the pass stopped before it. */
+export type RegionScan = { members: RegionMember[]; next: Types.ObjectId | null } | 'pending' | 'lease-lost';
+
 /** A refusal an extension reports before any final was written. `details` go to the first response only. */
 export type ExtensionRefusal = { ok: false; code: string; details?: { digest?: string; reason?: string } };
 
@@ -323,25 +336,31 @@ export interface HierarchyOperationExtension {
   validate(crowi: Crowi, operation: AuthorizationOperationDocument): Promise<{ ok: true } | { ok: false; code: string }>;
   /**
    * Re-check what the request was accepted on: under the gate before the first marker (`before-mark`), and once the
-   * region is marked, before anything is written (`after-mark`). A refusal there ends the operation unapplied.
+   * region is marked, before anything is written (`after-mark`). A refusal there ends the operation unapplied. It
+   * takes no deadline: a re-check cannot be split, so it renews the lease and runs to the end.
    */
   recheck(
     crowi: Crowi,
     operation: AuthorizationOperationDocument,
     phase: 'before-mark' | 'after-mark',
+    control: ExtensionLeaseControl,
   ): Promise<{ ok: true } | ExtensionRefusal | { ok: 'wait' }>;
-  scan(
-    crowi: Crowi,
-    operation: AuthorizationOperationDocument,
-    after: Types.ObjectId | null,
-  ): Promise<{ members: RegionMember[]; next: Types.ObjectId | null }>;
+  /** `pending` stops the pass where it is (the deadline passed); `lease-lost` ends this drive. */
+  scan(crowi: Crowi, operation: AuthorizationOperationDocument, after: Types.ObjectId | null, control: ExtensionScanControl): Promise<RegionScan>;
   prepare(crowi: Crowi, operation: AuthorizationOperationDocument, member: RegionMember): Promise<PageTransitionFinal | null>;
   /** The fixed final of one marked Page, from the intent's rule and the Page's sealed source; null when it cannot say. */
   finalOf(crowi: Crowi, operation: AuthorizationOperationDocument, page: ExtensionMarkedPage): Promise<PageTransitionFinal | null>;
   apply(
     crowi: Crowi,
     operation: AuthorizationOperationDocument,
-    member: { pageId: Types.ObjectId; marker: PageAccessTransition; final: PageTransitionFinal; evidence: PageVersionEvidence; renew: LeaseRenewer },
+    member: {
+      pageId: Types.ObjectId;
+      marker: PageAccessTransition;
+      final: PageTransitionFinal;
+      evidence: PageVersionEvidence;
+      renew: LeaseRenewer;
+      expired(): boolean;
+    },
   ): Promise<'written' | 'already' | 'conflict' | 'pending' | 'lease-lost'>;
   settled(crowi: Crowi, operation: AuthorizationOperationDocument): Promise<boolean>;
   beforeClear(crowi: Crowi, operation: AuthorizationOperationDocument): Promise<'ok' | 'pending'>;
@@ -365,6 +384,11 @@ export interface HierarchyOperationExtension {
   cleanup(crowi: Crowi, operation: AuthorizationOperationDocument): Promise<'done' | 'pending'>;
   /** The success result the operation terminates with. */
   result(operation: AuthorizationOperationDocument): Record<string, unknown>;
+  /**
+   * Maintenance only: release every marker of a stopped operation where its Page is now, without moving anything.
+   * `left` means some Page could not be judged and stays marked. The coordinator never calls it.
+   */
+  releaseInPlace?(crowi: Crowi, operation: AuthorizationOperationDocument, renew: LeaseRenewer): Promise<'done' | 'left' | 'pending' | 'lease-lost'>;
 }
 
 const extensions = new Map<string, HierarchyOperationExtension>();
@@ -386,6 +410,16 @@ export const extensionOf = (operation: Pick<AuthorizationOperationDocument, 'int
   const intent = operation.intent;
   return isRecord(intent) && typeof intent.mode === 'string' ? (extensions.get(intent.mode) ?? null) : null;
 };
+
+/**
+ * A stopped operation a maintenance repair may close while its markers and gate remain: its extension releases each
+ * Page where it is now, and a person has to look at it (a flag, or a region a repair adopted from).
+ */
+export function releasesInPlace(operation: Pick<AuthorizationOperationDocument, 'intent' | 'progress'>): boolean {
+  if (!extensionOf(operation)?.releaseInPlace) return false;
+  const progress = readOperationProgress(operation);
+  return progress.recovery === 'required' || progress.repairRegionAdoptedAway === true;
+}
 
 export const isHierarchyExtensionRegistered = (mode: string): boolean => extensions.has(mode);
 
@@ -552,6 +586,8 @@ interface Execution {
   details: { digest?: string; reason?: string } | null;
 }
 
+const deadlinePassed = (exec: Execution): boolean => exec.context.deadline !== undefined && Date.now() >= exec.context.deadline;
+
 const markerKindOf = (exec: Execution): PageTransitionKind => (exec.intent.extension ? exec.intent.extension.markerKind : 'pointer');
 
 async function stopForRecovery(exec: Execution, code: string, pageId?: Types.ObjectId): Promise<Step> {
@@ -632,7 +668,7 @@ async function recheckExpected(exec: Execution): Promise<Step> {
   const crowi = handle.crowi;
   if (intent.extension) {
     if (handle.progress.extensionSealed === true) return CONTINUE;
-    const checked = await intent.extension.recheck(crowi, handle.operation, 'before-mark');
+    const checked = await intent.extension.recheck(crowi, handle.operation, 'before-mark', { renew: () => renewOperation(handle) });
     if (checked.ok === 'wait') return stop('pending');
     if (!checked.ok) return failBeforeMarkers(exec, checked.code, checked.details);
     // The extension sealed what it was accepted on under the gate; a resume never seals again.
@@ -763,9 +799,11 @@ async function checkRemovalConfirmation(exec: Execution): Promise<Step> {
 }
 
 /** The members a core mode marks: the region of the anchor without other anchors' subtrees, or the one Page of a re-point. */
-async function scanMembers(exec: Execution, after: Types.ObjectId | null): Promise<{ members: RegionMember[]; next: Types.ObjectId | null }> {
+async function scanMembers(exec: Execution, after: Types.ObjectId | null): Promise<RegionScan> {
   const { handle, intent } = exec;
-  if (intent.extension) return intent.extension.scan(handle.crowi, handle.operation, after);
+  if (intent.extension) {
+    return intent.extension.scan(handle.crowi, handle.operation, after, { renew: () => renewOperation(handle), expired: () => deadlinePassed(exec) });
+  }
   if (intent.mode === 'repoint-one') {
     if (after) return { members: [], next: null };
     // A recovery pointer marks with the pointer the repair observed; nothing else gives `repoint-one` a member source.
@@ -787,7 +825,10 @@ async function markRegion(exec: Execution): Promise<Step> {
     let after: Types.ObjectId | null = null;
     for (;;) {
       const batch = await scanMembers(exec, after);
+      if (batch === 'lease-lost') return stop('lease-lost');
+      if (batch === 'pending') return stop('pending');
       for (const member of batch.members) {
+        if (deadlinePassed(exec)) return stop('pending');
         if ((await renewOperation(handle)) === 'lease-lost') return stop('lease-lost');
         // A recovery pointer exists to repair exactly such a Page: its observed (possibly missing) pointer is its source.
         if (member.kind === 'page' && !member.effectiveAccessPolicyId && !intent.extension && intent.authorization !== RECOVERY_POINTER_AUTHORIZATION) {
@@ -839,7 +880,7 @@ async function recheckStructure(exec: Execution): Promise<Step> {
   if (intent.extension) {
     // An extension decides its own structural targets (the policies its moves change, the stubs it removes) and the
     // set it previewed; every refusal here gives back what was marked.
-    const checked = await intent.extension.recheck(handle.crowi, handle.operation, 'after-mark');
+    const checked = await intent.extension.recheck(handle.crowi, handle.operation, 'after-mark', { renew: () => renewOperation(handle) });
     if (checked.ok === 'wait') return stop('pending');
     return checked.ok ? CONTINUE : abandonMarkers(exec, checked.code, checked.details);
   }
@@ -944,6 +985,7 @@ async function applyFinals(exec: Execution): Promise<Step> {
   const { handle, intent } = exec;
   const kind = markerKindOf(exec);
   for (const page of await loadMarkedPages(handle.crowi, handle.id)) {
+    if (deadlinePassed(exec)) return stop('pending');
     if (!markerFenceMatches(page.marker, { kind, targetDigest: intent.transition.targetDigest, pageId: page.pageId }))
       return stopForRecovery(exec, 'marker-conflict', page.pageId);
     const final = await finalOf(exec, page);
@@ -956,6 +998,7 @@ async function applyFinals(exec: Execution): Promise<Step> {
         final,
         evidence: page.evidence,
         renew: () => renewOperation(handle),
+        expired: () => deadlinePassed(exec),
       });
       if (applied === 'lease-lost') return stop('lease-lost');
       if (applied === 'pending') return stop('pending');
@@ -999,12 +1042,19 @@ async function closeDomain(exec: Execution): Promise<Step> {
 async function strictBarrier(exec: Execution): Promise<Step> {
   const { handle } = exec;
   if (handle.progress.strictDone === true) return CONTINUE;
+  // Marked Pages come in `_id` order, which lowercase hex keeps, so the cursor names everything already indexed.
+  const cursor = handle.progress.strictCursor;
   for (const page of await loadMarkedPages(handle.crowi, handle.id)) {
-    const result = await indexPageInSearchByIdStrict(handle.crowi, objectIdHex(page.pageId));
+    const pageId = objectIdHex(page.pageId);
+    if (cursor !== undefined && pageId <= cursor) continue;
+    if (deadlinePassed(exec)) return stop('pending');
+    if ((await renewOperation(handle)) === 'lease-lost') return stop('lease-lost');
+    const result = await indexPageInSearchByIdStrict(handle.crowi, pageId);
     if (!result.ok) {
-      const recorded = await advanceOperationProgress(handle, { strictFailure: { pageId: objectIdHex(page.pageId), reason: result.reason } });
+      const recorded = await advanceOperationProgress(handle, { strictFailure: { pageId, reason: result.reason } });
       return stop(recorded === 'recorded' ? 'pending' : 'lease-lost');
     }
+    if ((await advanceOperationProgress(handle, { strictCursor: pageId })) === 'lease-lost') return stop('lease-lost');
   }
   const recorded = await advanceOperationProgress(handle, { strictDone: true, strictFailure: null });
   return recorded === 'recorded' ? CONTINUE : stop('lease-lost');
@@ -1288,6 +1338,7 @@ async function releaseMarkers(exec: Execution): Promise<Step> {
   const renew = () => renewOperation(handle);
   let deferred = false;
   for (const page of await loadMarkedPages(handle.crowi, handle.id)) {
+    if (deadlinePassed(exec)) return stop('pending');
     const final = await finalOf(exec, page);
     if (!final) return stopForRecovery(exec, 'marker-final-unknown', page.pageId);
     if ((await renewOperation(handle)) === 'lease-lost') return stop('lease-lost');
@@ -1329,7 +1380,19 @@ async function topologyBusy(exec: Execution): Promise<'ok' | 'busy'> {
   return (await findOverlappingPendingTopology(handle.crowi, intent.anchorPath)) ? 'busy' : 'ok';
 }
 
+/**
+ * A drive that stops pending past the request's deadline, for whatever reason, gives its lease back so a resend takes
+ * over at once.
+ */
 async function execute(exec: Execution): Promise<ResumeOutcome> {
+  const outcome = await runSteps(exec);
+  if (outcome === 'pending' && deadlinePassed(exec)) {
+    await releaseAuthorizationOperationLease(exec.handle.crowi, { id: exec.handle.id, token: exec.handle.token });
+  }
+  return outcome;
+}
+
+async function runSteps(exec: Execution): Promise<ResumeOutcome> {
   const { handle, context } = exec;
   const steps: Array<() => Promise<Step>> = [];
   if (handle.progress.applyStarted !== true) {
@@ -1768,7 +1831,11 @@ export function isPointerOperation(operation: Pick<AuthorizationOperationDocumen
  * expired lease, reclaim it and run it once (a single dispatch, started within the step budget). A live lease is
  * never taken over, and nothing else is resumed here.
  */
-export async function resumeExpiredHierarchyHolder(crowi: Crowi, dispatcher: AuthorizationOperationDispatcher): Promise<'resumed' | 'live' | 'none'> {
+export async function resumeExpiredHierarchyHolder(
+  crowi: Crowi,
+  dispatcher: AuthorizationOperationDispatcher,
+  options?: { deadline?: number },
+): Promise<'resumed' | 'live' | 'none'> {
   const started = Date.now();
   const gate = await readPointerOperationGate(crowi);
   if (!gate.operationId) return 'none';
@@ -1783,7 +1850,7 @@ export async function resumeExpiredHierarchyHolder(crowi: Crowi, dispatcher: Aut
   if (Date.now() - started > HOLDER_RESUME_BUDGET_MS) return 'live';
   const reclaimed = await reclaimAuthorizationOperation(crowi, holder._id, `topology:${objectIdHex(new Types.ObjectId())}`);
   if (reclaimed.kind !== 'ok') return 'live';
-  await dispatcher.dispatch(reclaimed.operation, reclaimed.token);
+  await dispatcher.dispatch(reclaimed.operation, reclaimed.token, options);
   return 'resumed';
 }
 
@@ -1833,13 +1900,14 @@ export async function finalizeTerminalGateHolder(crowi: Crowi): Promise<Terminal
 }
 
 /**
- * O-4: a pending topology whose region overlaps `path` (either contains the other at a segment boundary). A new
+ * O-4: a pending topology whose region overlaps any of `paths` (either contains the other at a segment boundary). A new
  * topology over it is answered busy before any operation is created; one over a disjoint region proceeds even while
  * the pending one waits on its strict barrier. Pending operations are few, so one bounded read covers them.
  */
-export async function findOverlappingPendingTopology(crowi: Crowi, path: string): Promise<Types.ObjectId | null> {
+export async function findOverlappingPendingTopology(crowi: Crowi, paths: string | readonly string[]): Promise<Types.ObjectId | null> {
+  const wanted = typeof paths === 'string' ? [paths] : paths;
   for (const pending of await listPendingPathPrefixOperations(crowi, { limit: PENDING_TOPOLOGY_SCAN })) {
-    if (isWithinSegment(path, pending.prefix) || isWithinSegment(pending.prefix, path)) return pending.id;
+    if (pending.prefixes.some((prefix) => wanted.some((path) => isWithinSegment(path, prefix) || isWithinSegment(prefix, path)))) return pending.id;
   }
   return null;
 }

@@ -85,6 +85,30 @@ describe('MCP credential boundary', () => {
     expect((await PersonalAccessToken.findById(id))?.lastUsedAt).toBeInstanceOf(Date);
   });
 
+  it('refuses PAT and OAuth bearers issued before the API credential version was raised', async () => {
+    const { token: pat } = await mintPat(['pages:read']);
+    const oauth = createJwtUtil(crowi).signOauthAccessToken({
+      apiCredentialVersion: 1,
+      user,
+      scopes: ['pages:read'],
+      clientId: 'crowi-cli',
+      binding: {
+        issuer: oauthResource.buildIssuer(crowi) as string,
+        audience: oauthResource.buildMcpResource(crowi) as string,
+        familyId: 'fam-credential-version',
+      },
+    });
+    const list = (token: string) => callMcp(token, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+    for (const token of [pat, oauth]) expect((await list(token)).status).toBe(200);
+
+    await crowi.model('User').updateOne({ _id: user._id }, { $set: { apiCredentialVersion: 2 } });
+    try {
+      for (const token of [pat, oauth]) expect((await list(token)).status).toBe(401);
+    } finally {
+      await crowi.model('User').updateOne({ _id: user._id }, { $set: { apiCredentialVersion: 1 } });
+    }
+  });
+
   it('a narrower PAT still gets the dispatched route 403 as an isError tool result', async () => {
     const { token } = await mintPat(['pages:read']);
     const res = parseRpc(
@@ -106,6 +130,7 @@ describe('MCP credential boundary', () => {
     const newFamily = () => `fam-${new Types.ObjectId().toHexString()}`;
     const bound = (scopes: string[], over: { u?: UserDocument; familyId?: string; clientId?: string } = {}) =>
       jwtUtil.signOauthAccessToken({
+        apiCredentialVersion: 1,
         user: over.u ?? user,
         scopes,
         clientId: over.clientId ?? 'crowi-cli',
@@ -226,7 +251,7 @@ describe('MCP credential boundary', () => {
           { issuer: issuer(), audience: audience() },
         ),
         expired,
-        'rest issuer without audience': jwtUtil.signOauthAccessToken({ user, scopes: ['pages:read'], clientId: 'crowi-cli' }),
+        'rest issuer without audience': jwtUtil.signOauthAccessToken({ apiCredentialVersion: 1, user, scopes: ['pages:read'], clientId: 'crowi-cli' }),
         'wrong issuer': raw({}, { issuer: 'https://evil.example.com' }),
         'wrong audience': raw({}, { audience: 'https://evil.example.com/api/mcp' }),
         'audience array containing the resource': raw({}, { audience: [audience(), 'https://other.example.com'] }),

@@ -33,6 +33,8 @@ vi.mock('./api-client', () => ({
 const { getAccessToken } = vi.hoisted(() => ({ getAccessToken: vi.fn() }));
 vi.mock('./auth-token', () => ({ getAccessToken }));
 
+import { setEditorOwner } from './editor-reauth-account';
+import { mkAccessToken } from './test-utils/mocks';
 import { attachmentsKeys, useAddAttachment, useAttachment } from './use-attachments';
 
 /** Build a `Response`-shaped object matching what `hc` returns. */
@@ -224,5 +226,38 @@ describe('useAddAttachment — token-missing send-avoidance', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [, init] = fetchMock.mock.calls[0] as [unknown, RequestInit];
     expect(new Headers(init.headers).get('authorization')).toBe('Bearer existing-access');
+  });
+
+  describe('inside an editor', () => {
+    afterEach(() => setEditorOwner(undefined));
+
+    const upload = async (token: string) => {
+      setEditorOwner('user-a');
+      getAccessToken.mockReturnValue(token);
+      fetchMock.mockResolvedValue(makeResponse(200, { attachment: makeMeta() }));
+      const client = makeClient();
+      const wrapper = ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client }, children);
+      const { result } = renderHook(() => useAddAttachment('page-1'), { wrapper });
+      let caught: unknown;
+      await act(async () => {
+        await result.current.mutateAsync(file).catch((error: unknown) => {
+          caught = error;
+        });
+      });
+      return caught;
+    };
+
+    it.each([
+      ['another account', mkAccessToken('user-b')],
+      ['an unreadable token', 'not-a-jwt'],
+    ])('never posts with %s', async (_label, token) => {
+      expect(((await upload(token)) as Error).message).toBe('Authentication is required.');
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('posts with the editor account', async () => {
+      expect(await upload(mkAccessToken('user-a'))).toBeUndefined();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
   });
 });

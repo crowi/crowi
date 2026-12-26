@@ -48,8 +48,6 @@ const collabClaims = {
  * existing (and being enough) is itself the regression guard: a
  * reintroduced `crowi.getConfig()` call would throw `TypeError: crowi.getConfig is not a function` the
  * moment any test below calls `createJwtUtil(makeConfigFreeCrowi())`.
- * `refreshAccessToken` (which DOES need `crowi.model`) is not exercised by
- * any test in this file.
  */
 function makeConfigFreeCrowi(): Crowi {
   return {} as unknown as Crowi;
@@ -108,7 +106,7 @@ describe('signing-secret-integration (feature-unified-signing-secret)', () => {
     it('all three decode under the SAME issuer/secret, but verifyToken enforces the type boundary', () => {
       const jwtUtil = createJwtUtil(makeConfigFreeCrowi());
       const { accessToken, refreshToken } = jwtUtil.generateTokens(FAKE_USER);
-      const oauthAccessToken = jwtUtil.signOauthAccessToken({ user: FAKE_USER, scopes: ['read'], clientId: 'client-1' });
+      const oauthAccessToken = jwtUtil.signOauthAccessToken({ apiCredentialVersion: 1, user: FAKE_USER, scopes: ['read'], clientId: 'client-1' });
 
       // The raw JWT layer alone does not separate them — all three carry
       // the same issuer.

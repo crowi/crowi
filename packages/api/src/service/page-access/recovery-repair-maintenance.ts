@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import {
   type RecoveryRepairCode,
   RecoveryRepairCommandSchema,
@@ -5,7 +6,6 @@ import {
   RecoveryRepairRequestSchema,
   type RecoveryRepairResult,
 } from '@crowi/api-contract';
-import { randomBytes } from 'node:crypto';
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { canonicalJson, isRecord, sha256Hex } from 'src/models/authorization-model-support';
@@ -18,7 +18,7 @@ import {
 } from 'src/models/authorization-operation';
 import { objectIdHex } from 'src/models/page-access-canonical';
 import { PAGE_WRITE_SITE_PROFILES } from 'src/models/page-write-site-keys';
-import { readPointerOperationGate } from 'src/models/pointer-operation-gate';
+import { readPointerOperationGate, releasePointerOperationGate } from 'src/models/pointer-operation-gate';
 import { convergeClosedAdminOperation, createAdminAuthorizationDispatcher, readRepairAuditDescriptor } from './admin-operations';
 import {
   type AuthorizationOperationDispatcher,
@@ -28,10 +28,14 @@ import {
   type OperationHandle,
   readOperationProgress,
   reclaimAuthorizationOperation,
+  renewAuthorizationOperation,
+  renewOperation,
 } from './authorization-operations';
+import { registerBatchMoveExtension } from './batch-move-operations';
+import { settleJointChildrenAfterParent } from './joint-hierarchy';
 import { convergeClosedClaimOperation } from './mutation-operations';
 import { PAGE_WRITE_SITES, type PageWriteSite } from './page-write-registry';
-import { finalizePointerOperationRepair, isActiveAdminPrimary, RECOVERY_POINTER_AUTHORIZATION } from './pointer-operation';
+import { extensionOf, finalizePointerOperationRepair, isActiveAdminPrimary, RECOVERY_POINTER_AUTHORIZATION, releasesInPlace } from './pointer-operation';
 import {
   buildRecoveryRepairIntent,
   busyRepairResult,
@@ -40,6 +44,8 @@ import {
   classifyRecoveryRepair,
   closedByRepair,
   hasOwnMarkers,
+  park,
+  type RecoveryRepairProgress,
   type RepairDomainOutcome,
   type RepairMaintenanceDeps,
   readFixedRepair,
@@ -260,22 +266,31 @@ export async function closeUnprovenOperation(repair: OperationHandle, deps: Repa
   const target = await readAuthorizationOperationPrimary(crowi, targetId);
   const targetOperationId = objectIdHex(targetId);
   if (!target) return { kind: 'settled', settlement: { outcome: 'failed', partial: false } };
+  registerBatchMoveExtension();
   if (target.state !== 'pending') {
+    // A stop between the close and the settling of an extension's children leaves them to the continued repair.
+    if (extensionOf(target)?.releaseInPlace) await settleJointChildrenAfterParent(crowi, target);
     return closedByRepair(target, repair.id)
       ? { kind: 'settled', settlement: { outcome: 'repaired', resolution: 'closed-unproven', targetOperationId } }
       : { kind: 'settled', settlement: { outcome: 'failed', partial: false, targetOperationId } };
   }
   if (target.kind === 'recovery-repair') return { kind: 'settled', settlement: { outcome: 'failed', partial: false, targetOperationId } };
-  if (await hasOwnMarkers(crowi, targetId)) return { kind: 'pending', code: 'REPAIR_CHILD_PENDING' };
-  if ((await readPointerOperationGate(crowi)).operationId?.equals(targetId)) return { kind: 'pending', code: 'REPAIR_CHILD_PENDING' };
+  // The claim clears the target's flag, so a continued repair knows from its own progress that it is releasing it.
+  const releasable = releasesInPlace(target) || (repair.progress as RecoveryRepairProgress).releasingTargetId === targetOperationId;
+  if (!releasable) {
+    if (await hasOwnMarkers(crowi, targetId)) return { kind: 'pending', code: 'REPAIR_CHILD_PENDING' };
+    if ((await readPointerOperationGate(crowi)).operationId?.equals(targetId)) return { kind: 'pending', code: 'REPAIR_CHILD_PENDING' };
+  }
 
   const progress = readOperationProgress(target);
   const known = deps.dispatcher.isRegistered(String(target.kind));
-  if (known && progress.repairRegionAdoptedAway !== true && !isRecord(progress.repairObligationCandidate)) {
+  if (!releasable && known && progress.repairRegionAdoptedAway !== true && !isRecord(progress.repairObligationCandidate)) {
     const evidence = await deps.dispatcher.resumers[target.kind as 'role-write'].inspectDurableIntentEvidence(crowi, target).catch(() => null);
     if (evidence && (evidence.kind === 'applied-current' || evidence.kind === 'applied-superseded')) return resumeTargetUnderRepair(repair, deps, targetId);
   }
 
+  // Recorded before the claim: a stop between the two must not leave a target nothing can release.
+  if (releasable && (await advanceOperationProgress(repair, { releasingTargetId: targetOperationId })) === 'lease-lost') return { kind: 'lease-lost' };
   const claimed = await claimTargetForRepair(repair, deps, targetId);
   if (claimed.kind === 'busy') return { kind: 'pending', code: 'REPAIR_BUSY' };
   if (claimed.kind === 'missing') return { kind: 'settled', settlement: { outcome: 'failed', partial: false } };
@@ -283,12 +298,39 @@ export async function closeUnprovenOperation(repair: OperationHandle, deps: Repa
   if ((await advanceOperationProgress(repair, { firstDurableStep: true, targetOperationId, repairPartial: true, repairPhase: 'domain' })) === 'lease-lost')
     return { kind: 'lease-lost' };
 
+  if (releasable) {
+    const released = await releaseStoppedTarget(repair, claimed.operation, claimed.token);
+    if (released === 'lease-lost') return { kind: 'pending', code: 'REPAIR_BUSY' };
+    if (released === 'pending') return { kind: 'pending', code: 'REPAIR_CHILD_PENDING' };
+    if (released === 'left') return park(repair, deps, claimed.token, targetId, 'marker-value-diverged');
+    const gate = await readPointerOperationGate(crowi);
+    if (gate.operationId?.equals(targetId)) await releasePointerOperationGate(crowi, { operationId: targetId, epoch: gate.epoch });
+  }
+
   if (known) {
     if ((await convergeClosedAdminOperation(crowi, claimed.operation)) === 'not-admin') await convergeClosedClaimOperation(crowi, claimed.operation);
   }
   const closed = await terminalizeClosedUnproven(crowi, { targetId, token: claimed.token, repairOperationId: repair.id, capability: deps.capability });
   if (closed === 'lease-lost') return { kind: 'pending', code: 'REPAIR_BUSY' };
+  if (releasable) {
+    const finished = await readAuthorizationOperationPrimary(crowi, targetId);
+    if (finished) await settleJointChildrenAfterParent(crowi, finished);
+  }
   return { kind: 'settled', settlement: { outcome: 'repaired', resolution: 'closed-unproven', targetOperationId } };
+}
+
+/** Release every Page of a stopped operation where it is now, renewing both the repair's and the target's lease. */
+async function releaseStoppedTarget(
+  repair: OperationHandle,
+  target: AuthorizationOperationDocument,
+  token: string,
+): Promise<'done' | 'left' | 'pending' | 'lease-lost'> {
+  const release = extensionOf(target)?.releaseInPlace;
+  if (!release) return 'pending';
+  return release(repair.crowi, target, async () => {
+    if ((await renewOperation(repair)) === 'lease-lost') return 'lease-lost';
+    return renewAuthorizationOperation(repair.crowi, target._id, token);
+  });
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -44,14 +44,24 @@ import { getCookie } from 'hono/cookie';
 import { createMiddleware } from 'hono/factory';
 import type Crowi from 'src/crowi';
 import type { UserDocument } from 'src/models/user';
+import { isSignInMethodSetupAmr, isSignInMethodSetupRoute } from 'src/auth/sign-in-policy';
 import { narrowToPermittedScopes, resolveAdmittedOAuthClient } from 'src/service/oauth-client-resolver';
-import { createJwtUtil, isCurrentAuthVersion } from 'src/util/jwt';
+import { isTwoFactorExemptAmr, isTwoFactorSetupRequired, isTwoFactorSetupRoute } from 'src/service/two-factor-requirement';
+import { createJwtUtil, INITIAL_API_CREDENTIAL_VERSION, isCurrentApiCredentialVersion, isCurrentAuthVersion } from 'src/util/jwt';
 import type { z } from 'zod';
 
 type AuthenticationRequiredError = z.infer<typeof AuthenticationRequiredErrorSchema>;
 type UserStatusError = z.infer<typeof UserStatusErrorSchema>;
 
 const ACCESS_TOKEN_COOKIE_NAME = 'crowi.accessToken';
+
+const TWO_FACTOR_SETUP_REQUIRED_BODY = {
+  error: { code: 'TWO_FACTOR_SETUP_REQUIRED', message: 'Two-step verification setup is required' },
+} as const;
+
+const SIGN_IN_METHOD_SETUP_REQUIRED_BODY = {
+  error: { code: 'SIGN_IN_METHOD_SETUP_REQUIRED', message: 'Set up a sign-in method first' },
+} as const;
 
 export const AUTH_REQUIRED_BODY: AuthenticationRequiredError = {
   error: {
@@ -77,7 +87,10 @@ export const AUTH_REQUIRED_BODY: AuthenticationRequiredError = {
  *    is the PAT document id. Handlers that must stay web-session-only
  *    (e.g. PAT management) branch on `kind !== 'web'`.
  */
-export type AuthContext = { kind: 'web'; via: 'header' | 'cookie' } | { kind: 'oauth'; clientId: string; expiresAt: number } | { kind: 'pat'; tokenId: string };
+export type AuthContext =
+  | { kind: 'web'; via: 'header' | 'cookie'; amr?: string[]; authTime?: number }
+  | { kind: 'oauth'; clientId: string; expiresAt: number; apiCredentialVersion: number }
+  | { kind: 'pat'; tokenId: string };
 
 /**
  * The already-authenticated caller of an in-process MCP tool dispatch
@@ -124,7 +137,10 @@ export const AUDIENCE_POLICY_FORBID: AudiencePolicy = { mode: 'forbid' };
 /** Every header-Bearer credential kind — the `createJwtAuth` / `createAttachmentAuth` default. */
 export const HEADER_TOKEN_KINDS_STANDARD: ReadonlySet<HeaderTokenKind> = new Set(['pat', 'access', 'oauth_access']);
 
-export type CredentialResolution = { ok: true } | { ok: false; status: 401 } | { ok: false; status: 403; body: UserStatusError };
+export type CredentialResolution =
+  | { ok: true }
+  | { ok: false; status: 401 }
+  | { ok: false; status: 403; body: UserStatusError | typeof TWO_FACTOR_SETUP_REQUIRED_BODY | typeof SIGN_IN_METHOD_SETUP_REQUIRED_BODY };
 
 /** Models + util `resolveCredential` needs — built once per middleware factory call, not per request. */
 export const createAuthDeps = (crowi: Crowi) => ({
@@ -133,6 +149,8 @@ export const createAuthDeps = (crowi: Crowi) => ({
   admitMcpClient: (clientId: string) => resolveAdmittedOAuthClient(crowi, clientId, 'mcp'),
   OAuthTokenFamilyRevocation: crowi.model('OAuthTokenFamilyRevocation'),
   jwtUtil: createJwtUtil(crowi),
+  /** Whether a web session still has to set two-step verification up. */
+  twoFactorSetupRequired: (user: UserDocument, amr: readonly string[] | undefined) => isTwoFactorSetupRequired(crowi, user, isTwoFactorExemptAmr(amr)),
 });
 
 export type AuthDeps = ReturnType<typeof createAuthDeps>;
@@ -170,7 +188,7 @@ export type AuthDeps = ReturnType<typeof createAuthDeps>;
  * account's PAT never bumps `lastUsedAt`.
  */
 export async function resolveCredential(c: Context<{ Variables: HonoAuthVariables }>, deps: AuthDeps, policy: CredentialPolicy): Promise<CredentialResolution> {
-  const { User, PersonalAccessToken, admitMcpClient, OAuthTokenFamilyRevocation, jwtUtil } = deps;
+  const { User, PersonalAccessToken, admitMcpClient, OAuthTokenFamilyRevocation, jwtUtil, twoFactorSetupRequired } = deps;
   const authHeader = c.req.header('authorization');
 
   let token: string | null = null;
@@ -205,12 +223,19 @@ export async function resolveCredential(c: Context<{ Variables: HonoAuthVariable
   // the shared status check below runs once for every credential shape.
   //
   // `sessionAuthVersion` is the web-session revocation claim: `false`
-  // means "not a web session" (PAT / OAuth — revoked through their own
-  // records, so the generation check must not apply to them), otherwise
-  // it is the token's `av` claim, `undefined` for tokens minted before
-  // the claim existed.
-  let resolved: { userId: string; sessionAuthVersion: number | undefined | false; familyId?: string; apply: (user: UserDocument) => Promise<void> } | null =
-    null;
+  // means "not a web session" (PAT / OAuth), otherwise it is the token's
+  // `av` claim, `undefined` for tokens minted before the claim existed.
+  // `apiCredentialVersion` is its API-credential counterpart: `false` for a
+  // web session, otherwise the PAT row's value or the `acv` claim.
+  let resolved: {
+    userId: string;
+    sessionAuthVersion: number | undefined | false;
+    apiCredentialVersion: number | undefined | false;
+    familyId?: string;
+    /** The sign-in claim of a web session; only read for one. */
+    amr?: readonly string[];
+    apply: (user: UserDocument) => Promise<void>;
+  } | null = null;
 
   const isPat = !fromCookie && token.startsWith(PersonalAccessToken.TOKEN_PREFIX);
 
@@ -228,6 +253,7 @@ export async function resolveCredential(c: Context<{ Variables: HonoAuthVariable
     resolved = {
       userId: record.userId.toString(),
       sessionAuthVersion: false,
+      apiCredentialVersion: record.apiCredentialVersion,
       apply: async (user) => {
         const scopes = new Set<Scope>();
         for (const s of record.scopes) {
@@ -306,6 +332,8 @@ export async function resolveCredential(c: Context<{ Variables: HonoAuthVariable
       // OAuth access tokens are not web sessions; only `access` (Bearer
       // or the cookie fallback) carries the session generation.
       sessionAuthVersion: payload.type === 'oauth_access' ? false : payload.av,
+      apiCredentialVersion: payload.type === 'oauth_access' ? payload.acv : false,
+      amr: payload.type === 'oauth_access' ? undefined : payload.amr,
       apply: async (user) => {
         // Web sessions (`access`, or the cookie fallback) get every scope
         // so `requireScope` always passes and UI behaviour is unchanged.
@@ -313,10 +341,15 @@ export async function resolveCredential(c: Context<{ Variables: HonoAuthVariable
         c.set('user', user);
         if (payload.type === 'oauth_access') {
           c.set('authScopes', new Set(narrowToPermittedScopes(parseScopeClaim(payload.scope), permittedScopes)));
-          c.set('authContext', { kind: 'oauth', clientId: payload.client_id, expiresAt: expiresAt as number });
+          c.set('authContext', {
+            kind: 'oauth',
+            clientId: payload.client_id,
+            expiresAt: expiresAt as number,
+            apiCredentialVersion: payload.acv ?? INITIAL_API_CREDENTIAL_VERSION,
+          });
         } else {
           c.set('authScopes', ALL_SCOPES);
-          c.set('authContext', { kind: 'web', via: fromCookie ? 'cookie' : 'header' });
+          c.set('authContext', { kind: 'web', via: fromCookie ? 'cookie' : 'header', amr: payload.amr, authTime: payload.authTime });
         }
       },
     };
@@ -337,8 +370,13 @@ export async function resolveCredential(c: Context<{ Variables: HonoAuthVariable
   // costs no extra query. A password change bumps `user.authVersion`,
   // which strands every token minted before it — including one an
   // attacker already holds. PAT / OAuth credentials skip this
-  // (`sessionAuthVersion === false`); they have their own revocation.
+  // (`sessionAuthVersion === false`).
   if (resolved.sessionAuthVersion !== false && !isCurrentAuthVersion(resolved.sessionAuthVersion, user)) {
+    return { ok: false, status: 401 };
+  }
+
+  // API-credential revocation (PAT / OAuth), also before the status check.
+  if (resolved.apiCredentialVersion !== false && !isCurrentApiCredentialVersion(resolved.apiCredentialVersion, user)) {
     return { ok: false, status: 401 };
   }
 
@@ -362,6 +400,19 @@ export async function resolveCredential(c: Context<{ Variables: HonoAuthVariable
     }
 
     return { ok: false, status: 403, body: { error: { code, message, redirectTo } } };
+  }
+
+  // A session that may only set up a sign-in method is held to that list and nothing else: applying the two-step
+  // requirement too would leave only the routes both allow, and the setup could never be finished.
+  // Only web sessions are held to either rule; PAT / OAuth credentials are not.
+  if (resolved.sessionAuthVersion !== false && isSignInMethodSetupAmr(resolved.amr)) {
+    if (!isSignInMethodSetupRoute(c.req.method, c.req.path)) return { ok: false, status: 403, body: SIGN_IN_METHOD_SETUP_REQUIRED_BODY };
+  } else if (
+    resolved.sessionAuthVersion !== false &&
+    twoFactorSetupRequired(user as UserDocument, resolved.amr) &&
+    !isTwoFactorSetupRoute(c.req.method, c.req.path)
+  ) {
+    return { ok: false, status: 403, body: TWO_FACTOR_SETUP_REQUIRED_BODY };
   }
 
   // RFC-0010 scope resolution — deferred to the credential-specific

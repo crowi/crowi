@@ -1,4 +1,4 @@
-import { LIST_PAGES_PREFIX_LIMIT, LIST_PAGES_PREFIX_OFFSET, type ListPagesResponse, type PageListRow } from '@crowi/api-contract';
+import { LIST_PAGES_PREFIX_LIMIT, LIST_PAGES_PREFIX_OFFSET, type ListPagesResponse } from '@crowi/api-contract';
 import type { Command } from 'commander';
 
 import { getGlobalOptions } from '../cli';
@@ -7,7 +7,7 @@ import { applyTemplate, renderRecords, resolveFormat } from '../lib/format';
 import { authedFetch, CliError, EXIT } from '../lib/http';
 import { normalisePath } from '../lib/page-ref';
 import { markNoSkewProbe } from '../lib/skew';
-import { DELETED_USER_LABEL, requireProfile } from './_shared';
+import { type ListedPage, PAGE_DISPLAY_COLUMNS, requireProfile, toPageDisplayRow } from './_shared';
 
 interface RecentOptions {
   prefix?: string;
@@ -17,17 +17,7 @@ interface RecentOptions {
   template?: string;
 }
 
-/** Only the fields the CLI renders; everything else is read leniently. */
-type RecentPage = Partial<Pick<PageListRow, '_id' | 'path' | 'updatedAt' | 'lastUpdateUser'>>;
-
-type RecentResponse = Omit<Partial<ListPagesResponse>, 'pages'> & { pages?: RecentPage[] };
-
-interface RecentDisplayRow {
-  path: string;
-  updatedAt: string;
-  lastUpdateUser: string;
-  _id: string;
-}
+type RecentResponse = Omit<Partial<ListPagesResponse>, 'pages'> & { pages?: ListedPage[] };
 
 const LIMIT_RANGE = { ...LIST_PAGES_PREFIX_LIMIT, default: 50 } as const;
 const OFFSET_RANGE = { ...LIST_PAGES_PREFIX_OFFSET, default: 0 } as const;
@@ -57,34 +47,8 @@ function normalizeRecentPrefix(value: string | undefined): string | undefined {
   return withSlash === '/' ? undefined : withSlash;
 }
 
-function nonEmptyString(value: unknown): string | undefined {
-  return typeof value === 'string' && value !== '' ? value : undefined;
-}
-
-function recentDisplayRow(page: RecentPage): RecentDisplayRow {
-  const updatedAtRaw: unknown = page.updatedAt;
-  const updatedAtMs = typeof updatedAtRaw === 'string' ? Date.parse(updatedAtRaw) : Number.NaN;
-
-  const updater: unknown = page.lastUpdateUser;
-  let updaterName = '';
-  if (typeof updater === 'string') {
-    updaterName = updater;
-  } else if (updater !== null && typeof updater === 'object') {
-    const record = updater as Record<string, unknown>;
-    updaterName =
-      record.deleted === true ? DELETED_USER_LABEL : (nonEmptyString(record.username) ?? nonEmptyString(record.name) ?? nonEmptyString(record._id) ?? '');
-  }
-
-  return {
-    path: typeof page.path === 'string' ? page.path : '',
-    updatedAt: Number.isNaN(updatedAtMs) ? '' : new Date(updatedAtMs).toISOString(),
-    lastUpdateUser: updaterName,
-    _id: typeof page._id === 'string' ? page._id : '',
-  };
-}
-
 function recentHumanLine(record: unknown): string {
-  return applyTemplate(HUMAN_TEMPLATE, recentDisplayRow(record as RecentPage));
+  return applyTemplate(HUMAN_TEMPLATE, toPageDisplayRow(record as ListedPage));
 }
 
 /**
@@ -109,6 +73,7 @@ export function registerRecent(program: Command): void {
       `
 Columns: path, updatedAt (UTC), lastUpdateUser (last updater, not the creator), _id.
 Rows do not include the page body (revision.body is empty in templates and absent in --format json); fetch a page to read its body.
+With --prefix, --format json rows also carry backlinkCount (backlinks from pages you can read).
 This is the live list of current pages, one row per page. Paging with --offset can repeat or skip pages that were updated between calls, and rows with the same update time have no defined order.
 
 Examples:
@@ -143,10 +108,9 @@ Examples:
         throw new CliError('unexpected response from server: "pages" contains a non-object row');
       }
 
-      const columns = ['path', 'updatedAt', 'lastUpdateUser', '_id'];
-      renderRecords(body, mode === 'table' ? pages.map(recentDisplayRow) : pages, mode, {
+      renderRecords(body, mode === 'table' ? pages.map(toPageDisplayRow) : pages, mode, {
         template: options.template,
-        columns,
+        columns: PAGE_DISPLAY_COLUMNS,
         emptyHuman: '(no recently updated pages)',
         humanLine: recentHumanLine,
       });

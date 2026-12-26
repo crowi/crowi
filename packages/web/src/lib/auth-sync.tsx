@@ -1,35 +1,17 @@
 'use client';
 
-import { useQueryClient } from '@tanstack/react-query';
+import { type QueryClient, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect } from 'react';
+import { getAccessToken } from './auth-token';
 import { subscribeAuthTokenChange } from './auth-token-store';
 import { useConnection } from './connection-context';
-import { isReauthSuppressed } from './session-reauth-context';
+import { readUserId } from './editor-reauth-account';
+import { SIGN_IN_SETUP_PATH, TWO_FACTOR_SETUP_PATH } from './login-redirect';
+import { isReauthSuppressed, subscribeEditorRelease } from './session-reauth-context';
 import { subscribeTokenRefreshed } from './token-refresh-notifier';
 import { authKeys } from './use-auth';
 
 const ACCESS_KEY = 'accessToken';
-
-/**
- * Decode the `userId` claim from an access-token JWT payload (no signature
- * verification — we only need to tell whether two tokens belong to the same
- * user). Returns null when the token is absent or unparseable, in which case
- * callers treat the change as "same user" (the safe default: never wipe the
- * cache on a token write we can't classify).
- */
-function readUserId(token: string | null): string | null {
-  if (!token) return null;
-  const payload = token.split('.')[1];
-  if (!payload) return null;
-  try {
-    const b64 = payload.replace(/-/g, '+').replace(/_/g, '/');
-    const json = atob(b64.padEnd(b64.length + ((4 - (b64.length % 4)) % 4), '='));
-    const claims = JSON.parse(json) as { userId?: unknown };
-    return typeof claims.userId === 'string' ? claims.userId : null;
-  } catch {
-    return null;
-  }
-}
 
 /** userId of the access token currently in localStorage (null if absent). */
 function currentUserId(): string | null {
@@ -39,6 +21,26 @@ function currentUserId(): string | null {
   } catch {
     return null;
   }
+}
+
+const pendingResets = new WeakMap<QueryClient, { userId: string | null; done: Promise<void> }>();
+
+/**
+ * Drop the previous account's non-auth cache and ask `/auth/me` again. `clear()` +
+ * `refetchQueries` is a v5 no-op when an observer is active (clear removes the
+ * query first), so use removeQueries + resetQueries. Calls for an account that is
+ * already being re-checked share the one run.
+ */
+export function resetAccountCache(queryClient: QueryClient, userId: string | null): Promise<void> {
+  const pending = pendingResets.get(queryClient);
+  if (pending && userId !== null && pending.userId === userId) return pending.done;
+  queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== authKeys.all[0] });
+  const entry = { userId, done: Promise.resolve() };
+  pendingResets.set(queryClient, entry);
+  entry.done = queryClient.resetQueries({ queryKey: authKeys.me() }).finally(() => {
+    if (pendingResets.get(queryClient) === entry) pendingResets.delete(queryClient);
+  });
+  return entry.done;
 }
 
 /**
@@ -59,18 +61,29 @@ export function AuthSync(): null {
   const { registerRetryCallback } = useConnection();
 
   // Identity change → drop the previous user's non-auth cache and reset the auth
-  // query so the active observer refetches /auth/me for the new user. `clear()` +
-  // `refetchQueries` is a v5 no-op when an observer is active (clear removes the
-  // query first), so use removeQueries + resetQueries. While an inline-reauth
-  // editor is mounted, recover in place instead (preserve the unsaved buffer).
-  // Shared by the cross-tab (storage) and same-tab (in-process notify) paths.
+  // query so the active observer refetches /auth/me for the new user. While an
+  // inline-reauth editor is mounted, recover in place instead (preserve the
+  // unsaved buffer). Shared by the cross-tab (storage) and same-tab paths.
   const handleAccountSwitch = useCallback(() => {
     if (isReauthSuppressed()) {
       window.dispatchEvent(new CustomEvent('auth:session-expired'));
       return;
     }
-    queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== authKeys.all[0] });
-    void queryClient.resetQueries({ queryKey: authKeys.me() });
+    void resetAccountCache(queryClient, currentUserId());
+  }, [queryClient]);
+
+  // The editor kept the cache for its own account while mounted; once it is gone,
+  // follow whoever is signed in now.
+  useEffect(() => {
+    return subscribeEditorRelease((owner) => {
+      if (getAccessToken() === null) {
+        queryClient.clear();
+        return;
+      }
+      const userId = currentUserId();
+      const cachedUserId = queryClient.getQueryData<{ user?: { id?: string } }>(authKeys.me())?.user?.id;
+      if (userId === null || owner !== userId || cachedUserId !== userId) void resetAccountCache(queryClient, userId);
+    });
   }, [queryClient]);
 
   // session-expired (refresh failed, dispatched by api-client.ts): wipe ALL
@@ -87,11 +100,32 @@ export function AuthSync(): null {
     return () => window.removeEventListener('auth:session-expired', onSessionExpired);
   }, [queryClient]);
 
+  // The api refuses everything until something is set up (dispatched by api-client.ts). An open editor asks for it in
+  // its own dialog, so as to keep the buffer; anywhere else the setup screen takes over and leads back.
+  useEffect(() => {
+    const onSetupRequired = (setupPath: string) => () => {
+      const { pathname, search } = window.location;
+      if (isReauthSuppressed() || pathname === setupPath) return;
+      window.location.assign(`${setupPath}?continue=${encodeURIComponent(`${pathname}${search}`)}`);
+    };
+    const onTwoFactor = onSetupRequired(TWO_FACTOR_SETUP_PATH);
+    const onSignInMethod = onSetupRequired(SIGN_IN_SETUP_PATH);
+    window.addEventListener('auth:two-factor-setup-required', onTwoFactor);
+    window.addEventListener('auth:sign-in-method-setup-required', onSignInMethod);
+    return () => {
+      window.removeEventListener('auth:two-factor-setup-required', onTwoFactor);
+      window.removeEventListener('auth:sign-in-method-setup-required', onSignInMethod);
+    };
+  }, []);
+
   // Cross-tab token writes. `storage` fires only in OTHER tabs (never the
   // writer), so same-tab recovery is handled by the reactive token store.
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
       if (e.key !== ACCESS_KEY) return;
+      // A mounted editor compares the stored token with its own account itself
+      // (`SessionReauthProvider`); the cache it is using stays as it is.
+      if (isReauthSuppressed()) return;
 
       // (a) cross-tab logout: token removed elsewhere. Wipe ALL cache so a
       // re-login as a different user can't read the previous user's pages /
@@ -100,15 +134,6 @@ export function AuthSync(): null {
       // false) triggers — pushing here too would race it with a second,
       // param-less /login target.
       if (e.newValue == null) {
-        if (isReauthSuppressed()) {
-          // Editor with an unsaved buffer: don't clear. Open the inline modal
-          // so the user re-auths in place. Without this, a tab lacking a
-          // refresh token never receives `auth:session-expired` from the 401
-          // path (api-client.ts `if (refreshToken)` guard) and stays stuck on
-          // an authed-looking but invalid editor.
-          window.dispatchEvent(new CustomEvent('auth:session-expired'));
-          return;
-        }
         queryClient.clear();
         return;
       }
@@ -134,8 +159,7 @@ export function AuthSync(): null {
 
       // (c) cross-tab login / silent-refresh value bump (oldValue == null or
       // identical value): nothing to do — the reactive token store flips
-      // `useAuth`'s `enabled`, and session-reauth-context's own storage handler
-      // closes any open modal.
+      // `useAuth`'s `enabled`.
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);

@@ -37,6 +37,8 @@ import {
   MailNotConfiguredErrorSchema,
   PendingUsersCountResponseSchema,
   ResetPasswordResponseSchema,
+  ResetTwoFactorRequestSchema,
+  ResetTwoFactorResponseSchema,
   RetryUserHomeBlockedErrorSchema,
   RetryUserHomeResponseSchema,
   SearchAdminUsersByEmailRequestSchema,
@@ -48,12 +50,14 @@ import {
 } from '../../schemas/admin/users';
 import {
   AdminRequiredErrorSchema,
+  ApiErrorSchema,
   AuthenticationRequiredErrorSchema,
   ConflictErrorSchema,
   InternalServerErrorSchema,
   NotFoundErrorSchema,
   ValidationErrorSchema,
 } from '../../schemas/common';
+import { PasskeyErrorSchema } from '../../schemas/passkeys';
 
 export const listUsersRoute = createRoute({
   method: 'get',
@@ -222,6 +226,10 @@ export const makeAdminRoute = createRoute({
       description: 'User not found',
       content: { 'application/json': { schema: NotFoundErrorSchema } },
     },
+    409: {
+      description: 'ADMIN_PASSWORD_REQUIRED (password sign-in is for administrators only and the user has no password; nothing was saved)',
+      content: { 'application/json': { schema: ApiErrorSchema } },
+    },
     500: {
       description: 'Internal server error',
       content: { 'application/json': { schema: InternalServerErrorSchema } },
@@ -384,6 +392,53 @@ export const resetPasswordRoute = createRoute({
     502: {
       description: 'The mail with the reset link could not be sent',
       content: { 'application/json': { schema: MailDeliveryFailedErrorSchema } },
+    },
+    500: {
+      description: 'Internal server error',
+      content: { 'application/json': { schema: InternalServerErrorSchema } },
+    },
+  },
+});
+
+export const resetTwoFactorRoute = createRoute({
+  method: 'post',
+  path: '/admin/users/{id}/reset-two-factor',
+  tags: ['admin.users'],
+  security: [{ bearerAuth: [] }],
+  summary: "Remove a user's two-factor authentication and passkeys",
+  description:
+    'Needs a sign-in of the administrator within the last five minutes. The user is signed out everywhere, their personal access tokens and authorized apps stop working, and they are mailed a notice. The password and the account status stay as they are.',
+  request: {
+    params: AdminUserIdParamSchema,
+    body: {
+      required: true,
+      content: { 'application/json': { schema: ResetTwoFactorRequestSchema } },
+    },
+  },
+  responses: {
+    200: {
+      description: 'Removed, or nothing to remove (`removed: false`)',
+      content: { 'application/json': { schema: ResetTwoFactorResponseSchema } },
+    },
+    400: {
+      description: 'Invalid id or reason',
+      content: { 'application/json': { schema: ValidationErrorSchema } },
+    },
+    401: {
+      description: 'Authentication required',
+      content: { 'application/json': { schema: AuthenticationRequiredErrorSchema } },
+    },
+    403: {
+      description: 'Admin permission required',
+      content: { 'application/json': { schema: AdminRequiredErrorSchema } },
+    },
+    404: {
+      description: 'User not found',
+      content: { 'application/json': { schema: NotFoundErrorSchema } },
+    },
+    409: {
+      description: 'Refused: the target is the operating admin themself (CANNOT_RESET_SELF), or the admin has to sign in again (PASSKEY_RECENT_AUTH_REQUIRED)',
+      content: { 'application/json': { schema: z.union([CannotResetSelfErrorSchema, PasskeyErrorSchema]) } },
     },
     500: {
       description: 'Internal server error',
@@ -625,6 +680,7 @@ export const adminUsersRoutes = {
   activateUserRoute,
   suspendUserRoute,
   resetPasswordRoute,
+  resetTwoFactorRoute,
   resendInviteRoute,
   updateUserEmailRoute,
   unlinkUserIdentityRoute,
@@ -638,6 +694,7 @@ export type {
   AdminUserIdParam,
   AdminUserListItem,
   AdminUserMutationResponse,
+  AdminUserTwoFactor,
   EditAdminUserRequest,
   EmailLockedByFederatedIdentityError,
   InvitedUserResult,
@@ -648,6 +705,8 @@ export type {
   MailDeliveryFailedError,
   MailNotConfiguredError,
   ResetPasswordResponse,
+  ResetTwoFactorRequest,
+  ResetTwoFactorResponse,
   SearchAdminUsersByEmailRequest,
   SearchAdminUsersByEmailResponse,
   UnlinkUserIdentityConflictError,

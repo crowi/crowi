@@ -52,6 +52,13 @@ describe('Routes /api/admin/auth/providers/{name}/test-sign-in (Hono)', () => {
     return new URL(res.headers.location);
   }
 
+  it('issues no web session tokens', async () => {
+    const res = await start('ready');
+
+    expect(res.status).toBe(200);
+    expect(Object.keys(res.body)).toEqual(['authorizationUrl']);
+  });
+
   it('answers the authorization URL a real sign-in uses, and sets a cookie bound to the administrator', async () => {
     const res = await start('ready');
 
@@ -87,7 +94,12 @@ describe('Routes /api/admin/auth/providers/{name}/test-sign-in (Hono)', () => {
     const PersonalAccessToken = crowi.model('PersonalAccessToken');
     const { token: pat, tokenHash } = PersonalAccessToken.generateToken();
     await PersonalAccessToken.create({ tokenHash, userId: admin.user._id, name: 'test-sign-in-pat', scopes: ['read', 'write'] });
-    const oauth = createJwtUtil(crowi).signOauthAccessToken({ user: admin.user as never, scopes: ['read', 'write'], clientId: 'crowi-cli' });
+    const oauth = createJwtUtil(crowi).signOauthAccessToken({
+      apiCredentialVersion: 1,
+      user: admin.user as never,
+      scopes: ['read', 'write'],
+      clientId: 'crowi-cli',
+    });
 
     for (const [method, path] of [
       ['post', '/api/admin/auth/providers/ready/test-sign-in'],

@@ -108,7 +108,7 @@ describe('GET /api/pages/:pageId/history', () => {
 
   it('returns 403 for a token without pages:read scope', async () => {
     const page = await createPageViaApi(ownerToken, `${PATH_PREFIX}scope`, '# body');
-    const token = createJwtUtil(crowi).signOauthAccessToken({ user: owner, scopes: ['profile:read'], clientId: 'crowi-cli' });
+    const token = createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user: owner, scopes: ['profile:read'], clientId: 'crowi-cli' });
 
     const res = await request(app).get(`/api/pages/${page._id}/history`).set(authHeaders(token));
 

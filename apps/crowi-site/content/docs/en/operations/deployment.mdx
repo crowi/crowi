@@ -146,10 +146,21 @@ gzip_min_length 1024;
 location ~ "^/api/attachments/([0-9a-fA-F]{24}(/original)?|by-key/.+)$" {
   gzip off;
   proxy_pass http://api:3000;
+  proxy_set_header Host $http_host;
 }
-location /api/         { proxy_pass http://api:3000; }
-location /files/       { proxy_pass http://api:3000; }
-location /.well-known/ { proxy_pass http://api:3000; }  # OAuth discovery, the MCP metadata (/.well-known/oauth-protected-resource and its /api/mcp form), etc.
+location /api/ {
+  proxy_pass http://api:3000;
+  proxy_set_header Host $http_host;
+}
+location /files/ {
+  proxy_pass http://api:3000;
+  proxy_set_header Host $http_host;
+}
+# OAuth discovery, the MCP metadata (/.well-known/oauth-protected-resource and its /api/mcp form), etc.
+location /.well-known/ {
+  proxy_pass http://api:3000;
+  proxy_set_header Host $http_host;
+}
 
 # Realtime WebSocket namespaces — Upgrade-header passthrough is required
 # The trailing (/|$) also catches the bare `/collab` (no segment)
@@ -158,11 +169,17 @@ location ~ ^/(collab|presence|notifications)(/|$) {
   proxy_http_version 1.1;
   proxy_set_header Upgrade    $http_upgrade;
   proxy_set_header Connection "upgrade";
+  proxy_set_header Host $http_host;
   proxy_read_timeout 3600s;   # keep long-lived WS connections open
 }
 
-location / { proxy_pass http://web:3000; }
+location / {
+  proxy_pass http://web:3000;
+  proxy_set_header Host $http_host;
+}
 ```
+
+To use two-step verification, the proxy must pass the browser's `Host` to the api unchanged (`proxy_set_header Host $http_host;` as above; Caddy does this by default) or the api's `CLIENT_URL` must be the public web origin, and in production the site must be served over HTTPS. None of this is needed just to sign in. An api with no `NODE_ENV` set runs as production, so a setup opened over plain HTTP (including trying the bundled docker-compose on localhost) cannot use two-step verification.
 
 Raw attachment delivery (`/api/attachments/<id>`, `<id>/original`, `by-key/*`)
 answers with `Cache-Control: private, no-cache, no-transform` and an `ETag`, and
@@ -202,6 +219,7 @@ reaches the api (and never shows up in the api's logs either). Add this to the
 ```nginx
 location /api/ {
   proxy_pass http://api:3000;
+  proxy_set_header Host $http_host;
   client_max_body_size 51m;  # crowi's CROWI_UPLOAD_MAX_BYTES (default 50 MB), plus headroom for multipart framing (see note below)
 }
 ```
@@ -237,6 +255,30 @@ The URL that the MCP tool `crowi_begin_attachment_upload` issues receives the fi
 - In a setup where requests reach the api through the Next.js rewrite (the front proxy does not send `/api` straight to the api), the Next proxy has a 30-second timeout. The api may keep saving after that timeout cuts the connection, so users are told to check the attachment list before sending again.
 - The token is part of this URL's path. If the front proxy writes URLs to its access log, the token ends up there too (it expires after 10 minutes). The api itself does not log request URLs.
 
+## Content-Security-Policy and the front proxy
+
+The web app sends its own `Content-Security-Policy` on every page, with a nonce
+that changes on each response. A front proxy or CDN has to:
+
+- **Pass that header through and not add its own `Content-Security-Policy`.**
+  Browsers enforce all policies together, so an extra one can only block more,
+  and on `/api/*` or `/_artifact-frame` it would also intersect with the
+  attachment and artifact policies. **If your proxy already sets one, remove it
+  when you upgrade.**
+- **Leave the api's headers intact** on `/api/*` and `/files/*`
+  (`Content-Security-Policy: sandbox`, `X-Content-Type-Options`).
+- **Not cache HTML**, because a cached page would carry a stale nonce.
+- **Forward the original `Host` header** (Caddy does by default; nginx needs
+  `proxy_set_header Host $http_host;`, as in the example above — `$host` drops
+  the port). The policy allows same-origin WebSockets by that name, so nginx's
+  default (`web:3000`) makes the browser block them.
+- **On separate origins, set `NEXT_PUBLIC_API_URL` and, for WebSockets,
+  `NEXT_PUBLIC_COLLAB_URL`** as runtime env on the web container. No new
+  variable is needed. Values baked in at build time are used too when no runtime
+  value is set.
+
+See [Configuration](./configuration) for what the policy allows.
+
 ## Attachment delivery and headers
 
 The api makes attachment delivery safe through its response headers. **Do not rewrite or strip these** in the reverse proxy in front.
@@ -260,6 +302,8 @@ proxy in front, support is **partial** — prefer (A) for a Crowi wiki.
 
 <Callout type="warn">
   **If web and api are on different sites (different registrable domains, such as `wiki.example.com` and `api.example.net`), allowing and cancelling on the authorization screen always fail.** Not only ChatGPT and Claude.ai but also signing in from the CLI and the iOS app stops working, because the cookie that ties an authorization to the browser that began it is not sent on requests to another site. Separate origins within one site (such as `wiki.example.com` and `api.example.com`) work. See [AI integrations](./ai-integrations).
+
+  On different sites, two-step verification cannot be turned on either, and the same goes for production served over plain HTTP (the `Secure` cookie is not stored). If a wiki where users already have it on is moved to such a setup, those users can no longer sign in. Bring web and api onto one site, served over HTTPS, before moving.
 </Callout>
 
 What works: the browser's **HTTP API calls**. Set the browser-facing api URL on
@@ -347,6 +391,24 @@ front proxy. **`:4304` is the canonical dev entry point**:
   cannot forward a WS upgrade).
 
 No `CROWI_API_URL` or `NEXT_PUBLIC_*` configuration is needed in dev.
+
+## Passkeys
+
+Passkeys are bound to the address people type, so settle these before letting anyone register one.
+
+- The **relying-party ID** is the host name of the public web URL, and the **origin** is its scheme, host name and port. The public web URL is `AUTH_PUBLIC_WEB_URL`, or `CLIENT_URL` when that is unset (it must be an origin only). Set `AUTH_PUBLIC_API_URL` when the api answers on a different origin.
+- Use **one origin** for web and api where you can. A separate api origin works only within the same site, so that the cookies reach it and CORS allows it. **Passkeys do not work when web and api are on different sites** (different registrable domains); use the same origin or the same site.
+- The host must be a **DNS name served over HTTPS**. Plain HTTP works only for `localhost` in development, and IP addresses are never accepted. On an intranet, check with real browsers on your network that the name resolves and the certificate is trusted.
+
+### Before changing the public URL
+
+1. Compare the relying-party ID in the api's boot log (`passkey availability`) with the new host name. If they differ, **no key registered at the old host can sign anyone in**: announce it.
+2. Make sure users have another way in: a password with two-factor codes or backup codes, working mail for a password reset, or an external sign-in.
+3. Stop every replica, change the setting, start them again, then check the boot log for the warning that counts accounts with keys for another address.
+
+Changing only the upstream (the proxy's target) keeps the public origin, so existing keys keep working. Changing only the HTTPS port keeps them once the trusted origin is updated. A copy of the database on another host name cannot use them.
+
+If you go from HTTPS to plain HTTP in production, people with two-factor authentication on can no longer finish sign-in by password and code, backup code or password reset. Restore HTTPS first, or remove their second factor with [`crowi-admin mfa disable`](./admin), then recover with a known password or working mail. A passkey user without two-factor authentication still needs a password or mail.
 
 ## Health checks and shutdown
 

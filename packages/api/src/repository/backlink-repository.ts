@@ -22,4 +22,10 @@ export type BacklinkReadRow =
 export interface BacklinkRepository {
   /** The readable backlinks of `targetId` under `scope` (lifecycle `any`), newest first, with `window` applied to the readable rows. */
   listReadableByTarget(targetId: string, scope: PageListReadScope, window: BacklinkReadWindow): Promise<readonly BacklinkReadRow[]>;
+  /**
+   * For each of `targetIds`, the number of backlinks from readable source Pages under `scope` (lifecycle `any`), from one
+   * aggregate. Keys are the target ids as hex strings; an id with no readable backlink, and one that is not 24-hex, is
+   * absent. `$match` and `$group._id` work on `Types.ObjectId` (an aggregate does not cast strings).
+   */
+  countReadableByTargets(targetIds: readonly string[], scope: PageListReadScope): Promise<ReadonlyMap<string, number>>;
 }

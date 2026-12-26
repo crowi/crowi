@@ -59,21 +59,51 @@ export function isEncrypted(value: unknown): value is string {
   return typeof value === 'string' && value.startsWith(PREFIX);
 }
 
+const TAG_BYTES = 16;
+
+/** The active master key. Throws when it is not configured or malformed. */
+export function getMasterKey(): Buffer {
+  return keyProvider.getKey();
+}
+
+/** HKDF-SHA-256 (empty salt) subkey of `master`, bound to `info`, so one purpose's ciphertexts never open under another's key. */
+export function deriveSubkey(master: Buffer, info: string): Buffer {
+  return Buffer.from(crypto.hkdfSync('sha256', master, Buffer.alloc(0), info, KEY_BYTES));
+}
+
 /**
- * Encrypt a UTF-8 string with AES-256-GCM. Format:
+ * Encrypt a UTF-8 string with AES-256-GCM under `key`. Format:
  *   enc:v1:<base64(iv)>:<base64(authTag)>:<base64(ciphertext)>
  * IV is regenerated per call so the same plaintext yields different ciphertexts
  * (= non-deterministic, not suitable for equality lookups).
  */
-export function encrypt(plain: string): string {
+export function encryptWithKey(plain: string, key: Buffer): string {
   if (typeof plain !== 'string') {
     throw new TypeError('encrypt() expects a string');
   }
   const iv = crypto.randomBytes(IV_BYTES);
-  const cipher = crypto.createCipheriv(ALGORITHM, keyProvider.getKey(), iv);
+  const cipher = crypto.createCipheriv(ALGORITHM, key, iv);
   const ct = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
   const tag = cipher.getAuthTag();
   return `${PREFIX}${iv.toString('base64')}:${tag.toString('base64')}:${ct.toString('base64')}`;
+}
+
+/** Open an `enc:v1:` envelope under `key`. Throws on anything else, including a wrong key or a truncated tag. */
+export function decryptWithKey(value: string, key: Buffer): string {
+  const parts = isEncrypted(value) ? value.slice(PREFIX.length).split(':') : [];
+  if (parts.length !== 3) {
+    throw new Error('Malformed encrypted value: expected enc:v1:<iv>:<tag>:<ct>');
+  }
+  const [ivB64, tagB64, ctB64] = parts;
+  const decipher = crypto.createDecipheriv(ALGORITHM, key, Buffer.from(ivB64, 'base64'), { authTagLength: TAG_BYTES });
+  decipher.setAuthTag(Buffer.from(tagB64, 'base64'));
+  const pt = Buffer.concat([decipher.update(Buffer.from(ctB64, 'base64')), decipher.final()]);
+  return pt.toString('utf8');
+}
+
+/** `encryptWithKey` under the active master key. */
+export function encrypt(plain: string): string {
+  return encryptWithKey(plain, keyProvider.getKey());
 }
 
 /**
@@ -88,16 +118,7 @@ export function decrypt(value: string): string {
   if (!isEncrypted(value)) {
     return value;
   }
-  const body = value.slice(PREFIX.length);
-  const parts = body.split(':');
-  if (parts.length !== 3) {
-    throw new Error('Malformed encrypted value: expected enc:v1:<iv>:<tag>:<ct>');
-  }
-  const [ivB64, tagB64, ctB64] = parts;
-  const decipher = crypto.createDecipheriv(ALGORITHM, keyProvider.getKey(), Buffer.from(ivB64, 'base64'));
-  decipher.setAuthTag(Buffer.from(tagB64, 'base64'));
-  const pt = Buffer.concat([decipher.update(Buffer.from(ctB64, 'base64')), decipher.final()]);
-  return pt.toString('utf8');
+  return decryptWithKey(value, keyProvider.getKey());
 }
 
 /** Generate a fresh 32-byte master key, base64-encoded. CLI helper. */

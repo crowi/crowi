@@ -44,9 +44,10 @@ const toContentPageResponse = ({ row, relations, access }: PathListDetail): NonN
 };
 
 /** A listed row as the response carries it: the lean row, its relations and the caller's access (a value or null, never absent). */
-export const toPageListRowWithAccess = ({ row, relations, access }: PathListRow): ListPagesResponse['pages'][number] => ({
+export const toPageListRowWithAccess = ({ row, relations, access, backlinkCount }: PathListRow): ListPagesResponse['pages'][number] => ({
   ...toPageListRowResponse({ ...row, ...relations }),
   access,
+  ...(backlinkCount !== undefined ? { backlinkCount } : {}),
 });
 
 /**

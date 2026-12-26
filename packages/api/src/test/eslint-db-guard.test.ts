@@ -1296,6 +1296,7 @@ describe('read layer dependency guard — path lists (packages/api/eslint.config
     [SERVICE, 'src/util/pagination', 'value'],
     [SERVICE, '@crowi/api-contract', 'type'],
     [SERVICE, 'src/repository/page-repository', 'type'],
+    [SERVICE, 'src/repository/backlink-repository', 'type'],
     [SERVICE, 'src/service/page-list-read-scope', 'type'],
     [SERVICE, 'src/service/page-list-read-authorizer', 'value'],
     [SERVICE, 'src/service/page-caller-access', 'type'],

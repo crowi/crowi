@@ -38,7 +38,7 @@ describe('RFC-0010 — revision editVia (history "app" chip)', () => {
   it('records editVia=oauth for an OAuth-token edit and exposes it in the revision list', async () => {
     const user = await seedUser('oauth');
     const jwt = createJwtUtil(crowi);
-    const oauthToken = jwt.signOauthAccessToken({ user, scopes: ['pages:read', 'pages:write'], clientId: 'crowi-cli' });
+    const oauthToken = jwt.signOauthAccessToken({ apiCredentialVersion: 1, user, scopes: ['pages:read', 'pages:write'], clientId: 'crowi-cli' });
 
     const create = await request(app).post('/api/pages').set('Authorization', `Bearer ${oauthToken}`).send({ path: '/via-oauth', body: '# via oauth' });
     expect(create.status).toBe(200);

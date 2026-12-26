@@ -1150,7 +1150,7 @@ describe('Routes /api attachments (Hono)', () => {
         expect(upload.status).toBe(200);
         const id = upload.body.attachment._id;
         const tokenWith = (scope: 'pages:read' | 'attachments:read') =>
-          createJwtUtil(crowi).signOauthAccessToken({ user: { _id: userId } as never, scopes: [scope], clientId: 'crowi-cli' });
+          createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user: { _id: userId } as never, scopes: [scope], clientId: 'crowi-cli' });
 
         for (const target of [id, '000000000000000000000000']) {
           const refused = await request(app)
@@ -1184,7 +1184,12 @@ describe('Routes /api attachments (Hono)', () => {
           expect((await request(app).get(`/api/attachments/${id}`).set(headers)).status).toBe(200);
           expect((await request(app).head(`/api/attachments/${id}`).set(headers)).status).toBe(200);
         }
-        const writer = createJwtUtil(crowi).signOauthAccessToken({ user: { _id: userId } as never, scopes: ['attachments:write'], clientId: 'crowi-cli' });
+        const writer = createJwtUtil(crowi).signOauthAccessToken({
+          apiCredentialVersion: 1,
+          user: { _id: userId } as never,
+          scopes: ['attachments:write'],
+          clientId: 'crowi-cli',
+        });
         expect((await request(app).delete(`/api/attachments/${id}`).set(authHeaders(writer))).status).toBe(200);
       });
     });
@@ -1322,7 +1327,12 @@ describe('Routes /api attachments (Hono)', () => {
       const id = upload.body.attachment._id;
 
       const scoped = await createTestUser({ name: 'Attach Scope Read', username: 'attachOriginalScopeRead', email: 'attach-original-scope-read@example.com' });
-      const oauthToken = createJwtUtil(crowi).signOauthAccessToken({ user: scoped.user, scopes: ['pages:read'], clientId: 'crowi-cli' });
+      const oauthToken = createJwtUtil(crowi).signOauthAccessToken({
+        apiCredentialVersion: 1,
+        user: scoped.user,
+        scopes: ['pages:read'],
+        clientId: 'crowi-cli',
+      });
 
       const res = await request(app).get(`/api/attachments/${id}/original`).set(authHeaders(oauthToken));
       expect(res.status).toBe(403);
@@ -1339,7 +1349,12 @@ describe('Routes /api attachments (Hono)', () => {
       const id = upload.body.attachment._id;
 
       const scoped = await createTestUser({ name: 'Attach Scope Ok', username: 'attachOriginalScopeOk', email: 'attach-original-scope-ok@example.com' });
-      const oauthToken = createJwtUtil(crowi).signOauthAccessToken({ user: scoped.user, scopes: ['attachments:read'], clientId: 'crowi-cli' });
+      const oauthToken = createJwtUtil(crowi).signOauthAccessToken({
+        apiCredentialVersion: 1,
+        user: scoped.user,
+        scopes: ['attachments:read'],
+        clientId: 'crowi-cli',
+      });
 
       const res = await request(app).get(`/api/attachments/${id}/original`).set(authHeaders(oauthToken)).buffer(true).parse(bufferParser);
       expect(res.status).toBe(200);
@@ -1495,7 +1510,12 @@ describe('Routes /api attachments (Hono)', () => {
         username: 'attachDownloadScopeRead',
         email: 'attach-download-scope-read@example.com',
       });
-      const oauthToken = createJwtUtil(crowi).signOauthAccessToken({ user: scoped.user, scopes: ['pages:read'], clientId: 'crowi-cli' });
+      const oauthToken = createJwtUtil(crowi).signOauthAccessToken({
+        apiCredentialVersion: 1,
+        user: scoped.user,
+        scopes: ['pages:read'],
+        clientId: 'crowi-cli',
+      });
 
       const res = await request(app).get(`/api/attachments/${id}/download`).set(authHeaders(oauthToken));
       expect(res.status).toBe(403);
@@ -1505,7 +1525,12 @@ describe('Routes /api attachments (Hono)', () => {
     it('200 for an attachments:read-scoped OAuth token — the scope the CLI asks for', async () => {
       const id = await seedAttachment('download-scope-sufficient');
       const scoped = await createTestUser({ name: 'Attach DL Scope Ok', username: 'attachDownloadScopeOk', email: 'attach-download-scope-ok@example.com' });
-      const oauthToken = createJwtUtil(crowi).signOauthAccessToken({ user: scoped.user, scopes: ['attachments:read'], clientId: 'crowi-cli' });
+      const oauthToken = createJwtUtil(crowi).signOauthAccessToken({
+        apiCredentialVersion: 1,
+        user: scoped.user,
+        scopes: ['attachments:read'],
+        clientId: 'crowi-cli',
+      });
 
       const res = await request(app).get(`/api/attachments/${id}/download`).set(authHeaders(oauthToken)).buffer(true).parse(bufferParser);
       expect(res.status).toBe(200);
@@ -2091,6 +2116,11 @@ describe('Routes /api attachments (Hono)', () => {
       const res = await request(app).get(`/api/attachments/${id}`).set(cookieHeaders(accessToken)).buffer(true).parse(bufferParser);
       expect(res.status).toBe(200);
       expect((res.body as Buffer).equals(pngBuffer)).toBe(true);
+    });
+
+    it('never takes the two-factor pre-auth cookie for the session cookie', async () => {
+      const res = await request(app).get('/api/attachments/000000000000000000000000').set('Cookie', `crowi.preauth=${accessToken}`);
+      expect(res.status).toBe(401);
     });
 
     it('HEAD /api/attachments/:id succeeds with a headerless cookie', async () => {

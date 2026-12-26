@@ -13,6 +13,7 @@ import * as evaluator from 'src/service/page-authorization-evaluator';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import { binding, pageUnder, publishPolicy } from 'src/test/authorization-fixtures';
 import { app, crowi } from 'src/test/setup';
+import { enrollTotpForTest } from 'src/test/mfa-fixtures';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
 import { _setEditorCapCounterForTesting } from 'src/util/collab-cap';
 import type { EditorCapCounter } from 'src/util/editor-cap-counter';
@@ -454,7 +455,7 @@ describe('Routes /api/pages/:id/yjs-token (Hono getYjsToken)', () => {
   });
 
   describe('caps the token by the credential scopes', () => {
-    const scoped = (scopes: string[]) => createJwtUtil(crowi).signOauthAccessToken({ user: ownerUser, scopes, clientId: 'crowi-cli' });
+    const scoped = (scopes: string[]) => createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user: ownerUser, scopes, clientId: 'crowi-cli' });
 
     it('gives a credential without pages:write a readonly token even when the account may edit', async () => {
       const pageId = await createPage('scope-read-only');
@@ -478,5 +479,17 @@ describe('Routes /api/pages/:id/yjs-token (Hono getYjsToken)', () => {
       expect(res.status).toBe(403);
       expect(res.body.error.code).toBe('INSUFFICIENT_SCOPE');
     });
+  });
+
+  it('issues a wsToken to the web session of a two-factor account without a second-factor prompt', async () => {
+    const pageId = await createPage('two-factor');
+    await enrollTotpForTest(crowi, ownerUser._id);
+    try {
+      const res = await request(app).get(`/api/pages/${pageId}/yjs-token`).set(authHeaders(accessToken));
+      expect(res.status).toBe(200);
+      expect(res.body.wsToken).toEqual(expect.any(String));
+    } finally {
+      await crowi.model('User').collection.updateOne({ _id: ownerUser._id }, { $unset: { mfa: '' } });
+    }
   });
 });

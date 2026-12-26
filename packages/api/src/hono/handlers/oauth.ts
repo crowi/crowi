@@ -102,7 +102,7 @@ import {
   toRedirectTarget,
 } from 'src/service/oauth-authorize-context';
 import { narrowToPermittedScopes, type OAuthClientResolution, resolveAdmittedOAuthClient, touchExternalOAuthClient } from 'src/service/oauth-client-resolver';
-import { createJwtUtil } from 'src/util/jwt';
+import { createJwtUtil, INITIAL_API_CREDENTIAL_VERSION, isCurrentApiCredentialVersion } from 'src/util/jwt';
 import { buildAuthorizationResponseUri, isRedirectUriAllowed } from 'src/util/oauth-redirect-uri';
 import { isWithinReuseGrace } from 'src/util/oauth-refresh-grace';
 import {
@@ -469,6 +469,7 @@ export const registerOAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
           codeChallengeMethod: 'S256',
           redirectUri: context.redirectUri,
           expiresAt: new Date(Date.now() + AUTH_CODE_TTL_MS),
+          apiCredentialVersion: user.apiCredentialVersion ?? INITIAL_API_CREDENTIAL_VERSION,
           ...(context.resource === null ? {} : { resource: context.resource }),
         });
 
@@ -578,12 +579,23 @@ export const registerOAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
           }
 
           const user = await User.findById(record.userId);
+          if (user && !isCurrentApiCredentialVersion(record.apiCredentialVersion, user)) {
+            return c.json(INVALID_GRANT_BODY, 400);
+          }
           if (!user || user.status !== User.STATUS_ACTIVE) {
             return c.json(oauthError('invalid_grant', 'User is no longer active'), 400);
           }
 
           const issueRefreshToken = allowsRefreshToken(admission.client);
-          const issued = await issueTokens({ user, clientId: record.clientId, scopes, familyId, binding, issueRefreshToken });
+          const issued = await issueTokens({
+            user,
+            apiCredentialVersion: record.apiCredentialVersion ?? INITIAL_API_CREDENTIAL_VERSION,
+            clientId: record.clientId,
+            scopes,
+            familyId,
+            binding,
+            issueRefreshToken,
+          });
           if (!issued) return c.json(INVALID_GRANT_BODY, 400);
           await touchExternalOAuthClient(crowi, admission.client, 'lastUsedAt');
           return c.json(issued, 200);
@@ -673,6 +685,10 @@ export const registerOAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
           }
 
           const user = await User.findById(active.userId);
+          // Refused before rotating: the presented row stays untouched.
+          if (user && !isCurrentApiCredentialVersion(active.apiCredentialVersion, user)) {
+            return c.json(INVALID_REFRESH_BODY, 400);
+          }
           if (!user || user.status !== User.STATUS_ACTIVE) {
             return c.json(oauthError('invalid_grant', 'User is no longer active'), 400);
           }
@@ -689,6 +705,7 @@ export const registerOAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
           }
           const issued = await issueTokens({
             user,
+            apiCredentialVersion: active.apiCredentialVersion ?? INITIAL_API_CREDENTIAL_VERSION,
             clientId: active.clientId,
             scopes: nextScopes,
             familyId: active.familyId,
@@ -755,12 +772,16 @@ export const registerOAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
           }
 
           const user = await User.findById(consumed.userId);
+          if (user && !isCurrentApiCredentialVersion(consumed.apiCredentialVersion, user)) {
+            return c.json(INVALID_GRANT_BODY, 400);
+          }
           if (!user || user.status !== User.STATUS_ACTIVE) {
             return c.json(oauthError('invalid_grant', 'User is no longer active'), 400);
           }
 
           const issued = await issueTokens({
             user,
+            apiCredentialVersion: consumed.apiCredentialVersion ?? INITIAL_API_CREDENTIAL_VERSION,
             clientId: consumed.clientId,
             scopes: consumed.grantedScopes,
             familyId: crypto.randomUUID(),
@@ -917,6 +938,7 @@ export const registerOAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
           record.status = 'approved';
           record.userId = user._id;
           record.grantedScopes = record.requestedScopes;
+          record.apiCredentialVersion = user.apiCredentialVersion ?? INITIAL_API_CREDENTIAL_VERSION;
         } else {
           record.status = 'denied';
         }
@@ -960,6 +982,8 @@ export const registerOAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
    */
   async function issueTokens(params: {
     user: { _id: Types.ObjectId; email: string };
+    /** The version the grant was checked against (not the user's current one). */
+    apiCredentialVersion: number;
     clientId: string;
     scopes: string[];
     familyId: string;
@@ -967,11 +991,12 @@ export const registerOAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
     binding: McpBinding | null;
     issueRefreshToken: boolean;
   }): Promise<TokenResponse | null> {
-    const { user, clientId, scopes, familyId, authorizedAt = new Date(), binding, issueRefreshToken } = params;
+    const { user, apiCredentialVersion, clientId, scopes, familyId, authorizedAt = new Date(), binding, issueRefreshToken } = params;
     const accessToken = jwtUtil.signOauthAccessToken({
       user,
       scopes,
       clientId,
+      apiCredentialVersion,
       expiresInSec: ACCESS_TOKEN_TTL_SEC,
       ...(binding ? { binding: { issuer: binding.issuer, audience: binding.resource, familyId } } : {}),
     });
@@ -993,6 +1018,7 @@ export const registerOAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
       expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
       authorizedAt,
       familyId,
+      apiCredentialVersion,
       ...(binding ? { resource: binding.resource } : {}),
     });
     // A revoke that saved its record before this insert is invisible to the
