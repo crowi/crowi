@@ -22,7 +22,7 @@ import { isSuppressedContext } from './autocomplete-extension';
  * design stance of leaving an authored label alone).
  *
  * `@lezer/markdown`'s GFM `Autolink` extension is NOT enabled on this
- * editor's `markdown()` config (`build-extensions.ts`), so a bare URL
+ * editor's `markdown()` config (`base-extensions.ts`), so a bare URL
  * has no dedicated syntax-tree node the way `paste-handler.ts`'s
  * clipboard-URL detection also does not rely on one. Bare-URL
  * detection here is therefore a bounded regex scan of the current

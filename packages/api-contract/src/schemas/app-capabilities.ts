@@ -42,6 +42,7 @@ export const STATIC_CAPABILITIES = [
   'bookmarks',
   'attachments',
   'notifications',
+  'page-access:propose',
 ] as const;
 
 /**

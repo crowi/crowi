@@ -40,7 +40,7 @@
   "GET /admin/users": "02b17cb17e20b8f51360d90dcd55993198e0d59b5e5a3d8bb9170564bdf6828f",
   "GET /admin/users/pending-count": "4da3a0be31b5c36a409e0e9904ee24c83f1e6d04c10f4ebda30f434012ca580b",
   "GET /admin/users/search": "07a5b791ecc0476090a844e84f0e9bb506cc1939146a05ddedfadf575cce3620",
-  "GET /app/info": "5a550a45c2c6eb1b44aa8861d048221d4f7082a23812b176cd2b55ce533432c3",
+  "GET /app/info": "b4d6a8a88dc63254634b67a81350bd7a1aa10a9a0be83bc87ec9cf7bb1b7b8ec",
   "GET /attachments/upload-policy": "93005a2a5196910bf03cf4dc8ad72cba149cb63f713a31dd762355daa57156ae",
   "GET /attachments/{id}/meta": "ad1eab03c1669d6a4e391d36d81a8c285dd9510fb1acdf3b2d0f0a2c99c329d8",
   "GET /auth/activate": "8a20e63bf40837fa94147448358d609c25f30f0043a9d9de373e8bf97ca67044",
