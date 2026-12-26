@@ -86,6 +86,7 @@ describe('ALL_BOOT_STEPS', () => {
     expect(names).toEqual([
       'encryption',
       'database',
+      'renderCacheRetention',
       'models',
       'activationState',
       'cutoverState',
@@ -143,6 +144,7 @@ describe('ALL_BOOT_STEPS', () => {
     expect(labels).toEqual({
       encryption: 'setupEncryption',
       database: 'setupDatabase',
+      renderCacheRetention: 'ensureRenderCacheRetention',
       models: 'setupModels',
       activationState: 'loadActivationSnapshot',
       cutoverState: 'loadCutoverSnapshot',

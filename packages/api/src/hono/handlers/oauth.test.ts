@@ -6,6 +6,7 @@ import type { UserDocument } from 'src/models/user';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
 import { app, crowi } from 'src/test/setup';
 import { enrollTotpForTest } from 'src/test/mfa-fixtures';
+import { suspendTtlIndex } from 'src/test/ttl-index';
 import { createJwtUtil } from 'src/util/jwt';
 import { buildMcpResource } from 'src/util/oauth-resource';
 import { authorizeThroughContext, createAuthorizeContext, denyThroughContext } from 'src/test/oauth-authorize-helpers';
@@ -740,6 +741,8 @@ describe('Routes /api/oauth (Hono)', () => {
     });
 
     describe('family-less rows (AC-7)', () => {
+      suspendTtlIndex('OAuthRefreshToken');
+
       it.each([
         ['missing', {}],
         ['null', { familyId: null }],

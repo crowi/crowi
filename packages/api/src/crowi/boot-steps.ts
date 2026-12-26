@@ -68,6 +68,15 @@ export const ALL_BOOT_STEPS: BootStep[] = [
     },
   },
   {
+    name: 'renderCacheRetention',
+    layer: 'core',
+    // Before `models`: registering the model starts building its indexes, which would conflict with the TTL index an
+    // earlier version left.
+    after: ['database'],
+    debugLabel: 'ensureRenderCacheRetention',
+    run: (crowi) => crowi.ensureRenderCacheRetention(),
+  },
+  {
     name: 'models',
     layer: 'core',
     debugLabel: 'setupModels',
@@ -241,15 +250,16 @@ export const ALL_BOOT_STEPS: BootStep[] = [
 
 /**
  * Boot steps `initForCli()` (`@crowi/admin-cli`'s lightweight init) omits:
- * Redis / mailer / search / LRU / the boot-time migration framework / the
- * relation unique-index build — the migration (and the index build that
- * depends on it being clean) belongs to the long-running server so it
- * runs the DB-mutating work exactly once; the CLI shouldn't mutate Mongo as
- * a side effect of starting up. Named here as a single set so "what does
- * the CLI skip" is readable in one place instead of re-derived from which
- * steps `initForCli()` happens to call.
+ * Redis / mailer / search / LRU / the render-cache TTL index change / the
+ * boot-time migration framework / the relation unique-index build — the
+ * migration (and the index build that depends on it being clean) belongs to
+ * the long-running server so it runs the DB-mutating work exactly once; the
+ * CLI shouldn't mutate Mongo as a side effect of starting up. Named here as
+ * a single set so "what does the CLI skip" is readable in one place instead
+ * of re-derived from which steps `initForCli()` happens to call.
  */
 export const CLI_SKIP_STEPS: ReadonlySet<string> = new Set([
+  'renderCacheRetention',
   'redis',
   // The CLI never delivers
   // artifacts and reserves stdout for command output, not boot notes.
