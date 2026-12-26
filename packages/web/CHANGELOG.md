@@ -24,6 +24,13 @@
 - Updated dependencies [29ec2ba]
   - @crowi/api-contract@2.1.0-rc.0
 
+## 2.0.5
+
+### Patch Changes
+
+- 89edeca: Screens load less because they no longer download the texts of other screens: the first load of the sign-in screen goes from 323 KB to 220 KB of compressed JavaScript, and of a page view from 622 KB to 536 KB.
+- @crowi/api-contract@2.0.5
+
 ## 2.0.4
 
 ### Patch Changes
