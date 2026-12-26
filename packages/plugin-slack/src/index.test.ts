@@ -188,9 +188,16 @@ describe('buildManifest', () => {
   });
 
   it('requests least-privilege bot scopes only', () => {
-    expect(manifest.oauth_config.scopes.bot).toEqual(['links:read', 'links:write', 'chat:write', 'channels:read']);
+    expect(manifest.oauth_config.scopes.bot).toEqual([
+      'links:read',
+      'links:write',
+      'chat:write',
+      'channels:read',
+      'groups:read',
+      'users:read',
+      'users:read.email',
+    ]);
     expect(manifest.oauth_config.scopes.bot).not.toContain('chat:write.public');
-    expect(manifest.oauth_config.scopes.bot).not.toContain('groups:read');
   });
 
   it('disables socket mode (HTTP Events API is used)', () => {

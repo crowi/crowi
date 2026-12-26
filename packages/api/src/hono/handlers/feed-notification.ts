@@ -11,7 +11,7 @@ import {
 } from '@crowi/api-contract';
 import Debug from 'debug';
 import type { Context } from 'hono';
-import type { FeedNotificationServices } from 'src/service/feed-notification';
+import { confirmedEmailOf, type FeedNotificationServices } from 'src/service/feed-notification';
 
 import type { CrowiHonoBindings, CrowiRouteApp } from '../app';
 import { applyScope } from '../middleware/require-scope';
@@ -45,11 +45,18 @@ export const registerFeedNotificationRoutes = (app: CrowiRouteApp, services: Fee
       async (c) => {
         const { id } = c.req.valid('param');
         noStore(c);
-        const result = await services.updateSlackSettings({ actorId: actorIdOf(c), feedId: id, request: c.req.valid('json'), now: new Date() });
+        const result = await services.updateSlackSettings({
+          actorId: actorIdOf(c),
+          feedId: id,
+          request: c.req.valid('json'),
+          viewerEmail: confirmedEmailOf(c.get('user')),
+          now: new Date(),
+        });
         debug('updateSlackSettings %s %s', id, result.kind);
         if (result.kind === 'ok') return c.json(result.response, 200);
         if (result.kind === 'forbidden') return c.json(FEED_FORBIDDEN_BODY, 403);
         if (result.kind === 'not-found') return c.json(FEED_NOT_FOUND_BODY, 404);
+        if (result.kind === 'unavailable') return c.json(FEED_NOTIFICATION_UNAVAILABLE_BODY, 503);
         return c.json(toValidationError(result.details), 400);
       },
       feedValidationHook,

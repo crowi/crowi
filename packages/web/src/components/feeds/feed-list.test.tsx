@@ -216,6 +216,19 @@ describe('FeedList', () => {
     expect(row('Off')).toHaveTextContent(m['feeds.notify.list_none']());
   });
 
+  it('marks a private destination with a lock, naming it only when the name is given', async () => {
+    const slack = { channelName: null, channelPrivate: true, timing: 'on_update', timeOfDay: '09:00' } as const;
+    const open = { channelName: 'dev', timing: 'on_update', timeOfDay: '09:00' } as const;
+    serve([makeFeedSummary({ name: 'Hidden', slack }), makeFeedSummary({ id: 'feed-2', name: 'Public', slack: open })]);
+    renderList();
+    await screen.findByRole('link', { name: 'Hidden' });
+
+    expect(row('Hidden')).toHaveTextContent(m['feeds.notify.summary_private_channel']());
+    expect(row('Hidden').querySelector('.lucide-lock')).not.toBeNull();
+    expect(row('Public')).toHaveTextContent('#dev');
+    expect(row('Public').querySelector('.lucide-lock')).toBeNull();
+  });
+
   it('opens the delete dialog from the row menu and reloads after deleting', async () => {
     serve([makeFeedSummary({ name: 'Mine' })]);
     remove.mockResolvedValue(makeApiResponse(200, { ok: true }));

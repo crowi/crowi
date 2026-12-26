@@ -139,6 +139,14 @@ Link unfurling keeps working as before until you reinstall. Only the channel lis
 
 Replace all api replicas together. A replica on the old version has no channel list API, so a screen that reaches it cannot read the list.
 
+### The release that sends feed notifications to private channels
+
+To send to private channels, **an administrator must add `groups:read`, `users:read` and `users:read.email` to the Slack app and reinstall it to the workspace.** The steps are the same as above (generate the manifest again, replace it and reinstall the app).
+
+Until then, listing, saving and sending to public channels keep working as before. Private channels are not listed. See [Slack integration](./slack#destination-channels).
+
+Replace all api replicas together. A replica on the old version does not know private channels, so saving from a screen can fail while the fleet is mixed.
+
 ### Moving Redis to a different endpoint
 
 Stopping and starting works the same way, but you have to clear the coordination state on the old instance before switching. See [Redis operations](./redis) for the procedure.

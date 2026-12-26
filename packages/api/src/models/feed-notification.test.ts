@@ -37,6 +37,17 @@ describe('FeedNotification', () => {
     expect(await repository().saveSettings({ feedId, expectedEnabled: false, set: { content: 'title_only' } })).toBeNull();
   });
 
+  it('writes the channel visibility only while the row still points at that channel', async () => {
+    const feedId = newId();
+    await repository().saveSettings({ feedId, expectedEnabled: false, set: { channel: { ...channel, isPrivate: false } } });
+    const write = (channelId: string) => repository().updateChannelPrivacy({ feedId, channelId, isPrivate: true, name: 'renamed' });
+
+    expect(await write('C9999999')).toBe(false);
+    expect((await repository().findByFeed(feedId))?.channel).toEqual({ ...channel, isPrivate: false });
+    expect(await write(channel.id)).toBe(true);
+    expect((await repository().findByFeed(feedId))?.channel).toEqual({ id: channel.id, name: 'renamed', isPrivate: true });
+  });
+
   it('moves the cursor only from the position read, and round-trips it', async () => {
     const feedId = newId();
     await repository().saveSettings({ feedId, expectedEnabled: false, set: { enabled: true, channel } });

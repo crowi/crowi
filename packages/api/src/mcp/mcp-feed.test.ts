@@ -289,16 +289,29 @@ describe('feed tools over /api/mcp', () => {
     });
 
     it('saves a Slack digest by channel name, for the owner with pages:read only', async () => {
-      const channel = { id: 'C0000001', name: 'general', isMember: true };
+      const channel = { id: 'C0000001', name: 'general', isMember: true, isPrivate: false };
+      const hidden = { id: 'G0000001', name: 'dev-leads', isMember: true, isPrivate: true };
       const original = crowi.pluginRegistries;
       const feedChannel = new DriverRegistry<FeedChannelDirectory>('feed channel');
-      feedChannel.register('slack', { listChannels: async () => ({ ok: true, channels: [channel], truncated: false }) }, 'test');
+      feedChannel.register(
+        'slack',
+        {
+          listChannels: async () => ({ ok: true, channels: [channel, hidden], truncated: false, privateChannels: 'no-email' }),
+          resolveChannel: async ({ id }) => ({ ok: true, channel: id === hidden.id ? hidden : channel }),
+          inspectChannel: async () => ({ ok: false, code: 'transient' }),
+        },
+        'test',
+      );
       crowi.pluginRegistries = { ...(original as NonNullable<typeof original>), feedChannel };
       const slack = { enabled: true, channel: 'general', timing: 'daily', timeOfDay: '09:00', timeZone: 'Asia/Tokyo' };
       try {
         const saved = await callMcp(ownerToken, 'crowi_update_feed', { feed_id: feedId, notify: { slack } });
         expect(saved.isError).toBeFalsy();
         expect(saved.structuredContent).toMatchObject({ slack: { enabled: true, channel: { id: channel.id, name: channel.name }, timeZone: 'Asia/Tokyo' } });
+        const missing = await callMcp(ownerToken, 'crowi_update_feed', { feed_id: feedId, notify: { slack: { channel: 'absent' } } });
+        expect(missing.content[0].text).toContain('Private channels are not listed until your email address is confirmed');
+        const picked = await callMcp(ownerToken, 'crowi_update_feed', { feed_id: feedId, notify: { slack: { channel: '#dev-leads' } } });
+        expect(picked.structuredContent).toMatchObject({ slack: { channel: { id: hidden.id, isPrivate: true } } });
 
         const shared = await created(ownerToken, { name: 'shared reading', visibility: 'workspace', definition: feedDefinition });
         const others = await callMcp(otherToken, 'crowi_update_feed', { feed_id: shared, notify: { slack } });

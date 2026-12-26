@@ -54,7 +54,13 @@ Both are registered under a target name (such as `'slack'`). Only one plugin can
 - `retryable` decides whether the same delivery is tried again shortly. When `not-configured`, `channel-unavailable`, `rejected` or `unsupported` repeats, core pauses the feed's notification.
 - Core gives up after 60 seconds. Delivery is at least once, so the same content occasionally arrives twice.
 
-`FeedChannelDirectory.listChannels()`, registered with `registerFeedChannelDirectory`, returns the destinations. Do not throw; return `{ ok: true, channels: [{ id, name, isMember }], truncated }` or `{ ok: false, code }`. Set `truncated` to `true` when there are more channels than you returned. Only the person who created a feed can read the list, and core does the authorization.
+A `FeedChannelDirectory`, registered with `registerFeedChannelDirectory`, has three methods. None of them throws; each returns its outcome.
+
+- `listChannels({ viewerEmail })` — the destinations: `{ ok: true, channels: [{ id, name, isMember, isPrivate }], truncated, privateChannels }` or `{ ok: false, code }`. `privateChannels` is one of `included`, `app-update-needed`, `no-email`, `no-slack-user` or `unavailable`: whether private channels are included, or why not. Set `truncated` to `true` when there are more channels than you returned.
+- `resolveChannel({ id, viewerEmail })` — reads the name and `isPrivate` again when a channel is saved: `{ ok: true, channel }` or `{ ok: false, code }`. Answer `not-selectable` for every channel that cannot be chosen, without saying why.
+- `inspectChannel({ id })` — checks `isPrivate` and the name just before a scheduled send. Archived channels are reported too.
+
+A private channel has `isMember: true`. `viewerEmail` is a confirmed email address, or `null`; return no private channels when it is `null`. **Never put the address in a result, a log or an error.** Only the person who created a feed can read the list, and core does the authorization.
 
 ### Conditional and partial storage reads (`openRead`)
 

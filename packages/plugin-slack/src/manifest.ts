@@ -11,6 +11,9 @@ import { PLUGIN_NAME } from './constants';
  *   - `links:write` — call `chat.unfurl`
  *   - `chat:write`  — post feed digests
  *   - `channels:read` — list public channels to address a digest to
+ *   - `groups:read`   — list the private channels the app is in
+ *   - `users:read` + `users:read.email` — find the Slack account of a confirmed address, so that only the
+ *     private channels that person is in are offered to them
  *
  * `chat:write.public` is left out: a digest reaches a channel only once the
  * app has been added to it.
@@ -60,8 +63,8 @@ const MAX_DESCRIPTION_LEN = 140;
 /** The bot events we subscribe to (link unfurling only). */
 const SUBSCRIBED_BOT_EVENTS = ['link_shared'];
 
-/** Least-privilege bot scopes: unfurling, posting digests and listing public channels. */
-const BOT_SCOPES = ['links:read', 'links:write', 'chat:write', 'channels:read'];
+/** Least-privilege bot scopes: unfurling, posting digests and listing the channels they can be addressed to. */
+const BOT_SCOPES = ['links:read', 'links:write', 'chat:write', 'channels:read', 'groups:read', 'users:read', 'users:read.email'];
 
 /**
  * The path the Events API webhook is mounted at (Phase 0 `registerRoutes`

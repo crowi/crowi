@@ -24,6 +24,7 @@ import {
   type PageChangeViewResponse,
   type SlackChannelListReason,
   type SlackChannelListResponse,
+  type SlackChannelPrivateChannels,
   UpdateFeedRequestSchema,
   UpdateFeedSlackNotificationRequestSchema,
 } from '@crowi/api-contract';
@@ -481,7 +482,16 @@ const CHANNEL_LIST_ADVICE: Record<SlackChannelListReason, string> = {
 
 const NOT_IN_CHANNEL_NOTE = 'note: the Slack app is not in this channel — add the Crowi app to it in Slack, or sends to it will fail.';
 
-/** A channel is given by name, and the route takes `{ id, name }`. */
+/** Why a name may be missing from the list: a private channel is offered only to the member who shares it with the app. */
+const PRIVATE_CHANNELS_ADVICE: Record<SlackChannelPrivateChannels, string> = {
+  included: '',
+  'app-update-needed': ' Private channels are not listed until an administrator updates the Slack app.',
+  'no-email': ' Private channels are not listed until your email address is confirmed (resetting your password confirms it).',
+  'no-slack-user': ' Private channels are not listed because no Slack account has your email address.',
+  unavailable: ' Private channels could not be listed right now. Try again later.',
+};
+
+/** A channel is given by name, and the route takes `{ id }`. */
 async function resolveSlackChannel(profile: Profile, feedId: string, wanted: string) {
   const list = await authedFetch<SlackChannelListResponse>(profile, 'GET', `${feedPath(feedId)}/notify/slack/channels`);
   if (!list.available) {
@@ -491,11 +501,11 @@ async function resolveSlackChannel(profile: Profile, feedId: string, wanted: str
   const name = wanted.trim().replace(/^#/, '').toLowerCase();
   const found = list.channels.find((channel) => channel.name.toLowerCase() === name);
   if (!found) {
-    throw invalid(
-      list.truncated
-        ? 'The Slack channel list is incomplete, so this channel could not be looked up. Check the exact channel name and try again later.'
-        : 'No public Slack channel has that name. Only public channels can be chosen.',
-    );
+    const message = list.truncated
+      ? 'The Slack channel list is incomplete, so this channel could not be looked up. Check the exact channel name and try again later.'
+      : 'No Slack channel that can be chosen has that name.';
+    // A server without private channels sends no `privateChannels`.
+    throw invalid(`${message}${PRIVATE_CHANNELS_ADVICE[list.privateChannels] ?? ''}`);
   }
   return found;
 }
@@ -513,7 +523,7 @@ function notifyLines({ owner, slack, slackState, crowi }: FeedNotificationSettin
   return [
     `owner: ${owner.name}`,
     `slack: ${onOff(slack.enabled)}`,
-    `channel: ${slack.channel ? slack.channel.name : 'none'}`,
+    `channel: ${slack.channel ? (slack.channel.name ?? 'private channel') : 'none'}`,
     `timing: ${slack.timing}`,
     `timeOfDay: ${slack.timeOfDay} (${slack.timeZone})`,
     `content: ${slack.content}`,
@@ -680,7 +690,7 @@ export function registerFeed(program: Command): void {
     .description("Show or change a feed's notifications: its Slack digest (owner only) and your own Crowi notification")
     .option('--crowi <on|off>', 'your own Crowi notification of this feed')
     .option('--slack <on|off>', 'the Slack digest')
-    .option('--channel <name>', 'public Slack channel, by name')
+    .option('--channel <name>', 'Slack channel, by name: public, or private with you and the Crowi app in it')
     .option('--timing <timing>', 'daily | weekly | on-update')
     .option('--time <HH:MM>', 'send time, read in --timezone')
     .option('--timezone <IANA>', 'time zone of --time (UTC until set)')
@@ -725,7 +735,7 @@ export function registerFeed(program: Command): void {
           const channel = options.channel === undefined ? undefined : await resolveSlackChannel(profile, id, options.channel);
           const timeZone = patch.enabled && patch.timeZone === undefined ? await firstOptInTimeZone(profile, id) : patch.timeZone;
           body = await authedFetch<FeedNotificationSettingsResponse>(profile, 'PATCH', `${feedPath(id)}/notify/slack`, {
-            json: { ...patch, timeZone, ...(channel ? { channel: { id: channel.id, name: channel.name } } : {}) },
+            json: { ...patch, timeZone, ...(channel ? { channel: { id: channel.id } } : {}) },
           });
           if (channel && !channel.isMember) notes = [NOT_IN_CHANNEL_NOTE];
         } else {

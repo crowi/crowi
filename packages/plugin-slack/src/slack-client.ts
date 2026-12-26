@@ -1,5 +1,5 @@
 import type { FeedChannel } from '@crowi/plugin-api';
-import { WebAPIRateLimitedError, WebClient } from '@slack/web-api';
+import { WebAPIPlatformError, WebAPIRateLimitedError, WebClient } from '@slack/web-api';
 import type { SlackUnfurls } from './unfurl';
 
 /**
@@ -18,11 +18,14 @@ export interface SlackClientState {
    * holding the request queue, which would outlive the caller's deadline and hold back unfurls.
    */
   feedClient: WebClient | null;
+  /** The app's own user id, read once per token. */
+  botUserId: string | null;
 }
 
 const state: SlackClientState = {
   client: null,
   feedClient: null,
+  botUserId: null,
 };
 
 export const SLACK_REQUEST_TIMEOUT_MS = 15_000;
@@ -30,6 +33,8 @@ export const SLACK_CHANNEL_PAGE_SIZE = 999;
 export const SLACK_CHANNEL_LIST_MAX_CHANNELS = 5_000;
 /** Slack filters archived channels after filling a page, so pages can be short; this bounds the calls too. */
 export const SLACK_CHANNEL_LIST_MAX_PAGES = 10;
+export const SLACK_PRIVATE_CHANNEL_LIST_MAX_CHANNELS = 500;
+export const SLACK_PRIVATE_CHANNEL_LIST_MAX_PAGES = 5;
 
 export class SlackNotConfiguredError extends Error {
   constructor() {
@@ -45,6 +50,7 @@ export class SlackNotConfiguredError extends Error {
 export function configureSlackClient(botToken: string): void {
   const token = botToken.trim();
   const usable = /^[\x21-\x7e]+$/.test(token);
+  state.botUserId = null;
   state.client = usable ? new WebClient(token) : null;
   state.feedClient = usable ? new WebClient(token, { retryConfig: { retries: 0 }, rejectRateLimitedCalls: true, timeout: SLACK_REQUEST_TIMEOUT_MS }) : null;
 }
@@ -72,6 +78,81 @@ export async function postMessage(args: { channel: string; text: string }): Prom
   return { ts: result.ts ?? null };
 }
 
+const stripHash = (name: string): string => name.replace(/^#/, '');
+
+/** Null when no account of the workspace has this address. */
+export async function lookupSlackUserIdByEmail(email: string): Promise<string | null> {
+  try {
+    const result = await requireFeedClient().users.lookupByEmail({ email });
+    return result.user?.id ?? null;
+  } catch (error) {
+    if (error instanceof WebAPIPlatformError && error.data.error === 'users_not_found') return null;
+    throw error;
+  }
+}
+
+export async function botUserId(): Promise<string | null> {
+  if (state.botUserId) return state.botUserId;
+  const client = requireFeedClient();
+  const id = (await client.auth.test()).user_id ?? null;
+  // A reconfigured token has a different user.
+  if (state.feedClient === client) state.botUserId = id;
+  return id;
+}
+
+/** The private channels the app shares with `userId`. `truncatedBy` says why some are missing. */
+export async function listPrivateChannelsForUser(userId: string): Promise<{ channels: FeedChannel[]; truncatedBy: 'rate-limited' | 'limit' | null }> {
+  const client = requireFeedClient();
+  const channels: FeedChannel[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < SLACK_PRIVATE_CHANNEL_LIST_MAX_PAGES; page++) {
+    let result: Awaited<ReturnType<typeof client.users.conversations>>;
+    try {
+      result = await client.users.conversations({
+        user: userId,
+        types: 'private_channel',
+        exclude_archived: true,
+        limit: SLACK_CHANNEL_PAGE_SIZE,
+        cursor,
+      });
+    } catch (error) {
+      if (cursor && error instanceof WebAPIRateLimitedError) return { channels, truncatedBy: 'rate-limited' };
+      throw error;
+    }
+    for (const { id, name, is_mpim, is_im } of (result.channels ?? []) as { id?: string; name?: string; is_mpim?: boolean; is_im?: boolean }[]) {
+      const stripped = name ? stripHash(name) : '';
+      if (id && stripped && !is_mpim && !is_im) channels.push({ id, name: stripped, isMember: true, isPrivate: true });
+    }
+    cursor = result.response_metadata?.next_cursor || undefined;
+    if (!cursor || channels.length >= SLACK_PRIVATE_CHANNEL_LIST_MAX_CHANNELS) break;
+  }
+  const truncated = cursor !== undefined || channels.length > SLACK_PRIVATE_CHANNEL_LIST_MAX_CHANNELS;
+  return { channels: channels.slice(0, SLACK_PRIVATE_CHANNEL_LIST_MAX_CHANNELS), truncatedBy: truncated ? 'limit' : null };
+}
+
+export interface SlackChannelInfo {
+  /** Without the leading `#`; empty when Slack reports none. */
+  name: string;
+  isPrivate: boolean;
+  isArchived: boolean;
+  isMember: boolean;
+  isIm: boolean;
+  isMpim: boolean;
+}
+
+export async function inspectChannelInfo(id: string): Promise<SlackChannelInfo> {
+  const { channel } = await requireFeedClient().conversations.info({ channel: id });
+  const info = (channel ?? {}) as { name?: string; is_private?: boolean; is_archived?: boolean; is_member?: boolean; is_im?: boolean; is_mpim?: boolean };
+  return {
+    name: stripHash(info.name ?? ''),
+    isPrivate: info.is_private === true,
+    isArchived: info.is_archived === true,
+    isMember: info.is_member === true,
+    isIm: info.is_im === true,
+    isMpim: info.is_mpim === true,
+  };
+}
+
 /** Public channels only; `truncated` says a limit (ours or Slack's rate limit) left some out. Any other failure fails the whole list. */
 export async function listPublicChannels(): Promise<{ channels: FeedChannel[]; truncated: boolean }> {
   const client = requireFeedClient();
@@ -87,7 +168,7 @@ export async function listPublicChannels(): Promise<{ channels: FeedChannel[]; t
       throw error;
     }
     for (const { id, name, is_member } of result.channels ?? []) {
-      if (id && name) channels.push({ id, name: name.replace(/^#/, ''), isMember: is_member === true });
+      if (id && name) channels.push({ id, name: stripHash(name), isMember: is_member === true, isPrivate: false });
     }
     cursor = result.response_metadata?.next_cursor || undefined;
     if (!cursor || channels.length >= SLACK_CHANNEL_LIST_MAX_CHANNELS) break;

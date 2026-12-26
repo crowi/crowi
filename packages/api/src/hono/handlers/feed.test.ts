@@ -300,6 +300,20 @@ describe('Routes /api/feeds (Hono)', () => {
     expect([updated.status, updated.body.feed.slack]).toEqual([200, slack]);
     const conflicted = await api('patch', `/feeds/${on.id}`, owner.accessToken).send({ description: 'stale', version: on.version });
     expect([conflicted.status, conflicted.body.error.details.feed.slack]).toEqual([409, slack]);
+
+    // The name of a private channel reaches the owner only.
+    await model.updateOne({ feed: on.id }, { $set: { 'channel.isPrivate': true } });
+    await api('patch', `/feeds/${on.id}`, owner.accessToken).send({ visibility: 'workspace' });
+    const hidden = { channelName: null, channelPrivate: true, timing: 'weekly', timeOfDay: '18:30' };
+    const own = { ...slack, channelPrivate: true };
+    for (const [token, expected] of [
+      [owner.accessToken, own],
+      [other.accessToken, hidden],
+    ] as const) {
+      expect((await api('get', `/feeds/${on.id}`, token)).body.feed.slack).toEqual(expected);
+      const rows = (await api('get', '/feeds', token)).body.feeds as { id: string; slack: unknown }[];
+      expect(rows.find((feed) => feed.id === on.id)?.slack).toEqual(expected);
+    }
   });
 
   it('describes the grammar from constants', async () => {

@@ -6,7 +6,7 @@
  * Logs carry ids, slot keys and codes only, never an error object: a provider or driver message can quote page text.
  */
 import { FEED_NOTIFICATION_LIMITS, type FeedSlackFailureCode, UserPublicStatus } from '@crowi/api-contract';
-import type { FeedDigest, FeedDigestDriver, FeedDigestSendResult } from '@crowi/plugin-api';
+import type { FeedChannelDirectory, FeedDigest, FeedDigestDriver, FeedDigestSendResult } from '@crowi/plugin-api';
 import Debug from 'debug';
 
 import type { FeedDeliveryReason } from 'src/models/feed-delivery';
@@ -24,6 +24,7 @@ import {
   FEED_DELIVERY_BACKOFF_BASE_MS,
   FEED_DELIVERY_BACKOFF_MAX_MS,
   FEED_DELIVERY_DEADLINE_MS,
+  FEED_DELIVERY_INSPECT_TIMEOUT_MS,
   FEED_DELIVERY_MAX_ATTEMPTS,
   FEED_DELIVERY_MAX_CLAIMS_PER_TICK,
   FEED_DELIVERY_MAX_CONSECUTIVE_FAILURES,
@@ -80,6 +81,7 @@ export type FeedDeliveryDependencies = FeedDigestContentDependencies &
     evaluate: FeedDeliveryEvaluator;
     isReadableByEveryone: (pageId: string) => Promise<boolean>;
     getSlackDriver: () => FeedDigestDriver | null;
+    getSlackChannelDirectory: () => FeedChannelDirectory | null;
     roleReader: Pick<FeedRoleReader, 'readViewerRoleIds'>;
     now: () => Date;
     /** One per process. */
@@ -138,18 +140,29 @@ export const composeFeedDigest = async (
 
 const TIMED_OUT: FeedDigestSendResult = { ok: false, code: 'transient', retryable: true };
 
-/** A driver that hangs or throws reads as a transient failure. */
-export const sendDigestWithDeadline = async (driver: FeedDigestDriver, digest: FeedDigest): Promise<FeedDigestSendResult> => {
+/** `onTimeout` when `work` has not settled in time; its rejection is passed on. */
+const withinDeadline = async <T, F>(work: Promise<T>, timeoutMs: number, onTimeout: F): Promise<T | F> => {
   let timer: NodeJS.Timeout | undefined;
-  const deadline = new Promise<FeedDigestSendResult>((resolve) => {
-    timer = setTimeout(() => resolve(TIMED_OUT), FEED_DELIVERY_DEADLINE_MS);
+  const deadline = new Promise<F>((resolve) => {
+    timer = setTimeout(() => resolve(onTimeout), timeoutMs);
   });
   try {
-    return await Promise.race([driver.sendDigest(digest), deadline]);
-  } catch {
-    return TIMED_OUT;
+    return await Promise.race([work, deadline]);
   } finally {
     clearTimeout(timer);
+  }
+};
+
+/** A driver that hangs or throws reads as a transient failure. */
+export const sendDigestWithDeadline = async (
+  driver: FeedDigestDriver,
+  digest: FeedDigest,
+  timeoutMs: number = FEED_DELIVERY_DEADLINE_MS,
+): Promise<FeedDigestSendResult> => {
+  try {
+    return await withinDeadline(driver.sendDigest(digest), timeoutMs, TIMED_OUT);
+  } catch {
+    return TIMED_OUT;
   }
 };
 
@@ -219,6 +232,33 @@ export const createFeedDeliveryServices = (deps: FeedDeliveryDependencies): Feed
     return slackDueSlot(settings, deps.now())?.key === row.slotKey;
   };
 
+  /**
+   * A channel can turn private or public after it was saved, and names are shown by that. Best effort: the send goes on
+   * with the stored values when Slack cannot say. Returns the time the check took.
+   */
+  const syncChannelPrivacy = async (feedId: string, channel: NonNullable<FeedNotificationRecord['channel']>): Promise<number> => {
+    const directory = deps.getSlackChannelDirectory();
+    if (!directory) return 0;
+    const startedAt = deps.now().getTime();
+    let live: Awaited<ReturnType<FeedChannelDirectory['inspectChannel']>> | null = null;
+    try {
+      live = await withinDeadline(directory.inspectChannel({ id: channel.id }), FEED_DELIVERY_INSPECT_TIMEOUT_MS, null);
+    } catch {
+      debug('channel not checked %s', feedId);
+    }
+    const elapsed = deps.now().getTime() - startedAt;
+    if (live?.ok && live.channel.isPrivate !== channel.isPrivate) {
+      // A name that was never public is not shown: turning public takes the name it has now.
+      await deps.settings.updateChannelPrivacy({
+        feedId,
+        channelId: channel.id,
+        isPrivate: live.channel.isPrivate,
+        ...(live.channel.isPrivate ? {} : { name: live.channel.name }),
+      });
+    }
+    return elapsed;
+  };
+
   const deliverSlack = async (row: FeedDeliveryRecord, phase: { reason: FeedDeliveryReason }): Promise<void> => {
     const feed = await deps.feeds.findById(row.feedId);
     if (!feed) return void (await skip(row, 'feed-missing'));
@@ -230,6 +270,7 @@ export const createFeedDeliveryServices = (deps: FeedDeliveryDependencies): Feed
     if (owner?.status !== UserPublicStatus.ACTIVE) return void (await skip(row, 'owner-inactive'));
     const driver = deps.getSlackDriver();
     if (!driver || !settings.channel) return void (await skip(row, 'driver-unavailable'));
+    const inspectElapsed = await syncChannelPrivacy(row.feedId, settings.channel);
 
     const since: FeedPosition = baselineOf(settings.enabledAt, settings.cursor);
     const evaluation = await deps.evaluate({
@@ -274,7 +315,7 @@ export const createFeedDeliveryServices = (deps: FeedDeliveryDependencies): Feed
       test: false,
     });
     phase.reason = 'send-failed';
-    const result = await sendDigestWithDeadline(driver, digest);
+    const result = await sendDigestWithDeadline(driver, digest, FEED_DELIVERY_DEADLINE_MS - inspectElapsed);
     if (!result.ok) return failDelivery(row, { code: result.code, retryable: result.retryable, reason: 'send-failed' });
     if (!(await deps.deliveries.markSent({ ...claimOf(row), itemCount: evaluation.totalItems }))) return;
     await advance();

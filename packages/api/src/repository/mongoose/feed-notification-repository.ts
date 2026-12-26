@@ -13,7 +13,8 @@ const toRecord = (row: Row): FeedNotificationRecord => ({
   id: row._id.toHexString(),
   feedId: row.feed.toHexString(),
   enabled: row.enabled,
-  channel: row.channel ?? null,
+  // Rows written without `isPrivate` hold a public channel.
+  channel: row.channel ? { ...row.channel, isPrivate: row.channel.isPrivate === true } : null,
   timing: row.timing,
   timeOfDay: row.timeOfDay,
   timeZone: row.timeZone,
@@ -68,6 +69,11 @@ export const createMongooseFeedNotificationRepository = (model: FeedNotification
         throw err;
       }
     },
+    updateChannelPrivacy: ({ feedId, channelId, isPrivate, name }) =>
+      update(
+        { ...feedFilter(feedId), 'channel.id': channelId },
+        { $set: { 'channel.isPrivate': isPrivate, ...(name !== undefined ? { 'channel.name': name } : {}) } },
+      ),
     findEnabled: async ({ afterId, limit }) => {
       const rows = await model
         .find({ enabled: true, paused: null, ...(afterId ? { _id: { $gt: new Types.ObjectId(afterId) } } : {}) })

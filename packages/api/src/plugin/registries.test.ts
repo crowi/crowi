@@ -56,7 +56,11 @@ describe('makeFeedDigestScope', () => {
 });
 
 describe('makeFeedChannelScope', () => {
-  const directory: FeedChannelDirectory = { listChannels: async () => ({ ok: true, channels: [], truncated: false }) };
+  const directory: FeedChannelDirectory = {
+    listChannels: async () => ({ ok: true, channels: [], truncated: false, privateChannels: 'included' }),
+    resolveChannel: async () => ({ ok: false, code: 'not-selectable' }),
+    inspectChannel: async () => ({ ok: false, code: 'transient' }),
+  };
 
   it('registers by target name and refuses a second directory for it', () => {
     const registry = new DriverRegistry<FeedChannelDirectory>('feed channel');

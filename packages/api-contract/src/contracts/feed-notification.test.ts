@@ -16,7 +16,7 @@ describe('feed notification route contract', () => {
       })),
       [
         { method: 'get', path: '/feeds/{id}/notify', security: bearer, statuses: [200, 401, 403, 404, 500] },
-        { method: 'patch', path: '/feeds/{id}/notify/slack', security: bearer, statuses: [200, 400, 401, 403, 404, 500] },
+        { method: 'patch', path: '/feeds/{id}/notify/slack', security: bearer, statuses: [200, 400, 401, 403, 404, 500, 503] },
         { method: 'patch', path: '/feeds/{id}/notify/crowi', security: bearer, statuses: [200, 400, 401, 403, 404, 500] },
         { method: 'post', path: '/feeds/{id}/notify/slack/test', security: bearer, statuses: [200, 400, 401, 403, 404, 429, 500, 502, 503] },
         { method: 'post', path: '/feeds/{id}/notify/slack/resume', security: bearer, statuses: [200, 401, 403, 404, 500] },

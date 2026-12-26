@@ -28,6 +28,7 @@ import {
   type PageChangeViewResponse,
   type SlackChannelListReason,
   type SlackChannelListResponse,
+  type SlackChannelPrivateChannels,
   UpdateFeedRequestSchema,
   UpdateFeedSlackNotificationRequestSchema,
 } from '@crowi/api-contract';
@@ -362,7 +363,10 @@ export const composeMarkFeedReadResult = async (body: unknown, args: Record<stri
 const { channel: _channel, ...slackFields } = UpdateFeedSlackNotificationRequestSchema.shape;
 
 const FeedSlackNotifySchema = z
-  .object({ ...slackFields, channel: z.string().min(1).max(80).optional().describe('A public Slack channel, by name.') })
+  .object({
+    ...slackFields,
+    channel: z.string().min(1).max(80).optional().describe('A Slack channel, by name: a public one, or a private one that you and the Crowi app are both in.'),
+  })
   .strict()
   .refine((slack) => Object.values(slack).some((value) => value !== undefined), { message: 'Give at least one Slack setting.' });
 
@@ -387,7 +391,7 @@ const FeedUpdateInputSchema = UpdateFeedRequestSchema.extend({
 type SlackNotify = z.infer<typeof FeedSlackNotifySchema>;
 type Notify = { slack?: SlackNotify; crowi?: boolean };
 
-const CHANNEL_NOT_FOUND = 'No public Slack channel has that name. Only public channels can be chosen.';
+const CHANNEL_NOT_FOUND = 'No Slack channel that can be chosen has that name.';
 const CHANNEL_LIST_INCOMPLETE =
   'The Slack channel list is incomplete, so this channel could not be looked up. Check the exact channel name and try again later.';
 
@@ -399,9 +403,18 @@ const CHANNEL_LIST_ADVICE: Record<SlackChannelListReason, string> = {
   rejected: 'Ask an administrator to check the Slack settings.',
 };
 
+/** Why a name may be missing from the list: a private channel is offered only to the member who shares it with the app. */
+const PRIVATE_CHANNELS_ADVICE: Record<SlackChannelPrivateChannels, string> = {
+  included: '',
+  'app-update-needed': ' Private channels are not listed until an administrator updates the Slack app.',
+  'no-email': ' Private channels are not listed until your email address is confirmed (resetting your password confirms it).',
+  'no-slack-user': ' Private channels are not listed because no Slack account has your email address.',
+  unavailable: ' Private channels could not be listed right now. Try again later.',
+};
+
 const normalizeChannelName = (name: string): string => name.trim().replace(/^#/, '').toLowerCase();
 
-/** A channel is given by name, and the route takes `{ id, name }`. */
+/** A channel is given by name, and the route takes `{ id }`. */
 const resolveFeedNotifyInput = async (args: Record<string, unknown>, dispatch: Dispatch): Promise<Record<string, unknown>> => {
   const notify = args.notify as Notify | undefined;
   const wanted = notify?.slack?.channel;
@@ -415,10 +428,10 @@ const resolveFeedNotifyInput = async (args: Record<string, unknown>, dispatch: D
   }
   const found = list.channels.find((channel) => channel.name.toLowerCase() === normalizeChannelName(wanted));
   if (!found) {
-    const message = list.truncated ? CHANNEL_LIST_INCOMPLETE : CHANNEL_NOT_FOUND;
+    const message = `${list.truncated ? CHANNEL_LIST_INCOMPLETE : CHANNEL_NOT_FOUND}${PRIVATE_CHANNELS_ADVICE[list.privateChannels] ?? ''}`;
     throw new ApiToolError(400, { error: { code: 'VALIDATION_ERROR', message, details: { fieldErrors: { channel: [message] } } } });
   }
-  return { ...args, notify: { slack: { ...notify?.slack, channel: { id: found.id, name: found.name } } }, channelIsMember: found.isMember };
+  return { ...args, notify: { slack: { ...notify?.slack, channel: { id: found.id } } }, channelIsMember: found.isMember };
 };
 
 const routeFeedUpdate = (args: Record<string, unknown>) => {
@@ -442,7 +455,7 @@ export const mapFeedNotifyResult = (body: unknown, args: Record<string, unknown>
   const lines = [
     `owner: ${fence(owner.name)}`,
     `slack: ${onOff(slack.enabled)}`,
-    `channel: ${slack.channel ? fence(slack.channel.name) : 'none'}`,
+    `channel: ${slack.channel ? (slack.channel.name === null ? 'private channel' : fence(slack.channel.name)) : 'none'}`,
     `timing: ${slack.timing}`,
     `timeOfDay: ${slack.timeOfDay} (${slack.timeZone})`,
     `content: ${slack.content}`,

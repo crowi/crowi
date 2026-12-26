@@ -1,26 +1,35 @@
 'use client';
 
-import type { SlackChannel } from '@crowi/api-contract';
+import type { SlackChannel, SlackChannelPrivateChannels } from '@crowi/api-contract';
 import * as m from '@paraglide/messages.js';
-import { Search } from 'lucide-react';
+import { Lock, Search } from 'lucide-react';
 import { useId, useRef, useState } from 'react';
 import { Input } from '@/components/ui/input';
-import { filterSlackChannels, slackChannelLabel } from '@/lib/feed-notify';
+import { type FeedNotifyChannel, filterSlackChannels, slackChannelLabel } from '@/lib/feed-notify';
 import { cn } from '@/lib/utils';
 
 export interface SlackChannelPickerProps {
   channels: readonly SlackChannel[];
+  /** Why private channels may be missing; null while the list is not read. */
+  privateChannels: SlackChannelPrivateChannels | null;
   /** The chosen channel, shown also while the list cannot be read. */
-  value: { id: string; name: string } | null;
-  onChange: (channel: { id: string; name: string }) => void;
+  value: FeedNotifyChannel | null;
+  onChange: (channel: { id: string; name: string; isPrivate: boolean }) => void;
   disabled?: boolean;
   /** Ids of the texts under the field: its note and, when refused, the reason. */
   describedBy?: string;
   invalid?: boolean;
 }
 
+const PRIVATE_REASONS: Partial<Record<SlackChannelPrivateChannels, () => string>> = {
+  'app-update-needed': () => m['feeds.notify.channel_private_reason.app_update_needed'](),
+  'no-email': () => m['feeds.notify.channel_private_reason.no_email'](),
+  'no-slack-user': () => m['feeds.notify.channel_private_reason.no_slack_user'](),
+  unavailable: () => m['feeds.notify.channel_private_reason.unavailable'](),
+};
+
 /** A search field over the channel list; the value is always one of its entries, never the typed text. */
-export function SlackChannelPicker({ channels, value, onChange, disabled, describedBy, invalid }: SlackChannelPickerProps) {
+export function SlackChannelPicker({ channels, privateChannels, value, onChange, disabled, describedBy, invalid }: SlackChannelPickerProps) {
   const id = useId();
   const listId = `${id}list`;
   const listRef = useRef<HTMLUListElement>(null);
@@ -30,6 +39,8 @@ export function SlackChannelPicker({ channels, value, onChange, disabled, descri
   const { options, hasMore } = filterSlackChannels(channels, query ?? '');
   const expanded = open && !disabled;
   const activeOption = expanded ? options[active] : undefined;
+  const reason = privateChannels ? PRIVATE_REASONS[privateChannels] : undefined;
+  const chosenLabel = value ? (value.name === null ? m['feeds.notify.channel_private_hidden']() : slackChannelLabel(value.name)) : '';
 
   const show = () => {
     setOpen(true);
@@ -45,7 +56,7 @@ export function SlackChannelPicker({ channels, value, onChange, disabled, descri
     setQuery(null);
   };
   const choose = (channel: SlackChannel) => {
-    onChange({ id: channel.id, name: channel.name });
+    onChange({ id: channel.id, name: channel.name, isPrivate: channel.isPrivate });
     hide();
   };
   const move = (index: number) => {
@@ -72,7 +83,7 @@ export function SlackChannelPicker({ channels, value, onChange, disabled, descri
         autoComplete="off"
         placeholder={m['feeds.notify.channel_search']()}
         disabled={disabled}
-        value={expanded && query !== null ? query : value ? slackChannelLabel(value.name) : ''}
+        value={expanded && query !== null ? query : chosenLabel}
         onFocus={(event) => {
           event.currentTarget.select();
           show();
@@ -119,11 +130,18 @@ export function SlackChannelPicker({ channels, value, onChange, disabled, descri
             onClick={() => choose(channel)}
           >
             {slackChannelLabel(channel.name)}
+            {channel.isPrivate && (
+              <span className="ml-2 inline-flex items-center gap-1 text-xs text-muted-foreground">
+                <Lock className="size-3.5" aria-hidden />
+                {m['feeds.notify.channel_private_badge']()}
+              </span>
+            )}
           </li>
         ))}
         {options.length === 0 && (
           <li role="presentation" className="px-2 py-1.5 text-muted-foreground">
             {m['feeds.notify.channel_none']()}
+            {reason && <span className="mt-1 block text-xs [overflow-wrap:anywhere]">{reason()}</span>}
           </li>
         )}
         {hasMore && (

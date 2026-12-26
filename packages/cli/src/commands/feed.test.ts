@@ -763,7 +763,14 @@ describe('notify', () => {
   const channels =
     (over: Record<string, unknown> = {}) =>
     () =>
-      jsonResponse(200, { available: true, reason: null, channels: [{ id: 'C0000001', name: 'general', isMember: false }], truncated: false, ...over });
+      jsonResponse(200, {
+        available: true,
+        reason: null,
+        channels: [{ id: 'C0000001', name: 'general', isMember: false, isPrivate: false }],
+        truncated: false,
+        privateChannels: 'included',
+        ...over,
+      });
 
   it('shows the settings, including a paused digest', async () => {
     routes({ '/feeds/f1/notify': settings({}, { paused: true, lastFailureCode: 'rejected' }) });
@@ -816,14 +823,30 @@ describe('notify', () => {
       content: 'title_only',
       pageScope: 'owner_readable',
       timeZone: 'Asia/Tokyo',
-      channel: { id: 'C0000001', name: 'general' },
+      channel: { id: 'C0000001' },
     });
     expect(out()).toContain('note: the Slack app is not in this channel — add the Crowi app to it in Slack, or sends to it will fail.\n');
   });
 
+  it('picks a private channel by name, and shows a hidden name as a private channel', async () => {
+    routes({
+      '/feeds/f1/notify/slack/channels': channels({ channels: [{ id: 'G0000001', name: 'dev-leads', isMember: true, isPrivate: true }] }),
+      '/feeds/f1/notify/slack': settings({ channel: { id: 'G0000001', name: 'dev-leads', isPrivate: true } }),
+    });
+    await run('feed', 'notify', 'f1', '--channel', 'dev-leads');
+    expect(sentBody('/feeds/f1/notify/slack')).toEqual({ channel: { id: 'G0000001' } });
+    expect(out()).toContain('channel: dev-leads\n');
+
+    routes({ '/feeds/f1/notify': settings({ channel: { id: null, name: null, isPrivate: true } }) });
+    await run('feed', 'notify', 'f1');
+    expect(out()).toContain('channel: private channel\n');
+  });
+
   it.each([
     [{ available: false, reason: 'not-configured', channels: [] }, EXIT.UNAVAILABLE, 'Ask an administrator to connect Slack.'],
-    [{}, EXIT.INVALID, 'No public Slack channel has that name.'],
+    [{}, EXIT.INVALID, 'No Slack channel that can be chosen has that name.'],
+    [{ privateChannels: 'no-email' }, EXIT.INVALID, 'Private channels are not listed until your email address is confirmed'],
+    [{ privateChannels: 'app-update-needed' }, EXIT.INVALID, 'until an administrator updates the Slack app.'],
     [{ truncated: true }, EXIT.INVALID, 'The Slack channel list is incomplete'],
   ])('stops before the change when the channel cannot be resolved (%j)', async (over, exitCode, message) => {
     routes({ '/feeds/f1/notify/slack/channels': channels(over) });

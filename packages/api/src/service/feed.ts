@@ -354,7 +354,14 @@ const toResponseDefinition = (
   } as FeedResponseDefinition;
 };
 
-const toSummary = (record: FeedSummaryRecord, owner: FeedUserRef, notification: FeedNotificationRecord | null): FeedSummary => ({
+/** The name of a private channel is shown to the feed owner only. */
+const toSlackSummary = (notification: FeedNotificationRecord, isOwner: boolean): NonNullable<FeedSummary['slack']> => {
+  const { channel, timing, timeOfDay } = notification;
+  if (!channel?.isPrivate) return { channelName: channel?.name ?? null, timing, timeOfDay };
+  return { channelName: isOwner ? channel.name : null, channelPrivate: true, timing, timeOfDay };
+};
+
+const toSummary = (record: FeedSummaryRecord, owner: FeedUserRef, notification: FeedNotificationRecord | null, viewerId: string): FeedSummary => ({
   id: record.id,
   owner,
   name: record.name,
@@ -362,7 +369,7 @@ const toSummary = (record: FeedSummaryRecord, owner: FeedUserRef, notification: 
   visibility: record.visibility,
   createdAt: record.createdAt.toISOString(),
   updatedAt: record.updatedAt.toISOString(),
-  slack: notification?.enabled ? { channelName: notification.channel?.name ?? null, timing: notification.timing, timeOfDay: notification.timeOfDay } : null,
+  slack: notification?.enabled ? toSlackSummary(notification, record.ownerId === viewerId) : null,
 });
 
 /** The excerpts of the rows' revisions by revision id. An excerpt is optional: a slow read drops all of them. */
@@ -428,7 +435,7 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
     const notice = record.visibility === 'workspace' ? FEED_WORKSPACE_NOTICE : record.visibility === 'restricted' ? FEED_RESTRICTED_NOTICE : undefined;
     return {
       feed: {
-        ...toSummary(record, userRef(record.ownerId), notification),
+        ...toSummary(record, userRef(record.ownerId), notification, viewerId),
         version: record.version,
         definition: toResponseDefinition(record.definition, userRef, roleRef),
         ...(degraded ? { degraded } : {}),
@@ -1230,7 +1237,7 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
       return {
         kind: 'ok',
         response: {
-          feeds: rows.map((row) => toSummary(row, ref(row.ownerId), notificationByFeed.get(row.id) ?? null)),
+          feeds: rows.map((row) => toSummary(row, ref(row.ownerId), notificationByFeed.get(row.id) ?? null, actorId)),
           ...(hasMore && last ? { nextCursor: encodeFeedCursor({ updatedAt: last.updatedAt, id: last.id }) } : {}),
         },
       };

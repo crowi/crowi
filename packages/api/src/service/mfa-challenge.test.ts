@@ -33,9 +33,9 @@ describe('service/mfa-challenge', () => {
 
   const row = async () => (await User().collection.findOne({ _id: userId }))!;
   const spend = (c: { token: string; bindingSecret: string }, now = new Date()) => spendAttempt(crowi, { token: c.token, bindingSecret: c.bindingSecret, now });
-  const totp = (c: { tokenHash: string; fenceVersion: number }, matchedStep: number, extra: { commit?: { passwordHash: string }; now?: Date } = {}) =>
+  const totp = (c: { tokenHash: string; fenceVersion: number }, matchedStep: number, extra: { commit?: ConsumeCommit; now?: Date } = {}) =>
     consumeTotpChallenge(crowi, { userId, tokenHash: c.tokenHash, fenceVersion: c.fenceVersion, matchedStep, now: new Date(), ...extra });
-  const backup = (c: { tokenHash: string; fenceVersion: number }, backupCodeHash: string, commit?: { passwordHash: string }) =>
+  const backup = (c: { tokenHash: string; fenceVersion: number }, backupCodeHash: string, commit?: ConsumeCommit) =>
     consumeBackupChallenge(crowi, { userId, tokenHash: c.tokenHash, fenceVersion: c.fenceVersion, backupCodeHash, commit, now: new Date() });
   const bumpFence = () => User().collection.updateOne({ _id: userId }, { $inc: { mfaFenceVersion: 1 } });
 
@@ -51,7 +51,7 @@ describe('service/mfa-challenge', () => {
     expect((await spend(c)).ok).toBe(true);
     await User().collection.updateOne({ _id: userId }, { $set: { status: User().STATUS_SUSPENDED } });
     try {
-      const commit = { passwordHash: PASSWORD_HASH };
+      const commit = { passwordHash: PASSWORD_HASH, emailConfirmedAt: new Date() };
       const result = method === 'totp' ? await totp(c, timeStepOf(new Date()), { commit }) : await backup(c, backupCodeHashes[0], commit);
       expect(result).toEqual({ ok: false, reason: 'challenge-gone' });
       const stored = await row();
@@ -216,7 +216,7 @@ describe('service/mfa-challenge', () => {
     expect(c.challenge.stagedPasswordHash).toBe(PASSWORD_HASH);
     await spend(c);
 
-    const commit = { passwordHash: PASSWORD_HASH };
+    const commit = { passwordHash: PASSWORD_HASH, emailConfirmedAt: new Date() };
     const step = timeStepOf(Date.now());
     const result = factor === 'totp' ? await totp(c, step, { commit }) : await backup(c, backupCodeHashes[0], commit);
 
@@ -224,6 +224,7 @@ describe('service/mfa-challenge', () => {
     const after = await row();
     expect(after).toMatchObject({
       password: PASSWORD_HASH,
+      emailConfirmedAt: commit.emailConfirmedAt,
       passwordResetGeneration: 1,
       authVersion: 1,
       mfaFenceVersion: 1,

@@ -1,5 +1,5 @@
 import { createOAuth2Driver, createOidcDriver } from '@crowi/plugin-api';
-import type { CrowiPlugin, PluginConfigVerificationResult } from '@crowi/plugin-api';
+import type { FeedChannelDirectory, CrowiPlugin, PluginConfigVerificationResult } from '@crowi/plugin-api';
 import { CrowiConfigFileSchema } from '@crowi/runner';
 import { z } from 'zod/v3';
 import { z as zV4 } from 'zod';
@@ -1432,7 +1432,11 @@ describe('PluginManager.activateAll — registerFeedDigest', () => {
 
 describe('PluginManager.activateAll — registerFeedChannelDirectory', () => {
   it('hands the hook a scope that registers under the target name, and skips plugins without it', async () => {
-    const directory = { listChannels: async () => ({ ok: true as const, channels: [] }) };
+    const directory: FeedChannelDirectory = {
+      listChannels: async () => ({ ok: true, channels: [], truncated: false, privateChannels: 'included' }),
+      resolveChannel: async () => ({ ok: false, code: 'not-selectable' }),
+      inspectChannel: async () => ({ ok: false, code: 'transient' }),
+    };
     const manager = new PluginManager(makeFakeCrowi());
     await activateAll(manager, [
       stubPlugin({ name: '@crowi/plugin-plain' }),

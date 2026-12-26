@@ -11,10 +11,13 @@ import * as m from '@paraglide/messages.js';
 
 export const SLACK_CHANNEL_OPTIONS_MAX = 50;
 
+/** `id` and `name` are null for a private channel seen by someone other than the feed owner. */
+export type FeedNotifyChannel = { id: string | null; name: string | null; isPrivate: boolean };
+
 export type FeedNotifyForm = {
   crowiEnabled: boolean;
   enabled: boolean;
-  channel: { id: string; name: string } | null;
+  channel: FeedNotifyChannel | null;
   timing: FeedNotificationTiming;
   timeOfDay: string;
   content: FeedNotificationContent;
@@ -54,7 +57,7 @@ export function sameFeedNotifyValue<K extends keyof FeedNotifyForm>(key: K, a: F
   if (key !== 'channel') return a === b;
   const left = a as FeedNotifyForm['channel'];
   const right = b as FeedNotifyForm['channel'];
-  return left?.id === right?.id && left?.name === right?.name;
+  return left?.id === right?.id;
 }
 
 export function isSlackDirty(initial: FeedNotifyForm, form: FeedNotifyForm): boolean {
@@ -73,6 +76,8 @@ export function buildSlackPatch(
   const changed = SLACK_FIELDS.filter((key) => !sameFeedNotifyValue(key, initial[key], form[key]));
   if (changed.length === 0) return null;
   const patch = Object.fromEntries(changed.map((key) => [key, form[key]])) as UpdateFeedSlackNotificationRequest;
+  // The server reads the name and visibility from Slack.
+  if (changed.includes('channel')) patch.channel = form.channel?.id ? { id: form.channel.id } : null;
   if (enabling && initial.timeZone === 'UTC' && browserZone && browserZone !== 'UTC') patch.timeZone = browserZone;
   return patch;
 }
@@ -94,7 +99,8 @@ export function slackSummaryText(slack: NonNullable<FeedSummary['slack']>): stri
       : slack.timing === 'weekly'
         ? m['feeds.notify.summary_weekly']({ time })
         : m['feeds.notify.summary_daily']({ time });
-  return m['feeds.notify.summary']({ channel: slack.channelName ? slackChannelLabel(slack.channelName) : '', timing });
+  const hidden = slack.channelPrivate ? m['feeds.notify.summary_private_channel']() : '';
+  return m['feeds.notify.summary']({ channel: slack.channelName ? slackChannelLabel(slack.channelName) : hidden, timing });
 }
 
 const FAILURE_MESSAGES: Record<string, () => string> = {

@@ -322,7 +322,15 @@ export const FeedDegradedSchema = z.object({ clauses: z.array(z.string()), roleC
 export type FeedDegraded = z.infer<typeof FeedDegradedSchema>;
 
 /** The Slack digest of a feed, when it is on. */
-export const FeedSummarySlackSchema = z.object({ channelName: z.string().nullable(), timing: FeedNotificationTimingSchema, timeOfDay: z.string() }).strict();
+export const FeedSummarySlackSchema = z
+  .object({
+    /** Null for someone other than the owner when the channel is private. */
+    channelName: z.string().nullable(),
+    channelPrivate: z.boolean().optional(),
+    timing: FeedNotificationTimingSchema,
+    timeOfDay: z.string(),
+  })
+  .strict();
 export type FeedSummarySlack = z.infer<typeof FeedSummarySlackSchema>;
 
 export const FeedSummarySchema = z.object({

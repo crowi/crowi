@@ -1,4 +1,4 @@
-import type { FeedDigest, FeedDigestDriver, FeedDigestSendResult } from '@crowi/plugin-api';
+import type { FeedChannelDirectory, FeedDigest, FeedDigestDriver, FeedDigestSendResult } from '@crowi/plugin-api';
 
 import type { FeedDeliveryRecord, FeedDeliveryRepository } from 'src/repository/feed-delivery-repository';
 import type { FeedNotificationPrefRecord } from 'src/repository/feed-notification-pref-repository';
@@ -45,7 +45,7 @@ const settingsRow = (extra: Partial<FeedNotificationRecord> = {}): FeedNotificat
   id: id(400),
   feedId: FEED,
   enabled: true,
-  channel: { id: 'C0123456', name: 'daily' },
+  channel: { id: 'C0123456', name: 'daily', isPrivate: false },
   timing: 'on_update',
   timeOfDay: '09:00',
   timeZone: 'Asia/Tokyo',
@@ -100,6 +100,9 @@ type SetupOptions = {
   rows?: PageListRowSource[];
   ownerStatus?: number;
   driver?: boolean;
+  directory?: FeedChannelDirectory;
+  /** Read instead of the clock `advance` moves. */
+  clock?: () => Date;
   /** Users with the Crowi notification on. */
   recipients?: readonly string[];
   inactive?: readonly string[];
@@ -144,6 +147,11 @@ const setup = (options: SetupOptions = {}) => {
     resume: jest.fn(),
     removeByFeed: jest.fn(),
     findByFeeds: jest.fn(),
+    updateChannelPrivacy: jest.fn(async ({ isPrivate, name }) => {
+      const channel = settings.channel as NonNullable<FeedNotificationRecord['channel']>;
+      patch({ channel: { ...channel, isPrivate, ...(name === undefined ? {} : { name }) } });
+      return true;
+    }),
   } satisfies Record<keyof FeedNotificationRepository, jest.Mock>;
 
   const claim = (found: Delivery | undefined, leaseOwner: string, at: Date) => {
@@ -256,8 +264,9 @@ const setup = (options: SetupOptions = {}) => {
     evaluate,
     isReadableByEveryone,
     getSlackDriver: () => (options.driver === false ? null : driver),
+    getSlackChannelDirectory: () => options.directory ?? null,
     roleReader: { readViewerRoleIds: options.readViewerRoleIds ?? (async () => []) },
-    now: () => now,
+    now: options.clock ?? (() => now),
     leaseOwner: 'me',
   });
   return {
@@ -687,5 +696,83 @@ describe('telling the owner that Slack delivery paused', () => {
     await failThrice(s, PERMANENT);
     expect(s.settings().paused).toMatchObject({ reason: 'failed' });
     expect(s.deliveries[2]).toMatchObject({ state: 'failed' });
+  });
+});
+
+describe('checking the channel before a send', () => {
+  const channel = { id: 'C0123456', name: 'daily', isPrivate: false };
+  const live = (isPrivate: boolean, name = 'now') => ({ ok: true as const, channel: { id: channel.id, name, isMember: true, isPrivate } });
+  const directoryOf = (inspectChannel: FeedChannelDirectory['inspectChannel']) =>
+    ({ listChannels: jest.fn(), resolveChannel: jest.fn(), inspectChannel: jest.fn(inspectChannel) }) satisfies FeedChannelDirectory;
+
+  it.each<[string, boolean, boolean, object]>([
+    ['public turned private keeps the name', false, true, { feedId: FEED, channelId: channel.id, isPrivate: true }],
+    ['private turned public takes the name it has now', true, false, { feedId: FEED, channelId: channel.id, isPrivate: false, name: 'now' }],
+  ])('records that a channel %s', async (_name, stored, actual, write) => {
+    const directory = directoryOf(async () => live(actual));
+    const ctx = setup({ directory, settings: settingsRow({ channel: { ...channel, isPrivate: stored } }) });
+
+    await ctx.tick();
+
+    expect(directory.inspectChannel).toHaveBeenCalledTimes(1);
+    expect(ctx.settingsRepository.updateChannelPrivacy).toHaveBeenCalledWith(write);
+    // The send goes where the settings it read pointed.
+    expect(ctx.sent[0].destination).toEqual({ id: channel.id, name: 'daily' });
+  });
+
+  it.each<[string, FeedChannelDirectory['inspectChannel']]>([
+    ['nothing changed', async () => live(false)],
+    ['Slack cannot say', async () => ({ ok: false, code: 'transient' })],
+    ['the check throws', async () => Promise.reject(new Error('broken plugin'))],
+  ])('sends with the stored values when %s', async (_name, inspect) => {
+    const ctx = setup({ directory: directoryOf(inspect) });
+
+    await ctx.tick();
+
+    expect(ctx.settingsRepository.updateChannelPrivacy).not.toHaveBeenCalled();
+    expect(ctx.sent).toHaveLength(1);
+  });
+
+  it('keeps sending once the owner has left, without asking who the owner is in Slack', async () => {
+    const directory = directoryOf(async () => live(true, 'daily'));
+    const ctx = setup({ directory, settings: settingsRow({ channel: { ...channel, isPrivate: true } }) });
+
+    await ctx.tick();
+
+    expect(ctx.sent).toHaveLength(1);
+    expect(directory.resolveChannel).not.toHaveBeenCalled();
+  });
+
+  describe('time', () => {
+    beforeEach(() => jest.useFakeTimers({ now: START }));
+    afterEach(() => jest.useRealTimers());
+
+    /** Runs one tick over `ms` of fake time and reports the delays the service asked for. */
+    const run = async (inspect: FeedChannelDirectory['inspectChannel'], ms: number) => {
+      const ctx = setup({ directory: directoryOf(inspect), clock: () => new Date() });
+      const spy = jest.spyOn(global, 'setTimeout');
+      const ticking = ctx.tick();
+      await jest.advanceTimersByTimeAsync(ms);
+      await ticking;
+      const delays = spy.mock.calls.map(([, delay]) => delay);
+      spy.mockRestore();
+      return { ctx, delays };
+    };
+
+    it('gives up on the check after ten seconds and sends with the rest of the minute', async () => {
+      const { ctx, delays } = await run(() => new Promise(() => {}), 10_000);
+
+      expect(ctx.sent).toHaveLength(1);
+      expect(delays).toEqual(expect.arrayContaining([10_000, 50_000]));
+    });
+
+    it('takes only the time the check took out of the send', async () => {
+      const { delays } = await run(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 3_000));
+        return live(false);
+      }, 3_000);
+
+      expect(delays).toContain(57_000);
+    });
   });
 });

@@ -53,6 +53,11 @@ export type FeedNotificationRepository = Readonly<{
   findByFeeds: (feedIds: readonly string[]) => Promise<readonly FeedNotificationRecord[]>;
   /** Writes only while `enabled` is still `expectedEnabled`; creates the row if there is none. Null when another write got in first. */
   saveSettings: (input: { feedId: string; expectedEnabled: boolean; set: FeedNotificationSettingsWrite }) => Promise<FeedNotificationRecord | null>;
+  /**
+   * Records the visibility of the channel read from Slack, and its name when given. False when the row no longer points at
+   * `channelId`.
+   */
+  updateChannelPrivacy: (input: { feedId: string; channelId: string; isPrivate: boolean; name?: string }) => Promise<boolean>;
   /** Enabled, unpaused rows in `_id` order, after `afterId`. */
   findEnabled: (input: { afterId: string | null; limit: number }) => Promise<readonly FeedNotificationRecord[]>;
   /** Moves the cursor only while it is still `from`. */

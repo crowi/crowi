@@ -19,7 +19,7 @@ export const getFeedSlackChannelsRoute = createRoute({
   path: '/feeds/{id}/notify/slack/channels',
   tags: ['feed'],
   security: [{ bearerAuth: [] }],
-  summary: 'List the Slack public channels the installed app can post to',
+  summary: 'List the Slack channels a feed digest can be addressed to: public ones, and the private ones the owner shares with the app',
   request: { params: FeedIdParamSchema },
   responses: {
     200: json('The channels, or why there is no list (owner only)', SlackChannelListResponseSchema),
