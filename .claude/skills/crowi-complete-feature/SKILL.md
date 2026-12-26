@@ -70,7 +70,7 @@ watcher) が次の tick で拾い、裏取りした上で `integrate-worktree` �
 1. 作業ツリー clean (`git status --porcelain` が空)。dirty なら
    「commit してから再実行」と促して中止 (勝手に commit はしない)。
 2. `git log "$LINE..HEAD"` が非空 (= 取り込む commit がある)。
-3. 契約を触っていれば `pnpm --filter @crowi/api-contract build`
+3. 契約を触っていれば `pnpm --filter @crowi/api-contract build`。続けて、契約を触っていなくても `pnpm --filter @crowi/api-contract type-check` (テストの型も見る。build と api / web の type-check では見えない)
 4. `pnpm --filter @crowi/api type-check`
 5. `pnpm --filter @crowi/web type-check`
 6. `pnpm --filter @crowi/api test`
