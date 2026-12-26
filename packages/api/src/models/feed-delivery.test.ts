@@ -3,7 +3,8 @@ import { createMongooseFeedDeliveryRepository } from 'src/repository/mongoose/fe
 import { FEED_DELIVERY_LEASE_MS, FEED_DELIVERY_RETENTION_DAYS } from 'src/service/feed-delivery-constants';
 import { crowi } from 'src/test/setup';
 
-const START = new Date('2026-03-01T00:00:00Z');
+// The current time: the TTL monitor deletes rows that finished longer ago than the retention, at any moment.
+const START = new Date();
 const after = (ms: number) => new Date(START.getTime() + ms);
 
 describe('FeedDelivery', () => {
