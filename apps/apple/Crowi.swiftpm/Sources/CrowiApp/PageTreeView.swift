@@ -63,6 +63,10 @@ struct PageTreeView: View {
     @State private var descendantTotal: Int?
     @State private var isLoadingMore = false
     @State private var isLoading = false
+    /// The portal body sits above the rows, so rows drawn before it arrives
+    /// are pushed down by it. They wait for it, but no longer than
+    /// `longestPortalWait`.
+    @State private var holdsRowsForPortal = false
     /// Why the last load failed. Kept even while page rows are on screen
     /// (which hide it), so they are refreshed once they can be.
     @State private var failure: DisplayableFailure?
@@ -93,13 +97,13 @@ struct PageTreeView: View {
                     .padding(.horizontal, CrowiMetrics.screenHorizontalMargin)
                     .padding(.top, CrowiMetrics.sectionHeaderTopPadding)
                 }
-                if !folders.isEmpty {
+                if !folders.isEmpty, !holdsRowsForPortal {
                     CrowiSectionHeader("Folders")
                     CrowiCardRows(folders, id: \.path) { child in
                         row(for: child)
                     }
                 }
-                if !descendants.isEmpty {
+                if !descendants.isEmpty, !holdsRowsForPortal {
                     CrowiSectionHeader(descendantsHeader)
                     CrowiCardRows(descendants, id: \.id) { page in
                         Button {
@@ -122,7 +126,7 @@ struct PageTreeView: View {
                     if hasMoreDescendants {
                         loadMoreRow
                     }
-                } else if folders.isEmpty, portalBody == nil {
+                } else if folders.isEmpty || holdsRowsForPortal, portalBody == nil {
                     // Only when nothing at all is on screen — a rendered
                     // portal body with zero children is a legitimate state
                     // (body-only portal), not an empty/error one.
@@ -290,30 +294,30 @@ struct PageTreeView: View {
     }
 
     private static let descendantPageSize = 50
+    private static let longestPortalWait = Duration.seconds(1)
 
     private func load() async {
         isLoading = true
         defer { isLoading = false }
-        // (2) fast-path: paint the portal body from the read cache while the
-        // network refresh runs — the same `CachedPage` seam `PageReaderView`
-        // uses (only ever REPLACED by a successful fresh fetch, so a network
-        // failure keeps the cached body on screen).
-        if hasPortal, portalPage == nil, let cached = CachedPage.cached(path: path, in: session.modelContext), cached.body != nil {
-            portalPage = cached.asPageLenient
+        holdsRowsForPortal = hasPortal && portalPage == nil && children.isEmpty && descendants.isEmpty
+        let release = Task {
+            try? await Task.sleep(for: Self.longestPortalWait)
+            if !Task.isCancelled { holdsRowsForPortal = false }
         }
-        async let portalFetch = fetchPortalDetail()
+        defer { release.cancel() }
+        async let portalLoad: Void = loadPortal()
         async let descendantFetch = ListPagesResponseLenient.fetch(
             path: path, limit: Self.descendantPageSize, using: session.apiClient
         )
+        if children.isEmpty, let cached = CachedPageChildren.cached(path: path, in: session.modelContext) {
+            children = cached
+        }
         var loadError: Error?
         do {
             let response = try await ListPageChildrenResponseLenient.fetch(path: path, using: session.apiClient)
             children = response.children
             CachedPageChildren.upsert(path: path, children: response.children, in: session.modelContext)
         } catch {
-            if let cached = CachedPageChildren.cached(path: path, in: session.modelContext), !cached.isEmpty {
-                children = cached
-            }
             loadError = error
         }
         do {
@@ -323,10 +327,7 @@ struct PageTreeView: View {
         } catch {
             loadError = loadError ?? error
         }
-        if let portalResponse = await portalFetch {
-            portalPage = portalResponse.page
-            CachedPage.upsert(from: portalResponse.page, in: session.modelContext)
-        }
+        await portalLoad
         if let loadError {
             failure = DisplayableFailure.loadFailure(loadError) ?? failure
         } else {
@@ -338,10 +339,23 @@ struct PageTreeView: View {
     /// trailing-slash `path` this view lists children for (a portal's page
     /// row is stored WITH the slash — the toolbar affordance above already
     /// relies on this). Any failure (no portal document at this path, 404,
-    /// network) returns `nil`, which silently omits the body section — the
+    /// network) without a cached copy silently omits the body section — the
     /// spec's "本文が無いポータル的パスでは子ページ一覧のみ".
-    private func fetchPortalDetail() async -> GetPageResponseLenient? {
-        guard hasPortal else { return nil }
-        return try? await GetPageResponseLenient.fetch(path: path, using: session.apiClient)
+    private func loadPortal() async {
+        guard hasPortal else { return }
+        let response = try? await CachedFirstPaint.whileFetching(paint: paintCachedPortal) {
+            try await GetPageResponseLenient.fetch(path: path, using: session.apiClient)
+        }
+        if let response {
+            portalPage = response.page
+            CachedPage.upsert(from: response.page, in: session.modelContext)
+        }
+        holdsRowsForPortal = false
+    }
+
+    private func paintCachedPortal() {
+        guard portalPage == nil, let cached = CachedPage.cached(path: path, in: session.modelContext), cached.body != nil else { return }
+        portalPage = cached.asPageLenient
+        holdsRowsForPortal = false
     }
 }
