@@ -205,9 +205,11 @@ export default (crowi: Crowi) => {
     return Notification.deleteMany({ ...filter, activities: { $size: 0 } });
   };
 
+  // UNOPENED rows are included because lists highlight them the same way as
+  // UNREAD ones: a highlight that stays after "mark all as read" looks like a failure.
   notificationSchema.statics.read = async function (user) {
-    const query = { user, status: STATUS_UNREAD };
-    const parameters = { status: STATUS_UNOPENED };
+    const query = { user, status: { $in: [STATUS_UNREAD, STATUS_UNOPENED] } };
+    const parameters = { status: STATUS_OPENED };
 
     const result = await Notification.updateMany(query, parameters);
     // Emit even when `modifiedCount === 0` — the realtime invalidation
