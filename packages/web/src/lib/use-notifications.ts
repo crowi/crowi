@@ -144,7 +144,7 @@ export function useNotificationsInfinite(limit: number = 20) {
 }
 
 /**
- * Hook to mark every not-yet-opened notification of the current user as OPENED.
+ * Hook to mark every notification of the current user that is not opened yet as OPENED.
  * On success, invalidates both the unread count and the notification list.
  */
 export function useMarkAllAsRead() {

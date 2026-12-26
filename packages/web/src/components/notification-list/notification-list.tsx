@@ -36,8 +36,8 @@ export function NotificationList() {
   const openNotification = useOpenNotification();
 
   const allNotifications: Notification[] = data?.pages.flatMap((page) => page.notifications) ?? [];
-  // A row can show the unopened dot without counting toward the badge (an
-  // UNOPENED row), and mark-all-read clears those too.
+  // An UNOPENED row is highlighted without counting toward the badge, and
+  // mark-all-as-read clears it too.
   const canMarkAllAsRead = unreadCount > 0 || allNotifications.some(isUnopenedNotification);
 
   const handleOpenNotification = async (notification: Notification) => {

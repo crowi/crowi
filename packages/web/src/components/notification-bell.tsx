@@ -69,8 +69,8 @@ export function NotificationBell() {
 
   const notifications = listData?.notifications ?? [];
   const hasUnread = unreadCount > 0;
-  // A row can show the unopened dot without counting toward the badge (an
-  // UNOPENED row), and mark-all-read clears those too.
+  // An UNOPENED row shows the dot without counting toward the badge, and
+  // mark-all-as-read clears it too.
   const canMarkAllAsRead = hasUnread || notifications.some(isUnopenedNotification);
   const badgeLabel = unreadCount > 99 ? '99+' : String(unreadCount);
 

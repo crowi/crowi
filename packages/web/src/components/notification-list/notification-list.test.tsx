@@ -9,7 +9,7 @@ const { push, scrollToSectionWhenReady, mutateAsync, listState } = vi.hoisted(()
   push: vi.fn(),
   scrollToSectionWhenReady: vi.fn(),
   mutateAsync: vi.fn(),
-  listState: { notifications: [] as Notification[] },
+  listState: { notifications: [] as Notification[], unreadCount: 1 },
 }));
 
 vi.mock('next/navigation', () => nextNavigationMockModule({ push }));
@@ -19,7 +19,7 @@ vi.mock('@/lib/scroll-to-section', async (importOriginal) => ({
 }));
 vi.mock('@/lib/use-page-title', () => ({ usePageTitle: vi.fn() }));
 vi.mock('@/lib/use-notifications', () => ({
-  useUnreadCount: () => ({ data: 1 }),
+  useUnreadCount: () => ({ data: listState.unreadCount }),
   useNotificationsInfinite: () => ({
     data: { pages: [{ notifications: listState.notifications, pager: { prev: null, next: null, offset: 0 } }] },
     isLoading: false,
@@ -39,6 +39,7 @@ import { NotificationList } from './notification-list';
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  listState.unreadCount = 1;
 });
 
 /**
@@ -96,5 +97,20 @@ describe('NotificationList — opening a notification', () => {
 
     expect(push).toHaveBeenCalledWith(`/docs/guide#${SCROLL_TARGETS.COMMENTS}`, { scroll: false });
     expect(scrollToSectionWhenReady).toHaveBeenCalledWith(SCROLL_TARGETS.COMMENTS);
+  });
+});
+
+describe('NotificationList — mark all as read', () => {
+  it('is available while a listed row is still highlighted, even with nothing unread', () => {
+    listState.unreadCount = 0;
+    for (const [status, disabled] of [
+      ['UNOPENED', false],
+      ['OPENED', true],
+    ] as const) {
+      listState.notifications = [makeNotification({ status })];
+      render(<NotificationList />);
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: m['notifications.mark_all_read']() }).disabled, status).toBe(disabled);
+      cleanup();
+    }
   });
 });
