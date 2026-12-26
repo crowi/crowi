@@ -3,6 +3,7 @@ import type { SearchAuthorizationFilter, SearchQueryViewer } from '@crowi/plugin
 import {
   authorizationFilter,
   buildPageFilter,
+  buildTimeSortedPageFilter,
   clampLimit,
   DEFAULT_LIMIT,
   escapeRegex,
@@ -214,5 +215,33 @@ describe('authorizationFilter (D-4)', () => {
 
   it('model unavailable: throws instead of falling back to legacy', () => {
     expect(() => authorizationFilter(viewer, model({ modelState: 'unavailable' }))).toThrow(/unavailable/);
+  });
+});
+
+describe('buildTimeSortedPageFilter', () => {
+  const viewer = { id: 'u1', username: 'alice' };
+  const after = { updatedAt: new Date('2026-05-01T00:00:00.000Z'), id: 'aaaaaaaaaaaaaaaaaaaaaaaa' };
+  const bound = new Date('2026-06-01T00:00:00.000Z');
+
+  it('adds a date condition, the upper bound and the keyset to the ordinary visibility filter', () => {
+    const base = buildPageFilter({ keyword: null, matchPath: false, viewer, pathPrefix: '/team' });
+    expect(buildTimeSortedPageFilter({ viewer, pathPrefix: '/team', updatedAtMax: bound, after })).toEqual({
+      $and: [
+        base,
+        { updatedAt: { $type: 'date', $lte: bound } },
+        { $or: [{ updatedAt: { $lt: after.updatedAt } }, { updatedAt: after.updatedAt, _id: { $lt: after.id } }] },
+      ],
+    });
+  });
+
+  it('requires a date even without a bound or a position, and keeps the lifecycle and authorization conditions', () => {
+    const filter = buildTimeSortedPageFilter({});
+    expect(filter).toEqual({ $and: [buildPageFilter({ keyword: null, matchPath: false }), { updatedAt: { $type: 'date' } }] });
+    expect(() =>
+      buildTimeSortedPageFilter({
+        viewer,
+        authorization: { level: 'read', authority: 'model', allowedPolicyIds: [], allowedClaims: [], modelState: 'unavailable' },
+      }),
+    ).toThrow(/unavailable/);
   });
 });

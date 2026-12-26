@@ -95,7 +95,7 @@ describe('runOAuthClientSeed', () => {
       status: 'active',
     });
     expect(client?.redirectUris).toEqual(['http://127.0.0.1', 'http://localhost']);
-    expect(client?.allowedScopes).toEqual(['pages:read', 'pages:write', 'attachments:write']);
+    expect(client?.allowedScopes).toEqual(['pages:read', 'pages:write', 'attachments:write', 'feeds:read', 'feeds:write']);
 
     await OAuthClient().updateOne({ clientId: 'crowi-mcp' }, { $set: { name: 'Edited by operator' } });
     await runOAuthClientSeed(crowi);
@@ -121,6 +121,7 @@ describe('runOAuthClientSeed', () => {
       'profile:write',
     ];
     const NEW_SCOPES = ['page-access:propose', 'roles:read', 'roles:propose'];
+    const FEED_SCOPES = ['feeds:read', 'feeds:write'];
 
     const insertCli = (allowedScopes: string[]) =>
       OAuthClient().create({
@@ -140,22 +141,22 @@ describe('runOAuthClientSeed', () => {
       await insertCli(PRE_EXPLICIT);
       await runOAuthClientSeed(crowi);
       const first = await OAuthClient().findByClientId('crowi-cli');
-      expect(first?.allowedScopes).toEqual([...PRE_EXPLICIT, ...NEW_SCOPES]);
+      expect(first?.allowedScopes).toEqual([...PRE_EXPLICIT, ...NEW_SCOPES, ...FEED_SCOPES]);
 
       await runOAuthClientSeed(crowi);
       const second = await OAuthClient().findByClientId('crowi-cli');
-      expect(second?.allowedScopes).toEqual([...PRE_EXPLICIT, ...NEW_SCOPES]);
+      expect(second?.allowedScopes).toEqual([...PRE_EXPLICIT, ...NEW_SCOPES, ...FEED_SCOPES]);
     });
 
-    it('leaves a row an operator narrowed or extended alone', async () => {
+    it('adds only the feed scopes to a row an operator narrowed or extended', async () => {
       await insertCli(['pages:read']);
       await runOAuthClientSeed(crowi);
-      expect((await OAuthClient().findByClientId('crowi-cli'))?.allowedScopes).toEqual(['pages:read']);
+      expect((await OAuthClient().findByClientId('crowi-cli'))?.allowedScopes).toEqual(['pages:read', ...FEED_SCOPES]);
 
       await OAuthClient().deleteMany({ clientId: 'crowi-cli' });
       await insertCli([...PRE_EXPLICIT, 'roles:read']);
       await runOAuthClientSeed(crowi);
-      expect((await OAuthClient().findByClientId('crowi-cli'))?.allowedScopes).toEqual([...PRE_EXPLICIT, 'roles:read']);
+      expect((await OAuthClient().findByClientId('crowi-cli'))?.allowedScopes).toEqual([...PRE_EXPLICIT, 'roles:read', ...FEED_SCOPES]);
     });
 
     it('does not widen crowi-ios', async () => {
@@ -163,6 +164,63 @@ describe('runOAuthClientSeed', () => {
       await runOAuthClientSeed(crowi);
       const ios = await OAuthClient().findByClientId('crowi-ios');
       expect(ios?.allowedScopes).not.toEqual(expect.arrayContaining(NEW_SCOPES));
+    });
+  });
+
+  describe('feed scopes on seeded first-party rows', () => {
+    const FEED_SCOPES = ['feeds:read', 'feeds:write'];
+    const insert = (clientId: string, overrides: Record<string, unknown> = {}) =>
+      OAuthClient().create({
+        clientId,
+        name: clientId,
+        type: 'public',
+        secretHash: null,
+        redirectUris: ['http://127.0.0.1'],
+        allowedScopes: ['pages:read'],
+        firstParty: true,
+        trusted: false,
+        source: 'seeded',
+        status: 'active',
+        ...overrides,
+      });
+    const scopesOf = async (clientId: string) => (await OAuthClient().findByClientId(clientId))?.allowedScopes;
+
+    afterEach(async () => {
+      await OAuthClient().deleteMany({ clientId: 'feed-seed-other' });
+    });
+
+    it('creates new rows with them', async () => {
+      await runOAuthClientSeed(crowi);
+      for (const clientId of ['crowi-cli', 'crowi-ios']) {
+        expect(await scopesOf(clientId)).toEqual(expect.arrayContaining(FEED_SCOPES));
+      }
+    });
+
+    it('adds them to existing rows, restores removed ones and is otherwise a no-op', async () => {
+      await insert('crowi-cli');
+      await insert('crowi-ios', { trusted: true });
+      await runOAuthClientSeed(crowi);
+      for (const clientId of ['crowi-cli', 'crowi-ios']) {
+        expect(await scopesOf(clientId)).toEqual(['pages:read', ...FEED_SCOPES]);
+      }
+
+      await OAuthClient().updateOne({ clientId: 'crowi-cli' }, { $pull: { allowedScopes: 'feeds:write' } });
+      await runOAuthClientSeed(crowi);
+      await runOAuthClientSeed(crowi);
+      expect(await scopesOf('crowi-cli')).toEqual(['pages:read', ...FEED_SCOPES]);
+      expect(await scopesOf('crowi-ios')).toEqual(['pages:read', ...FEED_SCOPES]);
+    });
+
+    it('leaves another clientId and a row that is not seeded first-party alone', async () => {
+      await insert('feed-seed-other');
+      await insert('crowi-cli', { firstParty: false });
+      await insert('crowi-ios');
+      // `updateOne` skips the hook that forbids a first-party `cimd` row, so only `source` differs.
+      await OAuthClient().updateOne({ clientId: 'crowi-ios' }, { source: 'cimd' });
+      await runOAuthClientSeed(crowi);
+      for (const clientId of ['feed-seed-other', 'crowi-cli', 'crowi-ios']) {
+        expect(await scopesOf(clientId)).toEqual(['pages:read']);
+      }
     });
   });
 });

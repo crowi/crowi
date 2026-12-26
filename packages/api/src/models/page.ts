@@ -975,6 +975,8 @@ export default (crowi: Crowi) => {
   pageSchema.index({ creator: 1, status: 1, createdAt: -1 });
   // The page list's default order: without it a listing of the root sorts every page in memory.
   pageSchema.index({ updatedAt: -1 });
+  // The feed order, whose ties are broken by id.
+  pageSchema.index({ updatedAt: -1, _id: -1 });
   // RFC-0026: resolve "which Pages sit under this policy" and "which Pages sit
   // under this authorization path" without a collection scan.
   pageSchema.index({ effectiveAccessPolicyId: 1, status: 1 });
@@ -2600,6 +2602,7 @@ export async function ensurePageIndexes(_crowi: Crowi): Promise<void> {
     { key: { lastUpdateUser: 1 } },
     { key: { creator: 1, status: 1, createdAt: -1 } },
     { key: { updatedAt: -1 } },
+    { key: { updatedAt: -1, _id: -1 } },
     { key: { effectiveAccessPolicyId: 1, status: 1 } },
     { key: { authorizationPath: 1, status: 1 } },
     { key: { 'accessPolicyTransition.operationId': 1, _id: 1 }, partialFilterExpression: { 'accessPolicyTransition.operationId': { $exists: true } } },

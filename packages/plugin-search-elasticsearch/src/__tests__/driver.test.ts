@@ -134,6 +134,8 @@ describe('docToEsSource', () => {
       },
     };
     expect(docToEsSource(doc)).toEqual({
+      page_id: 'abc',
+      feed_time_eligible: false,
       path: '/foo',
       body: 'hello',
       username: 'alice',
@@ -163,7 +165,7 @@ describe('docToEsSource', () => {
   });
 
   it('omits absent / invalid fields rather than emitting nulls', () => {
-    expect(docToEsSource({ id: 'a', path: '/p', body: 'b' })).toEqual({ path: '/p', body: 'b' });
+    expect(docToEsSource({ id: 'a', path: '/p', body: 'b' })).toEqual({ page_id: 'a', feed_time_eligible: false, path: '/p', body: 'b' });
   });
 });
 
@@ -235,7 +237,7 @@ describe('createElasticsearchDriver index/remove()', () => {
     expect(call).toEqual({
       index: 'crowi-current',
       id: 'p1',
-      document: { path: '/p', body: 'b', username: 'alice', grant: 1 },
+      document: { page_id: 'p1', feed_time_eligible: false, path: '/p', body: 'b', username: 'alice', grant: 1 },
       require_alias: true,
     });
     expect(JSON.stringify(call)).not.toContain('"_type"');
@@ -989,6 +991,8 @@ describe('D-2 authorization source keys', () => {
     // docToEsSource copies the three keys through explicitly.
     const source = docToEsSource({ id: pageId, path: '/p', body: 'b', meta: { grant: 1, ...accessMetaOf(pageId, POLICY, 2 ** 40) } });
     expect(source).toEqual({
+      page_id: pageId,
+      feed_time_eligible: false,
       path: '/p',
       body: 'b',
       grant: 1,
@@ -1118,7 +1122,7 @@ describe('N-1 single-document readiness and M-2 authorization mapping', () => {
     expect(client.indices.putMapping).toHaveBeenCalledTimes(1);
     expect(client.indices.putMapping.mock.invocationCallOrder[0]).toBeLessThan(client.index.mock.invocationCallOrder[0]);
     expect(client.index.mock.calls[0][0]).toMatchObject({ index: 'crowi-current', id: 'p', require_alias: true });
-    expect(indexDocOf(client.index.mock.calls[0][0])).toEqual({ path: '/p', body: 'b' });
+    expect(indexDocOf(client.index.mock.calls[0][0])).toEqual({ page_id: 'p', feed_time_eligible: false, path: '/p', body: 'b' });
 
     // A different connection re-applies the mapping.
     reconfigure({ ...CONFIG, url: 'http://search:9200/wiki', indexName: 'wiki' });
@@ -1387,5 +1391,167 @@ describe('実rebuild fixtureのpolicy ID/generation/markerとalias ACK、authori
     const retried = await rebuild(docsOf(2));
     expect(retried.outcome).toBe('ok');
     expect(retried.client.indices.updateAliases).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('newest-first search and time-sort capability', () => {
+  const ID_A = 'aaaaaaaaaaaaaaaaaaaaaaaa';
+  const ID_B = 'bbbbbbbbbbbbbbbbbbbbbbbb';
+  const T1 = Date.parse('2026-05-01T00:00:00.000Z');
+  const T0 = Date.parse('2026-04-01T00:00:00.000Z');
+  const hit = (id: string, time: number, path = `/${id}`) => ({ _id: id, _source: { path }, sort: [time, id] });
+  const answered = (hits: unknown[], extra: Record<string, unknown> = {}) => ok({ timed_out: false, _shards: { failed: 0 }, hits: { hits }, ...extra });
+  const setup = () => {
+    const { driver } = makeDriver();
+    const client = installFakes(driver.client);
+    return { driver, client };
+  };
+  const run = { q: 'x', sort: 'updatedAtDesc' as const, limit: 2, viewer: { id: 'u', username: 'alice' } };
+
+  it('sends the keyset request without totals, highlight or scoring and reads positions from the sort values', async () => {
+    const { driver, client } = setup();
+    client.search.mockResolvedValueOnce(answered([hit(ID_B, T1), hit(ID_A, T1)]));
+    const after = { updatedAt: '2026-06-01T00:00:00.000Z', id: ID_A };
+
+    const result = await driver.query({ ...run, after, updatedAtMax: '2026-06-02T00:00:00.000Z' });
+
+    expect(result).toEqual({
+      total: 0,
+      hits: [
+        { id: ID_B, path: `/${ID_B}`, updatedAt: '2026-05-01T00:00:00.000Z' },
+        { id: ID_A, path: `/${ID_A}`, updatedAt: '2026-05-01T00:00:00.000Z' },
+      ],
+      next: { updatedAt: '2026-05-01T00:00:00.000Z', id: ID_A },
+    });
+    const call = client.search.mock.calls[0][0] as { allow_partial_search_results?: boolean; index?: string };
+    expect(call.index).toBe('crowi-current');
+    expect(call.allow_partial_search_results).toBe(false);
+    const body = call as unknown as Record<string, unknown>;
+    expect(body.size).toBe(2);
+    expect(body.sort).toEqual([{ updated_at: 'desc' }, { page_id: 'desc' }]);
+    expect(body.search_after).toEqual([Date.parse(after.updatedAt), ID_A]);
+    expect(body.track_total_hits).toBe(false);
+    expect(body._source).toEqual(['path']);
+    expect(body.from).toBeUndefined();
+    expect(body.highlight).toBeUndefined();
+  });
+
+  it('asks for at least one hit when the limit is below one', async () => {
+    const { driver, client } = setup();
+    client.search.mockResolvedValueOnce(answered([hit(ID_B, T1)]));
+    await driver.query({ ...run, limit: 0.5 });
+    expect((client.search.mock.calls[0][0] as unknown as { size: number }).size).toBe(1);
+  });
+
+  it('has no continuation when fewer than the requested hits come back', async () => {
+    const { driver, client } = setup();
+    client.search.mockResolvedValueOnce(answered([hit(ID_B, T1)]));
+    const result = await driver.query(run);
+    expect(result.next).toBeUndefined();
+  });
+
+  it('answers a query with no positive term without searching, after checking the authorization', async () => {
+    const { driver, client } = setup();
+    await expect(driver.query({ ...run, q: '-gone' })).resolves.toEqual({ total: 0, hits: [] });
+    await expect(driver.query({ ...run, q: '   ' })).resolves.toEqual({ total: 0, hits: [] });
+    expect(client.search).not.toHaveBeenCalled();
+    const unavailable = { level: 'read' as const, authority: 'model' as const, allowedPolicyIds: [], allowedClaims: [], modelState: 'unavailable' as const };
+    await expect(driver.query({ ...run, q: '-gone', authorization: unavailable })).rejects.toThrow(/unavailable/);
+  });
+
+  it.each([
+    ['timed out', answered([], { timed_out: true })],
+    ['a failed shard', answered([], { _shards: { failed: 1 } })],
+    ['no completion status', ok({ hits: { hits: [] } })],
+    ['a hit without sort values', answered([{ _id: ID_A, _source: { path: '/a' } }])],
+    ['a sort id that is not the document id', answered([{ _id: ID_B, _source: { path: '/a' }, sort: [T1, ID_A] }])],
+    ['a non-numeric time', answered([{ _id: ID_A, _source: { path: '/a' }, sort: ['2026', ID_A] }])],
+    ['ascending hits', answered([hit(ID_A, T0), hit(ID_B, T1)])],
+    ['a repeated position', answered([hit(ID_A, T1), hit(ID_A, T1)])],
+    ['more hits than asked for', answered([hit(ID_B, T1), hit(ID_A, T1), hit(ID_A, T0)])],
+  ])('rejects %s', async (_label, response) => {
+    const { driver, client } = setup();
+    client.search.mockResolvedValueOnce(response);
+    await expect(driver.query(run)).rejects.toThrow();
+  });
+
+  it('rejects a hit that is not older than the requested position', async () => {
+    const { driver, client } = setup();
+    client.search.mockResolvedValueOnce(answered([hit(ID_B, T1)]));
+    await expect(driver.query({ ...run, after: { updatedAt: new Date(T0).toISOString(), id: ID_A } })).rejects.toThrow(/out of order/);
+  });
+
+  const currentMapping = {
+    _meta: { crowi_feed_time_sort: 1 },
+    properties: { page_id: { type: 'keyword' }, feed_time_eligible: { type: 'boolean' } },
+  };
+  const capabilitiesOf = async (mappings: unknown) => {
+    const { driver, client } = setup();
+    (client.indices as unknown as Record<string, jest.Mock>).getMapping = jest.fn().mockResolvedValue(ok(mappings));
+    return driver.capabilities?.();
+  };
+
+  it('reports the time sort for an index built from the current mapping', async () => {
+    await expect(capabilitiesOf({ 'crowi-1': { mappings: currentMapping } })).resolves.toEqual({ timeSort: true, indexLagMs: 10000 });
+  });
+
+  it.each([
+    ['no index', {}],
+    ['several indices', { a: { mappings: currentMapping }, b: { mappings: currentMapping } }],
+    ['no marker', { a: { mappings: { properties: currentMapping.properties } } }],
+    ['dynamically mapped fields', { a: { mappings: { ...currentMapping, properties: { ...currentMapping.properties, page_id: { type: 'text' } } } } }],
+    [
+      'doc values off',
+      { a: { mappings: { ...currentMapping, properties: { ...currentMapping.properties, page_id: { type: 'keyword', doc_values: false } } } } },
+    ],
+    ['a missing eligibility field', { a: { mappings: { ...currentMapping, properties: { page_id: { type: 'keyword' } } } } }],
+  ])('asks for a rebuild with %s', async (_label, mappings) => {
+    await expect(capabilitiesOf(mappings)).resolves.toEqual({ timeSort: false, timeSortUnavailableReason: 'rebuild-required' });
+  });
+
+  it('asks for a rebuild when no alias exists, and rejects an unreadable answer or an alias conflict', async () => {
+    const { driver, client } = setup();
+    client.indices.existsAlias.mockResolvedValue(ok(false));
+    await expect(driver.capabilities?.()).resolves.toEqual({ timeSort: false, timeSortUnavailableReason: 'rebuild-required' });
+    client.indices.exists.mockResolvedValue(ok(true));
+    await expect(driver.capabilities?.()).rejects.toMatchObject({ code: 'SEARCH_INDEX_ALIAS_CONFLICT' });
+    await expect(capabilitiesOf(null)).rejects.toThrow(/unreadable/);
+  });
+
+  it('reports not-configured without a client', async () => {
+    const { driver } = makeDriver({}, { ...CONFIG, url: '' });
+    await expect(driver.capabilities?.()).resolves.toEqual({ timeSort: false, timeSortUnavailableReason: 'not-configured' });
+  });
+
+  it('marks only documents with a stored date as eligible, on single writes and in the rebuild', async () => {
+    const eligible = (meta: Record<string, unknown>) => docToEsSource({ id: ID_A, path: '/p', body: 'b', meta }).feed_time_eligible;
+    const date = new Date(T1);
+    expect(eligible({ updated_at: date })).toBe(true);
+    expect(eligible({ updated_at: date, feed_time_eligible: true })).toBe(true);
+    // A stored string is cast to a Date by hydration; the flag keeps what was stored.
+    expect(eligible({ updated_at: date, feed_time_eligible: false })).toBe(false);
+    expect(eligible({ updated_at: '2026-05-01T00:00:00.000Z' })).toBe(false);
+    expect(eligible({ updated_at: null })).toBe(false);
+    expect(eligible({})).toBe(false);
+
+    const { sources } = await rebuildWith([
+      streamDoc('dated', { updatedAt: date }),
+      streamDoc('stringly', { updatedAt: '2026-05-01T00:00:00.000Z' as unknown as Date }),
+      streamDoc('undated', { updatedAt: undefined }),
+    ]);
+    expect(sources.get('dated')).toMatchObject({ page_id: 'dated', feed_time_eligible: true });
+    // Kept for the ranked search, with its value untouched.
+    expect(sources.get('stringly')).toMatchObject({ feed_time_eligible: false, updated_at: '2026-05-01T00:00:00.000Z' });
+    expect(sources.get('undated')).toMatchObject({ feed_time_eligible: false });
+  });
+
+  it.each(['default', 'kuromoji', 'sudachi'] as const)('creates the %s index with the time-sort mapping', async (analyzer) => {
+    const { client } = await rebuildWith([], undefined, undefined, { ...CONFIG, analyzer });
+    const { mappings } = createdMappingOf(client.indices.create.mock.calls[0][0]) as unknown as {
+      mappings: { _meta?: unknown; properties: Record<string, unknown> };
+    };
+    expect(mappings._meta).toEqual({ crowi_feed_time_sort: 1 });
+    expect(mappings.properties.page_id).toEqual({ type: 'keyword' });
+    expect(mappings.properties.feed_time_eligible).toEqual({ type: 'boolean' });
   });
 });

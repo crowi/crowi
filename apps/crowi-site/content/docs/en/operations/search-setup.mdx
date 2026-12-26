@@ -118,6 +118,68 @@ runner project). Its options and exit codes are listed in
 If a driver has no persistent index to rebuild, the Search section of the
 admin panel shows no rebuild hint.
 
+## Keyword feeds
+
+[Saved feeds](../guide/search#saved-feeds) with a keyword need a search driver
+that can list matches newest first. The default MongoDB search can, right after
+a page is saved, with nothing to do. Elasticsearch and OpenSearch can once the
+index has the current mapping; a saved page shows up in a keyword feed about 10
+seconds later.
+
+When upgrading to a release with keyword feeds on Elasticsearch or OpenSearch:
+
+1. Stop every api replica.
+2. Update all of them to the same version of the api and the search plugin.
+3. Run `crowi-admin rebuild search` once from the updated runner. If the release
+   notes ask for another index rebuild, this one covers it.
+4. Start the replicas.
+
+The rebuild can be left for a later maintenance window. Search and feeds without
+a keyword keep working on the old index, and keyword feeds stay unavailable
+until the rebuild. Do not rebuild or rely on keyword feeds while old and new
+replicas write to the same index: documents written by the old version are left
+out of keyword feeds. If that happened, bring every replica to the same version
+and rebuild again.
+
+The Search section of the admin panel shows whether keyword feeds are available,
+and says when the index needs a rebuild.
+
+### When saved pages do not reach search
+
+A keyword feed misses a page whose write to the search engine failed, or has not
+happened yet. Rebuilding the index does not release such held work. First restore
+the connection, then look at what is waiting:
+
+```bash
+crowi-admin rebuild search-work
+```
+
+For work that is not held, process it with the command below. Repeat it until the
+output shows `processed: 0` and `failed: 0`. Exit code `2` means something
+failed: remove the cause and run it again.
+
+```bash
+crowi-admin rebuild search-work --retry
+```
+
+A page whose failure reason is `SEARCH_INDEX_WRITE_FAILED` or
+`SEARCH_INDEX_REMOVE_FAILED` is held, and later `--retry` runs skip it, so they
+report 0 while it is still waiting. Repair it during a maintenance stop:
+
+1. Stop every api replica and automatic restarts.
+2. If you can confirm that no earlier write is still in flight on the search
+   engine, run `crowi-admin rebuild search-work --repair --drained`. If you
+   cannot, switch to a new index that earlier requests cannot reach, and run
+   `crowi-admin rebuild search-work --repair --isolated-index`. The replicas stay
+   stopped in both cases.
+3. Only the pages that were written are released. Remove the cause of any
+   failure and repair again.
+4. Repeat `--retry` for the remaining work until it shows `processed: 0` and
+   `failed: 0`, then run `crowi-admin rebuild search-work` without flags and
+   check that it shows `held: 0`. If pages are still held, go back to
+   `--repair` while the replicas are still stopped.
+5. Start the replicas, edit a page, and check that the change reaches search.
+
 ## Checking the search driver status
 
 The Search section of the admin panel (`/admin/search`) is read-only and

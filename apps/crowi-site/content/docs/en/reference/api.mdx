@@ -33,13 +33,15 @@ Every scope a token can carry. `write` implies the `read` of the same resource, 
 | `notifications:write` | Marking notifications read and changing subscriptions | Yes |
 | `profile:read` | Reading your own and other users' profiles | Yes |
 | `profile:write` | Updating your own profile | Yes |
+| `feeds:read` | Viewing feeds | Yes |
+| `feeds:write` | Creating and editing feeds | Yes |
 | `page-access:propose` | Storing proposals to change page permissions (approval is on the Web). Not part of the umbrellas | Yes |
 | `roles:read` | Reading Roles and membership (admin token). Not part of the umbrellas | Yes |
 | `roles:propose` | Storing proposals to change Roles and membership (approval is on the Web). Not part of the umbrellas | Yes |
 | `admin:read` | Reading the admin API | No (reserved) |
 | `admin:write` | Writing through the admin API | No (reserved) |
 
-`admin:read` and `admin:write` are reserved and cannot be issued to a token — the admin API is reachable only from a browser session. That leaves the other 17 issuable to a personal access token.
+`admin:read` and `admin:write` are reserved and cannot be issued to a token — the admin API is reachable only from a browser session. That leaves the other 19 issuable to a personal access token.
 
 Reading a user page, a user's bookmarks and created pages, and your recently viewed pages needs both `profile:read` and `pages:read`.
 
@@ -162,6 +164,66 @@ Creating a page (`POST /api/pages`) and creating a draft (`POST /api/pages/draft
 
 To upgrade to a release that includes this and `/api/access/me`, stop every api process, then start them all on the same release. There is no data migration. While an older and a newer release run side by side, whether `access` is present, and what the summary's `effectiveLevel` means, changes from one response to the next.
 
+## Feeds
+
+A feed is a saved definition of conditions, evaluated for each reader over the pages that reader may see, ordered by `(updatedAt desc, _id desc)`. The routes and their scopes:
+
+| Route | Scope | Notes |
+| --- | --- | --- |
+| `GET /api/feeds` | `feeds:read` | Your own feeds and the `workspace` / `restricted` feeds you can open, paged with `limit` and `cursor` |
+| `POST /api/feeds` | `feeds:write` | Create; a `workspace` or `restricted` feed also returns a `notice` about who can see its strings |
+| `GET /api/feeds/schema` | `feeds:read` | The grammar, limits, available conditions and the roles you can select. A role's name is returned only to callers who can select it. An administrator's token with `roles:read` gets every role |
+| `POST /api/feeds/preview` | `feeds:read` and `pages:read` | Evaluate a definition without saving (60 requests per minute per user) |
+| `GET /api/feeds/{id}` | `feeds:read` | One feed with its definition; `404` when it is not visible to you |
+| `PATCH /api/feeds/{id}` | `feeds:write` | Owner only |
+| `DELETE /api/feeds/{id}` | `feeds:write` | Owner only |
+| `GET /api/feeds/{id}/items` | `feeds:read` and `pages:read` | `limit`, `cursor`, `since` |
+
+### Visibility (`visibility`) and audience (`audience`)
+
+`visibility` is `private` (the default), `restricted` or `workspace`. For `restricted`, send `audience` as `{ "users": [usernames], "roles": [role display names] }` in `POST` and `PATCH`. With `expectedRoleIds` (IDs in the same order as `roles`), a name that has moved to another role is refused. It takes 1 to 50 entries in total, and the creator's own name is dropped.
+
+- `audience` replaces the whole audience. Sending it for a feed that is not `restricted` answers `400`.
+- A `PATCH` that turns a feed `restricted` needs `audience`. Changing a `restricted` feed to another value removes the audience.
+- A validation failure answers `400`, with `audience` or `visibility` as the `fieldErrors` key.
+- `feed.audience` is returned only to the creator. List summaries do not carry it.
+- To someone who cannot open the feed, every route answers `404`.
+
+### The keyword condition (`text`)
+
+`match` takes one `{"field": "text", "query": "..."}` (`query` is 1 to 200 characters after trimming). In `GET /api/feeds/schema`, the `text` condition carries `indexLagMs` (how long a save takes to show up) when it is available, and `unavailableCode` (`unsupported` / `rebuild-required` / `not-configured` / `unreachable`) with a sentence when it is not.
+
+- Creating, replacing a definition and previewing on a server that cannot use it answer `400` (`VALIDATION_ERROR`). When the search engine cannot be reached they answer `503` (`SERVICE_UNAVAILABLE`), while `schema` still answers `200`. Both errors carry `error.keywordUnavailableCode`.
+- `items` of a saved feed that cannot use it answers `200` with `items: []` and `degraded` naming the condition. When the search engine cannot be reached, or running the search fails, `items` answers `503` (`SERVICE_UNAVAILABLE`) too.
+- One read looks through a limited number of matches, so it may return few or no `items` and still carry `nextCursor`. Keep reading.
+- When polling with `since`, keep the `newestCursor` of the first response and store it once `nextCursor` is absent. A degraded or failed response does not advance it.
+- A `PATCH` without `definition` (name, description, visibility) succeeds even when search cannot be used.
+
+### Updating a feed
+
+A feed returned by `GET /api/feeds/{id}` carries `version`, a number that starts at `0` and goes up by one with every update. Send it back as the optional `version` of `PATCH /api/feeds/{id}` to update only if nobody else has updated the feed since you read it.
+
+- When the version no longer matches, the answer is `409` with `error.code` `FEED_VERSION_CONFLICT`. Nothing is written, and `error.details.feed` is the current feed, including its `version`.
+- Without `version`, the update always applies and overwrites whatever is there. The CLI works this way, and so does the MCP tool `crowi_update_feed` unless you pass `version`.
+- A body with nothing to change answers `200` without checking the version.
+- Changing notification settings does not change `version`.
+
+### The count in a preview
+
+The first page of `POST /api/feeds/preview` (a request without `cursor`) can carry `count: { "value", "capped" }`, the number of pages that match the definition and that you can read. `value` is at most `100`. With `capped: false` it is the exact number. With `capped: true` there are at least `value` matches, and the exact number is not known: show it as "`value` or more". A keyword definition can be `capped: true` with a `value` below `100`, because one request looks through a limited number of matches. When the matches could not be counted, `count` is absent, which does not mean zero. `GET /api/feeds/{id}/items` has no `count`.
+
+### Change signals
+
+When a feed is updated or deleted, the api sends `{ "type": "feed-changed", "feedId": "..." }` over the owner's notifications connection, so that an open editor can read the feed again. Only the owner receives it, and it carries nothing but the id. Delivery is best effort: a signal can be lost or arrive twice. Without `REDIS_URL` no signal is sent, even on a single replica; the web app then catches up when the window regains focus, the network reconnects or the page is reloaded.
+
+### Upgrading feeds
+
+To upgrade to a release with `version`, stop every api process, then start the api and the web app on the same release. There is no data migration. If you run old and new releases side by side:
+
+- an older api refuses a save from the newer web app with `400`, because it does not know `version` (reloading after the upgrade fixes it);
+- an update handled by an older api does not raise `version`, so a later save can overwrite it without a `409`;
+- connections held by an older api do not receive the change signal.
+
 ## MCP tools
 
 The tools a client sees after connecting to `/api/mcp`.
@@ -208,6 +270,15 @@ The tools a client sees after connecting to `/api/mcp`.
 | `crowi_propose_policy_restore` | Store a proposal that undoes a completed page permission change (a person approves it on the Web) | `pages:read` and `page-access:propose` |
 | `crowi_embed_html` | Store HTML to embed in a page | `attachments:write` |
 | `crowi_begin_attachment_upload` | Issue a temporary upload URL for an attachment | `attachments:write` |
+| `crowi_describe_feed_schema` | Describe the feed definition grammar and what this server supports | `feeds:read` |
+| `crowi_preview_feed` | Evaluate a definition without saving it | `feeds:read` and `pages:read` |
+| `crowi_create_feed` | Save a feed | `feeds:write` |
+| `crowi_update_feed` | Change a feed you own; with `notify`, change the Slack notification (owner only) or your own Crowi notification | `feeds:write` (Slack settings also need `pages:read`) |
+| `crowi_delete_feed` | Delete a feed you own | `feeds:write` |
+| `crowi_list_feeds` | List your own feeds and the shared feeds you can open | `feeds:read` |
+| `crowi_get_feed` | Read one feed with its definition | `feeds:read` |
+| `crowi_read_feed` | Read the pages of a feed (`cursor` / `since` / `unread` / `body` / `changes`) | `feeds:read` and `pages:read` |
+| `crowi_mark_feed_read` | Mark pages of a feed as read (`pages` or `all`; `cursor` continues `all`) | `feeds:read` and `pages:read` |
 
 ### Attachment upload URLs
 

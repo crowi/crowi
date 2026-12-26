@@ -4,6 +4,8 @@ import { PLUGIN_NAME } from './constants';
 import { EVENTS_ROUTE_PATH, buildManifest } from './manifest';
 import { handleSlackEvent, type SlackPluginConfig } from './events';
 import { configureSlackClient } from './slack-client';
+import { createSlackFeedChannelDirectory } from './feed-channel';
+import { createSlackFeedDigestDriver } from './feed-digest';
 
 /**
  * Global config for the Slack integration. Both secrets are `@sensitive`
@@ -12,7 +14,7 @@ import { configureSlackClient } from './slack-client';
  */
 const SlackConfigSchema = z
   .object({
-    /** Bot User OAuth token (`xoxb-…`). Used for `chat.unfurl`. */
+    /** Bot User OAuth token (`xoxb-…`). Used for unfurls, feed digests and the channel list. */
     botToken: z.string().describe('@sensitive Slack bot user OAuth token (xoxb-…)').default(''),
     /** App signing secret. Verifies inbound Events API requests (HMAC). */
     signingSecret: z.string().describe('@sensitive Slack app signing secret').default(''),
@@ -60,10 +62,8 @@ const plugin: CrowiPlugin = {
   // page an inbound Slack event / unfurl refers to; no writes.
   modelAccess: ['Page'],
   adminPlacement: {
-    // Phase 1 has no register* hook (registerNotifier lands in Phase 3), so
-    // `deriveSectionFromHooks` would return empty — declare the section
-    // explicitly. Slack is an external service integration, so it lives in
-    // the "Platform services" sidebar section.
+    // Slack is an external service integration, so it lives in the
+    // "Platform services" sidebar section rather than one derived from its hooks.
     section: 'platform',
     label: 'Slack',
     icon: 'slack',
@@ -115,6 +115,14 @@ const plugin: CrowiPlugin = {
     );
 
     ctx.log.debug('registered slack routes (events + manifest)');
+  },
+
+  registerFeedDigest: (registry, ctx) => {
+    registry.register('slack', createSlackFeedDigestDriver({ log: ctx.log }));
+  },
+
+  registerFeedChannelDirectory: (registry, ctx) => {
+    registry.register('slack', createSlackFeedChannelDirectory({ log: ctx.log }));
   },
 
   reconfigure: (ctx) => {

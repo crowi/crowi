@@ -60,7 +60,7 @@ and scopes of the credential the server authenticated). `crowi logout` revokes a
 
 The default scope is `pages:read pages:write`, which covers reading, writing,
 renaming, deleting, and watching pages plus `whoami`. Commands that work with
-comments, attachments or bookmarks need their own scope granted at login; the
+comments, attachments, bookmarks or feeds need their own scope granted at login; the
 command table in [crowi CLI](../reference/cli) lists which needs what.
 
 `--scope` **replaces** the default set (it does not add to it), so include `pages:read pages:write` if you still want the page commands, or request the umbrella `read write`. `read write` covers every `*:read` / `*:write`, but not the scopes that must be named explicitly: `page-access:propose`, `roles:read` and `roles:propose`.
@@ -424,6 +424,117 @@ A batch that does not finish within 10 minutes, or that loses its connection, le
 ```bash
 crowi batch-move --resume crowi-batch-move-<key>.json
 ```
+
+## Saved feeds (`crowi feed`)
+
+A feed is a saved set of conditions on page metadata, evaluated against the pages the reader may see and listed newest update first ([Search](./search#saved-feeds)). The feed scopes are not in the default login, so log in with them. `--scope` replaces the defaults, and reading a feed's pages needs `pages:read` too:
+
+```bash
+crowi login https://wiki.example.com --scope "pages:read pages:write feeds:read feeds:write"
+```
+
+The commands are `crowi feed list`, `crowi feed show <id>`, `crowi feed read <id>`, `crowi feed preview`, `crowi feed create`, `crowi feed edit <id>`, `crowi feed delete <id>`, `crowi feed schema` (the grammar and the conditions this server supports), `crowi feed mark-read <id>` (mark as read) and `crowi feed notify <id>` (notification settings).
+
+A definition is JSON given with `--file <path>` or `--stdin`, or built from flags: `--path-glob`, `--path-prefix`, `--author`, `--author-role`, `--last-updater` (each repeatable, one condition per flag name) and `--within <n><h|d|w>` (updated within). Choose one of the three; the flags and a JSON source cannot be combined. The definition, name and description are checked before anything is sent, and a mistake is reported with its position, such as `definition.match.0.field: ...`.
+
+For example, "everyone's daily reports from the last two weeks, except my own" (`depth` `min: 6` keeps the day pages and the reports under them, and drops the month and year folders):
+
+```json
+{
+  "schemaVersion": 1,
+  "match": [
+    { "field": "path", "op": "glob", "values": ["/user/*/memo"] },
+    { "field": "depth", "min": 6 },
+    { "field": "updatedAt", "after": { "within": "14d" } }
+  ],
+  "exclude": [
+    { "field": "author", "viewer": true }
+  ],
+  "sort": { "by": "updatedAt", "dir": "desc" }
+}
+```
+
+```bash
+crowi feed preview --file daily.json                    # try it; nothing is saved
+crowi feed create --name "Team daily reports" --visibility workspace --file daily.json
+crowi feed read <id>
+```
+
+`--text <keyword>` adds one keyword condition ([Narrowing by keyword](./search#narrowing-by-keyword)). It cannot be combined with `--file` or `--stdin`, and on `edit` it replaces the whole definition like the other condition flags.
+
+```bash
+crowi feed schema                                       # whether text works, and how long saves take to show up
+crowi feed preview --text "release" --path-prefix /team/
+```
+
+`--author-role` takes a role's display name and matches pages created by a member of that role ([Narrowing authors by role](./search#narrowing-authors-by-role)). With `--author`, a page matches either one.
+
+```bash
+crowi feed schema                                       # availability and the roles you can select
+crowi feed preview --author-role "Engineering" --within 7d
+```
+
+A wiki with the older permission system does not support role conditions, and `preview` or `create` with a role, or `read` of a saved feed that names one, exits `6`. Reading a feed that names a role you cannot select treats it as a role with no members and warns on stderr: users and "the person viewing this feed" in the same author condition still match, a match condition naming only that role returns nothing, and an exclusion naming only that role excludes nothing. A token without `roles:read` can select only the roles you belong to.
+
+`--visibility` is `private` (only you, the default), `restricted` (specific people) or `workspace` (everyone); see [Visibility and audience](./search#visibility-and-audience). Name the audience of a `restricted` feed with `--share-with-user <username>` and `--share-with-role <name>`. Both are repeatable, up to 50 in total.
+
+```bash
+crowi feed create --name "Engineering daily reports" --visibility restricted \
+  --share-with-user alice --share-with-role "Engineering" --file daily.json
+crowi feed edit <id> --share-with-user alice --share-with-user bob   # replaces the whole audience
+crowi feed edit <id> --visibility private                           # stops sharing
+```
+
+Either flag on `edit` replaces the whole audience, so name everyone you want to keep. They cannot be combined with a `--visibility` of `private` or `workspace`. `feed show` prints the audience only to the feed's creator.
+
+The name, description, path values, usernames and keywords of a `restricted` or `workspace` feed are visible to everyone who can open it, whatever pages they can read. Role names are shown only to readers who can select those roles, but readers may infer role membership from the authors of pages they can read. `create` and `edit` print that notice. `edit` changes only what you give it, and `--clear-description` removes the description.
+
+### Polling a feed
+
+`read` prints `Continue: crowi feed read <id> --cursor <c>` when there is more, and `Newest: <c>` on the first page. To poll, follow the `Continue:` line with the same `--since` until it is absent, then pass the `Newest:` value of the first call as `--since` next time. `since` is a timestamp watermark, not a complete change log: a permission or path change makes pages appear or disappear without producing a new item, a move that keeps a page's updated time is invisible to it, and there are no removal events. A script reads `nextCursor` and `newestCursor` from `--format json`.
+
+```bash
+crowi feed read <id> --since <cursor> --format json
+```
+
+### Reading unread pages and marking them as read
+
+Add these flags to `crowi feed read <id>`. Reading does not mark pages as read (the first time the read state is fetched, pages updated more than 7 days before count as read).
+
+- `--unread` — only the pages you have not read.
+- `--body` — adds the body (Markdown source) of the newest pages, up to 10. The bodies add up to 30,000 characters at most, and the IDs of the pages left without one are printed.
+- `--changes` — adds what changed since the version you read last. A page whose changes cannot be told is shown with its body.
+
+`--body` and `--changes` work with `--format human` (the default) or `json`. Without `--limit`, 10 pages are read.
+
+A morning summary of unread pages goes like this, for example.
+
+```bash
+crowi feed read <id> --unread --body                       # read the unread pages with their bodies
+crowi feed mark-read <id> <page-id>@<revision-id> ...      # once you have looked, run the "Mark as read:" line of the output
+```
+
+The `Mark as read:` line at the end of the output can be pasted and run as it is. A page given with `@<revision-id>` is not marked if it was updated since you read it, and the command says so. Given by ID alone, the current version is marked.
+
+`crowi feed mark-read <id> --all` marks everything unread at the time it runs, including pages updated after you read them. When there is more, it prints a `Continue:` line.
+
+### Setting up notifications
+
+Without flags, `crowi feed notify <id>` shows the current [notification](./notifications) settings.
+
+```bash
+crowi feed notify <id>
+crowi feed notify <id> --slack on --channel general --timing daily --time 09:00 --timezone Asia/Tokyo
+crowi feed notify <id> --crowi off
+```
+
+The Slack flags are `--slack on|off`, `--channel <name>` (a public channel, or a private one that you and the Crowi app are in), `--timing daily|weekly|on-update`, `--time HH:MM`, `--timezone <IANA name>`, `--content title-and-excerpt|title-only` and `--page-scope everyone|owner-readable`. Only the owner of the feed can change them. When `--slack on` switches the notification on without `--timezone` and the stored time zone is still UTC, the time zone of your machine is set. `--crowi on|off` is your own Crowi notification and cannot be combined with the Slack flags.
+
+<Callout type="warn">
+  `--page-scope owner-readable` sends every page the feed owner can read to the channel, including pages its members cannot read, and what has been sent cannot be taken back.
+</Callout>
+
+On a server too old for these, `read --unread` and `--changes` print no result and exit `4`. The "not found" message of `mark-read` and `notify` also says that the instance may not support the command.
 
 ## Output formats & scripting
 

@@ -2,25 +2,22 @@ import Crowi from 'src/crowi';
 import { Types, Document, Model, Schema, Query, model } from 'mongoose';
 import Debug from 'debug';
 import type { NotificationPayload } from '@crowi/plugin-api';
-import { NotificationsChangedMessageSchema } from '@crowi/api-contract';
 import ActivityDefine from 'src/util/activity-define';
 import { DECISION_PAGE_FIELDS } from './page-read-evidence';
-import { channelForUser } from 'src/notifications/channel';
-import { resolveRedisKeyspace } from 'src/util/redis-keyspace';
+import { publishUserSignal } from 'src/notifications/publish';
 import { ActivityDocument } from './activity';
 import { UserDocument } from './user';
 
-// Module-level logger for the module-scope helpers below
-// (`publishNotificationsChange` / `forwardToNotifierPlugins`). The model
-// factory has its own `debug` in closure scope; these helpers run outside
-// it. Redis publish / notifier driver failures during teardown are
-// expected noise, so they log at debug rather than warn.
+// Module-level logger for the module-scope helpers below (`forwardToNotifierPlugins`), which run outside the model
+// factory's own `debug`. Notifier driver failures during teardown are expected noise, so they log at debug.
 const moduleDebug = Debug('crowi:models:notification');
 
 const STATUS_UNREAD = 'UNREAD';
 const STATUS_UNOPENED = 'UNOPENED';
 const STATUS_OPENED = 'OPENED';
 const STATUSES = [STATUS_UNREAD, STATUS_UNOPENED, STATUS_OPENED];
+/** The Feed fields a feed notification is described and redacted by. */
+const NOTIFICATION_FEED_FIELDS = 'name visibility ownerId sharedWith';
 /** The User fields `toUserPublic` reads to describe who acted. */
 const NOTIFICATION_ACTOR_FIELDS = 'username name email image introduction createdAt admin status';
 
@@ -33,11 +30,24 @@ export interface NotificationDocument extends Document {
   activities: Types.ObjectId[];
   status: string;
   createdAt: Date;
+  /** Feed digests only: how many new pages, and whether that is only a lower bound. */
+  itemCount: number | null;
+  truncated: boolean | null;
 }
 
 export interface NotificationModel extends Model<NotificationDocument> {
   findLatestNotificationsByUser(user: Types.ObjectId, skip: number, offset: number): Promise<NotificationDocument[]>;
   upsertByActivity(user: Types.ObjectId, activity: ActivityDocument, createdAt?: Date | null): Promise<NotificationDocument | null>;
+  createFeedDigest(input: {
+    user: Types.ObjectId | string;
+    feedId: string;
+    itemCount: number;
+    truncated: boolean;
+    createdAt: Date;
+  }): Promise<NotificationDocument>;
+  createFeedPaused(input: { user: Types.ObjectId | string; feedId: string; createdAt: Date }): Promise<NotificationDocument>;
+  /** Takes back a digest row that turned out to be a duplicate. */
+  removeFeedDigest(input: { id: Types.ObjectId | string; user: Types.ObjectId | string }): Promise<void>;
   removeActivity(activity: any): any;
   removeActivities(target: Types.ObjectId | string, activities: readonly { _id: Types.ObjectId; action: string }[]): Promise<void>;
   removeEmpty(filter: Record<string, unknown>): ReturnType<typeof Model.deleteMany>;
@@ -64,7 +74,8 @@ export default (crowi: Crowi) => {
     targetModel: {
       type: String,
       required: true,
-      enum: ActivityDefine.getSupportTargetModelNames(),
+      // Feed values are added here only, so Activity and Watcher do not accept them.
+      enum: [...ActivityDefine.getSupportTargetModelNames(), 'Feed'],
     },
     target: {
       type: Schema.Types.Mixed,
@@ -74,7 +85,7 @@ export default (crowi: Crowi) => {
     action: {
       type: String,
       required: true,
-      enum: ActivityDefine.getSupportActionNames(),
+      enum: [...ActivityDefine.getSupportActionNames(), 'FEED', 'FEED_PAUSED'],
     },
     activities: [
       {
@@ -93,6 +104,8 @@ export default (crowi: Crowi) => {
       type: Date,
       default: Date.now,
     },
+    itemCount: { type: Number, default: null },
+    truncated: { type: Boolean, default: null },
   });
   notificationSchema.virtual('actionUsers').get(function (this: NotificationDocument) {
     const Activity = crowi.model('Activity');
@@ -117,7 +130,7 @@ export default (crowi: Crowi) => {
       .sort({ createdAt: -1 })
       .skip(offset)
       .limit(limit)
-      .populate({ path: 'target', select: DECISION_PAGE_FIELDS })
+      .populate({ path: 'target', select: `${DECISION_PAGE_FIELDS} ${NOTIFICATION_FEED_FIELDS}` })
       .populate({ path: 'activities', select: 'user', populate: { path: 'user', select: NOTIFICATION_ACTOR_FIELDS } })
       .exec();
   };
@@ -166,6 +179,32 @@ export default (crowi: Crowi) => {
     }
 
     return notification;
+  };
+
+  const createFeedRow = async (row: Record<string, unknown> & { user: Types.ObjectId | string; feedId: string }) => {
+    const { feedId, ...fields } = row;
+    const notification = await Notification.create({
+      ...fields,
+      targetModel: 'Feed',
+      target: new Types.ObjectId(feedId),
+      activities: [],
+      status: STATUS_UNREAD,
+    });
+    notificationEvent.emit('update', notification.user);
+    return notification;
+  };
+
+  notificationSchema.statics.createFeedDigest = function (input) {
+    return createFeedRow({ ...input, action: 'FEED' });
+  };
+
+  notificationSchema.statics.createFeedPaused = function (input) {
+    return createFeedRow({ ...input, action: 'FEED_PAUSED' });
+  };
+
+  notificationSchema.statics.removeFeedDigest = async function ({ id, user }) {
+    await Notification.deleteOne({ _id: id, user });
+    notificationEvent.emit('update', user);
   };
 
   notificationSchema.statics.removeActivity = async function (activity) {
@@ -258,7 +297,7 @@ export default (crowi: Crowi) => {
     if (!user) return;
     const userId = userIdOf(user);
     if (!userId) return;
-    publishNotificationsChange(crowi, userId);
+    publishUserSignal(crowi, userId, { type: 'changed' });
   });
 
   const Notification = model<NotificationDocument, NotificationModel>('Notification', notificationSchema);
@@ -289,42 +328,6 @@ function userIdOf(user: unknown): string | null {
     if (id instanceof Types.ObjectId) return id.toString();
   }
   return null;
-}
-
-/**
- * Publish a `{type:'changed'}` invalidation tick on the user's
- * notifications channel. No-op when `crowi.redis` is null (degrade
- * mode: single-instance dev with `REDIS_URL` unset). Failures are
- * warn-only — the polling-removed UI degrades gracefully (the next
- * user action triggers a react-query refetch).
- *
- * The publish is fire-and-forget on purpose: the model statics that
- * invoke `notificationEvent.emit('update', ...)` are awaited by their
- * REST handlers, and we do not want a transient Redis publish failure
- * to surface as a 500 on the user's write request — the notification
- * itself succeeded.
- */
-function publishNotificationsChange(crowi: Crowi, userId: string): void {
-  const redis = crowi.redis as { publish?: (channel: string, message: string) => Promise<number> } | null | undefined;
-  if (!redis || typeof redis.publish !== 'function') return;
-  // Instance-scoped (feature-redis-key-prefix §1/§2) — `resolveRedisKeyspace`
-  // only reads `crowi.getBaseUrl()`/`crowi.getEnv()`, both already resolvable
-  // here since `crowi.redis` is non-null.
-  const channel = channelForUser(userId, resolveRedisKeyspace(crowi));
-  // Build the payload through the shared schema rather than as a hand-
-  // rolled literal so a future evolution of the message contract is
-  // caught at compile / parse time on both the publisher and the
-  // subscriber. The attach handler validates the inbound side with the
-  // same schema (`NotificationsServerMessageSchema`).
-  const message = JSON.stringify(NotificationsChangedMessageSchema.parse({ type: 'changed' }));
-  crowi.trackSideEffect(
-    Promise.resolve()
-      .then(() => redis.publish!(channel, message))
-      .catch((err: unknown) => {
-        const m = err instanceof Error ? err.message : String(err);
-        moduleDebug('publish failed for user %s: %s', userId, m);
-      }),
-  );
 }
 
 /**

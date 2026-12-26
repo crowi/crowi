@@ -2,7 +2,7 @@
 
 import { useId, useState } from 'react';
 import { TriangleAlert } from 'lucide-react';
-import { type AuthorizeContextResponse, CROWI_MCP_CLIENT_ID } from '@crowi/api-contract';
+import { type AuthorizeContextResponse, CROWI_MCP_CLIENT_ID, EXTERNAL_SCOPE_CHOICES } from '@crowi/api-contract';
 import * as m from '@paraglide/messages.js';
 import { ConnectedAppIcon } from '@/components/connected-app-icon';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -12,7 +12,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 type ScopeChoice = NonNullable<AuthorizeContextResponse['scopeChoice']>;
 type Choice = ScopeChoice['preselect'];
 
-const CHOICE_SCOPE = { read: 'pages:read', read_write: 'pages:read pages:write attachments:write' } as const;
+const CHOICE_SCOPE: Record<Choice, string> = { read: EXTERNAL_SCOPE_CHOICES.read.join(' '), read_write: EXTERNAL_SCOPE_CHOICES.read_write.join(' ') };
 
 export interface ExternalConsentCardProps {
   clientName: string;
@@ -22,10 +22,12 @@ export interface ExternalConsentCardProps {
   resource: string | null;
   account: AuthorizeContextResponse['account'];
   scopeChoice: ScopeChoice;
+  /** The scopes the app can be granted: the disclosure names only what is in them. */
+  scopes: readonly string[];
   error: string | null;
   isSubmitting: boolean;
   disabled: boolean;
-  onApprove: (scope: (typeof CHOICE_SCOPE)[Choice]) => void;
+  onApprove: (scope: string) => void;
   onDeny: () => void;
 }
 
@@ -41,6 +43,7 @@ export function ExternalConsentCard({
   resource,
   account,
   scopeChoice,
+  scopes,
   error,
   isSubmitting,
   disabled,
@@ -50,10 +53,22 @@ export function ExternalConsentCard({
   const [choice, setChoice] = useState<Choice>(scopeChoice.preselect);
   const id = useId();
   const choiceLabel = (value: Choice) => (value === 'read' ? m['oauth.consent.external_choice_read']() : m['oauth.consent.external_choice_read_write']());
-  const choiceHint = (value: Choice) =>
-    value === 'read' ? m['oauth.consent.external_choice_read_hint']() : m['oauth.consent.external_choice_read_write_hint']();
+  const choiceHint = (value: Choice) => {
+    if (value === 'read')
+      return scopes.includes('feeds:read') ? m['oauth.consent.external_choice_read_hint_with_feeds']() : m['oauth.consent.external_choice_read_hint']();
+    if (!scopes.includes('feeds:write')) return m['oauth.consent.external_choice_read_write_hint']();
+    return scopes.includes('pages:write')
+      ? m['oauth.consent.external_choice_read_write_hint_with_feeds']()
+      : m['oauth.consent.external_choice_read_write_hint_feeds_only']();
+  };
   // A single `read_write` choice means the app holds no read permission at all.
   const fixedLabel = choice === 'read' ? choiceLabel(choice) : m['oauth.consent.external_choice_write_only']();
+
+  const writeDisclosure = !scopes.includes('feeds:write')
+    ? m['oauth.consent.external_disclosure_write']
+    : scopes.includes('pages:write')
+      ? m['oauth.consent.external_disclosure_write_with_feeds']
+      : m['oauth.consent.external_disclosure_write_feeds_only'];
 
   const details = [
     { term: m['oauth.consent.external_redirect_label'](), value: redirectTarget },
@@ -127,7 +142,7 @@ export function ExternalConsentCard({
               ? m['oauth.consent.local_disclosure_content']()
               : m['oauth.consent.external_disclosure_content']({ name: clientName, host: metadataHost })}
           </p>
-          <p>{m['oauth.consent.external_disclosure_write']({ name: clientName })}</p>
+          <p>{writeDisclosure({ name: clientName })}</p>
         </div>
 
         <Alert variant="destructive">

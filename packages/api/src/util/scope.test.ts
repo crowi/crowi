@@ -68,6 +68,26 @@ describe('scopeSatisfies', () => {
     });
   });
 
+  describe('feed scopes', () => {
+    it('follow the write-implies-read and umbrella rules', () => {
+      expect(scopeSatisfies('feeds:read', new Set(['feeds:write']))).toBe(true);
+      expect(scopeSatisfies('feeds:read', new Set(['read']))).toBe(true);
+      expect(scopeSatisfies('feeds:write', new Set(['write']))).toBe(true);
+      expect(scopeSatisfies('feeds:write', new Set(['feeds:read', 'read']))).toBe(false);
+    });
+
+    it('are not satisfied by page scopes', () => {
+      const pages = new Set(['pages:read', 'pages:write']);
+      expect(scopeSatisfies('feeds:read', pages)).toBe(false);
+      expect(scopeSatisfies('feeds:write', pages)).toBe(false);
+    });
+
+    it('are held by a web session', () => {
+      expect(ALL_SCOPES.has('feeds:read')).toBe(true);
+      expect(ALL_SCOPES.has('feeds:write')).toBe(true);
+    });
+  });
+
   describe('ALL_SCOPES (web session)', () => {
     it('satisfies every catalog scope', () => {
       for (const scope of SCOPES) {

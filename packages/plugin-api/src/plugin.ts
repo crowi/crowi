@@ -5,6 +5,8 @@ import type { StorageRegistry } from './registries/storage';
 import type { SearchRegistry } from './registries/search';
 import type { AuthRegistry } from './registries/auth';
 import type { NotifierRegistry } from './registries/notifier';
+import type { FeedDigestRegistry } from './registries/feed-digest';
+import type { FeedChannelRegistry } from './registries/feed-channel';
 import type { MailSenderRegistry } from './registries/mail';
 import type { EventBus } from './events';
 import type { RendererRegistry } from './renderer';
@@ -237,6 +239,12 @@ export interface CrowiPlugin {
 
   /** Notification sink registration. Called once at boot. */
   registerNotifier?: (registry: NotifierRegistry, ctx: PluginContext) => void;
+
+  /** Delivery target for feed digests (e.g. 'slack'). Called once at boot. */
+  registerFeedDigest?: (registry: FeedDigestRegistry, ctx: PluginContext) => void;
+
+  /** Lists the destinations a feed digest can be addressed to, under the same target name as `registerFeedDigest`. */
+  registerFeedChannelDirectory?: (registry: FeedChannelRegistry, ctx: PluginContext) => void;
 
   /**
    * Mail sender (transport) registration. Called once at boot. Exactly

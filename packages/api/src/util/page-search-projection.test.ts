@@ -24,3 +24,24 @@ describe('projectPageForSearch — legacy ACL fields', () => {
     expect('granted_users' in meta).toBe(false);
   });
 });
+
+describe('projectPageForSearch — time-sort eligibility', () => {
+  it('marks only a row that stores a real date, while the ranked search keeps the cast value', async () => {
+    const user = await createTestUser({ name: 'Eligibility', username: 'eligibility', email: 'eligibility@example.com' });
+    const page = await crowi
+      .model('Page')
+      .createPage('/search-projection-dates', 'body', user.user, { grant: 1, creation: { kind: 'user', actorId: user.user._id } });
+    const metaAfter = async (update: Record<string, unknown>) => {
+      await crowi.model('Page').collection.updateOne({ _id: page._id }, update);
+      const projection = await projectPageForSearch(crowi, String(page._id));
+      if (projection.kind !== 'index') throw new Error(`not indexed: ${projection.kind}`);
+      return projection.doc.meta ?? {};
+    };
+    const stored = new Date('2026-05-01T00:00:00.000Z');
+
+    expect(await metaAfter({ $set: { updatedAt: stored } })).toMatchObject({ updated_at: stored, feed_time_eligible: true });
+    expect(await metaAfter({ $set: { updatedAt: stored.toISOString() } })).toMatchObject({ updated_at: stored, feed_time_eligible: false });
+    expect(await metaAfter({ $set: { updatedAt: null } })).toMatchObject({ feed_time_eligible: false });
+    expect(await metaAfter({ $unset: { updatedAt: '' } })).toMatchObject({ feed_time_eligible: false });
+  });
+});

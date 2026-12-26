@@ -1,7 +1,7 @@
 /**
  * RFC-0006 Phase 4 Batch 3 — `revision` resource Hono port.
  *
- * Replaces `packages/api/src/routes/ts-rest/revision.ts`. Three endpoints,
+ * Replaces `packages/api/src/routes/ts-rest/revision.ts`. The revision reads,
  * all behind `createJwtAuth(crowi)` applied broadly to `/pages/*`. This file
  * owns the shared JWT / scope registration and the by-ids / detail handlers;
  * the list endpoint's work lives in `revision-list.ts` behind the injected
@@ -10,6 +10,7 @@
  *   GET /pages/:page_id/revisions   — list page revisions (meta only)
  *   GET /pages/revisions            — fetch many revisions by ids
  *   GET /pages/revisions/:id        — fetch a single revision
+ *   GET /pages/:page_id/changes     — changes since an earlier revision (`page-change-view.ts`)
  *
  * Wire-format parity with the ts-rest era is preserved. Notable points:
  *
@@ -29,6 +30,7 @@
 import {
   type GetRevisionResponse,
   type GetRevisionsResponse,
+  getPageChangesRoute,
   getRevisionRoute,
   getRevisionsRoute,
   type ListRevisionsResponse,
@@ -36,6 +38,7 @@ import {
 } from '@crowi/api-contract';
 
 import type Crowi from 'src/crowi';
+import type { GetPageChangeView } from 'src/service/page-change-view';
 import type { GetRevision, GetRevisionsByIds } from 'src/service/revision-detail';
 import type { ListRevisions } from 'src/service/revision-list';
 import { pickRenderedAstShape, varyOnAstVersion } from 'src/util/rendered-ast-negotiation';
@@ -44,14 +47,20 @@ import type { CrowiRouteApp } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
 
+import { handlePageChangeView, type PageChangeViewHttpResult, pageChangeViewFailure } from './page-change-view';
 import { handleRevisionDetail, handleRevisionsByIds, revisionDetailFailure, revisionsByIdsFailure } from './revision-detail';
 import { handleRevisionList, type RevisionListHttpResult, revisionListFailure } from './revision-list';
 
-export type RevisionReads = Readonly<{ listRevisions: ListRevisions; getRevision: GetRevision; getRevisionsByIds: GetRevisionsByIds }>;
+export type RevisionReads = Readonly<{
+  listRevisions: ListRevisions;
+  getRevision: GetRevision;
+  getRevisionsByIds: GetRevisionsByIds;
+  getPageChangeView: GetPageChangeView;
+}>;
 
 export const registerRevisionRoutes = (app: CrowiRouteApp, crowi: Crowi, reads: RevisionReads) => {
-  const { listRevisions, getRevision, getRevisionsByIds } = reads;
-  // `/pages/*` covers all three routes; the broad apply is idempotent if
+  const { listRevisions, getRevision, getRevisionsByIds, getPageChangeView } = reads;
+  // `/pages/*` covers all four routes; the broad apply is idempotent if
   // the page handler (Batch 4) registers it again with the same middleware
   // factory output.
   app.use('/pages/*', createJwtAuth(crowi));
@@ -61,6 +70,7 @@ export const registerRevisionRoutes = (app: CrowiRouteApp, crowi: Crowi, reads: 
   applyScope(app, listRevisionsRoute, 'pages:read');
   applyScope(app, getRevisionsRoute, 'pages:read');
   applyScope(app, getRevisionRoute, 'pages:read');
+  applyScope(app, getPageChangesRoute, 'pages:read');
 
   return (
     app
@@ -119,6 +129,23 @@ export const registerRevisionRoutes = (app: CrowiRouteApp, crowi: Crowi, reads: 
           return send(await handleRevisionDetail({ id, actorId: user._id.toString(), astVersion: c.get('astVersion') }, getRevision, pickRenderedAstShape));
         } catch (err) {
           return send(revisionDetailFailure(err));
+        }
+      })
+      .openapi(getPageChangesRoute, async (c) => {
+        const { page_id } = c.req.valid('param');
+        const { base_revision_id } = c.req.valid('query');
+
+        const send = (result: PageChangeViewHttpResult) => {
+          if (result.status === 200) return c.json(result.body, 200);
+          if (result.status === 500) return c.json(result.body, 500);
+          return result.status === 404 ? c.json(result.body, 404) : c.json(result.body, 400);
+        };
+
+        try {
+          const input = { pageId: page_id, baseRevisionId: base_revision_id, actorId: c.get('user')._id.toString() };
+          return send(await handlePageChangeView(input, getPageChangeView));
+        } catch (err) {
+          return send(pageChangeViewFailure(err));
         }
       })
   );

@@ -6,6 +6,7 @@
  */
 import crypto from 'node:crypto';
 
+import { EXTERNAL_SCOPE_CHOICES } from '@crowi/api-contract';
 import type { OAuthAuthorizationContextDocument } from 'src/models/oauth-authorization-context';
 
 import { negotiateExternalScopes } from './oauth-cimd/negotiate-scopes';
@@ -13,10 +14,11 @@ import type { OAuthClientResolution } from './oauth-client-resolver';
 
 export type ScopeChoice = 'read' | 'read_write';
 
-const READ = 'pages:read';
-const WRITE = 'pages:write';
-const ATTACH = 'attachments:write';
-const CHOICE_SCOPES: Record<ScopeChoice, readonly string[]> = { read: [READ], read_write: [READ, WRITE, ATTACH] };
+const CHOICE_SCOPES: Record<ScopeChoice, readonly string[]> = EXTERNAL_SCOPE_CHOICES;
+const READ_SCOPES = CHOICE_SCOPES.read;
+const WRITE_SCOPES = CHOICE_SCOPES.read_write.filter((s) => !READ_SCOPES.includes(s));
+/** Changing pages and adding files are granted together, whichever of them was asked for. */
+const PAGE_WRITE_SCOPES: readonly string[] = ['pages:write', 'attachments:write'];
 
 const splitScopes = (scope: string): string[] => scope.split(/\s+/).filter((s) => s.length > 0);
 const isSameSet = (a: readonly string[], b: readonly string[]): boolean => {
@@ -26,8 +28,8 @@ const isSameSet = (a: readonly string[], b: readonly string[]): boolean => {
 
 /** The choices an external context with these scopes offers. */
 export const scopeChoiceOptions = (scopes: readonly string[]): ScopeChoice[] => [
-  ...(scopes.includes(READ) ? (['read'] as const) : []),
-  ...(scopes.includes(WRITE) ? (['read_write'] as const) : []),
+  ...(READ_SCOPES.some((s) => scopes.includes(s)) ? (['read'] as const) : []),
+  ...(WRITE_SCOPES.some((s) => scopes.includes(s)) ? (['read_write'] as const) : []),
 ];
 
 /** The scopes a choice grants within `scopes`. */
@@ -40,8 +42,10 @@ const choiceGrant = (choice: ScopeChoice, scopes: readonly string[]): string[] =
 export function planExternalScopeChoice(requested: string | undefined, permitted: readonly string[]): { scopes: string[]; preselect: ScopeChoice } | null {
   if (permitted.length === 0) return null;
   const negotiated = negotiateExternalScopes(requested, permitted);
-  // Writing is one choice that covers reading, changing pages and adding files, whichever of them was asked for.
-  const scopes = negotiated.includes(WRITE) || negotiated.includes(ATTACH) ? [...permitted] : negotiated;
+  const writes = new Set(negotiated.filter((s) => WRITE_SCOPES.includes(s)));
+  if (PAGE_WRITE_SCOPES.some((s) => writes.has(s))) for (const s of PAGE_WRITE_SCOPES) writes.add(s);
+  // Both choices include reading, so a write-only request must still be able to pick one.
+  const scopes = writes.size > 0 ? permitted.filter((s) => READ_SCOPES.includes(s) || writes.has(s)) : negotiated;
 
   const options = scopeChoiceOptions(scopes);
   if (options.length === 1) return { scopes, preselect: options[0] };

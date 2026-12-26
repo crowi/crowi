@@ -49,7 +49,7 @@ client_id = "crowi-mcp"
 - If you registered a server with the same name before (for example with an access token), remove it first with `claude mcp remove crowi` / `codex mcp remove crowi`.
 - Where there is no browser, run `claude mcp login --no-browser crowi` / `codex mcp login --no-browser crowi` and open the URL it prints in a browser on another computer.
 
-This connection can only read (`pages:read`) and write (`pages:write`) pages, and only through the MCP URL. Its token cannot call the HTTP API.
+This connection can only read (`pages:read`) and write (`pages:write`) pages, and view (`feeds:read`) and create, change and delete (`feeds:write`) [saved feeds](#saved-feeds), and only through the MCP URL. Its token cannot call the HTTP API.
 
 **It does not work on a wiki that is not served over `https`.** Claude Code and Codex refuse to exchange OAuth tokens with an `http://` wiki (except one opened on `localhost`). Use an access token for such a wiki. "MCP setup" in your personal settings tells you why when OAuth is not available and shows only the access token steps.
 
@@ -77,7 +77,7 @@ On the consent screen, check these points.
 
 Under "Permission to grant" you pick "Read only" or "Read and write" (read and write is preselected). When the administrator has limited external connections to read only, the choice is fixed to read only, and existing connections can no longer write either. Raising the limit again does not widen existing connections: when you need to write, connect again from the service and pick read and write. A tool you lack permission for just returns an error; there is no prompt to grant more on the spot.
 
-"Read and write" covers creating, changing and deleting pages and adding files. To propose permission changes, connect with a personal access token.
+"Read and write" covers creating, changing and deleting pages, adding files, and creating, editing and deleting saved feeds. "Read only" still reads pages and feeds. To propose permission changes, connect with a personal access token.
 
 To disconnect, revoke the connection under "Authorized apps" in [Account and security](./account-security). It stops from the next request.
 
@@ -87,7 +87,7 @@ To disconnect, revoke the connection under "Authorized apps" in [Account and sec
 
 Issue a token following [Account and security](./account-security).
 
-Most MCP tools use three scopes. `pages:read` allows search, reading, history, backlinks and page listings; `pages:write` allows creating, updating, renaming, deleting and restoring; `attachments:write` allows adding attachments. Reading Roles and proposing permission changes need further scopes of their own (see [Proposing permission changes](#proposing-permission-changes)); the full catalog is on [HTTP API](../reference/api).
+The main scopes of the MCP tools are these. `pages:read` allows search, reading, history, backlinks and page listings; `pages:write` allows creating, updating, renaming, deleting and restoring; `attachments:write` allows adding attachments; `feeds:read` allows viewing [saved feeds](#saved-feeds) and `feeds:write` creating, changing and deleting them. Reading Roles and proposing permission changes need further scopes of their own (see [Proposing permission changes](#proposing-permission-changes)); the full catalog is on [HTTP API](../reference/api).
 
 <Callout type="info">
   **Start read-only (`pages:read` alone).** A token acts as you and can never reach a page you cannot see, but a write scope leaves room for the AI to follow instructions embedded in a page it read and go on to delete or rename something. When you do need writes, issue a separate short-lived token for that job.
@@ -114,7 +114,7 @@ They are sent once, when the client connects (`initialize`). If an administrator
 
 ## Available tools
 
-The tools, and the scope each one needs, are listed on [HTTP API](../reference/api). The reading tools work under `pages:read` and the writing tools under `pages:write`. Adding an attachment needs `attachments:write`.
+The tools, and the scope each one needs, are listed on [HTTP API](../reference/api). The page reading tools work under `pages:read` and the page writing tools under `pages:write`; the feed tools use `feeds:read` and `feeds:write` (reading a feed's pages also needs `pages:read`). Adding an attachment needs `attachments:write`.
 
 A long markdown page does not have to be read whole. `crowi_get_toc` returns only the page's headings, each with an `anchor_id`, and `crowi_get_section` takes one of those anchors and returns just that section: the heading and everything under it up to the next heading of the same or a higher level. Neither works on an artifact (HTML) page; they answer `PAGE_CONTENT_TYPE_UNSUPPORTED`. The same is available from the command line as `crowi toc` and `crowi section`.
 
@@ -134,6 +134,69 @@ The person editing sees that an AI wrote:
 - The AI appears among the people on the page at the top right for 3 minutes, as its user's avatar with a robot mark.
 - The name is Claude Code or Codex for an MCP connection from those tools, the service's display name for a service connected over OAuth, and "alice's external tool" otherwise (a personal access token, for example).
 - When an AI reads a page with `crowi_get_page` or `crowi_get_section`, it appears among the people on the page for 3 minutes **only to the user it reads for**, and only while that user has the page open in the editor. Nobody else sees it.
+
+### Saved feeds
+
+A feed is a saved set of conditions on page metadata and a keyword, evaluated against the pages the reader may see and ordered newest update first. Nine tools work with feeds.
+
+| Tool | What it does | Scope |
+| --- | --- | --- |
+| `crowi_describe_feed_schema` | The grammar, limits and which conditions this server supports | `feeds:read` |
+| `crowi_preview_feed` | Try a definition and see the matching pages; saves nothing | `feeds:read` and `pages:read` |
+| `crowi_create_feed` | Save a feed | `feeds:write` |
+| `crowi_update_feed` | Change a feed you own; change notification settings | `feeds:write` (Slack settings also need `pages:read`) |
+| `crowi_delete_feed` | Delete a feed you own | `feeds:write` |
+| `crowi_list_feeds` | List your own feeds and the shared feeds you can open | `feeds:read` |
+| `crowi_get_feed` | One feed with its definition | `feeds:read` |
+| `crowi_read_feed` | The pages of a feed; supports `cursor`, `since`, `unread`, `body` and `changes` | `feeds:read` and `pages:read` |
+| `crowi_mark_feed_read` | Mark pages of a feed as read | `feeds:read` and `pages:read` |
+
+Work in the order describe, preview, create: read the grammar, try the definition, then save it. To poll a feed, follow `nextCursor` with the same `since` until it is absent, then store `newestCursor` as the next `since`. A result with `degraded` was not fully evaluated for you.
+
+A feed takes one keyword condition (`text`; see [Narrowing by keyword](./search#narrowing-by-keyword)). Check with `crowi_describe_feed_schema` whether it works here; where it does not, previewing or saving a definition with a keyword is an error. With Elasticsearch or OpenSearch a saved or renamed page can take about 10 seconds to appear. A response with few or no pages but a `nextCursor` has more to read. A search engine failure comes back as an error (503), not as no matches.
+
+An author condition can also name roles ([Narrowing authors by role](./search#narrowing-authors-by-role)). Before previewing or saving, check with `crowi_describe_feed_schema` whether this wiki supports role conditions and which roles you can select. A connection over OAuth (ChatGPT, Claude.ai or a local tool) carries no `roles:read`, so even an administrator sees only their own roles there, and a role saved on the web that they do not belong to is unavailable. Membership changes apply from the next read, so read the feed again from the top.
+
+`visibility` is `private` (only you, the default), `restricted` (specific people) or `workspace` (everyone); see [Visibility and audience](./search#visibility-and-audience). For `restricted`, pass `audience` as `{ "users": [usernames], "roles": [role names] }` to `crowi_create_feed` or `crowi_update_feed`, with 1 to 50 entries in total. `audience` replaces the whole audience. If you name yourself, you are left out of the audience. Only the result shown to the creator includes it.
+
+<Callout type="warn">
+  The name, description, path values, usernames and keywords of a `restricted` or `workspace` feed are visible to everyone who can open it, whatever pages they can read. Role names are shown only to readers who can select those roles, but readers may infer role membership from the authors of pages they can read. Keep a feed `private` (the default) unless you want to share it.
+</Callout>
+
+The strings written by a feed's author (name, description, definition) and the page paths and usernames in the results are fenced as untrusted wiki content, your own feeds included.
+
+#### Reading bodies and changes, and marking as read
+
+`crowi_read_feed` takes these options.
+
+- `unread: true` — only the pages you have not read. Even with none, a `nextCursor` means there is more to read.
+- `body: true` — adds the body (Markdown source) of the newest pages, up to 10. The bodies add up to 30,000 characters at most; a page that would go past that, and every page after it, comes without one. The result gives the IDs of those pages and how to read them. Without `limit`, 10 pages are read.
+- `changes: true` — says what changed since the version you read last, as short entries (added, changed or removed, with the heading above), for up to 10 pages. When the changes cannot be told, the reason and the body are returned.
+
+Reading does not mark pages as read. The first time a user's read state of feeds is fetched, though, the starting point of that state is recorded, and pages updated more than 7 days before it count as read.
+
+`crowi_mark_feed_read` marks `pages` as read: pairs of `page_id` and the `revisionId` that `crowi_read_feed` returned. A page updated since you read it is not marked, and its path is returned with a count. `all: true` marks everything unread at the time of the call, including pages the AI did not read and pages updated after it read them; it is for when you explicitly ask to mark everything as read. One call handles a limited number of pages, and the result gives a `cursor` when there is more.
+
+A "Read only" connection can still mark pages as read and switch your own Crowi notification on or off.
+
+A morning summary of unread pages goes like this, for example (to run it at a set time, use the scheduling of your AI client).
+
+1. You ask: "Read the unread pages of the team's daily reports and summarize them. Tell me first if anyone is stuck."
+2. The AI calls `crowi_read_feed` with `unread: true` and `body: true`, returns the summary and asks whether to mark the pages it read as read.
+3. When you agree, the AI passes the `page_id` and `revisionId` of those pages to `crowi_mark_feed_read`. A page updated in the meantime stays unread.
+
+#### Setting up notifications
+
+`notify` of `crowi_update_feed` changes the [notifications](./notifications) of a feed. It cannot be sent in the same call as other fields, and takes exactly one of `slack` and `crowi`.
+
+- `notify.slack` — the notification to Slack (`enabled`, `channel`, `timing`, `timeOfDay`, `timeZone`, `content`, `pageScope`). Only the owner of the feed can change it, and it also needs `pages:read`. `channel` is the name of a public channel, or of a private one that you and the Crowi app are in. `timeOfDay` is read in `timeZone`, which is UTC until set.
+- `notify.crowi` — your own Crowi notification, on or off. It works on any feed you can read, yours or not.
+
+<Callout type="warn">
+  With `pageScope` set to `owner_readable`, every page the feed owner can read is sent to the channel, including pages its members cannot read. What has been sent cannot be taken back.
+</Callout>
+
+A connection over OAuth (ChatGPT, Claude.ai or a local tool) made before feeds were available has no feed scopes and every feed tool returns an error. Connect again from the service or tool to use them. A client connected with a personal access token needs a token that carries the feed scopes.
 
 ### Checking what you can do on a page
 

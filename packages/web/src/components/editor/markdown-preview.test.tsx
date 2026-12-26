@@ -145,7 +145,7 @@ describe('MarkdownPreview — diagram embed gets the same DiagramEmbed wrapper a
     expect(screen.queryByRole('button', { name: m['page.diagram_zoom']() })).toBeNull();
   });
 
-  it("forwards a diagram success <img>'s explicit width/height attributes (regression: dropped here even after page-content.tsx's parallel fix, causing a preview/page-render 0×0 divergence)", async () => {
+  it("forwards a diagram success <img>'s explicit width/height attributes (regression: dropped here even after page-body.tsx's parallel fix, causing a preview/page-render 0×0 divergence)", async () => {
     const ast = {
       type: 'root',
       children: [
@@ -354,7 +354,7 @@ describe('MarkdownPreview — legacy attachment URL canonicalization (feature-ap
     });
 
     const img = screen.getByRole('img', { name: 'legacy pic' });
-    // Same canonical value `page-content.tsx` renders for the identical
+    // Same canonical value `page-body.tsx` renders for the identical
     // input (page-content.test.tsx's "legacy attachment URL
     // canonicalization" describe block) — view/preview parity.
     expect(img.getAttribute('src')).toBe(`/api/attachments/${HEX}`);

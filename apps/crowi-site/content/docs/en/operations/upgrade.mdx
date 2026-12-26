@@ -127,6 +127,18 @@ crowi-admin rebuild rendered-ast
 
 The command is idempotent. Confirm every replica runs the new version, then run it once more: when nothing is left to rebuild, the backfill is done. (While an old replica survives, it keeps writing revisions in the old format.)
 
+### The release that sends feed notifications to Slack
+
+If you use the Slack integration, **an administrator must add `channels:read`, `groups:read`, `users:read` and `users:read.email` to the Slack app and reinstall it to the workspace.** `channels:read` lists public channels; the other three make private channels available as destinations.
+
+1. After upgrading, click **"Generate Slack App manifest"** in the Slack settings of the admin screen to generate the manifest again.
+2. Open the app in [Your Apps](https://api.slack.com/apps), replace **"App Manifest"** with the new contents, and save.
+3. Reinstall the app from **"Install App"** and approve the new permissions.
+
+Link unfurling keeps working as before until you reinstall. Only choosing a channel in a feed's notification settings is unavailable. See [Slack integration](./slack#feed-notifications).
+
+Replace all api replicas together. A replica on the old version has no feed notification API, so a screen that reaches it can neither read nor save the settings.
+
 ### Moving Redis to a different endpoint
 
 Stopping and starting works the same way, but you have to clear the coordination state on the old instance before switching. See [Redis operations](./redis) for the procedure.

@@ -2,7 +2,7 @@ import type { Notification } from '@crowi/api-contract';
 import * as m from '@paraglide/messages.js';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { makeNotification, REDACTED_NOTIFICATION_TARGET } from '@/lib/test-utils/factories';
+import { makeFeedNotification, makeNotification, REDACTED_NOTIFICATION_TARGET } from '@/lib/test-utils/factories';
 import { avatarImageMockModule, nextNavigationMockModule } from '@/lib/test-utils/mocks';
 
 const { push, scrollToSectionWhenReady, mutateAsync, listState } = vi.hoisted(() => ({
@@ -89,6 +89,18 @@ describe('NotificationList — opening a notification', () => {
 
     expect(push).toHaveBeenCalledWith(`/docs/guide#${SCROLL_TARGETS.COMMENTS}`, { scroll: false });
     expect(scrollToSectionWhenReady).toHaveBeenCalledWith(SCROLL_TARGETS.COMMENTS);
+  });
+
+  it('opens the feed of a feed notification, and nothing when it is redacted', async () => {
+    const feed = makeFeedNotification();
+    await clickRow(feed, 'Daily reports');
+    expect(push).toHaveBeenCalledWith('/_feeds/feed-1', { scroll: true });
+    expect(scrollToSectionWhenReady).not.toHaveBeenCalled();
+
+    cleanup();
+    vi.clearAllMocks();
+    await clickRow({ ...feed, target: { _id: '', name: '' } }, m['notifications.message_feed_redacted']());
+    expect(push).not.toHaveBeenCalled();
   });
 
   it('navigates to the page and scrolls to the comments for an ordinary COMMENT notification', async () => {

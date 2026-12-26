@@ -2,7 +2,7 @@
 import * as m from '@paraglide/messages.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { formatDate, formatDateTime, formatDistanceToNow, formatHistoryDate } from './date-utils';
+import { formatDate, formatDayHeading, formatDateTime, formatDistanceToNow, formatHistoryDate } from './date-utils';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -55,5 +55,27 @@ describe('formatDate / formatDateTime', () => {
   it('writes the date in the Japanese form on a Japanese screen', () => {
     expect(formatDate('2026-08-25T12:09:00.000Z')).toBe('2026年8月25日');
     expect(formatDateTime('2026-08-25T12:09:00.000Z')).toBe('2026年8月25日 12:09');
+  });
+});
+
+describe('formatDayHeading', () => {
+  // Local-time constructors: the headings are cut at the reader's own midnight.
+  const at = (...parts: [number, number, number, number?, number?]) => new Date(...parts);
+  const heading = (date: Date, now: Date) => formatDayHeading(date.toISOString(), now);
+
+  it('names today and yesterday by calendar day, not by elapsed hours', () => {
+    const now = at(2026, 11, 25, 0, 1);
+
+    expect(heading(at(2026, 11, 25, 0, 0), now)).toBe('今日');
+    expect(heading(at(2026, 11, 24, 23, 59), now)).toBe('昨日');
+    expect(heading(at(2026, 11, 24, 0, 0), now)).toBe('昨日');
+    expect(heading(at(2026, 11, 23, 23, 59), now)).toBe('12月23日');
+  });
+
+  it('adds the year outside the current one, while yesterday stays yesterday across New Year', () => {
+    const now = at(2027, 0, 1, 9);
+
+    expect(heading(at(2026, 11, 31, 23), now)).toBe('昨日');
+    expect(heading(at(2026, 11, 22, 12), now)).toBe('2026年12月22日');
   });
 });

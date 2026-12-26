@@ -464,15 +464,18 @@ describe('Page write and Revision read registry gate', () => {
   });
 
   it('M-1 の既存 exact bijection を実行し Revision read-site の追加・移動がないことを確認', () => {
-    // The search-mongo driver's batched body pass still reads Revisions from exactly one site in `query`,
-    // registered as a class B search-plugin-capture reader, and nothing else in the plugin reads them.
+    // The search-mongo driver reads Revisions from one site in `query` (ranked search) and one in
+    // `queryTimeSorted`, both registered as class B search-plugin-capture readers, and nowhere else.
     const pluginKeys = revisionScan.discovered.map((site) => site.key).filter((key) => key.startsWith('packages/plugin-search-mongo/'));
     expect(pluginKeys.sort()).toEqual([
       'packages/plugin-search-mongo/src/driver.ts#createMongoSearchDriver.query:find',
+      'packages/plugin-search-mongo/src/driver.ts#createMongoSearchDriver.queryTimeSorted:find',
       'packages/plugin-search-mongo/src/driver.ts#createMongoSearchDriver:model-access',
     ]);
-    const find = REVISION_READ_SITES.find((site) => site.key === 'packages/plugin-search-mongo/src/driver.ts#createMongoSearchDriver.query:find');
-    expect(find).toMatchObject({ kind: 'terminal-read', class: 'B', family: 'search-plugin-capture' });
+    for (const method of ['query', 'queryTimeSorted']) {
+      const find = REVISION_READ_SITES.find((site) => site.key === `packages/plugin-search-mongo/src/driver.ts#createMongoSearchDriver.${method}:find`);
+      expect(find).toMatchObject({ kind: 'terminal-read', class: 'B', family: 'search-plugin-capture' });
+    }
     expect(assertRevisionReadRegistryBijection(revisionScan, REVISION_READ_SITES)).toEqual({ extra: [], missing: [], tombstoned: [], mismatches: [] });
   });
 
@@ -1576,7 +1579,7 @@ describe('Page write and Revision read registry gate', () => {
       const phase6 = REVISION_READ_SITES.filter(
         (site) => site.ownerLeaf === 'feature-rbac-phase6-migration-and-cutover' && site.expected === 'expected-present',
       );
-      expect(phase6.length).toBe(16);
+      expect(phase6.length).toBe(17);
       expect(phase6.every((site) => site.landed)).toBe(true);
     });
 

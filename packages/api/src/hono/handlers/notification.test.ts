@@ -4,6 +4,8 @@ import request from 'supertest';
 import type { ActivityDocument } from 'src/models/activity';
 import type { NotificationDocument } from 'src/models/notification';
 import * as authorizationRead from 'src/service/page-authorization-read';
+import { joinRole, makeRole } from 'src/test/authorization-fixtures';
+import { asModelAuthority } from 'src/test/feed-services';
 import { type MongoOp, projectionOf, recordMongoOps } from 'src/test/mongo-ops';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser, createPageViaApi } from 'src/test/test-helpers';
@@ -409,6 +411,57 @@ describe('Routes /api/notifications (Hono)', () => {
     });
   });
 
+  describe('feed notifications', () => {
+    it('names a feed the recipient can see, redacts one they cannot, and leaves page notifications as they were', async () => {
+      const Notification = crowi.model('Notification');
+      const Feed = crowi.model('Feed');
+      await Notification.deleteMany({ user: recipient._id });
+      const definition = { schemaVersion: 1, match: [], sort: { by: 'updatedAt', dir: 'desc' } };
+      const feedOf = (ownerId: Types.ObjectId, visibility: string, name: string) => Feed.create({ ownerId, visibility, name, definition });
+      const [shared, own, hidden] = await Promise.all([
+        feedOf(actor._id, 'workspace', 'Shared'),
+        feedOf(recipient._id, 'private', 'Mine'),
+        feedOf(actor._id, 'private', 'Theirs'),
+      ]);
+      const base = Date.now();
+      const targets = [shared, own, hidden, { _id: new Types.ObjectId() }];
+      for (const [index, feed] of targets.entries()) {
+        await Notification.createFeedDigest({
+          user: recipient._id,
+          feedId: String(feed._id),
+          itemCount: index + 1,
+          truncated: false,
+          createdAt: new Date(base - index * 1000),
+        });
+      }
+      const page = await createPageViaApi(actorToken, `${PATH_PREFIX}feed-mix`, '# page');
+      await seedNotification({ recipient: recipient._id, actor: actor._id, pageId: page._id, createdAt: new Date(base - 60_000) });
+
+      const res = await request(app).get('/api/notifications').set(authHeaders(recipientToken));
+      expect(res.status).toBe(200);
+      const hiddenRef = { _id: '', name: '' };
+      expect(res.body.notifications.map((n: { target: unknown }) => n.target)).toEqual([
+        { _id: String(shared._id), name: 'Shared' },
+        { _id: String(own._id), name: 'Mine' },
+        hiddenRef,
+        hiddenRef,
+        { _id: page._id, path: page.path, status: 'published' },
+      ]);
+      expect(res.body.notifications[0]).toMatchObject({ targetModel: 'Feed', action: 'FEED', itemCount: 1, truncated: false, actionUsers: [] });
+      expect(res.body.notifications[4]).not.toHaveProperty('itemCount');
+
+      const opened = await request(app).post(`/api/notifications/${res.body.notifications[2]._id}/open`).set(authHeaders(recipientToken));
+      expect(opened.status).toBe(200);
+      expect(opened.body.notification).toMatchObject({ status: 'OPENED', target: hiddenRef });
+
+      // The web picks where to go from this response, so a visible feed has to be named here too.
+      const openedShared = await request(app).post(`/api/notifications/${res.body.notifications[0]._id}/open`).set(authHeaders(recipientToken));
+      expect(openedShared.status).toBe(200);
+      expect(openedShared.body.notification).toMatchObject({ status: 'OPENED', target: { _id: String(shared._id), name: 'Shared' } });
+      await Promise.all([Notification.deleteMany({ user: recipient._id }), Feed.deleteMany({ _id: { $in: [shared._id, own._id, hidden._id] } })]);
+    });
+  });
+
   describe('POST /api/notifications/read', () => {
     it('returns 401 without auth', async () => {
       const res = await request(app).post('/api/notifications/read');
@@ -480,6 +533,57 @@ describe('Routes /api/notifications (Hono)', () => {
       expect(res.body.notification.status).toBe('OPENED');
       expect(res.body.notification.target._id).toBe(page._id);
       expect(res.body.notification.actionUsers[0]._id).toBe(actor._id.toString());
+    });
+  });
+
+  describe('feed notifications of a restricted feed', () => {
+    const REDACTED_FEED = { _id: '', name: '' };
+    const feeds = {} as Record<'direct' | 'role' | 'hidden', { id: string; notification: string }>;
+
+    beforeEach(async () => {
+      const role = await makeRole(crowi, 'bell-team');
+      await joinRole(crowi, role, recipient._id);
+      const Feed = crowi.model('Feed');
+      for (const [name, sharedWith] of [
+        ['direct', { userIds: [recipient._id], roleIds: [] }],
+        ['role', { userIds: [], roleIds: [role] }],
+        ['hidden', { userIds: [actor._id], roleIds: [] }],
+      ] as const) {
+        const feed = await Feed.create({
+          ownerId: actor._id,
+          name,
+          visibility: 'restricted',
+          sharedWith,
+          definition: { schemaVersion: 1, match: [{ field: 'depth', max: 2 }], sort: { by: 'updatedAt', dir: 'desc' } },
+        });
+        const feedId = String(feed._id);
+        const row = await crowi.model('Notification').createFeedDigest({ user: recipient._id, feedId, itemCount: 1, truncated: false, createdAt: new Date() });
+        feeds[name] = { id: feedId, notification: String(row._id) };
+      }
+    });
+
+    afterEach(async () => {
+      await crowi.model('Feed').deleteMany({ ownerId: actor._id });
+    });
+
+    const named = (name: 'direct' | 'role') => ({ _id: feeds[name].id, name });
+    const expectTargets = async (expected: Record<'direct' | 'role' | 'hidden', object>) => {
+      const list = await request(app).get('/api/notifications').set(authHeaders(recipientToken));
+      expect(list.status).toBe(200);
+      const listed = new Map(list.body.notifications.map((n: { _id: string; target: object }) => [n._id, n.target]));
+      for (const name of ['direct', 'role', 'hidden'] as const) {
+        expect(listed.get(feeds[name].notification)).toEqual(expected[name]);
+        const opened = await request(app).post(`/api/notifications/${feeds[name].notification}/open`).set(authHeaders(recipientToken));
+        expect([opened.status, opened.body.notification.target]).toEqual([200, expected[name]]);
+      }
+    };
+
+    it('names the feeds shared with the recipient, directly or through a Role, in the list and on open', async () => {
+      await asModelAuthority(() => expectTargets({ direct: named('direct'), role: named('role'), hidden: REDACTED_FEED }));
+    });
+
+    it('matches no stored Role without the policy model', async () => {
+      await expectTargets({ direct: named('direct'), role: REDACTED_FEED, hidden: REDACTED_FEED });
     });
   });
 

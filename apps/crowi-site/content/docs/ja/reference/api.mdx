@@ -33,13 +33,15 @@ Crowi の HTTP API のドキュメントは、稼働中のサーバ自身が配�
 | `notifications:write` | 通知の既読化と購読の変更 | はい |
 | `profile:read` | 自分と他ユーザーのプロフィールの読み取り | はい |
 | `profile:write` | 自分のプロフィールの更新 | はい |
+| `feeds:read` | フィードの閲覧 | はい |
+| `feeds:write` | フィードの作成・編集 | はい |
 | `page-access:propose` | ページの権限の変更案の保存 (承認は Web)。アンブレラに含まれない | はい |
 | `roles:read` | Role と所属の読み取り (管理者のトークン)。アンブレラに含まれない | はい |
 | `roles:propose` | Role と所属の変更案の保存 (承認は Web)。アンブレラに含まれない | はい |
 | `admin:read` | 管理 API の読み取り | いいえ (予約) |
 | `admin:write` | 管理 API の書き込み | いいえ (予約) |
 
-`admin:read` / `admin:write` は予約済みで、トークンには発行できません。管理 API はブラウザのセッションからのみ使えます。したがって個人アクセストークンに付けられるのは残りの 17 個です。
+`admin:read` / `admin:write` は予約済みで、トークンには発行できません。管理 API はブラウザのセッションからのみ使えます。したがって個人アクセストークンに付けられるのは残りの 19 個です。
 
 ユーザーのページ、ユーザーのブックマーク一覧と作成ページ一覧、最近見たページの取得には、`profile:read` と `pages:read` の両方が必要です。
 
@@ -162,6 +164,66 @@ Crowi の HTTP API のドキュメントは、稼働中のサーバ自身が配�
 
 この機能と `/api/access/me` を含む版へ上げるときは、api のプロセスをすべて止めてから、同じ版をすべてに入れて起動してください。データの移行はありません。古い版と新しい版が同時に動いていると、応答によって `access` の有無や要約の `effectiveLevel` の意味が変わります。
 
+## feed
+
+feed は、条件の定義を保存したものです。読む人ごとに、その人が閲覧できるページに対して評価し、`(updatedAt desc, _id desc)` の順に並べます。route とスコープは次のとおりです。
+
+| Route | スコープ | 備考 |
+| --- | --- | --- |
+| `GET /api/feeds` | `feeds:read` | 自分の feed と、自分が開ける `workspace` / `restricted` の feed。`limit` と `cursor` でページ送り |
+| `POST /api/feeds` | `feeds:write` | 作成。`workspace` と `restricted` の feed は、文字列が誰に見えるかを述べる `notice` も返す |
+| `GET /api/feeds/schema` | `feeds:read` | 文法、上限、使える条件と、選べるロール。ロール名はそのロールを選べる人にだけ返る。`roles:read` を持つ管理者のトークンでは全ロールが返る |
+| `POST /api/feeds/preview` | `feeds:read` と `pages:read` | 保存せずに定義を評価する (1 ユーザーあたり毎分 60 回まで) |
+| `GET /api/feeds/{id}` | `feeds:read` | feed 1 件と定義。自分に見えないものは `404` |
+| `PATCH /api/feeds/{id}` | `feeds:write` | 所有者のみ |
+| `DELETE /api/feeds/{id}` | `feeds:write` | 所有者のみ |
+| `GET /api/feeds/{id}/items` | `feeds:read` と `pages:read` | `limit`、`cursor`、`since` |
+
+### 公開範囲 (`visibility`) と共有先 (`audience`)
+
+`visibility` は `private` (既定)、`restricted`、`workspace` のどれかです。`restricted` では、`POST` と `PATCH` の `audience` に `{ "users": [ユーザー名], "roles": [ロールの表示名] }` を渡します。`expectedRoleIds` (`roles` と同じ順の ID) を付けると、名前が別のロールに移っていた場合に拒否します。合わせて 1 件以上 50 件以下で、作成者自身の指定は取り除かれます。
+
+- `audience` は共有先の全体を置き換えます。`restricted` でない feed に送ると `400` です。
+- `restricted` でない feed を `restricted` にする `PATCH` には `audience` が必要です。`restricted` から他の値に変えると、共有先は消えます。
+- 検証エラーは `400` で、`fieldErrors` のキーは `audience` か `visibility` です。
+- 応答の `feed.audience` は作成者にだけ返ります。一覧の要約には含まれません。
+- 開けない人には、どの route も `404` を返します。
+
+### キーワードの条件 (`text`)
+
+`match` に `{"field": "text", "query": "..."}` を 1 つだけ指定できます (`query` は前後の空白を除いた 1〜200 文字)。`GET /api/feeds/schema` の `text` の条件は、使える場合は `indexLagMs` (保存が反映されるまでの時間) を、使えない場合は `unavailableCode` (`unsupported` / `rebuild-required` / `not-configured` / `unreachable`) と理由の文を返します。
+
+- 使えないサーバでの作成、定義の置き換え、preview は `400` (`VALIDATION_ERROR`) です。検索エンジンに接続できないときは `503` (`SERVICE_UNAVAILABLE`) で、`schema` は `200` のまま返します。どちらのエラーにも `error.keywordUnavailableCode` が付きます。
+- 保存済みの feed の `items` は、使えない場合は `200` で `items: []` と、該当する条件を示す `degraded` を返します。検索エンジンに接続できない場合や、検索の実行が失敗した場合は、`items` も `503` (`SERVICE_UNAVAILABLE`) になります。
+- 1 回の読み込みが調べる量には上限があるので、`items` が少ない、または空でも `nextCursor` が付くことがあります。続けて読んでください。
+- `since` で定期的に読むときは、最初の応答の `newestCursor` を保持し、`nextCursor` が無くなってから保存します。`degraded` や失敗した応答では、保存した値を進めません。
+- `definition` を含まない `PATCH` (名前、説明、公開範囲) は、検索を使えなくても成功します。
+
+### feed の更新
+
+`GET /api/feeds/{id}` が返す feed には `version` が付きます。`0` から始まり、更新のたびに 1 増える番号です。`PATCH /api/feeds/{id}` の任意の `version` にこの値を指定すると、読んだ後にほかの更新が無い場合にだけ更新します。
+
+- バージョンが一致しないときは `409` で、`error.code` は `FEED_VERSION_CONFLICT` です。何も書き込まず、`error.details.feed` に `version` を含む現在の feed を返します。
+- `version` を指定しない更新は常に適用され、今の内容を上書きします。CLI はこの動きです。MCP ツール `crowi_update_feed` も、`version` を渡さない限り同じです。
+- 変更する項目が無い body は、バージョンを確認せずに `200` を返します。
+- 通知の設定を変えても `version` は変わりません。
+
+### プレビューの件数
+
+`POST /api/feeds/preview` の最初のページ (`cursor` の無い要求) には `count: { "value", "capped" }` が付くことがあります。定義に当てはまり、自分が閲覧できるページの件数です。`value` は最大 `100` です。`capped: false` なら正確な件数です。`capped: true` は「少なくとも `value` 件」で、正確な件数は分からないので「`value` 件以上」と表示してください。1 回の要求が調べる量には上限があるため、キーワードを含む定義では `value` が `100` 未満でも `capped: true` になることがあります。数えられなかったときは `count` が付きません。0 件という意味ではありません。`GET /api/feeds/{id}/items` に `count` はありません。
+
+### 変更の合図
+
+feed が更新または削除されると、api は作った人の通知の接続に `{ "type": "feed-changed", "feedId": "..." }` を送ります。開いている編集画面が feed を読み直すための合図です。受け取るのは作った人だけで、中身は id だけです。配信は best-effort で、欠けることも重複することもあります。`REDIS_URL` を設定していない場合は、単一レプリカでも合図を送りません。その場合、Web の画面はウィンドウがフォーカスを得たとき、ネットワークが再接続したとき、再読み込みしたときに追い付きます。
+
+### feed のアップグレード
+
+`version` を含むバージョンへ上げるときは、api のプロセスをすべて止めてから、api と Web を同じバージョンにして起動してください。データの移行はありません。古いバージョンと新しいバージョンを同時に動かすと、次のことが起きます。
+
+- 古い api は `version` を知らないので、新しい Web からの保存を `400` で断ります (上げた後に再読み込みすれば直ります)。
+- 古い api が処理した更新は `version` が増えないので、後からの保存が `409` にならずに上書きすることがあります。
+- 古い api につながっている接続には、変更の合図が届きません。
+
 ## MCP ツール
 
 `/api/mcp` に接続したクライアントに現れるツールの一覧です。
@@ -208,6 +270,15 @@ Crowi の HTTP API のドキュメントは、稼働中のサーバ自身が配�
 | `crowi_propose_policy_restore` | 完了したページの権限の変更を元に戻す変更案を保存する (承認は人が Web で行う) | `pages:read` と `page-access:propose` |
 | `crowi_embed_html` | ページに埋め込む HTML を保存する | `attachments:write` |
 | `crowi_begin_attachment_upload` | 添付ファイル用の一時アップロード URL を発行する | `attachments:write` |
+| `crowi_describe_feed_schema` | feed の定義の文法と、このサーバで使える条件を返す | `feeds:read` |
+| `crowi_preview_feed` | 定義を保存せずに評価する | `feeds:read` と `pages:read` |
+| `crowi_create_feed` | feed を保存する | `feeds:write` |
+| `crowi_update_feed` | 自分の feed を変更する。`notify` で Slack への通知 (作成者のみ) か自分の Crowi の通知を変える | `feeds:write` (Slack の設定には `pages:read` も) |
+| `crowi_delete_feed` | 自分の feed を削除する | `feeds:write` |
+| `crowi_list_feeds` | 自分の feed と、自分が開ける共有の feed の一覧 | `feeds:read` |
+| `crowi_get_feed` | feed 1 件と定義を読む | `feeds:read` |
+| `crowi_read_feed` | feed のページを読む (`cursor` / `since` / `unread` / `body` / `changes`) | `feeds:read` と `pages:read` |
+| `crowi_mark_feed_read` | feed のページを既読にする (`pages` か `all`。`all` の続きは `cursor`) | `feeds:read` と `pages:read` |
 
 ### 添付ファイルのアップロード URL
 

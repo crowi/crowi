@@ -6,7 +6,7 @@
  * principle and stay local — centralise on the 3rd copy.
  */
 
-import type { Attachment, Notification, Page } from '@crowi/api-contract';
+import type { Attachment, FeedNotification, Page, PageNotification } from '@crowi/api-contract';
 
 /**
  * Build a minimal `Page` fixture (a list row: no revision, no grant).
@@ -57,12 +57,12 @@ export function makeAttachment(overrides: Partial<Attachment> = {}): Attachment 
  * The page reference the API serves for a notification whose target the
  * reader can no longer open (unreadable or deleted).
  */
-export const REDACTED_NOTIFICATION_TARGET: Notification['target'] = { _id: '', path: '', status: null };
+export const REDACTED_NOTIFICATION_TARGET: PageNotification['target'] = { _id: '', path: '', status: null };
 
 /**
  * Build a `Notification` fixture: a COMMENT by alice on `/docs/guide`.
  */
-export function makeNotification(overrides: Partial<Notification> = {}): Notification {
+export function makeNotification(overrides: Partial<PageNotification> = {}): PageNotification {
   return {
     _id: 'n-1',
     user: 'recipient',
@@ -72,6 +72,25 @@ export function makeNotification(overrides: Partial<Notification> = {}): Notific
     status: 'UNREAD',
     actionUsers: [{ _id: 'u-1', username: 'alice', name: 'Alice', email: 'alice@example.com', createdAt: '2026-05-01T00:00:00.000Z' }],
     createdAt: '2026-05-01T00:00:00.000Z',
+    ...overrides,
+  };
+}
+
+/**
+ * Build a feed `Notification` fixture: three new pages in the feed "Daily reports".
+ */
+export function makeFeedNotification(overrides: Partial<FeedNotification> = {}): FeedNotification {
+  return {
+    _id: 'n-feed-1',
+    user: 'recipient',
+    targetModel: 'Feed',
+    target: { _id: 'feed-1', name: 'Daily reports' },
+    action: 'FEED',
+    status: 'UNREAD',
+    actionUsers: [],
+    createdAt: '2026-05-01T00:00:00.000Z',
+    itemCount: 3,
+    truncated: false,
     ...overrides,
   };
 }

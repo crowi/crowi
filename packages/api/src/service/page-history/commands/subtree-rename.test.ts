@@ -13,6 +13,7 @@ import { pushRevisionForTest } from 'src/test/page-write-helpers';
 import { crowi, Fixture } from 'src/test/setup';
 import { RENAME_TREE_CONCURRENCY } from 'src/util/map-with-concurrency';
 import { runPageHistoryRepair } from 'src/util/page-history-repair';
+import * as searchIndex from 'src/util/page-search-index';
 import { deriveMemberKey, resumeSubtreeMemberCommand, settleSubtreeRootAfterMember, subtreeRenameCommand } from './subtree-rename';
 
 describe('service/page-history/commands/subtree-rename (RFC-0021 Phase 2c-2b)', () => {
@@ -112,7 +113,7 @@ describe('service/page-history/commands/subtree-rename (RFC-0021 Phase 2c-2b)', 
     return (await Page.findById(page._id)) as PageDocument;
   }
 
-  const run = (page: PageDocument, toPath: string, idempotencyKey = nextKey()) =>
+  const run = (page: PageDocument, toPath: string, idempotencyKey = nextKey(), createRedirectPage = false) =>
     subtreeRenameCommand(crowi, {
       page,
       pageId: page._id,
@@ -122,7 +123,7 @@ describe('service/page-history/commands/subtree-rename (RFC-0021 Phase 2c-2b)', 
       source: 'web',
       idempotencyKey,
       requestFingerprint: `fingerprint-${String(page._id)}-${toPath}`,
-      createRedirectPage: false,
+      createRedirectPage,
     });
 
   async function createSealedSubtreeState(root: PageDocument, child: PageDocument, destination: string, key: string) {
@@ -790,6 +791,42 @@ describe('service/page-history/commands/subtree-rename (RFC-0021 Phase 2c-2b)', 
     // member (root, child) = 1 + 2*2.
     expect(matchingFindOneCalls).toBe(5);
     expect(readModes).toEqual(new Array(5).fill('primary'));
+  });
+
+  test('indexes every moved member under its new path when stubs are left, and not a member that could not move', async () => {
+    const reindex = jest.spyOn(searchIndex, 'indexPageInSearchById').mockResolvedValue(undefined);
+    try {
+      const root = await createReadyPage('/subtree/reindex');
+      const moved = await createReadyPage('/subtree/reindex/moved');
+      const stuck = await createReadyPage('/subtree/reindex/stuck');
+      await createReadyPage('/subtree/reindex-to/stuck');
+      await run(root, '/subtree/reindex-to', nextKey(), true);
+      const indexed = reindex.mock.calls.map(([, id]) => id);
+      expect(indexed).toEqual(expect.arrayContaining([String(root._id), String(moved._id)]));
+      expect(indexed).not.toContain(String(stuck._id));
+    } finally {
+      reindex.mockRestore();
+    }
+  });
+
+  test('indexes a member the resumer finishes under its new path when a stub is left', async () => {
+    const root = await createReadyPage('/subtree/reindex-resume');
+    const child = await createReadyPage('/subtree/reindex-resume/child');
+    const { childDestination, childMember } = await createSealedSubtreeState(root, child, '/subtree/reindex-resumed', nextKey());
+    // A delivery that stopped between the enter and exit CAS of a move that leaves a stub.
+    await PageHistoryOperation.updateOne({ _id: childMember._id }, { $set: { createRedirect: true } });
+    await Page.updateOne(
+      { _id: child._id },
+      { $set: { path: childDestination, status: STATUS_RENAMING, historyTransition: { operationId: childMember.operationId, kind: 'rename' } } },
+    );
+    const member = await PageHistoryOperation.findById(childMember._id).orFail();
+    const reindex = jest.spyOn(searchIndex, 'indexPageInSearchById').mockResolvedValue(undefined);
+    try {
+      expect(await resumeSubtreeMemberCommand(crowi, member)).toBe('resumed');
+      expect(reindex.mock.calls.map(([, id]) => id)).toEqual([String(child._id)]);
+    } finally {
+      reindex.mockRestore();
+    }
   });
 
   test('AC-5: a resend after the child page already sits at its destination resumes from the durable member row', async () => {

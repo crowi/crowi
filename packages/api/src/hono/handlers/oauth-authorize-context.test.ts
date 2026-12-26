@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 
+import { EXTERNAL_SCOPE_CHOICES } from '@crowi/api-contract';
 import Debug from 'debug';
 import { Types } from 'mongoose';
 import type { UserDocument } from 'src/models/user';
@@ -23,6 +24,8 @@ const CLI_REDIRECT = 'http://127.0.0.1:51234/callback';
 const CLAUDE = claudeAi.client_id;
 const CLAUDE_REDIRECT = claudeAi.redirect_uris[0];
 const BOTH = ['pages:read', 'pages:write', 'attachments:write'];
+const READ_CHOICE = [...EXTERNAL_SCOPE_CHOICES.read];
+const READ_WRITE_CHOICE = [...EXTERNAL_SCOPE_CHOICES.read_write];
 const OPEN: ExternalOAuthPolicy = { enabled: true, allowedHosts: ['claude.ai'], scopeCap: 'read_write' };
 const STALE = { error: 'invalid_request', error_description: 'The authorization request is no longer valid' };
 const UNKNOWN = { error: 'invalid_client', error_description: 'Unknown client' };
@@ -263,31 +266,31 @@ describe('OAuth authorization context (/api/oauth/authorize)', () => {
       client: { clientId: CLAUDE, name: 'Claude', metadataHost: 'claude.ai', external: true, trusted: false },
       redirectTarget: 'https://claude.ai',
       resource: MCP,
-      scopes: BOTH,
+      scopes: READ_WRITE_CHOICE,
       scopeChoice: { options: ['read', 'read_write'], preselect: 'read_write' },
     });
-    const chosen = await approve(readOnly.handle, readOnly.cookie, 'pages:read');
-    expect([...((await codeRow(chosen))?.scopes ?? [])]).toEqual(['pages:read']);
-    expect((await exchange(chosen, verifier, CLAUDE, CLAUDE_REDIRECT)).body.scope).toBe('pages:read');
+    const chosen = await approve(readOnly.handle, readOnly.cookie, READ_CHOICE.join(' '));
+    expect([...((await codeRow(chosen))?.scopes ?? [])]).toEqual(READ_CHOICE);
+    expect((await exchange(chosen, verifier, CLAUDE, CLAUDE_REDIRECT)).body.scope).toBe('pages:read feeds:read');
 
     const omitted = await open(claudeRequest());
-    expect([...((await codeRow(await approve(omitted.handle, omitted.cookie)))?.scopes ?? [])]).toEqual(BOTH);
+    expect([...((await codeRow(await approve(omitted.handle, omitted.cookie)))?.scopes ?? [])]).toEqual(READ_WRITE_CHOICE);
 
     const retried = await open(claudeRequest());
-    for (const scope of ['pages:write', 'unknown']) {
+    for (const scope of ['pages:write', 'pages:read pages:write', 'unknown']) {
       const res = await approve(retried.handle, retried.cookie, scope);
       expect([scope, res.status, res.body.error]).toEqual([scope, 400, 'invalid_scope']);
     }
-    expect((await approve(retried.handle, retried.cookie, 'pages:read pages:write attachments:write')).status).toBe(200);
+    expect((await approve(retried.handle, retried.cookie, READ_WRITE_CHOICE.join(' '))).status).toBe(200);
 
     const writeRequest = await open(claudeRequest({ scope: 'pages:write' }));
-    expect(writeRequest.res.body.scopes).toEqual(BOTH);
-    expect((await approve(writeRequest.handle, writeRequest.cookie, 'pages:read')).status).toBe(200);
+    expect(writeRequest.res.body.scopes).toEqual(['pages:read', 'pages:write', 'attachments:write', 'feeds:read']);
+    expect((await approve(writeRequest.handle, writeRequest.cookie, READ_CHOICE.join(' '))).status).toBe(200);
 
     await savePolicy({ scopeCap: 'read' });
     const capped = await open(claudeRequest());
     expect(capped.res.body.scopeChoice).toEqual({ options: ['read'], preselect: 'read' });
-    const widened = await approve(capped.handle, capped.cookie, 'pages:read pages:write attachments:write');
+    const widened = await approve(capped.handle, capped.cookie, READ_WRITE_CHOICE.join(' '));
     expect([widened.status, widened.body.error]).toEqual([400, 'invalid_scope']);
   });
 
@@ -329,8 +332,8 @@ describe('OAuth authorization context (/api/oauth/authorize)', () => {
     await connectClaude();
     const lowered = await open(claudeRequest());
     await savePolicy({ scopeCap: 'read' });
-    const res = await approve(lowered.handle, lowered.cookie, 'pages:read pages:write attachments:write');
-    expect([...((await codeRow(res))?.scopes ?? [])]).toEqual(['pages:read']);
+    const res = await approve(lowered.handle, lowered.cookie, READ_WRITE_CHOICE.join(' '));
+    expect([...((await codeRow(res))?.scopes ?? [])]).toEqual(READ_CHOICE);
   });
 
   it('context creation admits a first-seen or pending client and answers unusable and unavailable ones', async () => {
@@ -422,7 +425,7 @@ describe('OAuth authorization context (/api/oauth/authorize)', () => {
     await connectClaude();
     const { verifier, challenge } = pkce();
     const consent = await open(claudeRequest({ code_challenge: challenge }));
-    const tokens = await exchange(await approve(consent.handle, consent.cookie, 'pages:read'), verifier, CLAUDE, CLAUDE_REDIRECT);
+    const tokens = await exchange(await approve(consent.handle, consent.cookie, READ_CHOICE.join(' ')), verifier, CLAUDE, CLAUDE_REDIRECT);
     expect(tokens.status).toBe(200);
 
     const path = `${PAGE_PREFIX}existing`;

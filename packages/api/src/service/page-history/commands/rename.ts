@@ -10,6 +10,7 @@ import { hasOperationCompletionEvidence, type StrandedTransitionAction } from '.
 import { type PageTransitionOutcome, runPageTransition } from '../transition';
 import type { UserDocument } from 'src/models/user';
 import { systemPageCreation } from 'src/service/page-authorization-write';
+import { indexPageInSearchById } from 'src/util/page-search-index';
 
 /**
  * RFC-0021 Phase 2c-2a — rename as a history-producing command.
@@ -242,6 +243,9 @@ export async function renamePageCommand(crowi: Crowi, input: RenamePageCommandIn
     // leave search and backlinks pointing at the old path.
     if (!redirectCreated) {
       pageEvent.emit('update', outcome.page, input.user);
+    } else {
+      // A move keeps `updatedAt`, so the index has to learn the new path for keyword search to find the Page under it.
+      crowi.trackSideEffect(indexPageInSearchById(crowi, String(input.page._id)));
     }
     return { ...outcome, redirectCreated };
   }

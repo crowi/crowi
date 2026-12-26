@@ -14,9 +14,13 @@
 import { type SearchDriverEntry, adminSearchRoutes } from '@crowi/api-contract';
 
 import type Crowi from 'src/crowi';
+import { type FeedKeywordAvailability, getFeedKeywordAvailability } from 'src/service/feed-search';
 
 import type { CrowiRouteApp } from '../../app';
 import { createJwtAdminRequired } from '../../middleware/admin';
+
+const toKeywordFeeds = (availability: FeedKeywordAvailability) =>
+  availability.available ? availability : { available: false, unavailableCode: availability.reason };
 
 export const registerAdminSearchRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   app.use('/admin/search/*', createJwtAdminRequired(crowi));
@@ -51,12 +55,16 @@ export const registerAdminSearchRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
       };
     });
 
-    return c.json(
-      {
-        active: activeName && activePlugin ? { driverName: activeName, pluginName: activePlugin, supportsRebuild: activeSupportsRebuild } : null,
-        drivers,
-      },
-      200,
-    );
+    const active =
+      activeName && activePlugin
+        ? {
+            driverName: activeName,
+            pluginName: activePlugin,
+            supportsRebuild: activeSupportsRebuild,
+            keywordFeeds: toKeywordFeeds(await getFeedKeywordAvailability(activeDriver)),
+          }
+        : null;
+
+    return c.json({ active, drivers }, 200);
   });
 };

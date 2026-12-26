@@ -14,6 +14,7 @@
  * runtime shape without `@crowi/api` having to be built before
  * `@crowi/api-contract`.
  */
+import { randomUUID } from 'node:crypto';
 import type { Context, Next } from 'hono';
 import { requestId } from 'hono/request-id';
 import { Types } from 'mongoose';
@@ -27,6 +28,7 @@ import { createMongooseBacklinkRepository } from '../repository/mongoose/backlin
 import { createMongooseBookmarkRepository } from '../repository/mongoose/bookmark-repository';
 import { createMongooseCommentEffects } from '../adapters/mongoose/comment-effects';
 import { createMongooseCommentRepository, toCommentRow } from '../repository/mongoose/comment-repository';
+import { createMongooseFeedRepository } from '../repository/mongoose/feed-repository';
 import { createMongooseLikeRepository } from '../repository/mongoose/like-repository';
 import { createMongooseMemberListRepository } from '../repository/mongoose/member-list-repository';
 import { createMongoosePageRepository } from '../repository/mongoose/page-repository';
@@ -41,11 +43,23 @@ import { createCreatorPageListService } from '../service/creator-page-list';
 import { createPageAutocompleteService } from '../service/page-autocomplete';
 import { createPageChildrenService } from '../service/page-children';
 import { createFederatedHandoffStore } from '../service/federated-handoff';
+import { createFeedServices } from '../service/feed';
+import { createFeedChangeSignal } from '../service/feed-change-signal';
+import { createFeedNotificationServices } from '../service/feed-notification';
+import { createFeedDeliveryServices } from '../service/feed-delivery';
+import { isPageReadableByEveryone } from '../plugin/plugin-context';
+import { createMongooseFeedDeliveryRepository } from '../repository/mongoose/feed-delivery-repository';
+import { createMongooseFeedNotificationPrefRepository } from '../repository/mongoose/feed-notification-pref-repository';
+import { createMongooseFeedNotificationRepository } from '../repository/mongoose/feed-notification-repository';
+import { createPageReadServices } from '../service/page-read';
+import { createMongoosePageReadRepository } from '../repository/mongoose/page-read-repository';
+import { registerPageReadRoutes } from './handlers/page-read';
 import { createMemberListService } from '../service/member-list';
 import { requireRevisionReaderSnapshot } from '../service/page-access/revision-reachability';
 import { createPageCommentsService } from '../service/page-comments-read';
 import { createLikersService, createSeenUsersLister, createSeenUsersService, createWatchStatusService } from '../service/page-relations-read';
 import { createPathListService } from '../service/page-list';
+import { createPageChangeViewService } from '../service/page-change-view';
 import { createPageViewService, type RecordRecentlyViewedPage } from '../service/page-view';
 import { createRevisionDetailService, createRevisionsByIdsService } from '../service/revision-detail';
 import { createRevisionListService } from '../service/revision-list';
@@ -53,7 +67,7 @@ import { createUserPageService } from '../service/user-page';
 import { createUserPageListServices } from '../service/user-page-list';
 import type { ComputeRevisionRenderArtifacts } from '../service/revision-render-artifacts';
 import { createAuthRegistrationTerminal } from '../services/auth-registration';
-import { computeRevisionRenderArtifactsAsync } from '../util/page-response';
+import { computeRevisionRenderArtifactsAsync, resolvePendingRenderNodes } from '../util/page-response';
 import { resolveRedisKeyspaceIfEnabled } from '../util/redis-keyspace';
 import { createHonoApp, createJwtAuth } from './app';
 import { registerAccessTokenRoutes } from './handlers/access-token';
@@ -68,6 +82,7 @@ import { registerAdminArtifactRoutes } from './handlers/admin/artifact';
 import { registerAdminAuthRoutes } from './handlers/admin/auth';
 import { registerAdminAuthProvidersRoutes } from './handlers/admin/auth-providers';
 import { registerAdminAuthTestSignInRoutes } from './handlers/admin/auth-test-sign-in';
+import { registerAdminFeedDeletionRoutes } from './handlers/admin/feed-deletion';
 import { registerAdminMailRoutes } from './handlers/admin/mail';
 import { registerPageDeletionRoutes } from './handlers/admin/page-deletion';
 import { registerAdminPasswordSignInRoutes } from './handlers/admin/password-sign-in';
@@ -100,6 +115,9 @@ import { registerDraftRoutes } from './handlers/draft';
 import { registerEmailChangeRoutes } from './handlers/email-change';
 import { registerFederatedAuthRoutes } from './handlers/federated-auth';
 import { registerFederatedRegistrationRoutes } from './handlers/federated-registration';
+import { registerFeedRoutes } from './handlers/feed';
+import { registerFeedNotificationRoutes } from './handlers/feed-notification';
+import { registerFeedSlackRoutes } from './handlers/feed-slack';
 import { registerHealthRoutes } from './handlers/health';
 import { registerInstallerRoutes } from './handlers/installer';
 import { registerInviteAcceptRoutes } from './handlers/invite-accept';
@@ -130,7 +148,8 @@ import { createAstNegotiation } from './middleware/ast-negotiation';
 import { createCors } from './middleware/cors';
 import { createRequestScope, REQUEST_ID_HEADER } from './middleware/request-scope';
 import { createSecurityHeaders } from './middleware/security-headers';
-import { createPageListAccessAuthorizer, createPageListReadAuthorizer } from '../adapters/mongoose/page-list-read-authorizer';
+import { createFeedRoleReader } from '../adapters/mongoose/feed-role-reader';
+import { createFeedSearchViewer, createPageListAccessAuthorizer, createPageListReadAuthorizer } from '../adapters/mongoose/page-list-read-authorizer';
 import { createBookmarkCandidateReadAuthorizer } from '../adapters/mongoose/page-candidate-read-authorizer';
 import { createPageReadAuthorizer } from '../adapters/mongoose/page-read-authorizer';
 import { createPageCommentAuthorizer, createPageCommentDeleteAuthorizer } from '../adapters/mongoose/page-comment-authorizer';
@@ -140,6 +159,7 @@ import { createPageCommentDeleteService, createPageCommentWriteService } from 's
 import { autoWatchPage } from 'src/util/auto-watch';
 import { createPageSeenWriteService } from 'src/service/page-seen-write';
 import { createWatchStatusWriteService } from 'src/service/page-watch-write';
+import { createPageChangeViewAuthorizer } from '../adapters/mongoose/page-change-view-authorizer';
 import { createPageRevisionReadAuthorizer } from '../adapters/mongoose/revision-list-authorizer';
 
 export type { CrowiHonoBindings } from './app';
@@ -326,7 +346,8 @@ export const buildHonoApp = (crowi: Crowi) => {
   const seenRepository = createMongooseSeenRepository(crowi.model('Seen'));
   const watcherRepository = createMongooseWatcherRepository(crowi.model('Watcher'));
   const activityRepository = createMongooseActivityRepository(crowi.model('Activity'));
-  const pageRepository = createMongoosePageRepository(crowi.model('Page'));
+  const pageRepository = createMongoosePageRepository(crowi.model('Page'), crowi);
+  const pageReadRepository = createMongoosePageReadRepository(crowi.model('PageRead'), crowi.model('PageReadBaseline'));
   const pageListReadAuthorizer = createPageListReadAuthorizer(crowi);
   const commentRepository = createMongooseCommentRepository(crowi.model('Comment'));
   const bookmarkRepository = createMongooseBookmarkRepository(crowi.model('Bookmark'));
@@ -415,6 +436,12 @@ export const buildHonoApp = (crowi: Crowi) => {
     listRevisions: createRevisionListService({ authorizer: pageRevisionReadAuthorizer, revisions: revisionRepository }),
     getRevision: createRevisionDetailService({ authorizer: pageRevisionReadAuthorizer, revisions: revisionRepository, computeRenderArtifacts }),
     getRevisionsByIds: createRevisionsByIdsService({ authorizer: pageRevisionReadAuthorizer, revisions: revisionRepository }),
+    getPageChangeView: createPageChangeViewService({
+      authorizer: createPageChangeViewAuthorizer(crowi),
+      revisions: revisionRepository,
+      computeRenderArtifacts,
+      resolvePendingRenderNodes: (storedAst, actor, pageId) => resolvePendingRenderNodes(crowi, storedAst, actor, pageId),
+    }),
   });
   // RFC-0021 Phase 3 — registered between revision and page so it reuses the
   // `/pages/*` auth apply revision installs, and so its `{pageId}/history` path
@@ -482,8 +509,13 @@ export const buildHonoApp = (crowi: Crowi) => {
     },
     writes,
   );
+  const withPageRead = registerPageReadRoutes(
+    withPage,
+    crowi,
+    createPageReadServices({ authorizer: pageListReadAuthorizer, pages: pageRepository, reads: pageReadRepository }),
+  );
   // A Page's access policy rides on the same `/pages/*` JWT apply.
-  const withPageAccess = registerPageAccessRoutes(withPage, crowi);
+  const withPageAccess = registerPageAccessRoutes(withPageRead, crowi);
   const withBatchMove = registerBatchMoveRoutes(withPageAccess, crowi);
   const withBatchMoveReverse = registerBatchMoveReverseRoute(withBatchMove, crowi);
   const withPagePreview = registerPagePreviewRoutes(withBatchMoveReverse, crowi);
@@ -538,17 +570,73 @@ export const buildHonoApp = (crowi: Crowi) => {
   // the literal path itself, same single-route install pattern as
   // `/users/autocomplete`. No rate limit.
   const withSearch = registerSearchRoutes(withEmbeddedArtifact, crowi);
+  // RFC-0027 — customized feeds. Shares the Page repository instance: caller access finds each row's evidence in it.
+  const feedRepository = createMongooseFeedRepository(crowi.model('Feed'));
+  const feedNotificationRepository = createMongooseFeedNotificationRepository(crowi.model('FeedNotification'));
+  const feedServices = createFeedServices({
+    feeds: feedRepository,
+    feedNotifications: feedNotificationRepository,
+    pages: pageRepository,
+    users: userRepository,
+    authorizer: pageListReadAuthorizer,
+    access: pageListAccessAuthorizer,
+    reads: pageReadRepository,
+    revisions: revisionRepository,
+    relations: { likes: likeRepository, seen: seenRepository },
+    roleReader: createFeedRoleReader(crowi),
+    search: { getDriver: () => crowi.getSearcher(), resolveViewer: createFeedSearchViewer() },
+    signal: createFeedChangeSignal(crowi),
+  });
+  const feedDeliveryShared = {
+    feeds: feedRepository,
+    settings: feedNotificationRepository,
+    users: userRepository,
+    revisions: revisionRepository,
+    readUserLang: async (userId: string): Promise<string | null> =>
+      (await crowi.model('User').findById(userId).select('lang').lean<{ lang?: string | null }>().exec())?.lang ?? null,
+    evaluate: feedServices.evaluateFeedForDelivery,
+    isReadableByEveryone: (pageId: string) => isPageReadableByEveryone(crowi, pageId),
+    getSlackDriver: () => crowi.pluginRegistries?.feedDigest?.get('slack') ?? null,
+    getSlackChannelDirectory: () => crowi.pluginRegistries?.feedChannel?.get('slack') ?? null,
+    roleReader: createFeedRoleReader(crowi),
+    baseUrl: () => crowi.getBaseUrl(),
+  };
+  const feedDeliveryRepository = createMongooseFeedDeliveryRepository(crowi.model('FeedDelivery'));
+  const feedNotificationPrefRepository = createMongooseFeedNotificationPrefRepository(crowi.model('FeedNotificationPref'));
+  const feedNotificationServices = createFeedNotificationServices({
+    ...feedDeliveryShared,
+    prefs: feedNotificationPrefRepository,
+    deliveries: feedDeliveryRepository,
+  });
+  crowi.feedDeliveryServices = createFeedDeliveryServices({
+    ...feedDeliveryShared,
+    deliveries: feedDeliveryRepository,
+    prefs: feedNotificationPrefRepository,
+    notifications: {
+      createFeedDigest: async ({ userId, ...input }) => String((await crowi.model('Notification').createFeedDigest({ ...input, user: userId }))._id),
+      removeFeedDigest: ({ id, userId }) => crowi.model('Notification').removeFeedDigest({ id, user: userId }),
+      createFeedPaused: async ({ userId, ...input }) => {
+        await crowi.model('Notification').createFeedPaused({ ...input, user: userId });
+      },
+    },
+    now: () => new Date(),
+    leaseOwner: randomUUID(),
+  });
+  const withFeedRoutes = registerFeedRoutes(withSearch, crowi, feedServices, feedNotificationServices);
+  const withFeedNotification = registerFeedNotificationRoutes(withFeedRoutes, feedNotificationServices);
+  const withFeed = registerFeedSlackRoutes(withFeedNotification, crowi, { feedServices });
   // Batch 8 — adminCrypto. Two literal paths under `/admin/crypto/*`,
   // admin-only (first time `createJwtAdminRequired` lands on Hono).
-  const withAdminCrypto = registerAdminCryptoRoutes(withSearch, crowi);
+  const withAdminCrypto = registerAdminCryptoRoutes(withFeed, crowi);
   const withPageDeletion = registerPageDeletionRoutes(withAdminCrypto, crowi);
+  const withAdminFeedDeletion = registerAdminFeedDeletionRoutes(withPageDeletion, crowi, feedServices, feedNotificationServices);
   // Batch 9 — the 8 admin sub-contracts (app / auth / security / mail /
   // storage / search / users / plugins). Each handler installs
   // `createJwtAdminRequired(crowi)` broadly on its `/admin/<sub>/*`
   // prefix + the bare `/admin/<sub>` path. No prefix overlap between
   // sub-contracts (every one owns a distinct second-segment literal),
   // so the broad apply pattern is safe.
-  const withAdminApp = registerAdminAppRoutes(withPageDeletion, crowi);
+  const withAdminApp = registerAdminAppRoutes(withAdminFeedDeletion, crowi);
   const withAdminAuth = registerAdminAuthRoutes(withAdminApp, crowi);
   const withAdminPasswordSignIn = registerAdminPasswordSignInRoutes(withAdminAuth, crowi);
   const withAdminAuthProviders = registerAdminAuthProvidersRoutes(withAdminPasswordSignIn, crowi);
@@ -580,7 +668,7 @@ export const buildHonoApp = (crowi: Crowi) => {
   // The Web approval of those plans shares their auth and body limit and runs on the same dispatcher as the admin routes.
   const withAccessChangeApproval = registerAccessChangeApprovalRoutes(withAccessChangePlans, crowi, adminAuthorizationDispatcher);
   const withAccessChangeRestore = registerAccessChangeRestoreRoutes(withAccessChangeApproval, crowi);
-  const withNotification = registerNotificationRoutes(withAccessChangeRestore, crowi);
+  const withNotification = registerNotificationRoutes(withAccessChangeRestore, crowi, feedDeliveryShared.roleReader);
 
   // RFC-0011 — built-in MCP server. `/mcp` is a normal Hono route (not a
   // WS upgrade), so it is attached here alongside the other handler

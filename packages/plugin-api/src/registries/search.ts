@@ -79,6 +79,29 @@ export interface SearchQueryGrants {
 }
 
 /**
+ * A position in the `updatedAtDesc` order. Positions compare by `updatedAt`
+ * (epoch milliseconds) and then by `id`, both descending.
+ */
+export interface SearchPosition {
+  /** UTC ISO-8601 instant with millisecond precision. */
+  updatedAt: string;
+  /** Lowercase 24 hex page id. */
+  id: string;
+}
+
+export interface SearchDriverCapabilities {
+  /** The driver serves `sort: 'updatedAtDesc'`. */
+  timeSort?: boolean;
+  /**
+   * How long a saved page may take to show up in the time-sorted sequence.
+   * Omitted means 0.
+   */
+  indexLagMs?: number;
+  /** Why `timeSort` is not available, for operator-facing guidance only. */
+  timeSortUnavailableReason?: 'rebuild-required' | 'not-configured';
+}
+
+/**
  * Search request. Intentionally minimal in v2.0 — query string + paging
  * + optional filters. Richer queries (faceting, highlighting, custom
  * scoring) are deferred to a future RFC.
@@ -106,6 +129,28 @@ export interface SearchQuery {
   authorization?: SearchAuthorizationFilter;
   /** Page-type / metadata filters. */
   grants?: SearchQueryGrants;
+  /**
+   * `'updatedAtDesc'` asks for matches newest first, walked by position
+   * instead of by page number. Only sent to a driver whose
+   * {@link SearchDriver.capabilities} reports `timeSort`. In this mode:
+   *
+   * - `page` is ignored, `total` carries no meaning (0), and hits carry no
+   *   `score` or `snippet`.
+   * - Only pages with a stored update time are returned, at or below
+   *   `updatedAtMax`, and strictly older than `after`.
+   * - `limit` (default 50, maximum 200) is the largest number of hits
+   *   returned. A full page sets `next` to its last hit. A driver that
+   *   stops at its own scan limit with more left to examine sets `next` to
+   *   the last position it examined, possibly with no hits. Otherwise the
+   *   sequence has ended and there is no `next`.
+   *
+   * Omitted or `'relevance'` is the ordinary ranked search.
+   */
+  sort?: 'relevance' | 'updatedAtDesc';
+  /** Return positions strictly older than this one (`updatedAtDesc` only). */
+  after?: SearchPosition;
+  /** Inclusive upper bound of `updatedAt` (`updatedAtDesc` only). */
+  updatedAtMax?: string;
 }
 
 export interface SearchHit {
@@ -119,6 +164,8 @@ export interface SearchHit {
   snippet?: string;
   /** Driver-specific relevance score; higher is better. */
   score?: number;
+  /** The page's update time as the driver saw it (`updatedAtDesc` only). */
+  updatedAt?: string;
 }
 
 export interface SearchHits {
@@ -138,6 +185,8 @@ export interface SearchHits {
    * omit it. Surfaced under `meta.took` on the API response.
    */
   took?: number;
+  /** Where to continue from (`updatedAtDesc` only). Absent at the end of the sequence. */
+  next?: SearchPosition;
 }
 
 /**
@@ -173,7 +222,14 @@ export interface SearchDriver {
    */
   supportsAuthorizationFilter?: boolean;
 
-  /** Run a search query and return hits ordered by relevance. */
+  /**
+   * Optional: what `query` supports beyond ranked search. A driver that omits
+   * it, or omits `timeSort`, is never sent `sort: 'updatedAtDesc'`. Rejects
+   * when the check itself fails.
+   */
+  capabilities?(): Promise<SearchDriverCapabilities>;
+
+  /** Run a search query and return hits ordered by relevance, or newest first (`sort: 'updatedAtDesc'`). */
   query(q: SearchQuery): Promise<SearchHits>;
 
   /**

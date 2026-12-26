@@ -11,7 +11,7 @@
  * row `{ name, method, path, ... }`, so adding a tool is one row, not a
  * new code path (RFC-0011 §8). Three request shapes are supported:
  *   - **query** tools (GET): the validated input becomes the query bag.
- *   - **body** tools (POST/PUT/DELETE): the validated input becomes the
+ *   - **body** tools (POST/PUT/PATCH/DELETE): the validated input becomes the
  *     JSON body.
  *   - **path-param** tools: one or more input fields are spliced into the
  *     route path (e.g. `/pages/{page_id}/revisions`) and the remainder
@@ -30,6 +30,7 @@ import { accessPlanTools, PLAN_TOOL_SENTENCE } from './tools/access-plans';
 import { accessRestoreTools } from './tools/access-restore';
 import { attachmentTools } from './tools/attachment';
 import { batchMoveTools } from './tools/batch-move';
+import { feedTools } from './tools/feed';
 import { pageTools } from './tools/page';
 import { guidelinesTools } from './tools/guidelines';
 import { searchTools } from './tools/search';
@@ -99,23 +100,61 @@ ${canUploadFiles ? EMBED_AVAILABLE : EMBED_NOT_AVAILABLE}
 
 Visibility (\`grant\` on create): 1 = public, 2 = restricted, 3 = specified users,
 4 = owner only. Omit to default to public. The grant is the new page's initial
-visibility, set when it is created. ${PLAN_TOOL_SENTENCE}`;
+visibility, set when it is created. ${PLAN_TOOL_SENTENCE}
+
+Feeds (saved page conditions, evaluated under the reader's own access):
+- Work describe → preview → create: crowi_describe_feed_schema, then
+  crowi_preview_feed (saves nothing), then crowi_create_feed.
+- \`viewer: true\` resolves to whoever reads the feed, so one feed shows each
+  reader different pages.
+- A \`text\` condition (one keyword, in \`match\` only) works only if the
+  server's search driver supports it; crowi_describe_feed_schema answers that.
+  Results stay newest first, and a search engine may show a saved or renamed
+  page only after its index lag.
+- A response may hold few or no items and still carry \`nextCursor\`; follow
+  it. A 503 means the pages could not be read, not that none matched.
+- \`createdAt\` is when the page draft was first opened, not when it was
+  published.
+- To poll, keep the \`newestCursor\` of the first page, follow \`nextCursor\`
+  with the same \`since\` until it is absent, then use the kept value as the
+  next \`since\`.
+- crowi_read_feed takes \`unread\`, \`body\` and \`changes\`; reading marks nothing
+  read, crowi_mark_feed_read does, when the user asks or agrees.
+- \`degraded\` lists clauses that could not be evaluated, so the result may not
+  match the whole definition.
+- \`author\` conditions can name roles: crowi_describe_feed_schema says whether
+  they are available and which roles you can select (by default only your own).
+- Role membership is read on every evaluation: a change applies from the next
+  read from the start, and \`since\` does not backfill it.
+- In a shared feed, role names are shown only to readers who can select them,
+  but readers may infer role membership from the authors of matching pages.`;
 
 /** How a tool's validated input is turned into a dispatch request. */
 export type ToolKind = 'query' | 'body';
+
+type ResultMapper = (body: unknown, args: Record<string, unknown>) => McpToolResult;
+type ResultComposer = (body: unknown, args: Record<string, unknown>, dispatch: Dispatch) => Promise<McpToolResult>;
+
+/**
+ * How a tool turns the route's JSON answer into its result; both forms are handed the input the call was made with.
+ * `compose` is for a tool that adds what other routes answer, and is used instead of `resultMapper`.
+ */
+type ResultShaping = { resultMapper: ResultMapper; compose?: undefined } | { resultMapper?: ResultMapper; compose: ResultComposer };
 
 /**
  * A single tool definition. The dispatched route is `method path` (bare,
  * no `/api`); the route enforces scope, so the `scope` field here is
  * documentation only (it is never re-checked in the MCP layer).
  */
-export interface ToolDescriptor {
+export type ToolDescriptor = ToolDescriptorFields & ResultShaping;
+
+interface ToolDescriptorFields {
   /** MCP tool name, `crowi_<verb>_<noun>`. */
   name: string;
   /** Human + model-facing description. Documents revision_id etc. */
   description: string;
   /** HTTP method of the dispatched route. */
-  method: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH';
   /**
    * Route path with optional `{param}` placeholders filled from the
    * input (e.g. `/pages/{page_id}/revisions`). Placeholder fields are
@@ -130,13 +169,16 @@ export interface ToolDescriptor {
   schema: ZodRawShape | ZodObject;
   /**
    * Whether the non-path input becomes the query string (GET) or the
-   * JSON body (POST/PUT/DELETE).
+   * JSON body (POST/PUT/PATCH/DELETE).
    */
   kind: ToolKind;
   /** Scope the dispatched route requires (documentation only). */
   scope: string;
-  /** Map the dispatched route's JSON result into an MCP tool result. Also handed the validated input it was called with. */
-  resultMapper: (body: unknown, args: Record<string, unknown>) => McpToolResult;
+  /**
+   * Resolves the input with read-only dispatches before the route is picked. What it returns is the input of
+   * `routeFrom`, `requestFrom`, the dispatch and the result shaping; `errorMapper` gets the input as it was sent.
+   */
+  resolveInput?: (args: Record<string, unknown>, dispatch: Dispatch) => Promise<Record<string, unknown>>;
   /** Shapes a non-2xx result; handed the validated input (idempotencyKey included) so a failure can still return the caller's key. */
   errorMapper?: (err: ApiToolError, args: Record<string, unknown>) => McpToolResult;
   /**
@@ -155,20 +197,22 @@ export interface ToolDescriptor {
    * Returns `undefined` when the input carries nothing header-worthy (the
    * common case): no header is sent and nothing is removed from the body.
    * When it returns a value, `omitFromBody` names the input keys that were
-   * consumed into `headers` and must not also ride along in the JSON body /
-   * query — a header name never maps mechanically to a body field name, so
-   * the tool itself (not `server.ts`) is the one place that knows the
-   * correspondence.
+   * consumed into `headers`, or that the tool uses itself, and must not ride
+   * along in the JSON body / query — a header name never maps mechanically to
+   * a body field name, so the tool itself (not `server.ts`) is the one place
+   * that knows the correspondence.
    */
   requestFrom?: (args: Record<string, unknown>) => Readonly<{ headers: Record<string, string>; omitFromBody: readonly string[] }> | undefined;
   /**
    * A tool with request variants (a create that may instead resume or cancel an accepted creation by id, a move that
    * may instead be previewed) picks the route from its validated input. `undefined` keeps `method` / `path`; a
    * variant's `path` may carry `{param}` placeholders, filled from the input like `path`. A variant sends no body
-   * unless it names the input fields its body carries (`body`). A variant that the input does not form throws an
-   * `ApiToolError`.
+   * unless it names the input fields its body carries (`body`) or gives the body itself (`json`, which wins). A
+   * variant that the input does not form throws an `ApiToolError`.
    */
-  routeFrom?: (args: Record<string, unknown>) => Readonly<{ method: ToolDescriptor['method']; path: string; body?: readonly string[] }> | undefined;
+  routeFrom?: (
+    args: Record<string, unknown>,
+  ) => Readonly<{ method: ToolDescriptorFields['method']; path: string; body?: readonly string[]; json?: unknown }> | undefined;
   /** A tool that reads a page's body names the page it read from the route's answer, so its editor can be told. */
   readsPageBody?: (body: unknown) => string | null;
 }
@@ -235,6 +279,7 @@ export const buildMcpServer = (ctx: McpServerContext): McpServer => {
     ...accessPlanTools,
     ...accessRestoreTools,
     ...guidelinesTools,
+    ...feedTools,
   ];
 
   for (const tool of descriptors) {
@@ -249,10 +294,11 @@ export const buildMcpServer = (ctx: McpServerContext): McpServer => {
       if (tool.idempotencyKey === 'optional' && args.idempotencyKey === undefined) args.idempotencyKey = `mcp-${randomUUID()}`;
       const { errorMapper } = tool;
       const call = async (): Promise<McpToolResult> => {
-        const route = tool.routeFrom?.(args);
-        // A copy: the body fields removed below must stay in `args` for `resultMapper`.
-        const { path, rest } = splicePathParams(route?.path ?? tool.path, { ...args });
-        const requestInfo = tool.requestFrom?.(args);
+        const resolved = tool.resolveInput ? await tool.resolveInput(args, ctx.dispatch) : args;
+        const route = tool.routeFrom?.(resolved);
+        // A copy: the body fields removed below must stay in `resolved` for the result shaping.
+        const { path, rest } = splicePathParams(route?.path ?? tool.path, { ...resolved });
+        const requestInfo = tool.requestFrom?.(resolved);
         if (requestInfo) {
           for (const key of requestInfo.omitFromBody) {
             delete rest[key];
@@ -264,16 +310,14 @@ export const buildMcpServer = (ctx: McpServerContext): McpServer => {
         }
         let sent = init;
         if (route && tool.kind !== 'query') {
-          // A variant's body carries only the fields it names; a variant that names none sends no body.
+          // A variant's body is the value it gives, else only the fields it names; a variant with neither sends no body.
           const fields = route.body;
-          sent = {
-            ...init,
-            json: fields ? Object.fromEntries(fields.filter((field) => rest[field] !== undefined).map((field) => [field, rest[field]])) : undefined,
-          };
+          const named = fields ? Object.fromEntries(fields.filter((field) => rest[field] !== undefined).map((field) => [field, rest[field]])) : undefined;
+          sent = { ...init, json: route.json !== undefined ? route.json : named };
         }
         const body = await ctx.dispatch(route?.method ?? tool.method, path, sent);
         if (tool.readsPageBody && ctx.onPageRead) notifyPageRead(tool.readsPageBody, ctx.onPageRead, body);
-        return tool.resultMapper(body, args);
+        return tool.compose ? tool.compose(body, resolved, ctx.dispatch) : tool.resultMapper(body, resolved);
       };
       const guarded = tool.mapUnexpectedError
         ? () =>

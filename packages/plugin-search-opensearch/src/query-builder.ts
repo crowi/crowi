@@ -30,7 +30,7 @@
  *     `path.raw` regex / prefix queries.
  */
 
-import type { SearchAuthorizationFilter, SearchPageType, SearchQueryGrants, SearchQueryViewer } from '@crowi/plugin-api';
+import type { SearchAuthorizationFilter, SearchPageType, SearchPosition, SearchQueryGrants, SearchQueryViewer } from '@crowi/plugin-api';
 import type { ParsedSearchQuery } from './parse-query';
 
 // Page grant constants — mirror `packages/api/src/models/page.ts`.
@@ -178,20 +178,9 @@ const appendGrantFilter = (buckets: BoolBuckets, viewer?: SearchQueryViewer, aut
   buckets.filter.push(should.length > 0 ? { bool: { should, minimum_should_match: 1 } } : MATCH_NONE);
 };
 
-/**
- * Build the OpenSearch search request body. Returns an object suitable
- * for `client.search({ index, body })`.
- */
-export function buildSearchBody(params: BuildSearchBodyParams): {
-  from: number;
-  size: number;
-  sort: Array<Record<string, unknown>>;
-  track_total_hits: true;
-  highlight: Record<string, unknown>;
-  query: Record<string, unknown>;
-  _source: string[];
-} {
-  const { parsed, pathPrefix, viewer, authorization, grants, functionScore, from, size } = params;
+/** The keyword, path, type and authorization clauses shared by the ranked and the time-sorted search. */
+function buildSearchBool(params: Pick<BuildSearchBodyParams, 'parsed' | 'pathPrefix' | 'viewer' | 'authorization' | 'grants'>): BoolBuckets {
+  const { parsed, pathPrefix, viewer, authorization, grants } = params;
   const buckets = emptyBuckets();
 
   appendKeywords(buckets, parsed.keywords.positive, 'and', 'must');
@@ -221,7 +210,25 @@ export function buildSearchBody(params: BuildSearchBodyParams): {
 
   appendGrantFilter(buckets, viewer, authorization);
 
-  const baseQuery: Record<string, unknown> = { bool: pruneBool(buckets) };
+  return buckets;
+}
+
+/**
+ * Build the OpenSearch search request body. Returns an object suitable
+ * for `client.search({ index, body })`.
+ */
+export function buildSearchBody(params: BuildSearchBodyParams): {
+  from: number;
+  size: number;
+  sort: Array<Record<string, unknown>>;
+  track_total_hits: true;
+  highlight: Record<string, unknown>;
+  query: Record<string, unknown>;
+  _source: string[];
+} {
+  const { functionScore, from, size } = params;
+
+  const baseQuery: Record<string, unknown> = { bool: pruneBool(buildSearchBool(params)) };
 
   const query = functionScore
     ? {
@@ -250,6 +257,47 @@ export function buildSearchBody(params: BuildSearchBodyParams): {
     },
     query,
     _source: ['path', 'bookmark_count', 'username', 'grant'],
+  };
+}
+
+export interface BuildTimeSortedSearchBodyParams extends Pick<BuildSearchBodyParams, 'parsed' | 'pathPrefix' | 'viewer' | 'authorization' | 'grants'> {
+  size: number;
+  /** Only positions strictly older than this one. */
+  after?: SearchPosition;
+  /** Inclusive upper bound of `updated_at`. */
+  updatedAtMax?: string;
+}
+
+/** Whether the query has a term a page must contain. */
+export const hasPositiveTerm = (parsed: ParsedSearchQuery): boolean => parsed.keywords.positive.length > 0 || parsed.phrases.positive.length > 0;
+
+/**
+ * The newest-first search: the same bool clauses as the ranked search, ordered
+ * by `(updated_at, page_id)` and walked with `search_after`. Only documents the
+ * indexer marked as carrying a real update date take part. A query without a
+ * positive term matches nothing.
+ */
+export function buildTimeSortedSearchBody(params: BuildTimeSortedSearchBodyParams): {
+  size: number;
+  sort: Array<Record<string, 'desc'>>;
+  search_after?: [number, string];
+  track_total_hits: false;
+  query: Record<string, unknown>;
+  _source: string[];
+} {
+  const { parsed, size, after, updatedAtMax } = params;
+  const buckets = buildSearchBool(params);
+  buckets.filter.push({ exists: { field: 'updated_at' } }, { exists: { field: 'page_id' } }, { term: { feed_time_eligible: true } });
+  if (updatedAtMax !== undefined) buckets.filter.push({ range: { updated_at: { lte: updatedAtMax } } });
+  if (!hasPositiveTerm(parsed)) buckets.filter.push(MATCH_NONE);
+
+  return {
+    size,
+    sort: [{ updated_at: 'desc' }, { page_id: 'desc' }],
+    ...(after ? { search_after: [Date.parse(after.updatedAt), after.id] as [number, string] } : {}),
+    track_total_hits: false,
+    query: { bool: pruneBool(buckets) },
+    _source: ['path'],
   };
 }
 

@@ -2,7 +2,7 @@ import type { Notification } from '@crowi/api-contract';
 import * as m from '@paraglide/messages.js';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { makeNotification, REDACTED_NOTIFICATION_TARGET } from '@/lib/test-utils/factories';
+import { makeFeedNotification, makeNotification, REDACTED_NOTIFICATION_TARGET } from '@/lib/test-utils/factories';
 import { avatarImageMockModule, nextNavigationMockModule } from '@/lib/test-utils/mocks';
 
 const { push, scrollToSectionWhenReady, mutateAsync, listState } = vi.hoisted(() => ({
@@ -96,6 +96,13 @@ describe('NotificationBell — opening a notification', () => {
 
     expect(push).toHaveBeenCalledWith(`/docs/guide#${SCROLL_TARGETS.COMMENTS}`, { scroll: false });
     expect(scrollToSectionWhenReady).toHaveBeenCalledWith(SCROLL_TARGETS.COMMENTS);
+  });
+
+  it('lists a feed notification and opens its feed', async () => {
+    await clickRow(makeFeedNotification(), 'Daily reports');
+
+    expect(push).toHaveBeenCalledWith('/_feeds/feed-1', { scroll: true });
+    expect(scrollToSectionWhenReady).not.toHaveBeenCalled();
   });
 
   it('navigates to the page and scrolls to the comments for an ordinary COMMENT notification', async () => {

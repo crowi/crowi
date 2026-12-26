@@ -21,7 +21,7 @@ describe('validateClientMetadataDocument', () => {
         name: 'ChatGPT',
         redirectUris: chatgpt.redirect_uris,
         grantTypes: ['authorization_code', 'refresh_token'],
-        allowedScopes: ['pages:read', 'pages:write', 'attachments:write'],
+        allowedScopes: ['pages:read', 'pages:write', 'attachments:write', 'feeds:read', 'feeds:write'],
       },
     });
     expect(validate({})).toMatchObject({ ok: true, metadata: { grantTypes: ['authorization_code', 'refresh_token'] } });

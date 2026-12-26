@@ -155,7 +155,7 @@ describe('oauth client resolver', () => {
       ok: true,
       client: {
         redirectUris: ['http://127.0.0.1', 'http://localhost'],
-        allowedScopes: ['pages:read', 'pages:write', 'attachments:write'],
+        allowedScopes: ['pages:read', 'pages:write', 'attachments:write', 'feeds:read', 'feeds:write'],
         trusted: false,
         firstParty: true,
         mcpOnly: true,
@@ -168,7 +168,9 @@ describe('oauth client resolver', () => {
       const admission = await resolveAdmittedOAuthClient(crowi, 'crowi-mcp', path);
       expect([path, admission]).toEqual([
         path,
-        path === 'device' ? { ok: false } : expect.objectContaining({ ok: true, permittedScopes: ['pages:read', 'pages:write', 'attachments:write'] }),
+        path === 'device'
+          ? { ok: false }
+          : expect.objectContaining({ ok: true, permittedScopes: ['pages:read', 'pages:write', 'attachments:write', 'feeds:read', 'feeds:write'] }),
       ]);
       expect([path, await resolveAdmittedOAuthClient(crowi, 'crowi-cli', path)]).toEqual([path, expect.objectContaining({ ok: true, permittedScopes: null })]);
     }

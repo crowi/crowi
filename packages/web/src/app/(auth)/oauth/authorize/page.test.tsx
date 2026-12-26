@@ -244,7 +244,7 @@ describe('OAuth authorize page — context outcomes', () => {
     fireEvent.click(approveButton() as HTMLElement);
 
     await waitFor(() => expect(hrefAssignments).toEqual(['https://claude.ai/cb?code=c']));
-    expect(authorizePost).toHaveBeenCalledWith({ json: { context: 'handle-1', scope: 'pages:read' } }, INCLUDE);
+    expect(authorizePost).toHaveBeenCalledWith({ json: { context: 'handle-1', scope: 'pages:read feeds:read' } }, INCLUDE);
   });
 
   it('renders the choice card for a local MCP client (crowi-mcp) that is not external, sending the chosen scope', async () => {
@@ -253,7 +253,7 @@ describe('OAuth authorize page — context outcomes', () => {
       client: { clientId: 'crowi-mcp', name: 'MCP client (Claude Code, Codex, etc.)', metadataHost: null, external: false, trusted: false },
       redirectTarget: 'http://localhost:51234',
       resource: 'https://wiki.example.com/api/mcp',
-      scopes: ['pages:read', 'pages:write'],
+      scopes: ['pages:read', 'pages:write', 'feeds:read', 'feeds:write'],
       scopeChoice: { options: ['read', 'read_write'], preselect: 'read_write' },
     });
     authorizePost.mockResolvedValue(makeApiResponse(200, { redirectUri: 'http://localhost:51234/callback?code=c' }));
@@ -267,7 +267,7 @@ describe('OAuth authorize page — context outcomes', () => {
     fireEvent.click(approveButton() as HTMLElement);
 
     await waitFor(() => expect(hrefAssignments).toEqual(['http://localhost:51234/callback?code=c']));
-    expect(authorizePost).toHaveBeenCalledWith({ json: { context: 'handle-1', scope: 'pages:read' } }, INCLUDE);
+    expect(authorizePost).toHaveBeenCalledWith({ json: { context: 'handle-1', scope: 'pages:read feeds:read' } }, INCLUDE);
   });
 });
 

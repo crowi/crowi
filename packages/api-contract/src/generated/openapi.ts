@@ -736,7 +736,7 @@ export interface paths {
                             credential: {
                                 /** @enum {string} */
                                 kind: "web" | "pat" | "oauth";
-                                scopes: ("read" | "write" | "pages:read" | "pages:write" | "comments:read" | "comments:write" | "bookmarks:read" | "bookmarks:write" | "attachments:read" | "attachments:write" | "notifications:read" | "notifications:write" | "profile:read" | "profile:write" | "admin:read" | "admin:write" | "page-access:propose" | "roles:read" | "roles:propose")[];
+                                scopes: ("read" | "write" | "pages:read" | "pages:write" | "comments:read" | "comments:write" | "bookmarks:read" | "bookmarks:write" | "attachments:read" | "attachments:write" | "notifications:read" | "notifications:write" | "profile:read" | "profile:write" | "feeds:read" | "feeds:write" | "admin:read" | "admin:write" | "page-access:propose" | "roles:read" | "roles:propose")[];
                             };
                             /** @enum {boolean} */
                             signInSetupRequired?: true;
@@ -9723,6 +9723,127 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/pages/{page_id}/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Changes of the current revision since an earlier one, as rendered mdast blocks */
+        get: {
+            parameters: {
+                query: {
+                    base_revision_id: string;
+                };
+                header?: never;
+                path: {
+                    page_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Current-body blocks with the changes marked (`mode: changes`), or the current body with a fixed `reason` when changes cannot be produced (`mode: full`). No HTML strings are built; `node` / `marked` / `previous` are single mdast block nodes. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PageChangeViewResponse"];
+                    };
+                };
+                /** @description Invalid page id or base_revision_id */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description INSUFFICIENT_SCOPE (the token lacks pages:read) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Page not found (also covers grant-denied to avoid leaking existence) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_NOT_FOUND";
+                                /** @enum {string} */
+                                message: "Page not found";
+                            };
+                        };
+                    };
+                };
+                /** @description Rendering the current revision failed */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/pages/{pageId}/history": {
         parameters: {
             query?: never;
@@ -15433,6 +15554,282 @@ export interface paths {
                     };
                 };
                 /** @description Internal error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/pages/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record that the caller has read a page's current revision */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        page_id: string;
+                        /** @description The revision the screen showed. Nothing is recorded unless it is still the current one. */
+                        revision_id?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description The read state before and after */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            pageId: string;
+                            marked: boolean;
+                            /** @description The current revision of the page. */
+                            revisionId: string | null;
+                            /** @description The revision the caller had read before this call. */
+                            previousRevisionId: string | null;
+                            /** Format: date-time */
+                            readAt: string | null;
+                        };
+                    };
+                };
+                /** @description Invalid page_id or revision_id */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INVALID_PAGE_ID";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Insufficient scope or inactive user */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Page not found (also covers grant-denied) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_NOT_FOUND";
+                                /** @enum {string} */
+                                message: "Page not found";
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/pages/unread": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark a page as unread for the caller */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        page_id: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description The page is unread */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            pageId: string;
+                            previousRevisionId: string | null;
+                        };
+                    };
+                };
+                /** @description Invalid page_id or revision_id */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INVALID_PAGE_ID";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Insufficient scope or inactive user */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Page not found (also covers grant-denied) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_NOT_FOUND";
+                                /** @enum {string} */
+                                message: "Page not found";
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
                 500: {
                     headers: {
                         [name: string]: unknown;
@@ -34906,6 +35303,4039 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/feeds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List own feeds and the feeds shared with the caller (`shared` includes workspace and restricted feeds) */
+        get: {
+            parameters: {
+                query?: {
+                    scope?: "mine" | "shared" | "all";
+                    limit?: number;
+                    /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
+                    cursor?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Feeds, without their definitions */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            feeds: {
+                                id: string;
+                                owner: {
+                                    id: string;
+                                    username: string;
+                                    name: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
+                                };
+                                name: string;
+                                description: string | null;
+                                /** @enum {string} */
+                                visibility: "private" | "restricted" | "workspace";
+                                createdAt: string;
+                                updatedAt: string;
+                                slack?: {
+                                    channelName: string | null;
+                                    channelPrivate?: boolean;
+                                    /** @enum {string} */
+                                    timing: "daily" | "weekly" | "on_update";
+                                    timeOfDay: string;
+                                } | null;
+                            }[];
+                            /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
+                            nextCursor?: string;
+                        };
+                    };
+                };
+                /** @description Validation error */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Insufficient scope or inactive user */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Create a feed, optionally shared with named users and roles */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name: string;
+                        description?: string;
+                        /**
+                         * @default private
+                         * @enum {string}
+                         */
+                        visibility?: "private" | "restricted" | "workspace";
+                        definition: {
+                            /** @enum {number} */
+                            schemaVersion: 1;
+                            match: ({
+                                /** @enum {string} */
+                                field: "path";
+                                /** @enum {string} */
+                                op: "prefix" | "glob" | "exact";
+                                values: string[];
+                            } | {
+                                /** @enum {string} */
+                                field: "depth";
+                                min?: number;
+                                max?: number;
+                            } | {
+                                /** @enum {string} */
+                                field: "author";
+                                users?: string[];
+                                /** @enum {boolean} */
+                                viewer?: true;
+                                roles?: string[];
+                                /** @description Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id. */
+                                expectedRoleIds?: string[];
+                            } | {
+                                /** @enum {string} */
+                                field: "lastUpdater";
+                                users?: string[];
+                                /** @enum {boolean} */
+                                viewer?: true;
+                            } | {
+                                /** @enum {string} */
+                                field: "createdAt" | "updatedAt";
+                                /** @description Lower bound, inclusive: a page whose field equals this instant matches (within includes the exact instant now - duration). */
+                                after?: string | {
+                                    within: string;
+                                };
+                                /**
+                                 * Format: date-time
+                                 * @description Upper bound, inclusive: a page whose field equals this instant matches.
+                                 */
+                                before?: string;
+                            } | {
+                                /** @enum {string} */
+                                field: "type";
+                                in: ("portal" | "public" | "user")[];
+                            } | {
+                                /** @enum {string} */
+                                field: "text";
+                                query: string;
+                            })[];
+                            exclude?: ({
+                                /** @enum {string} */
+                                field: "path";
+                                /** @enum {string} */
+                                op: "prefix" | "glob" | "exact";
+                                values: string[];
+                            } | {
+                                /** @enum {string} */
+                                field: "depth";
+                                min?: number;
+                                max?: number;
+                            } | {
+                                /** @enum {string} */
+                                field: "author";
+                                users?: string[];
+                                /** @enum {boolean} */
+                                viewer?: true;
+                                roles?: string[];
+                                /** @description Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id. */
+                                expectedRoleIds?: string[];
+                            } | {
+                                /** @enum {string} */
+                                field: "lastUpdater";
+                                users?: string[];
+                                /** @enum {boolean} */
+                                viewer?: true;
+                            } | {
+                                /** @enum {string} */
+                                field: "createdAt" | "updatedAt";
+                                /** @description Lower bound, inclusive: a page whose field equals this instant matches (within includes the exact instant now - duration). */
+                                after?: string | {
+                                    within: string;
+                                };
+                                /**
+                                 * Format: date-time
+                                 * @description Upper bound, inclusive: a page whose field equals this instant matches.
+                                 */
+                                before?: string;
+                            } | {
+                                /** @enum {string} */
+                                field: "type";
+                                in: ("portal" | "public" | "user")[];
+                            } | {
+                                /** @enum {string} */
+                                field: "text";
+                                query: string;
+                            })[];
+                            sort: {
+                                /** @enum {string} */
+                                by: "updatedAt";
+                                /** @enum {string} */
+                                dir: "desc";
+                            };
+                        };
+                        /** @description Only with `visibility: "restricted"`, which needs at least one user or role. */
+                        audience?: {
+                            users: string[];
+                            roles: string[];
+                            /** @description The id of each entry of `roles`, in the same order. The request is refused when a name no longer resolves to that id. */
+                            expectedRoleIds?: string[];
+                        };
+                    };
+                };
+            };
+            responses: {
+                /** @description Created feed. Roles the caller cannot select are returned as hidden; `audience` is returned to the owner only */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            feed: {
+                                id: string;
+                                owner: {
+                                    id: string;
+                                    username: string;
+                                    name: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
+                                };
+                                name: string;
+                                description: string | null;
+                                /** @enum {string} */
+                                visibility: "private" | "restricted" | "workspace";
+                                createdAt: string;
+                                updatedAt: string;
+                                slack?: {
+                                    channelName: string | null;
+                                    channelPrivate?: boolean;
+                                    /** @enum {string} */
+                                    timing: "daily" | "weekly" | "on_update";
+                                    timeOfDay: string;
+                                } | null;
+                                /** @description Counts the updates of the feed. Send it back on an update to be refused when the feed has changed since. */
+                                version: number;
+                                definition: {
+                                    /** @enum {number} */
+                                    schemaVersion: 1;
+                                    match: ({
+                                        /** @enum {string} */
+                                        field: "path";
+                                        /** @enum {string} */
+                                        op: "prefix" | "glob" | "exact";
+                                        values: string[];
+                                    } | {
+                                        /** @enum {string} */
+                                        field: "depth";
+                                        min?: number;
+                                        max?: number;
+                                    } | {
+                                        /** @enum {string} */
+                                        field: "author";
+                                        users?: {
+                                            id: string;
+                                            username: string;
+                                            name: string;
+                                            /** @enum {boolean} */
+                                            deleted?: true;
+                                        }[];
+                                        /** @enum {boolean} */
+                                        viewer?: true;
+                                        roles?: ({
+                                            id: string;
+                                            name: string;
+                                        } | {
+                                            /** @enum {boolean} */
+                                            hidden: true;
+                                        })[];
+                                    } | {
+                                        /** @enum {string} */
+                                        field: "lastUpdater";
+                                        users?: {
+                                            id: string;
+                                            username: string;
+                                            name: string;
+                                            /** @enum {boolean} */
+                                            deleted?: true;
+                                        }[];
+                                        /** @enum {boolean} */
+                                        viewer?: true;
+                                    } | {
+                                        /** @enum {string} */
+                                        field: "createdAt" | "updatedAt";
+                                        /** @description Lower bound, inclusive: a page whose field equals this instant matches (within includes the exact instant now - duration). */
+                                        after?: string | {
+                                            within: string;
+                                        };
+                                        /**
+                                         * Format: date-time
+                                         * @description Upper bound, inclusive: a page whose field equals this instant matches.
+                                         */
+                                        before?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        field: "type";
+                                        in: ("portal" | "public" | "user")[];
+                                    } | {
+                                        /** @enum {string} */
+                                        field: "text";
+                                        query: string;
+                                    })[];
+                                    exclude?: ({
+                                        /** @enum {string} */
+                                        field: "path";
+                                        /** @enum {string} */
+                                        op: "prefix" | "glob" | "exact";
+                                        values: string[];
+                                    } | {
+                                        /** @enum {string} */
+                                        field: "depth";
+                                        min?: number;
+                                        max?: number;
+                                    } | {
+                                        /** @enum {string} */
+                                        field: "author";
+                                        users?: {
+                                            id: string;
+                                            username: string;
+                                            name: string;
+                                            /** @enum {boolean} */
+                                            deleted?: true;
+                                        }[];
+                                        /** @enum {boolean} */
+                                        viewer?: true;
+                                        roles?: ({
+                                            id: string;
+                                            name: string;
+                                        } | {
+                                            /** @enum {boolean} */
+                                            hidden: true;
+                                        })[];
+                                    } | {
+                                        /** @enum {string} */
+                                        field: "lastUpdater";
+                                        users?: {
+                                            id: string;
+                                            username: string;
+                                            name: string;
+                                            /** @enum {boolean} */
+                                            deleted?: true;
+                                        }[];
+                                        /** @enum {boolean} */
+                                        viewer?: true;
+                                    } | {
+                                        /** @enum {string} */
+                                        field: "createdAt" | "updatedAt";
+                                        /** @description Lower bound, inclusive: a page whose field equals this instant matches (within includes the exact instant now - duration). */
+                                        after?: string | {
+                                            within: string;
+                                        };
+                                        /**
+                                         * Format: date-time
+                                         * @description Upper bound, inclusive: a page whose field equals this instant matches.
+                                         */
+                                        before?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        field: "type";
+                                        in: ("portal" | "public" | "user")[];
+                                    } | {
+                                        /** @enum {string} */
+                                        field: "text";
+                                        query: string;
+                                    })[];
+                                    sort: {
+                                        /** @enum {string} */
+                                        by: "updatedAt";
+                                        /** @enum {string} */
+                                        dir: "desc";
+                                    };
+                                };
+                                degraded?: {
+                                    clauses: string[];
+                                    /** @enum {boolean} */
+                                    roleConditionsUnavailable?: true;
+                                };
+                                /** @description Present on a restricted feed only in the response to its owner. */
+                                audience?: {
+                                    users: {
+                                        id: string;
+                                        username: string;
+                                        name: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
+                                    }[];
+                                    roles: ({
+                                        id: string;
+                                        name: string;
+                                    } | {
+                                        /** @enum {boolean} */
+                                        hidden: true;
+                                    })[];
+                                };
+                            };
+                            notice?: string;
+                        };
+                    };
+                };
+                /** @description Validation error. `keywordUnavailableCode` says why a `text` condition cannot be used */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                                /** @enum {string} */
+                                keywordUnavailableCode?: "unsupported" | "rebuild-required" | "not-configured" | "unreachable";
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Insufficient scope or inactive user */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+                /** @description The search engine could not be asked whether keyword feeds are available */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "SERVICE_UNAVAILABLE";
+                                feature: string;
+                                message: string;
+                                /** @enum {string} */
+                                keywordUnavailableCode?: "unsupported" | "rebuild-required" | "not-configured" | "unreachable";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/feeds/schema": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Describe the feed definition grammar */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Machine readable description of the grammar, with the roles the caller may select */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {number} */
+                            schemaVersion: 1;
+                            /** @description Short prose on how feeds work. It states that `since` is a timestamp watermark and not a complete change log, and the poll procedure: follow nextCursor with the same since until it is absent, then store newestCursor as the next since. */
+                            description: string;
+                            sort: {
+                                /** @enum {string} */
+                                by: "updatedAt";
+                                /** @enum {string} */
+                                dir: "desc";
+                            };
+                            limits: {
+                                maxConditions: number;
+                                maxValuesPerCondition: number;
+                                maxPathValueLength: number;
+                                maxPathSegments: number;
+                                maxDepth: number;
+                                maxWithinDays: number;
+                                maxNameLength: number;
+                                maxDescriptionLength: number;
+                                maxDefinitionBytes: number;
+                                maxTextQueryLength: number;
+                                maxFeedsPerOwner: number;
+                                maxAudience: number;
+                                maxLimit: number;
+                                maxCursorLength: number;
+                                /** @description The most pages a preview counts. */
+                                maxCount: number;
+                            };
+                            withinUnits: ("h" | "d" | "w")[];
+                            visibility: {
+                                values: ("private" | "restricted" | "workspace")[];
+                                /** @enum {string} */
+                                default: "private" | "restricted" | "workspace";
+                                disclosure: string;
+                            };
+                            conditions: {
+                                /** @enum {string} */
+                                field: "path" | "depth" | "author" | "author.roles" | "lastUpdater" | "createdAt" | "updatedAt" | "type" | "text";
+                                available: boolean;
+                                unavailableReason?: string;
+                                /**
+                                 * @description Set on an unavailable `text` condition.
+                                 * @enum {string}
+                                 */
+                                unavailableCode?: "unsupported" | "rebuild-required" | "not-configured" | "unreachable";
+                                /** @description Set on an available `text` condition: how long a saved page may take to show up in a keyword feed. */
+                                indexLagMs?: number;
+                            }[];
+                            roles: {
+                                id: string;
+                                name: string;
+                            }[];
+                            createdAtMeaning: string;
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Insufficient scope or inactive user */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/feeds/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Evaluate a definition without saving it */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        definition: {
+                            /** @enum {number} */
+                            schemaVersion: 1;
+                            match: ({
+                                /** @enum {string} */
+                                field: "path";
+                                /** @enum {string} */
+                                op: "prefix" | "glob" | "exact";
+                                values: string[];
+                            } | {
+                                /** @enum {string} */
+                                field: "depth";
+                                min?: number;
+                                max?: number;
+                            } | {
+                                /** @enum {string} */
+                                field: "author";
+                                users?: string[];
+                                /** @enum {boolean} */
+                                viewer?: true;
+                                roles?: string[];
+                                /** @description Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id. */
+                                expectedRoleIds?: string[];
+                            } | {
+                                /** @enum {string} */
+                                field: "lastUpdater";
+                                users?: string[];
+                                /** @enum {boolean} */
+                                viewer?: true;
+                            } | {
+                                /** @enum {string} */
+                                field: "createdAt" | "updatedAt";
+                                /** @description Lower bound, inclusive: a page whose field equals this instant matches (within includes the exact instant now - duration). */
+                                after?: string | {
+                                    within: string;
+                                };
+                                /**
+                                 * Format: date-time
+                                 * @description Upper bound, inclusive: a page whose field equals this instant matches.
+                                 */
+                                before?: string;
+                            } | {
+                                /** @enum {string} */
+                                field: "type";
+                                in: ("portal" | "public" | "user")[];
+                            } | {
+                                /** @enum {string} */
+                                field: "text";
+                                query: string;
+                            })[];
+                            exclude?: ({
+                                /** @enum {string} */
+                                field: "path";
+                                /** @enum {string} */
+                                op: "prefix" | "glob" | "exact";
+                                values: string[];
+                            } | {
+                                /** @enum {string} */
+                                field: "depth";
+                                min?: number;
+                                max?: number;
+                            } | {
+                                /** @enum {string} */
+                                field: "author";
+                                users?: string[];
+                                /** @enum {boolean} */
+                                viewer?: true;
+                                roles?: string[];
+                                /** @description Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id. */
+                                expectedRoleIds?: string[];
+                            } | {
+                                /** @enum {string} */
+                                field: "lastUpdater";
+                                users?: string[];
+                                /** @enum {boolean} */
+                                viewer?: true;
+                            } | {
+                                /** @enum {string} */
+                                field: "createdAt" | "updatedAt";
+                                /** @description Lower bound, inclusive: a page whose field equals this instant matches (within includes the exact instant now - duration). */
+                                after?: string | {
+                                    within: string;
+                                };
+                                /**
+                                 * Format: date-time
+                                 * @description Upper bound, inclusive: a page whose field equals this instant matches.
+                                 */
+                                before?: string;
+                            } | {
+                                /** @enum {string} */
+                                field: "type";
+                                in: ("portal" | "public" | "user")[];
+                            } | {
+                                /** @enum {string} */
+                                field: "text";
+                                query: string;
+                            })[];
+                            sort: {
+                                /** @enum {string} */
+                                by: "updatedAt";
+                                /** @enum {string} */
+                                dir: "desc";
+                            };
+                        };
+                        /** @default 50 */
+                        limit?: number;
+                        /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
+                        cursor?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Matching pages the caller may read, evaluated for this reader and the roles they can select. A request without `cursor` also carries `count`, counted up to `limits.maxCount` */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: {
+                                _id: string;
+                                path: string;
+                                revision?: string | {
+                                    _id: string;
+                                    path: string;
+                                    /** @default markdown */
+                                    format: string;
+                                    author?: {
+                                        _id: string;
+                                        id?: string;
+                                        username: string;
+                                        name: string;
+                                        email: string | "";
+                                        image?: string | null;
+                                        createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
+                                    } | null;
+                                    createdAt: string;
+                                    rendererVersion?: string;
+                                    parentRevisionId?: string | null;
+                                    /** @enum {string} */
+                                    type?: "snapshot" | "incremental";
+                                    savedBy?: string | {
+                                        _id: string;
+                                        id?: string;
+                                        username: string;
+                                        name: string;
+                                        email: string | "";
+                                        image?: string | null;
+                                        createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
+                                    } | null;
+                                    contributors?: (string | {
+                                        _id: string;
+                                        id?: string;
+                                        username: string;
+                                        name: string;
+                                        email: string | "";
+                                        image?: string | null;
+                                        createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
+                                    })[];
+                                    message?: string;
+                                    /** @enum {string} */
+                                    editVia?: "web" | "oauth" | "pat";
+                                    /** @enum {string} */
+                                    contentType: "markdown" | "artifact";
+                                };
+                                redirectTo?: string | null;
+                                /** @enum {string|null} */
+                                status?: "wip" | "published" | "deleted" | "deprecated" | "draft" | null;
+                                grant?: number;
+                                grantedUsers?: string[];
+                                creator?: string | {
+                                    _id: string;
+                                    id?: string;
+                                    username: string;
+                                    name: string;
+                                    email: string | "";
+                                    image?: string | null;
+                                    createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
+                                } | null;
+                                lastUpdateUser?: string | {
+                                    _id: string;
+                                    id?: string;
+                                    username: string;
+                                    name: string;
+                                    email: string | "";
+                                    image?: string | null;
+                                    createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
+                                } | null;
+                                /** @default 0 */
+                                commentCount: number;
+                                extended?: {
+                                    [key: string]: unknown;
+                                };
+                                createdAt: string;
+                                updatedAt?: string;
+                                currentRevision?: string | null;
+                                yjsCheckpointAt?: string | null;
+                                latestRevision?: string;
+                                likerCount: number;
+                                seenUsersCount: number;
+                                isLiked: boolean;
+                                /** @enum {string} */
+                                contentType: "markdown" | "artifact";
+                                /** @description The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it. */
+                                access: {
+                                    /** @enum {string} */
+                                    authorityMode: "model";
+                                    /** @enum {string} */
+                                    accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    /** @enum {string} */
+                                    effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    operations: {
+                                        readContent: boolean;
+                                        addComment: boolean;
+                                        editContent: boolean;
+                                        revertRevision: boolean;
+                                        writeAttachments: boolean;
+                                        changePolicy: boolean;
+                                    };
+                                } | null;
+                                /** @description Only on `path_prefix` listings: the number of backlinks from pages the caller may read with this credential. */
+                                backlinkCount?: number;
+                                read?: {
+                                    unread: boolean;
+                                    /** @description The revision the caller read last, or null when they never read it or marked it unread. */
+                                    lastReadRevisionId: string | null;
+                                    /** Format: date-time */
+                                    readAt: string | null;
+                                };
+                                /** @description A short plain-text opening of the page. Absent when none can be made. */
+                                excerpt?: string;
+                            }[];
+                            /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
+                            nextCursor?: string;
+                            /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
+                            newestCursor?: string;
+                            degraded?: {
+                                clauses: string[];
+                                /** @enum {boolean} */
+                                roleConditionsUnavailable?: true;
+                            };
+                            /** @description How many pages the definition selects for this reader. Only on a request without `cursor`, and absent when they could not be counted. */
+                            count?: {
+                                value: number;
+                                /** @description True means at least `value` pages match; the exact number is not known. */
+                                capped: boolean;
+                            };
+                        };
+                    };
+                };
+                /** @description Validation error. `keywordUnavailableCode` says why a `text` condition cannot be used */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                                /** @enum {string} */
+                                keywordUnavailableCode?: "unsupported" | "rebuild-required" | "not-configured" | "unreachable";
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Insufficient scope or inactive user */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Rate limited */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "RATE_LIMITED";
+                                message: string;
+                                details: {
+                                    retryAfterSeconds: number;
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+                /** @description Feed evaluation timed out, or the search engine is unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "SERVICE_UNAVAILABLE";
+                                feature: string;
+                                message: string;
+                                /** @enum {string} */
+                                keywordUnavailableCode?: "unsupported" | "rebuild-required" | "not-configured" | "unreachable";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/feeds/unread-counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Unread page counts of the feeds the caller sees */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Unread counts per feed; each is capped, and `truncated` marks a lower bound or a feed left out */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            counts: {
+                                feedId: string;
+                                count: number;
+                                /** @description The count is a lower bound. */
+                                truncated: boolean;
+                                /** @description The newest page of the feed the caller can read. Null when no page matches, absent when it could not be determined. */
+                                latest?: {
+                                    path: string;
+                                    title: string;
+                                    updatedBy: {
+                                        id: string;
+                                        username: string;
+                                        name: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
+                                    } | null;
+                                    updatedAt: string;
+                                } | null;
+                            }[];
+                            /** @description Some feeds are missing from `counts`. */
+                            truncated: boolean;
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Insufficient scope or inactive user */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/feeds/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a feed with its definition */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Feed, as this reader sees it: roles the reader cannot select are returned as hidden */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            feed: {
+                                id: string;
+                                owner: {
+                                    id: string;
+                                    username: string;
+                                    name: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
+                                };
+                                name: string;
+                                description: string | null;
+                                /** @enum {string} */
+                                visibility: "private" | "restricted" | "workspace";
+                                createdAt: string;
+                                updatedAt: string;
+                                slack?: {
+                                    channelName: string | null;
+                                    channelPrivate?: boolean;
+                                    /** @enum {string} */
+                                    timing: "daily" | "weekly" | "on_update";
+                                    timeOfDay: string;
+                                } | null;
+                                /** @description Counts the updates of the feed. Send it back on an update to be refused when the feed has changed since. */
+                                version: number;
+                                definition: {
+                                    /** @enum {number} */
+                                    schemaVersion: 1;
+                                    match: ({
+                                        /** @enum {string} */
+                                        field: "path";
+                                        /** @enum {string} */
+                                        op: "prefix" | "glob" | "exact";
+                                        values: string[];
+                                    } | {
+                                        /** @enum {string} */
+                                        field: "depth";
+                                        min?: number;
+                                        max?: number;
+                                    } | {
+                                        /** @enum {string} */
+                                        field: "author";
+                                        users?: {
+                                            id: string;
+                                            username: string;
+                                            name: string;
+                                            /** @enum {boolean} */
+                                            deleted?: true;
+                                        }[];
+                                        /** @enum {boolean} */
+                                        viewer?: true;
+                                        roles?: ({
+                                            id: string;
+                                            name: string;
+                                        } | {
+                                            /** @enum {boolean} */
+                                            hidden: true;
+                                        })[];
+                                    } | {
+                                        /** @enum {string} */
+                                        field: "lastUpdater";
+                                        users?: {
+                                            id: string;
+                                            username: string;
+                                            name: string;
+                                            /** @enum {boolean} */
+                                            deleted?: true;
+                                        }[];
+                                        /** @enum {boolean} */
+                                        viewer?: true;
+                                    } | {
+                                        /** @enum {string} */
+                                        field: "createdAt" | "updatedAt";
+                                        /** @description Lower bound, inclusive: a page whose field equals this instant matches (within includes the exact instant now - duration). */
+                                        after?: string | {
+                                            within: string;
+                                        };
+                                        /**
+                                         * Format: date-time
+                                         * @description Upper bound, inclusive: a page whose field equals this instant matches.
+                                         */
+                                        before?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        field: "type";
+                                        in: ("portal" | "public" | "user")[];
+                                    } | {
+                                        /** @enum {string} */
+                                        field: "text";
+                                        query: string;
+                                    })[];
+                                    exclude?: ({
+                                        /** @enum {string} */
+                                        field: "path";
+                                        /** @enum {string} */
+                                        op: "prefix" | "glob" | "exact";
+                                        values: string[];
+                                    } | {
+                                        /** @enum {string} */
+                                        field: "depth";
+                                        min?: number;
+                                        max?: number;
+                                    } | {
+                                        /** @enum {string} */
+                                        field: "author";
+                                        users?: {
+                                            id: string;
+                                            username: string;
+                                            name: string;
+                                            /** @enum {boolean} */
+                                            deleted?: true;
+                                        }[];
+                                        /** @enum {boolean} */
+                                        viewer?: true;
+                                        roles?: ({
+                                            id: string;
+                                            name: string;
+                                        } | {
+                                            /** @enum {boolean} */
+                                            hidden: true;
+                                        })[];
+                                    } | {
+                                        /** @enum {string} */
+                                        field: "lastUpdater";
+                                        users?: {
+                                            id: string;
+                                            username: string;
+                                            name: string;
+                                            /** @enum {boolean} */
+                                            deleted?: true;
+                                        }[];
+                                        /** @enum {boolean} */
+                                        viewer?: true;
+                                    } | {
+                                        /** @enum {string} */
+                                        field: "createdAt" | "updatedAt";
+                                        /** @description Lower bound, inclusive: a page whose field equals this instant matches (within includes the exact instant now - duration). */
+                                        after?: string | {
+                                            within: string;
+                                        };
+                                        /**
+                                         * Format: date-time
+                                         * @description Upper bound, inclusive: a page whose field equals this instant matches.
+                                         */
+                                        before?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        field: "type";
+                                        in: ("portal" | "public" | "user")[];
+                                    } | {
+                                        /** @enum {string} */
+                                        field: "text";
+                                        query: string;
+                                    })[];
+                                    sort: {
+                                        /** @enum {string} */
+                                        by: "updatedAt";
+                                        /** @enum {string} */
+                                        dir: "desc";
+                                    };
+                                };
+                                degraded?: {
+                                    clauses: string[];
+                                    /** @enum {boolean} */
+                                    roleConditionsUnavailable?: true;
+                                };
+                                /** @description Present on a restricted feed only in the response to its owner. */
+                                audience?: {
+                                    users: {
+                                        id: string;
+                                        username: string;
+                                        name: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
+                                    }[];
+                                    roles: ({
+                                        id: string;
+                                        name: string;
+                                    } | {
+                                        /** @enum {boolean} */
+                                        hidden: true;
+                                    })[];
+                                };
+                            };
+                            notice?: string;
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Insufficient scope or inactive user */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Feed not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "NOT_FOUND";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        /** Delete a feed (owner only) */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Feed deleted */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {boolean} */
+                            ok: true;
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Insufficient scope, not the owner or inactive user */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "FORBIDDEN";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Feed not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "NOT_FOUND";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        /** Update a feed, including who it is shared with (owner only) */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name?: string;
+                        description?: string | null;
+                        /** @enum {string} */
+                        visibility?: "private" | "restricted" | "workspace";
+                        definition?: {
+                            /** @enum {number} */
+                            schemaVersion: 1;
+                            match: ({
+                                /** @enum {string} */
+                                field: "path";
+                                /** @enum {string} */
+                                op: "prefix" | "glob" | "exact";
+                                values: string[];
+                            } | {
+                                /** @enum {string} */
+                                field: "depth";
+                                min?: number;
+                                max?: number;
+                            } | {
+                                /** @enum {string} */
+                                field: "author";
+                                users?: string[];
+                                /** @enum {boolean} */
+                                viewer?: true;
+                                roles?: string[];
+                                /** @description Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id. */
+                                expectedRoleIds?: string[];
+                            } | {
+                                /** @enum {string} */
+                                field: "lastUpdater";
+                                users?: string[];
+                                /** @enum {boolean} */
+                                viewer?: true;
+                            } | {
+                                /** @enum {string} */
+                                field: "createdAt" | "updatedAt";
+                                /** @description Lower bound, inclusive: a page whose field equals this instant matches (within includes the exact instant now - duration). */
+                                after?: string | {
+                                    within: string;
+                                };
+                                /**
+                                 * Format: date-time
+                                 * @description Upper bound, inclusive: a page whose field equals this instant matches.
+                                 */
+                                before?: string;
+                            } | {
+                                /** @enum {string} */
+                                field: "type";
+                                in: ("portal" | "public" | "user")[];
+                            } | {
+                                /** @enum {string} */
+                                field: "text";
+                                query: string;
+                            })[];
+                            exclude?: ({
+                                /** @enum {string} */
+                                field: "path";
+                                /** @enum {string} */
+                                op: "prefix" | "glob" | "exact";
+                                values: string[];
+                            } | {
+                                /** @enum {string} */
+                                field: "depth";
+                                min?: number;
+                                max?: number;
+                            } | {
+                                /** @enum {string} */
+                                field: "author";
+                                users?: string[];
+                                /** @enum {boolean} */
+                                viewer?: true;
+                                roles?: string[];
+                                /** @description Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id. */
+                                expectedRoleIds?: string[];
+                            } | {
+                                /** @enum {string} */
+                                field: "lastUpdater";
+                                users?: string[];
+                                /** @enum {boolean} */
+                                viewer?: true;
+                            } | {
+                                /** @enum {string} */
+                                field: "createdAt" | "updatedAt";
+                                /** @description Lower bound, inclusive: a page whose field equals this instant matches (within includes the exact instant now - duration). */
+                                after?: string | {
+                                    within: string;
+                                };
+                                /**
+                                 * Format: date-time
+                                 * @description Upper bound, inclusive: a page whose field equals this instant matches.
+                                 */
+                                before?: string;
+                            } | {
+                                /** @enum {string} */
+                                field: "type";
+                                in: ("portal" | "public" | "user")[];
+                            } | {
+                                /** @enum {string} */
+                                field: "text";
+                                query: string;
+                            })[];
+                            sort: {
+                                /** @enum {string} */
+                                by: "updatedAt";
+                                /** @enum {string} */
+                                dir: "desc";
+                            };
+                        };
+                        /** @description Only for a restricted feed. Leaving `restricted` empties the audience. */
+                        audience?: {
+                            users: string[];
+                            roles: string[];
+                            /** @description The id of each entry of `roles`, in the same order. The request is refused when a name no longer resolves to that id. */
+                            expectedRoleIds?: string[];
+                        };
+                        /** @description The `version` of the feed the caller read. When given, an update of a feed that has another version is refused with 409 and changes nothing. When omitted, the update applies over whatever is stored. */
+                        version?: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Updated feed. Roles the caller cannot select are returned as hidden; `audience` is returned to the owner only */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            feed: {
+                                id: string;
+                                owner: {
+                                    id: string;
+                                    username: string;
+                                    name: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
+                                };
+                                name: string;
+                                description: string | null;
+                                /** @enum {string} */
+                                visibility: "private" | "restricted" | "workspace";
+                                createdAt: string;
+                                updatedAt: string;
+                                slack?: {
+                                    channelName: string | null;
+                                    channelPrivate?: boolean;
+                                    /** @enum {string} */
+                                    timing: "daily" | "weekly" | "on_update";
+                                    timeOfDay: string;
+                                } | null;
+                                /** @description Counts the updates of the feed. Send it back on an update to be refused when the feed has changed since. */
+                                version: number;
+                                definition: {
+                                    /** @enum {number} */
+                                    schemaVersion: 1;
+                                    match: ({
+                                        /** @enum {string} */
+                                        field: "path";
+                                        /** @enum {string} */
+                                        op: "prefix" | "glob" | "exact";
+                                        values: string[];
+                                    } | {
+                                        /** @enum {string} */
+                                        field: "depth";
+                                        min?: number;
+                                        max?: number;
+                                    } | {
+                                        /** @enum {string} */
+                                        field: "author";
+                                        users?: {
+                                            id: string;
+                                            username: string;
+                                            name: string;
+                                            /** @enum {boolean} */
+                                            deleted?: true;
+                                        }[];
+                                        /** @enum {boolean} */
+                                        viewer?: true;
+                                        roles?: ({
+                                            id: string;
+                                            name: string;
+                                        } | {
+                                            /** @enum {boolean} */
+                                            hidden: true;
+                                        })[];
+                                    } | {
+                                        /** @enum {string} */
+                                        field: "lastUpdater";
+                                        users?: {
+                                            id: string;
+                                            username: string;
+                                            name: string;
+                                            /** @enum {boolean} */
+                                            deleted?: true;
+                                        }[];
+                                        /** @enum {boolean} */
+                                        viewer?: true;
+                                    } | {
+                                        /** @enum {string} */
+                                        field: "createdAt" | "updatedAt";
+                                        /** @description Lower bound, inclusive: a page whose field equals this instant matches (within includes the exact instant now - duration). */
+                                        after?: string | {
+                                            within: string;
+                                        };
+                                        /**
+                                         * Format: date-time
+                                         * @description Upper bound, inclusive: a page whose field equals this instant matches.
+                                         */
+                                        before?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        field: "type";
+                                        in: ("portal" | "public" | "user")[];
+                                    } | {
+                                        /** @enum {string} */
+                                        field: "text";
+                                        query: string;
+                                    })[];
+                                    exclude?: ({
+                                        /** @enum {string} */
+                                        field: "path";
+                                        /** @enum {string} */
+                                        op: "prefix" | "glob" | "exact";
+                                        values: string[];
+                                    } | {
+                                        /** @enum {string} */
+                                        field: "depth";
+                                        min?: number;
+                                        max?: number;
+                                    } | {
+                                        /** @enum {string} */
+                                        field: "author";
+                                        users?: {
+                                            id: string;
+                                            username: string;
+                                            name: string;
+                                            /** @enum {boolean} */
+                                            deleted?: true;
+                                        }[];
+                                        /** @enum {boolean} */
+                                        viewer?: true;
+                                        roles?: ({
+                                            id: string;
+                                            name: string;
+                                        } | {
+                                            /** @enum {boolean} */
+                                            hidden: true;
+                                        })[];
+                                    } | {
+                                        /** @enum {string} */
+                                        field: "lastUpdater";
+                                        users?: {
+                                            id: string;
+                                            username: string;
+                                            name: string;
+                                            /** @enum {boolean} */
+                                            deleted?: true;
+                                        }[];
+                                        /** @enum {boolean} */
+                                        viewer?: true;
+                                    } | {
+                                        /** @enum {string} */
+                                        field: "createdAt" | "updatedAt";
+                                        /** @description Lower bound, inclusive: a page whose field equals this instant matches (within includes the exact instant now - duration). */
+                                        after?: string | {
+                                            within: string;
+                                        };
+                                        /**
+                                         * Format: date-time
+                                         * @description Upper bound, inclusive: a page whose field equals this instant matches.
+                                         */
+                                        before?: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        field: "type";
+                                        in: ("portal" | "public" | "user")[];
+                                    } | {
+                                        /** @enum {string} */
+                                        field: "text";
+                                        query: string;
+                                    })[];
+                                    sort: {
+                                        /** @enum {string} */
+                                        by: "updatedAt";
+                                        /** @enum {string} */
+                                        dir: "desc";
+                                    };
+                                };
+                                degraded?: {
+                                    clauses: string[];
+                                    /** @enum {boolean} */
+                                    roleConditionsUnavailable?: true;
+                                };
+                                /** @description Present on a restricted feed only in the response to its owner. */
+                                audience?: {
+                                    users: {
+                                        id: string;
+                                        username: string;
+                                        name: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
+                                    }[];
+                                    roles: ({
+                                        id: string;
+                                        name: string;
+                                    } | {
+                                        /** @enum {boolean} */
+                                        hidden: true;
+                                    })[];
+                                };
+                            };
+                            notice?: string;
+                        };
+                    };
+                };
+                /** @description Validation error. `keywordUnavailableCode` says why a `text` condition cannot be used */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                                /** @enum {string} */
+                                keywordUnavailableCode?: "unsupported" | "rebuild-required" | "not-configured" | "unreachable";
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Insufficient scope, not the owner or inactive user */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "FORBIDDEN";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Feed not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "NOT_FOUND";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description The feed has another version than the one sent; nothing changed. `details.feed` is the current feed */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "FEED_VERSION_CONFLICT";
+                                message: string;
+                                details: {
+                                    feed: {
+                                        id: string;
+                                        owner: {
+                                            id: string;
+                                            username: string;
+                                            name: string;
+                                            /** @enum {boolean} */
+                                            deleted?: true;
+                                        };
+                                        name: string;
+                                        description: string | null;
+                                        /** @enum {string} */
+                                        visibility: "private" | "restricted" | "workspace";
+                                        createdAt: string;
+                                        updatedAt: string;
+                                        slack?: {
+                                            channelName: string | null;
+                                            channelPrivate?: boolean;
+                                            /** @enum {string} */
+                                            timing: "daily" | "weekly" | "on_update";
+                                            timeOfDay: string;
+                                        } | null;
+                                        /** @description Counts the updates of the feed. Send it back on an update to be refused when the feed has changed since. */
+                                        version: number;
+                                        definition: {
+                                            /** @enum {number} */
+                                            schemaVersion: 1;
+                                            match: ({
+                                                /** @enum {string} */
+                                                field: "path";
+                                                /** @enum {string} */
+                                                op: "prefix" | "glob" | "exact";
+                                                values: string[];
+                                            } | {
+                                                /** @enum {string} */
+                                                field: "depth";
+                                                min?: number;
+                                                max?: number;
+                                            } | {
+                                                /** @enum {string} */
+                                                field: "author";
+                                                users?: {
+                                                    id: string;
+                                                    username: string;
+                                                    name: string;
+                                                    /** @enum {boolean} */
+                                                    deleted?: true;
+                                                }[];
+                                                /** @enum {boolean} */
+                                                viewer?: true;
+                                                roles?: ({
+                                                    id: string;
+                                                    name: string;
+                                                } | {
+                                                    /** @enum {boolean} */
+                                                    hidden: true;
+                                                })[];
+                                            } | {
+                                                /** @enum {string} */
+                                                field: "lastUpdater";
+                                                users?: {
+                                                    id: string;
+                                                    username: string;
+                                                    name: string;
+                                                    /** @enum {boolean} */
+                                                    deleted?: true;
+                                                }[];
+                                                /** @enum {boolean} */
+                                                viewer?: true;
+                                            } | {
+                                                /** @enum {string} */
+                                                field: "createdAt" | "updatedAt";
+                                                /** @description Lower bound, inclusive: a page whose field equals this instant matches (within includes the exact instant now - duration). */
+                                                after?: string | {
+                                                    within: string;
+                                                };
+                                                /**
+                                                 * Format: date-time
+                                                 * @description Upper bound, inclusive: a page whose field equals this instant matches.
+                                                 */
+                                                before?: string;
+                                            } | {
+                                                /** @enum {string} */
+                                                field: "type";
+                                                in: ("portal" | "public" | "user")[];
+                                            } | {
+                                                /** @enum {string} */
+                                                field: "text";
+                                                query: string;
+                                            })[];
+                                            exclude?: ({
+                                                /** @enum {string} */
+                                                field: "path";
+                                                /** @enum {string} */
+                                                op: "prefix" | "glob" | "exact";
+                                                values: string[];
+                                            } | {
+                                                /** @enum {string} */
+                                                field: "depth";
+                                                min?: number;
+                                                max?: number;
+                                            } | {
+                                                /** @enum {string} */
+                                                field: "author";
+                                                users?: {
+                                                    id: string;
+                                                    username: string;
+                                                    name: string;
+                                                    /** @enum {boolean} */
+                                                    deleted?: true;
+                                                }[];
+                                                /** @enum {boolean} */
+                                                viewer?: true;
+                                                roles?: ({
+                                                    id: string;
+                                                    name: string;
+                                                } | {
+                                                    /** @enum {boolean} */
+                                                    hidden: true;
+                                                })[];
+                                            } | {
+                                                /** @enum {string} */
+                                                field: "lastUpdater";
+                                                users?: {
+                                                    id: string;
+                                                    username: string;
+                                                    name: string;
+                                                    /** @enum {boolean} */
+                                                    deleted?: true;
+                                                }[];
+                                                /** @enum {boolean} */
+                                                viewer?: true;
+                                            } | {
+                                                /** @enum {string} */
+                                                field: "createdAt" | "updatedAt";
+                                                /** @description Lower bound, inclusive: a page whose field equals this instant matches (within includes the exact instant now - duration). */
+                                                after?: string | {
+                                                    within: string;
+                                                };
+                                                /**
+                                                 * Format: date-time
+                                                 * @description Upper bound, inclusive: a page whose field equals this instant matches.
+                                                 */
+                                                before?: string;
+                                            } | {
+                                                /** @enum {string} */
+                                                field: "type";
+                                                in: ("portal" | "public" | "user")[];
+                                            } | {
+                                                /** @enum {string} */
+                                                field: "text";
+                                                query: string;
+                                            })[];
+                                            sort: {
+                                                /** @enum {string} */
+                                                by: "updatedAt";
+                                                /** @enum {string} */
+                                                dir: "desc";
+                                            };
+                                        };
+                                        degraded?: {
+                                            clauses: string[];
+                                            /** @enum {boolean} */
+                                            roleConditionsUnavailable?: true;
+                                        };
+                                        /** @description Present on a restricted feed only in the response to its owner. */
+                                        audience?: {
+                                            users: {
+                                                id: string;
+                                                username: string;
+                                                name: string;
+                                                /** @enum {boolean} */
+                                                deleted?: true;
+                                            }[];
+                                            roles: ({
+                                                id: string;
+                                                name: string;
+                                            } | {
+                                                /** @enum {boolean} */
+                                                hidden: true;
+                                            })[];
+                                        };
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+                /** @description The search engine could not be asked whether keyword feeds are available */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "SERVICE_UNAVAILABLE";
+                                feature: string;
+                                message: string;
+                                /** @enum {string} */
+                                keywordUnavailableCode?: "unsupported" | "rebuild-required" | "not-configured" | "unreachable";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/feeds/{id}/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Evaluate a feed */
+        get: {
+            parameters: {
+                query?: {
+                    limit?: number;
+                    /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
+                    cursor?: string;
+                    /** @description Only items strictly newer than this cursor position (a timestamp watermark, not a complete change log). A permission change, a path change or a role membership change makes pages appear or disappear from the feed without producing a new item (no backfill); a move that keeps a page's updatedAt is invisible to since; there are no removal events. To poll: follow nextCursor with the same since until it is absent, then store newestCursor as the next since. */
+                    since?: string;
+                    /** @description Only the pages the caller has not read. Following nextCursor misses none; a response may hold few or no items and still carry it. */
+                    unread?: boolean | null;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Matching pages the caller may read, evaluated for this reader and the roles they can select */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: {
+                                _id: string;
+                                path: string;
+                                revision?: string | {
+                                    _id: string;
+                                    path: string;
+                                    /** @default markdown */
+                                    format: string;
+                                    author?: {
+                                        _id: string;
+                                        id?: string;
+                                        username: string;
+                                        name: string;
+                                        email: string | "";
+                                        image?: string | null;
+                                        createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
+                                    } | null;
+                                    createdAt: string;
+                                    rendererVersion?: string;
+                                    parentRevisionId?: string | null;
+                                    /** @enum {string} */
+                                    type?: "snapshot" | "incremental";
+                                    savedBy?: string | {
+                                        _id: string;
+                                        id?: string;
+                                        username: string;
+                                        name: string;
+                                        email: string | "";
+                                        image?: string | null;
+                                        createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
+                                    } | null;
+                                    contributors?: (string | {
+                                        _id: string;
+                                        id?: string;
+                                        username: string;
+                                        name: string;
+                                        email: string | "";
+                                        image?: string | null;
+                                        createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
+                                    })[];
+                                    message?: string;
+                                    /** @enum {string} */
+                                    editVia?: "web" | "oauth" | "pat";
+                                    /** @enum {string} */
+                                    contentType: "markdown" | "artifact";
+                                };
+                                redirectTo?: string | null;
+                                /** @enum {string|null} */
+                                status?: "wip" | "published" | "deleted" | "deprecated" | "draft" | null;
+                                grant?: number;
+                                grantedUsers?: string[];
+                                creator?: string | {
+                                    _id: string;
+                                    id?: string;
+                                    username: string;
+                                    name: string;
+                                    email: string | "";
+                                    image?: string | null;
+                                    createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
+                                } | null;
+                                lastUpdateUser?: string | {
+                                    _id: string;
+                                    id?: string;
+                                    username: string;
+                                    name: string;
+                                    email: string | "";
+                                    image?: string | null;
+                                    createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
+                                } | null;
+                                /** @default 0 */
+                                commentCount: number;
+                                extended?: {
+                                    [key: string]: unknown;
+                                };
+                                createdAt: string;
+                                updatedAt?: string;
+                                currentRevision?: string | null;
+                                yjsCheckpointAt?: string | null;
+                                latestRevision?: string;
+                                likerCount: number;
+                                seenUsersCount: number;
+                                isLiked: boolean;
+                                /** @enum {string} */
+                                contentType: "markdown" | "artifact";
+                                /** @description The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it. */
+                                access: {
+                                    /** @enum {string} */
+                                    authorityMode: "model";
+                                    /** @enum {string} */
+                                    accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    /** @enum {string} */
+                                    effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    operations: {
+                                        readContent: boolean;
+                                        addComment: boolean;
+                                        editContent: boolean;
+                                        revertRevision: boolean;
+                                        writeAttachments: boolean;
+                                        changePolicy: boolean;
+                                    };
+                                } | null;
+                                /** @description Only on `path_prefix` listings: the number of backlinks from pages the caller may read with this credential. */
+                                backlinkCount?: number;
+                                read?: {
+                                    unread: boolean;
+                                    /** @description The revision the caller read last, or null when they never read it or marked it unread. */
+                                    lastReadRevisionId: string | null;
+                                    /** Format: date-time */
+                                    readAt: string | null;
+                                };
+                                /** @description A short plain-text opening of the page. Absent when none can be made. */
+                                excerpt?: string;
+                            }[];
+                            /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
+                            nextCursor?: string;
+                            /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
+                            newestCursor?: string;
+                            degraded?: {
+                                clauses: string[];
+                                /** @enum {boolean} */
+                                roleConditionsUnavailable?: true;
+                            };
+                        };
+                    };
+                };
+                /** @description Validation error. `keywordUnavailableCode` says why a `text` condition cannot be used */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                                /** @enum {string} */
+                                keywordUnavailableCode?: "unsupported" | "rebuild-required" | "not-configured" | "unreachable";
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Insufficient scope or inactive user */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Feed not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "NOT_FOUND";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+                /** @description Feed evaluation timed out, or the search engine is unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "SERVICE_UNAVAILABLE";
+                                feature: string;
+                                message: string;
+                                /** @enum {string} */
+                                keywordUnavailableCode?: "unsupported" | "rebuild-required" | "not-configured" | "unreachable";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/feeds/{id}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark pages as read */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        page_ids: string[];
+                        /** @description The revision the caller read, per page id of `page_ids`. A page whose current revision differs is not marked. */
+                        revision_ids?: {
+                            [key: string]: string;
+                        };
+                    };
+                };
+            };
+            responses: {
+                /** @description One result per requested page, in order; a page the caller cannot read reads like a missing one */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            results: {
+                                pageId: string;
+                                marked: boolean;
+                                /** @description True when the page was left unmarked because it was updated after the revision in `revision_ids`. */
+                                updated?: boolean;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Validation error */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Insufficient scope or inactive user */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Feed not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "NOT_FOUND";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/feeds/{id}/read-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark the unread pages of a feed as read */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
+                        cursor?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description The pages marked, with their earlier state for undo */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            changes: {
+                                pageId: string;
+                                previousRevisionId: string | null;
+                                /** Format: date-time */
+                                previousReadAt: string | null;
+                            }[];
+                            count: number;
+                            /** @description The scan stopped before the end of the feed: more unread pages may remain. */
+                            truncated: boolean;
+                            /** @description Send back as `cursor` to continue from where the scan stopped. */
+                            nextCursor?: string;
+                        };
+                    };
+                };
+                /** @description Validation error. `keywordUnavailableCode` says why a `text` condition cannot be used */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                                /** @enum {string} */
+                                keywordUnavailableCode?: "unsupported" | "rebuild-required" | "not-configured" | "unreachable";
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Insufficient scope or inactive user */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Feed not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "NOT_FOUND";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+                /** @description Feed evaluation timed out, or the search engine is unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "SERVICE_UNAVAILABLE";
+                                feature: string;
+                                message: string;
+                                /** @enum {string} */
+                                keywordUnavailableCode?: "unsupported" | "rebuild-required" | "not-configured" | "unreachable";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/feeds/{id}/read-all/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Undo "mark all read" */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        changes: {
+                            pageId: string;
+                            previousRevisionId: string | null;
+                            /** Format: date-time */
+                            previousReadAt: string | null;
+                        }[];
+                    };
+                };
+            };
+            responses: {
+                /** @description The caller's read state restored */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            restored: number;
+                        };
+                    };
+                };
+                /** @description Validation error */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Insufficient scope or inactive user */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Feed not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "NOT_FOUND";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/feeds/{id}/notify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the notification settings of a feed */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Settings. Delivery state is returned to the owner only */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            feedId: string;
+                            owner: {
+                                id: string;
+                                name: string;
+                            };
+                            /** @enum {string} */
+                            messageLocale: "en" | "ja";
+                            canEdit: boolean;
+                            slack: {
+                                available: boolean;
+                                enabled: boolean;
+                                channel: {
+                                    id: string | null;
+                                    name: string | null;
+                                    isPrivate: boolean;
+                                } | null;
+                                /** @enum {string} */
+                                timing: "daily" | "weekly" | "on_update";
+                                timeOfDay: string;
+                                timeZone: string;
+                                /** @enum {string} */
+                                content: "title_and_excerpt" | "title_only";
+                                /** @enum {string} */
+                                pageScope: "everyone" | "owner_readable";
+                            };
+                            slackState?: {
+                                paused: boolean;
+                                pausedAt: string | null;
+                                /** @enum {string|null} */
+                                pauseReason: "failed" | null;
+                                consecutiveFailures: number;
+                                lastFailureAt: string | null;
+                                /** @enum {string|null} */
+                                lastFailureCode: "not-configured" | "channel-unavailable" | "rate-limited" | "transient" | "rejected" | "unsupported" | "attempts-exhausted" | "evaluation-unavailable" | "definition-invalid" | null;
+                                lastSentAt: string | null;
+                            };
+                            crowi: {
+                                enabled: boolean;
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Insufficient scope or inactive user */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Feed not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "NOT_FOUND";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/feeds/{id}/notify/slack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change the Slack digest settings of a feed (owner only) */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        enabled?: boolean;
+                        channel?: {
+                            id: string;
+                        } | null;
+                        /** @enum {string} */
+                        timing?: "daily" | "weekly" | "on_update";
+                        timeOfDay?: string;
+                        timeZone?: string;
+                        /** @enum {string} */
+                        content?: "title_and_excerpt" | "title_only";
+                        /** @enum {string} */
+                        pageScope?: "everyone" | "owner_readable";
+                    };
+                };
+            };
+            responses: {
+                /** @description Updated settings */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            feedId: string;
+                            owner: {
+                                id: string;
+                                name: string;
+                            };
+                            /** @enum {string} */
+                            messageLocale: "en" | "ja";
+                            canEdit: boolean;
+                            slack: {
+                                available: boolean;
+                                enabled: boolean;
+                                channel: {
+                                    id: string | null;
+                                    name: string | null;
+                                    isPrivate: boolean;
+                                } | null;
+                                /** @enum {string} */
+                                timing: "daily" | "weekly" | "on_update";
+                                timeOfDay: string;
+                                timeZone: string;
+                                /** @enum {string} */
+                                content: "title_and_excerpt" | "title_only";
+                                /** @enum {string} */
+                                pageScope: "everyone" | "owner_readable";
+                            };
+                            slackState?: {
+                                paused: boolean;
+                                pausedAt: string | null;
+                                /** @enum {string|null} */
+                                pauseReason: "failed" | null;
+                                consecutiveFailures: number;
+                                lastFailureAt: string | null;
+                                /** @enum {string|null} */
+                                lastFailureCode: "not-configured" | "channel-unavailable" | "rate-limited" | "transient" | "rejected" | "unsupported" | "attempts-exhausted" | "evaluation-unavailable" | "definition-invalid" | null;
+                                lastSentAt: string | null;
+                            };
+                            crowi: {
+                                enabled: boolean;
+                            };
+                        };
+                    };
+                };
+                /** @description Validation error */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Insufficient scope, not the owner or inactive user */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "FORBIDDEN";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Feed not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "NOT_FOUND";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+                /** @description Slack could not be asked about the channel; nothing was saved */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "SERVICE_UNAVAILABLE";
+                                feature: string;
+                                message: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/feeds/{id}/notify/crowi": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Turn the caller's own Crowi notification of a feed on or off */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        enabled: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description The new setting */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            enabled: boolean;
+                        };
+                    };
+                };
+                /** @description Validation error */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Insufficient scope or inactive user */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Feed not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "NOT_FOUND";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/feeds/{id}/notify/slack/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send one test digest now (owner only) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Sent */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {boolean} */
+                            ok: true;
+                        };
+                    };
+                };
+                /** @description Validation error */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Insufficient scope, not the owner or inactive user */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "FORBIDDEN";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Feed not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "NOT_FOUND";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description A test message was sent recently */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "RATE_LIMITED";
+                                message: string;
+                                details: {
+                                    retryAfterSeconds: number;
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+                /** @description The destination refused or failed the message */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "FEED_DIGEST_SEND_FAILED";
+                                message: string;
+                                details: {
+                                    /** @enum {string} */
+                                    reason: "not-configured" | "channel-unavailable" | "rate-limited" | "transient" | "rejected" | "unsupported";
+                                    retryable: boolean;
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description No plugin can post digests, or the feed cannot be evaluated */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "SERVICE_UNAVAILABLE";
+                                feature: string;
+                                message: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/feeds/{id}/notify/slack/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resume a paused Slack digest from the next scheduled time (owner only) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Settings after resuming */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            feedId: string;
+                            owner: {
+                                id: string;
+                                name: string;
+                            };
+                            /** @enum {string} */
+                            messageLocale: "en" | "ja";
+                            canEdit: boolean;
+                            slack: {
+                                available: boolean;
+                                enabled: boolean;
+                                channel: {
+                                    id: string | null;
+                                    name: string | null;
+                                    isPrivate: boolean;
+                                } | null;
+                                /** @enum {string} */
+                                timing: "daily" | "weekly" | "on_update";
+                                timeOfDay: string;
+                                timeZone: string;
+                                /** @enum {string} */
+                                content: "title_and_excerpt" | "title_only";
+                                /** @enum {string} */
+                                pageScope: "everyone" | "owner_readable";
+                            };
+                            slackState?: {
+                                paused: boolean;
+                                pausedAt: string | null;
+                                /** @enum {string|null} */
+                                pauseReason: "failed" | null;
+                                consecutiveFailures: number;
+                                lastFailureAt: string | null;
+                                /** @enum {string|null} */
+                                lastFailureCode: "not-configured" | "channel-unavailable" | "rate-limited" | "transient" | "rejected" | "unsupported" | "attempts-exhausted" | "evaluation-unavailable" | "definition-invalid" | null;
+                                lastSentAt: string | null;
+                            };
+                            crowi: {
+                                enabled: boolean;
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Insufficient scope, not the owner or inactive user */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "FORBIDDEN";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Feed not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "NOT_FOUND";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/feeds/{id}/notify/slack/channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the Slack channels a feed digest can be addressed to: public ones, and the private ones the owner shares with the app */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The channels, or why there is no list (owner only) */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            available: boolean;
+                            /** @enum {string|null} */
+                            reason: "not-configured" | "unsupported" | "rate-limited" | "transient" | "rejected" | null;
+                            channels: {
+                                id: string;
+                                name: string;
+                                isMember: boolean;
+                                isPrivate: boolean;
+                            }[];
+                            truncated: boolean;
+                            /** @enum {string} */
+                            privateChannels: "included" | "app-update-needed" | "no-email" | "no-slack-user" | "unavailable";
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Insufficient scope, not the owner or inactive user */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "FORBIDDEN";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Feed not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "NOT_FOUND";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/crypto/status": {
         parameters: {
             query?: never;
@@ -35460,6 +39890,119 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/feeds/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a workspace feed */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Feed deleted */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {boolean} */
+                            ok: true;
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Admin web session required or inactive user */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ADMIN_REQUIRED";
+                                /** @enum {string} */
+                                message: "Admin permission required";
+                                redirectTo?: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Feed not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "NOT_FOUND";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -38307,6 +42850,12 @@ export interface paths {
                                 driverName: string;
                                 pluginName: string;
                                 supportsRebuild: boolean;
+                                keywordFeeds?: {
+                                    available: boolean;
+                                    /** @enum {string} */
+                                    unavailableCode?: "unsupported" | "rebuild-required" | "not-configured" | "unreachable";
+                                    indexLagMs?: number;
+                                };
                             } | null;
                             drivers: {
                                 driverName: string;
@@ -46853,19 +51402,9 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
-                            notifications: {
+                            notifications: ({
                                 _id: string;
                                 user: string;
-                                /** @enum {string} */
-                                targetModel: "Page";
-                                target: {
-                                    _id: string;
-                                    path: string;
-                                    /** @enum {string|null} */
-                                    status?: "wip" | "published" | "deleted" | "deprecated" | "draft" | null;
-                                };
-                                /** @enum {string} */
-                                action: "COMMENT" | "LIKE" | "MENTION" | "UPDATE";
                                 /** @enum {string} */
                                 status: "UNREAD" | "UNOPENED" | "OPENED";
                                 actionUsers: {
@@ -46884,7 +51423,48 @@ export interface paths {
                                     deleted?: true;
                                 }[];
                                 createdAt: string;
-                            }[];
+                                /** @enum {string} */
+                                targetModel: "Page";
+                                target: {
+                                    _id: string;
+                                    path: string;
+                                    /** @enum {string|null} */
+                                    status?: "wip" | "published" | "deleted" | "deprecated" | "draft" | null;
+                                };
+                                /** @enum {string} */
+                                action: "COMMENT" | "LIKE" | "MENTION" | "UPDATE";
+                            } | {
+                                _id: string;
+                                user: string;
+                                /** @enum {string} */
+                                status: "UNREAD" | "UNOPENED" | "OPENED";
+                                actionUsers: {
+                                    _id: string;
+                                    id?: string;
+                                    username: string;
+                                    name: string;
+                                    email: string | "";
+                                    image?: string | null;
+                                    introduction?: string;
+                                    createdAt: string;
+                                    admin?: boolean;
+                                    /** @enum {integer} */
+                                    status?: 1 | 2 | 3 | 4 | 5;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
+                                }[];
+                                createdAt: string;
+                                /** @enum {string} */
+                                targetModel: "Feed";
+                                target: {
+                                    _id: string;
+                                    name: string;
+                                };
+                                /** @enum {string} */
+                                action: "FEED" | "FEED_PAUSED";
+                                itemCount: number | null;
+                                truncated: boolean | null;
+                            })[];
                             pager: {
                                 prev: number | null;
                                 next: number | null;
@@ -47184,6 +51764,24 @@ export interface paths {
                                 _id: string;
                                 user: string;
                                 /** @enum {string} */
+                                status: "UNREAD" | "UNOPENED" | "OPENED";
+                                actionUsers: {
+                                    _id: string;
+                                    id?: string;
+                                    username: string;
+                                    name: string;
+                                    email: string | "";
+                                    image?: string | null;
+                                    introduction?: string;
+                                    createdAt: string;
+                                    admin?: boolean;
+                                    /** @enum {integer} */
+                                    status?: 1 | 2 | 3 | 4 | 5;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
+                                }[];
+                                createdAt: string;
+                                /** @enum {string} */
                                 targetModel: "Page";
                                 target: {
                                     _id: string;
@@ -47193,6 +51791,9 @@ export interface paths {
                                 };
                                 /** @enum {string} */
                                 action: "COMMENT" | "LIKE" | "MENTION" | "UPDATE";
+                            } | {
+                                _id: string;
+                                user: string;
                                 /** @enum {string} */
                                 status: "UNREAD" | "UNOPENED" | "OPENED";
                                 actionUsers: {
@@ -47211,6 +51812,16 @@ export interface paths {
                                     deleted?: true;
                                 }[];
                                 createdAt: string;
+                                /** @enum {string} */
+                                targetModel: "Feed";
+                                target: {
+                                    _id: string;
+                                    name: string;
+                                };
+                                /** @enum {string} */
+                                action: "FEED" | "FEED_PAUSED";
+                                itemCount: number | null;
+                                truncated: boolean | null;
                             };
                         };
                     };
@@ -51365,8 +55976,1306 @@ export interface components {
         RestorePolicyRequest: {
             operationId: string;
         };
+        Feed: {
+            id: string;
+            owner: {
+                id: string;
+                username: string;
+                name: string;
+                /** @enum {boolean} */
+                deleted?: true;
+            };
+            name: string;
+            description: string | null;
+            /** @enum {string} */
+            visibility: "private" | "restricted" | "workspace";
+            createdAt: string;
+            updatedAt: string;
+            slack?: {
+                channelName: string | null;
+                channelPrivate?: boolean;
+                /** @enum {string} */
+                timing: "daily" | "weekly" | "on_update";
+                timeOfDay: string;
+            } | null;
+            /** @description Counts the updates of the feed. Send it back on an update to be refused when the feed has changed since. */
+            version: number;
+            definition: {
+                /** @enum {number} */
+                schemaVersion: 1;
+                match: ({
+                    /** @enum {string} */
+                    field: "path";
+                    /** @enum {string} */
+                    op: "prefix" | "glob" | "exact";
+                    values: string[];
+                } | {
+                    /** @enum {string} */
+                    field: "depth";
+                    min?: number;
+                    max?: number;
+                } | {
+                    /** @enum {string} */
+                    field: "author";
+                    users?: {
+                        id: string;
+                        username: string;
+                        name: string;
+                        /** @enum {boolean} */
+                        deleted?: true;
+                    }[];
+                    /** @enum {boolean} */
+                    viewer?: true;
+                    roles?: ({
+                        id: string;
+                        name: string;
+                    } | {
+                        /** @enum {boolean} */
+                        hidden: true;
+                    })[];
+                } | {
+                    /** @enum {string} */
+                    field: "lastUpdater";
+                    users?: {
+                        id: string;
+                        username: string;
+                        name: string;
+                        /** @enum {boolean} */
+                        deleted?: true;
+                    }[];
+                    /** @enum {boolean} */
+                    viewer?: true;
+                } | {
+                    /** @enum {string} */
+                    field: "createdAt" | "updatedAt";
+                    /** @description Lower bound, inclusive: a page whose field equals this instant matches (within includes the exact instant now - duration). */
+                    after?: string | {
+                        within: string;
+                    };
+                    /**
+                     * Format: date-time
+                     * @description Upper bound, inclusive: a page whose field equals this instant matches.
+                     */
+                    before?: string;
+                } | {
+                    /** @enum {string} */
+                    field: "type";
+                    in: ("portal" | "public" | "user")[];
+                } | {
+                    /** @enum {string} */
+                    field: "text";
+                    query: string;
+                })[];
+                exclude?: ({
+                    /** @enum {string} */
+                    field: "path";
+                    /** @enum {string} */
+                    op: "prefix" | "glob" | "exact";
+                    values: string[];
+                } | {
+                    /** @enum {string} */
+                    field: "depth";
+                    min?: number;
+                    max?: number;
+                } | {
+                    /** @enum {string} */
+                    field: "author";
+                    users?: {
+                        id: string;
+                        username: string;
+                        name: string;
+                        /** @enum {boolean} */
+                        deleted?: true;
+                    }[];
+                    /** @enum {boolean} */
+                    viewer?: true;
+                    roles?: ({
+                        id: string;
+                        name: string;
+                    } | {
+                        /** @enum {boolean} */
+                        hidden: true;
+                    })[];
+                } | {
+                    /** @enum {string} */
+                    field: "lastUpdater";
+                    users?: {
+                        id: string;
+                        username: string;
+                        name: string;
+                        /** @enum {boolean} */
+                        deleted?: true;
+                    }[];
+                    /** @enum {boolean} */
+                    viewer?: true;
+                } | {
+                    /** @enum {string} */
+                    field: "createdAt" | "updatedAt";
+                    /** @description Lower bound, inclusive: a page whose field equals this instant matches (within includes the exact instant now - duration). */
+                    after?: string | {
+                        within: string;
+                    };
+                    /**
+                     * Format: date-time
+                     * @description Upper bound, inclusive: a page whose field equals this instant matches.
+                     */
+                    before?: string;
+                } | {
+                    /** @enum {string} */
+                    field: "type";
+                    in: ("portal" | "public" | "user")[];
+                } | {
+                    /** @enum {string} */
+                    field: "text";
+                    query: string;
+                })[];
+                sort: {
+                    /** @enum {string} */
+                    by: "updatedAt";
+                    /** @enum {string} */
+                    dir: "desc";
+                };
+            };
+            degraded?: {
+                clauses: string[];
+                /** @enum {boolean} */
+                roleConditionsUnavailable?: true;
+            };
+            /** @description Present on a restricted feed only in the response to its owner. */
+            audience?: {
+                users: {
+                    id: string;
+                    username: string;
+                    name: string;
+                    /** @enum {boolean} */
+                    deleted?: true;
+                }[];
+                roles: ({
+                    id: string;
+                    name: string;
+                } | {
+                    /** @enum {boolean} */
+                    hidden: true;
+                })[];
+            };
+        };
+        FeedSummary: {
+            id: string;
+            owner: {
+                id: string;
+                username: string;
+                name: string;
+                /** @enum {boolean} */
+                deleted?: true;
+            };
+            name: string;
+            description: string | null;
+            /** @enum {string} */
+            visibility: "private" | "restricted" | "workspace";
+            createdAt: string;
+            updatedAt: string;
+            slack?: {
+                channelName: string | null;
+                channelPrivate?: boolean;
+                /** @enum {string} */
+                timing: "daily" | "weekly" | "on_update";
+                timeOfDay: string;
+            } | null;
+        };
+        FeedUserRef: {
+            id: string;
+            username: string;
+            name: string;
+            /** @enum {boolean} */
+            deleted?: true;
+        };
+        FeedRoleRef: {
+            id: string;
+            name: string;
+        } | {
+            /** @enum {boolean} */
+            hidden: true;
+        };
+        FeedOwner: {
+            id: string;
+            username: string;
+            name: string;
+            /** @enum {boolean} */
+            deleted?: true;
+        };
+        FeedDefinition: {
+            /** @enum {number} */
+            schemaVersion: 1;
+            match: ({
+                /** @enum {string} */
+                field: "path";
+                /** @enum {string} */
+                op: "prefix" | "glob" | "exact";
+                values: string[];
+            } | {
+                /** @enum {string} */
+                field: "depth";
+                min?: number;
+                max?: number;
+            } | {
+                /** @enum {string} */
+                field: "author";
+                users?: string[];
+                /** @enum {boolean} */
+                viewer?: true;
+                roles?: string[];
+                /** @description Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id. */
+                expectedRoleIds?: string[];
+            } | {
+                /** @enum {string} */
+                field: "lastUpdater";
+                users?: string[];
+                /** @enum {boolean} */
+                viewer?: true;
+            } | {
+                /** @enum {string} */
+                field: "createdAt" | "updatedAt";
+                /** @description Lower bound, inclusive: a page whose field equals this instant matches (within includes the exact instant now - duration). */
+                after?: string | {
+                    within: string;
+                };
+                /**
+                 * Format: date-time
+                 * @description Upper bound, inclusive: a page whose field equals this instant matches.
+                 */
+                before?: string;
+            } | {
+                /** @enum {string} */
+                field: "type";
+                in: ("portal" | "public" | "user")[];
+            } | {
+                /** @enum {string} */
+                field: "text";
+                query: string;
+            })[];
+            exclude?: ({
+                /** @enum {string} */
+                field: "path";
+                /** @enum {string} */
+                op: "prefix" | "glob" | "exact";
+                values: string[];
+            } | {
+                /** @enum {string} */
+                field: "depth";
+                min?: number;
+                max?: number;
+            } | {
+                /** @enum {string} */
+                field: "author";
+                users?: string[];
+                /** @enum {boolean} */
+                viewer?: true;
+                roles?: string[];
+                /** @description Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id. */
+                expectedRoleIds?: string[];
+            } | {
+                /** @enum {string} */
+                field: "lastUpdater";
+                users?: string[];
+                /** @enum {boolean} */
+                viewer?: true;
+            } | {
+                /** @enum {string} */
+                field: "createdAt" | "updatedAt";
+                /** @description Lower bound, inclusive: a page whose field equals this instant matches (within includes the exact instant now - duration). */
+                after?: string | {
+                    within: string;
+                };
+                /**
+                 * Format: date-time
+                 * @description Upper bound, inclusive: a page whose field equals this instant matches.
+                 */
+                before?: string;
+            } | {
+                /** @enum {string} */
+                field: "type";
+                in: ("portal" | "public" | "user")[];
+            } | {
+                /** @enum {string} */
+                field: "text";
+                query: string;
+            })[];
+            sort: {
+                /** @enum {string} */
+                by: "updatedAt";
+                /** @enum {string} */
+                dir: "desc";
+            };
+        };
+        FeedResponseDefinition: {
+            /** @enum {number} */
+            schemaVersion: 1;
+            match: ({
+                /** @enum {string} */
+                field: "path";
+                /** @enum {string} */
+                op: "prefix" | "glob" | "exact";
+                values: string[];
+            } | {
+                /** @enum {string} */
+                field: "depth";
+                min?: number;
+                max?: number;
+            } | {
+                /** @enum {string} */
+                field: "author";
+                users?: {
+                    id: string;
+                    username: string;
+                    name: string;
+                    /** @enum {boolean} */
+                    deleted?: true;
+                }[];
+                /** @enum {boolean} */
+                viewer?: true;
+                roles?: ({
+                    id: string;
+                    name: string;
+                } | {
+                    /** @enum {boolean} */
+                    hidden: true;
+                })[];
+            } | {
+                /** @enum {string} */
+                field: "lastUpdater";
+                users?: {
+                    id: string;
+                    username: string;
+                    name: string;
+                    /** @enum {boolean} */
+                    deleted?: true;
+                }[];
+                /** @enum {boolean} */
+                viewer?: true;
+            } | {
+                /** @enum {string} */
+                field: "createdAt" | "updatedAt";
+                /** @description Lower bound, inclusive: a page whose field equals this instant matches (within includes the exact instant now - duration). */
+                after?: string | {
+                    within: string;
+                };
+                /**
+                 * Format: date-time
+                 * @description Upper bound, inclusive: a page whose field equals this instant matches.
+                 */
+                before?: string;
+            } | {
+                /** @enum {string} */
+                field: "type";
+                in: ("portal" | "public" | "user")[];
+            } | {
+                /** @enum {string} */
+                field: "text";
+                query: string;
+            })[];
+            exclude?: ({
+                /** @enum {string} */
+                field: "path";
+                /** @enum {string} */
+                op: "prefix" | "glob" | "exact";
+                values: string[];
+            } | {
+                /** @enum {string} */
+                field: "depth";
+                min?: number;
+                max?: number;
+            } | {
+                /** @enum {string} */
+                field: "author";
+                users?: {
+                    id: string;
+                    username: string;
+                    name: string;
+                    /** @enum {boolean} */
+                    deleted?: true;
+                }[];
+                /** @enum {boolean} */
+                viewer?: true;
+                roles?: ({
+                    id: string;
+                    name: string;
+                } | {
+                    /** @enum {boolean} */
+                    hidden: true;
+                })[];
+            } | {
+                /** @enum {string} */
+                field: "lastUpdater";
+                users?: {
+                    id: string;
+                    username: string;
+                    name: string;
+                    /** @enum {boolean} */
+                    deleted?: true;
+                }[];
+                /** @enum {boolean} */
+                viewer?: true;
+            } | {
+                /** @enum {string} */
+                field: "createdAt" | "updatedAt";
+                /** @description Lower bound, inclusive: a page whose field equals this instant matches (within includes the exact instant now - duration). */
+                after?: string | {
+                    within: string;
+                };
+                /**
+                 * Format: date-time
+                 * @description Upper bound, inclusive: a page whose field equals this instant matches.
+                 */
+                before?: string;
+            } | {
+                /** @enum {string} */
+                field: "type";
+                in: ("portal" | "public" | "user")[];
+            } | {
+                /** @enum {string} */
+                field: "text";
+                query: string;
+            })[];
+            sort: {
+                /** @enum {string} */
+                by: "updatedAt";
+                /** @enum {string} */
+                dir: "desc";
+            };
+        };
+        FeedDegraded: {
+            clauses: string[];
+            /** @enum {boolean} */
+            roleConditionsUnavailable?: true;
+        };
+        /** @enum {string} */
+        FeedVisibility: "private" | "restricted" | "workspace";
+        /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
+        FeedCursor: string;
+        FeedResponse: {
+            feed: {
+                id: string;
+                owner: {
+                    id: string;
+                    username: string;
+                    name: string;
+                    /** @enum {boolean} */
+                    deleted?: true;
+                };
+                name: string;
+                description: string | null;
+                /** @enum {string} */
+                visibility: "private" | "restricted" | "workspace";
+                createdAt: string;
+                updatedAt: string;
+                slack?: {
+                    channelName: string | null;
+                    channelPrivate?: boolean;
+                    /** @enum {string} */
+                    timing: "daily" | "weekly" | "on_update";
+                    timeOfDay: string;
+                } | null;
+                /** @description Counts the updates of the feed. Send it back on an update to be refused when the feed has changed since. */
+                version: number;
+                definition: {
+                    /** @enum {number} */
+                    schemaVersion: 1;
+                    match: ({
+                        /** @enum {string} */
+                        field: "path";
+                        /** @enum {string} */
+                        op: "prefix" | "glob" | "exact";
+                        values: string[];
+                    } | {
+                        /** @enum {string} */
+                        field: "depth";
+                        min?: number;
+                        max?: number;
+                    } | {
+                        /** @enum {string} */
+                        field: "author";
+                        users?: {
+                            id: string;
+                            username: string;
+                            name: string;
+                            /** @enum {boolean} */
+                            deleted?: true;
+                        }[];
+                        /** @enum {boolean} */
+                        viewer?: true;
+                        roles?: ({
+                            id: string;
+                            name: string;
+                        } | {
+                            /** @enum {boolean} */
+                            hidden: true;
+                        })[];
+                    } | {
+                        /** @enum {string} */
+                        field: "lastUpdater";
+                        users?: {
+                            id: string;
+                            username: string;
+                            name: string;
+                            /** @enum {boolean} */
+                            deleted?: true;
+                        }[];
+                        /** @enum {boolean} */
+                        viewer?: true;
+                    } | {
+                        /** @enum {string} */
+                        field: "createdAt" | "updatedAt";
+                        /** @description Lower bound, inclusive: a page whose field equals this instant matches (within includes the exact instant now - duration). */
+                        after?: string | {
+                            within: string;
+                        };
+                        /**
+                         * Format: date-time
+                         * @description Upper bound, inclusive: a page whose field equals this instant matches.
+                         */
+                        before?: string;
+                    } | {
+                        /** @enum {string} */
+                        field: "type";
+                        in: ("portal" | "public" | "user")[];
+                    } | {
+                        /** @enum {string} */
+                        field: "text";
+                        query: string;
+                    })[];
+                    exclude?: ({
+                        /** @enum {string} */
+                        field: "path";
+                        /** @enum {string} */
+                        op: "prefix" | "glob" | "exact";
+                        values: string[];
+                    } | {
+                        /** @enum {string} */
+                        field: "depth";
+                        min?: number;
+                        max?: number;
+                    } | {
+                        /** @enum {string} */
+                        field: "author";
+                        users?: {
+                            id: string;
+                            username: string;
+                            name: string;
+                            /** @enum {boolean} */
+                            deleted?: true;
+                        }[];
+                        /** @enum {boolean} */
+                        viewer?: true;
+                        roles?: ({
+                            id: string;
+                            name: string;
+                        } | {
+                            /** @enum {boolean} */
+                            hidden: true;
+                        })[];
+                    } | {
+                        /** @enum {string} */
+                        field: "lastUpdater";
+                        users?: {
+                            id: string;
+                            username: string;
+                            name: string;
+                            /** @enum {boolean} */
+                            deleted?: true;
+                        }[];
+                        /** @enum {boolean} */
+                        viewer?: true;
+                    } | {
+                        /** @enum {string} */
+                        field: "createdAt" | "updatedAt";
+                        /** @description Lower bound, inclusive: a page whose field equals this instant matches (within includes the exact instant now - duration). */
+                        after?: string | {
+                            within: string;
+                        };
+                        /**
+                         * Format: date-time
+                         * @description Upper bound, inclusive: a page whose field equals this instant matches.
+                         */
+                        before?: string;
+                    } | {
+                        /** @enum {string} */
+                        field: "type";
+                        in: ("portal" | "public" | "user")[];
+                    } | {
+                        /** @enum {string} */
+                        field: "text";
+                        query: string;
+                    })[];
+                    sort: {
+                        /** @enum {string} */
+                        by: "updatedAt";
+                        /** @enum {string} */
+                        dir: "desc";
+                    };
+                };
+                degraded?: {
+                    clauses: string[];
+                    /** @enum {boolean} */
+                    roleConditionsUnavailable?: true;
+                };
+                /** @description Present on a restricted feed only in the response to its owner. */
+                audience?: {
+                    users: {
+                        id: string;
+                        username: string;
+                        name: string;
+                        /** @enum {boolean} */
+                        deleted?: true;
+                    }[];
+                    roles: ({
+                        id: string;
+                        name: string;
+                    } | {
+                        /** @enum {boolean} */
+                        hidden: true;
+                    })[];
+                };
+            };
+            notice?: string;
+        };
+        FeedListResponse: {
+            feeds: {
+                id: string;
+                owner: {
+                    id: string;
+                    username: string;
+                    name: string;
+                    /** @enum {boolean} */
+                    deleted?: true;
+                };
+                name: string;
+                description: string | null;
+                /** @enum {string} */
+                visibility: "private" | "restricted" | "workspace";
+                createdAt: string;
+                updatedAt: string;
+                slack?: {
+                    channelName: string | null;
+                    channelPrivate?: boolean;
+                    /** @enum {string} */
+                    timing: "daily" | "weekly" | "on_update";
+                    timeOfDay: string;
+                } | null;
+            }[];
+            /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
+            nextCursor?: string;
+        };
+        FeedItemsResponse: {
+            items: {
+                _id: string;
+                path: string;
+                revision?: string | {
+                    _id: string;
+                    path: string;
+                    /** @default markdown */
+                    format: string;
+                    author?: {
+                        _id: string;
+                        id?: string;
+                        username: string;
+                        name: string;
+                        email: string | "";
+                        image?: string | null;
+                        createdAt: string;
+                        /** @enum {boolean} */
+                        deleted?: true;
+                    } | null;
+                    createdAt: string;
+                    rendererVersion?: string;
+                    parentRevisionId?: string | null;
+                    /** @enum {string} */
+                    type?: "snapshot" | "incremental";
+                    savedBy?: string | {
+                        _id: string;
+                        id?: string;
+                        username: string;
+                        name: string;
+                        email: string | "";
+                        image?: string | null;
+                        createdAt: string;
+                        /** @enum {boolean} */
+                        deleted?: true;
+                    } | null;
+                    contributors?: (string | {
+                        _id: string;
+                        id?: string;
+                        username: string;
+                        name: string;
+                        email: string | "";
+                        image?: string | null;
+                        createdAt: string;
+                        /** @enum {boolean} */
+                        deleted?: true;
+                    })[];
+                    message?: string;
+                    /** @enum {string} */
+                    editVia?: "web" | "oauth" | "pat";
+                    /** @enum {string} */
+                    contentType: "markdown" | "artifact";
+                };
+                redirectTo?: string | null;
+                /** @enum {string|null} */
+                status?: "wip" | "published" | "deleted" | "deprecated" | "draft" | null;
+                grant?: number;
+                grantedUsers?: string[];
+                creator?: string | {
+                    _id: string;
+                    id?: string;
+                    username: string;
+                    name: string;
+                    email: string | "";
+                    image?: string | null;
+                    createdAt: string;
+                    /** @enum {boolean} */
+                    deleted?: true;
+                } | null;
+                lastUpdateUser?: string | {
+                    _id: string;
+                    id?: string;
+                    username: string;
+                    name: string;
+                    email: string | "";
+                    image?: string | null;
+                    createdAt: string;
+                    /** @enum {boolean} */
+                    deleted?: true;
+                } | null;
+                /** @default 0 */
+                commentCount: number;
+                extended?: {
+                    [key: string]: unknown;
+                };
+                createdAt: string;
+                updatedAt?: string;
+                currentRevision?: string | null;
+                yjsCheckpointAt?: string | null;
+                latestRevision?: string;
+                likerCount: number;
+                seenUsersCount: number;
+                isLiked: boolean;
+                /** @enum {string} */
+                contentType: "markdown" | "artifact";
+                /** @description The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it. */
+                access: {
+                    /** @enum {string} */
+                    authorityMode: "model";
+                    /** @enum {string} */
+                    accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                    /** @enum {string} */
+                    effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                    operations: {
+                        readContent: boolean;
+                        addComment: boolean;
+                        editContent: boolean;
+                        revertRevision: boolean;
+                        writeAttachments: boolean;
+                        changePolicy: boolean;
+                    };
+                } | null;
+                /** @description Only on `path_prefix` listings: the number of backlinks from pages the caller may read with this credential. */
+                backlinkCount?: number;
+                read?: {
+                    unread: boolean;
+                    /** @description The revision the caller read last, or null when they never read it or marked it unread. */
+                    lastReadRevisionId: string | null;
+                    /** Format: date-time */
+                    readAt: string | null;
+                };
+                /** @description A short plain-text opening of the page. Absent when none can be made. */
+                excerpt?: string;
+            }[];
+            /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
+            nextCursor?: string;
+            /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
+            newestCursor?: string;
+            degraded?: {
+                clauses: string[];
+                /** @enum {boolean} */
+                roleConditionsUnavailable?: true;
+            };
+        };
+        CreateFeedRequest: {
+            name: string;
+            description?: string;
+            /**
+             * @default private
+             * @enum {string}
+             */
+            visibility: "private" | "restricted" | "workspace";
+            definition: {
+                /** @enum {number} */
+                schemaVersion: 1;
+                match: ({
+                    /** @enum {string} */
+                    field: "path";
+                    /** @enum {string} */
+                    op: "prefix" | "glob" | "exact";
+                    values: string[];
+                } | {
+                    /** @enum {string} */
+                    field: "depth";
+                    min?: number;
+                    max?: number;
+                } | {
+                    /** @enum {string} */
+                    field: "author";
+                    users?: string[];
+                    /** @enum {boolean} */
+                    viewer?: true;
+                    roles?: string[];
+                    /** @description Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id. */
+                    expectedRoleIds?: string[];
+                } | {
+                    /** @enum {string} */
+                    field: "lastUpdater";
+                    users?: string[];
+                    /** @enum {boolean} */
+                    viewer?: true;
+                } | {
+                    /** @enum {string} */
+                    field: "createdAt" | "updatedAt";
+                    /** @description Lower bound, inclusive: a page whose field equals this instant matches (within includes the exact instant now - duration). */
+                    after?: string | {
+                        within: string;
+                    };
+                    /**
+                     * Format: date-time
+                     * @description Upper bound, inclusive: a page whose field equals this instant matches.
+                     */
+                    before?: string;
+                } | {
+                    /** @enum {string} */
+                    field: "type";
+                    in: ("portal" | "public" | "user")[];
+                } | {
+                    /** @enum {string} */
+                    field: "text";
+                    query: string;
+                })[];
+                exclude?: ({
+                    /** @enum {string} */
+                    field: "path";
+                    /** @enum {string} */
+                    op: "prefix" | "glob" | "exact";
+                    values: string[];
+                } | {
+                    /** @enum {string} */
+                    field: "depth";
+                    min?: number;
+                    max?: number;
+                } | {
+                    /** @enum {string} */
+                    field: "author";
+                    users?: string[];
+                    /** @enum {boolean} */
+                    viewer?: true;
+                    roles?: string[];
+                    /** @description Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id. */
+                    expectedRoleIds?: string[];
+                } | {
+                    /** @enum {string} */
+                    field: "lastUpdater";
+                    users?: string[];
+                    /** @enum {boolean} */
+                    viewer?: true;
+                } | {
+                    /** @enum {string} */
+                    field: "createdAt" | "updatedAt";
+                    /** @description Lower bound, inclusive: a page whose field equals this instant matches (within includes the exact instant now - duration). */
+                    after?: string | {
+                        within: string;
+                    };
+                    /**
+                     * Format: date-time
+                     * @description Upper bound, inclusive: a page whose field equals this instant matches.
+                     */
+                    before?: string;
+                } | {
+                    /** @enum {string} */
+                    field: "type";
+                    in: ("portal" | "public" | "user")[];
+                } | {
+                    /** @enum {string} */
+                    field: "text";
+                    query: string;
+                })[];
+                sort: {
+                    /** @enum {string} */
+                    by: "updatedAt";
+                    /** @enum {string} */
+                    dir: "desc";
+                };
+            };
+            /** @description Only with `visibility: "restricted"`, which needs at least one user or role. */
+            audience?: {
+                users: string[];
+                roles: string[];
+                /** @description The id of each entry of `roles`, in the same order. The request is refused when a name no longer resolves to that id. */
+                expectedRoleIds?: string[];
+            };
+        };
+        UpdateFeedRequest: {
+            name?: string;
+            description?: string | null;
+            /** @enum {string} */
+            visibility?: "private" | "restricted" | "workspace";
+            definition?: {
+                /** @enum {number} */
+                schemaVersion: 1;
+                match: ({
+                    /** @enum {string} */
+                    field: "path";
+                    /** @enum {string} */
+                    op: "prefix" | "glob" | "exact";
+                    values: string[];
+                } | {
+                    /** @enum {string} */
+                    field: "depth";
+                    min?: number;
+                    max?: number;
+                } | {
+                    /** @enum {string} */
+                    field: "author";
+                    users?: string[];
+                    /** @enum {boolean} */
+                    viewer?: true;
+                    roles?: string[];
+                    /** @description Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id. */
+                    expectedRoleIds?: string[];
+                } | {
+                    /** @enum {string} */
+                    field: "lastUpdater";
+                    users?: string[];
+                    /** @enum {boolean} */
+                    viewer?: true;
+                } | {
+                    /** @enum {string} */
+                    field: "createdAt" | "updatedAt";
+                    /** @description Lower bound, inclusive: a page whose field equals this instant matches (within includes the exact instant now - duration). */
+                    after?: string | {
+                        within: string;
+                    };
+                    /**
+                     * Format: date-time
+                     * @description Upper bound, inclusive: a page whose field equals this instant matches.
+                     */
+                    before?: string;
+                } | {
+                    /** @enum {string} */
+                    field: "type";
+                    in: ("portal" | "public" | "user")[];
+                } | {
+                    /** @enum {string} */
+                    field: "text";
+                    query: string;
+                })[];
+                exclude?: ({
+                    /** @enum {string} */
+                    field: "path";
+                    /** @enum {string} */
+                    op: "prefix" | "glob" | "exact";
+                    values: string[];
+                } | {
+                    /** @enum {string} */
+                    field: "depth";
+                    min?: number;
+                    max?: number;
+                } | {
+                    /** @enum {string} */
+                    field: "author";
+                    users?: string[];
+                    /** @enum {boolean} */
+                    viewer?: true;
+                    roles?: string[];
+                    /** @description Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id. */
+                    expectedRoleIds?: string[];
+                } | {
+                    /** @enum {string} */
+                    field: "lastUpdater";
+                    users?: string[];
+                    /** @enum {boolean} */
+                    viewer?: true;
+                } | {
+                    /** @enum {string} */
+                    field: "createdAt" | "updatedAt";
+                    /** @description Lower bound, inclusive: a page whose field equals this instant matches (within includes the exact instant now - duration). */
+                    after?: string | {
+                        within: string;
+                    };
+                    /**
+                     * Format: date-time
+                     * @description Upper bound, inclusive: a page whose field equals this instant matches.
+                     */
+                    before?: string;
+                } | {
+                    /** @enum {string} */
+                    field: "type";
+                    in: ("portal" | "public" | "user")[];
+                } | {
+                    /** @enum {string} */
+                    field: "text";
+                    query: string;
+                })[];
+                sort: {
+                    /** @enum {string} */
+                    by: "updatedAt";
+                    /** @enum {string} */
+                    dir: "desc";
+                };
+            };
+            /** @description Only for a restricted feed. Leaving `restricted` empties the audience. */
+            audience?: {
+                users: string[];
+                roles: string[];
+                /** @description The id of each entry of `roles`, in the same order. The request is refused when a name no longer resolves to that id. */
+                expectedRoleIds?: string[];
+            };
+            /** @description The `version` of the feed the caller read. When given, an update of a feed that has another version is refused with 409 and changes nothing. When omitted, the update applies over whatever is stored. */
+            version?: number;
+        };
+        ListFeedsRequest: {
+            /**
+             * @default all
+             * @enum {string}
+             */
+            scope: "mine" | "shared" | "all";
+            /** @default 50 */
+            limit: number;
+            /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
+            cursor?: string;
+        };
+        FeedItemsRequest: {
+            /** @default 50 */
+            limit: number;
+            /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
+            cursor?: string;
+            /** @description Only items strictly newer than this cursor position (a timestamp watermark, not a complete change log). A permission change, a path change or a role membership change makes pages appear or disappear from the feed without producing a new item (no backfill); a move that keeps a page's updatedAt is invisible to since; there are no removal events. To poll: follow nextCursor with the same since until it is absent, then store newestCursor as the next since. */
+            since?: string;
+            /**
+             * @description Only the pages the caller has not read. Following nextCursor misses none; a response may hold few or no items and still carry it.
+             * @default false
+             */
+            unread: boolean | null;
+        };
+        FeedPreviewRequest: {
+            definition: {
+                /** @enum {number} */
+                schemaVersion: 1;
+                match: ({
+                    /** @enum {string} */
+                    field: "path";
+                    /** @enum {string} */
+                    op: "prefix" | "glob" | "exact";
+                    values: string[];
+                } | {
+                    /** @enum {string} */
+                    field: "depth";
+                    min?: number;
+                    max?: number;
+                } | {
+                    /** @enum {string} */
+                    field: "author";
+                    users?: string[];
+                    /** @enum {boolean} */
+                    viewer?: true;
+                    roles?: string[];
+                    /** @description Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id. */
+                    expectedRoleIds?: string[];
+                } | {
+                    /** @enum {string} */
+                    field: "lastUpdater";
+                    users?: string[];
+                    /** @enum {boolean} */
+                    viewer?: true;
+                } | {
+                    /** @enum {string} */
+                    field: "createdAt" | "updatedAt";
+                    /** @description Lower bound, inclusive: a page whose field equals this instant matches (within includes the exact instant now - duration). */
+                    after?: string | {
+                        within: string;
+                    };
+                    /**
+                     * Format: date-time
+                     * @description Upper bound, inclusive: a page whose field equals this instant matches.
+                     */
+                    before?: string;
+                } | {
+                    /** @enum {string} */
+                    field: "type";
+                    in: ("portal" | "public" | "user")[];
+                } | {
+                    /** @enum {string} */
+                    field: "text";
+                    query: string;
+                })[];
+                exclude?: ({
+                    /** @enum {string} */
+                    field: "path";
+                    /** @enum {string} */
+                    op: "prefix" | "glob" | "exact";
+                    values: string[];
+                } | {
+                    /** @enum {string} */
+                    field: "depth";
+                    min?: number;
+                    max?: number;
+                } | {
+                    /** @enum {string} */
+                    field: "author";
+                    users?: string[];
+                    /** @enum {boolean} */
+                    viewer?: true;
+                    roles?: string[];
+                    /** @description Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id. */
+                    expectedRoleIds?: string[];
+                } | {
+                    /** @enum {string} */
+                    field: "lastUpdater";
+                    users?: string[];
+                    /** @enum {boolean} */
+                    viewer?: true;
+                } | {
+                    /** @enum {string} */
+                    field: "createdAt" | "updatedAt";
+                    /** @description Lower bound, inclusive: a page whose field equals this instant matches (within includes the exact instant now - duration). */
+                    after?: string | {
+                        within: string;
+                    };
+                    /**
+                     * Format: date-time
+                     * @description Upper bound, inclusive: a page whose field equals this instant matches.
+                     */
+                    before?: string;
+                } | {
+                    /** @enum {string} */
+                    field: "type";
+                    in: ("portal" | "public" | "user")[];
+                } | {
+                    /** @enum {string} */
+                    field: "text";
+                    query: string;
+                })[];
+                sort: {
+                    /** @enum {string} */
+                    by: "updatedAt";
+                    /** @enum {string} */
+                    dir: "desc";
+                };
+            };
+            /** @default 50 */
+            limit: number;
+            /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
+            cursor?: string;
+        };
+        FeedSchemaConditionDoc: {
+            /** @enum {string} */
+            field: "path" | "depth" | "author" | "author.roles" | "lastUpdater" | "createdAt" | "updatedAt" | "type" | "text";
+            available: boolean;
+            unavailableReason?: string;
+            /**
+             * @description Set on an unavailable `text` condition.
+             * @enum {string}
+             */
+            unavailableCode?: "unsupported" | "rebuild-required" | "not-configured" | "unreachable";
+            /** @description Set on an available `text` condition: how long a saved page may take to show up in a keyword feed. */
+            indexLagMs?: number;
+        };
+        /** @description after and before are inclusive of their boundary. */
+        FeedSchemaResponse: {
+            /** @enum {number} */
+            schemaVersion: 1;
+            /** @description Short prose on how feeds work. It states that `since` is a timestamp watermark and not a complete change log, and the poll procedure: follow nextCursor with the same since until it is absent, then store newestCursor as the next since. */
+            description: string;
+            sort: {
+                /** @enum {string} */
+                by: "updatedAt";
+                /** @enum {string} */
+                dir: "desc";
+            };
+            limits: {
+                maxConditions: number;
+                maxValuesPerCondition: number;
+                maxPathValueLength: number;
+                maxPathSegments: number;
+                maxDepth: number;
+                maxWithinDays: number;
+                maxNameLength: number;
+                maxDescriptionLength: number;
+                maxDefinitionBytes: number;
+                maxTextQueryLength: number;
+                maxFeedsPerOwner: number;
+                maxAudience: number;
+                maxLimit: number;
+                maxCursorLength: number;
+                /** @description The most pages a preview counts. */
+                maxCount: number;
+            };
+            withinUnits: ("h" | "d" | "w")[];
+            visibility: {
+                values: ("private" | "restricted" | "workspace")[];
+                /** @enum {string} */
+                default: "private" | "restricted" | "workspace";
+                disclosure: string;
+            };
+            conditions: {
+                /** @enum {string} */
+                field: "path" | "depth" | "author" | "author.roles" | "lastUpdater" | "createdAt" | "updatedAt" | "type" | "text";
+                available: boolean;
+                unavailableReason?: string;
+                /**
+                 * @description Set on an unavailable `text` condition.
+                 * @enum {string}
+                 */
+                unavailableCode?: "unsupported" | "rebuild-required" | "not-configured" | "unreachable";
+                /** @description Set on an available `text` condition: how long a saved page may take to show up in a keyword feed. */
+                indexLagMs?: number;
+            }[];
+            roles: {
+                id: string;
+                name: string;
+            }[];
+            createdAtMeaning: string;
+        };
+        FeedRateLimitedError: {
+            error: {
+                /** @enum {string} */
+                code: "RATE_LIMITED";
+                message: string;
+                details: {
+                    retryAfterSeconds: number;
+                };
+            };
+        };
+        FeedDeleteResponse: {
+            /** @enum {boolean} */
+            ok: true;
+        };
         /** @enum {string} */
         Capability: "oauth" | "oauth:auth-code" | "oauth:device" | "oauth:pkce" | "pat" | "pages" | "comments" | "bookmarks" | "attachments" | "notifications" | "search" | "collab" | "collab:redis" | "link-card";
+        PageChangeViewResponse: {
+            page_id: string;
+            current_revision_id: string;
+            base_revision_id: string;
+            renderer_version: string;
+            /** @enum {string} */
+            mode: "changes" | "full";
+            /** @enum {string|null} */
+            reason: "no_change" | "base_unavailable" | "not_markdown" | "ast_unavailable" | "too_large" | "pair_limit" | "timeout" | null;
+            blocks: {
+                /** @enum {string} */
+                kind: "unchanged" | "added" | "changed" | "deleted";
+                node?: unknown;
+                marked?: unknown;
+                previous?: unknown;
+                inline: boolean;
+            }[];
+            changed_blocks: number;
+        };
         PageHistoryResponse: {
             entries: components["schemas"]["PageHistoryEntry"][];
             nextCursor: string | null;

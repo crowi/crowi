@@ -208,7 +208,16 @@ export const registerPasswordResetRoutes = (app: CrowiRouteApp, crowi: Crowi) =>
           // else holds a session or a passkey exactly like the self-service change evicts sessions.
           // `$literal`: a bcrypt hash starts with `$`, which the pipeline would otherwise read as a field path.
           [
-            { $set: { ...credentialFenceUpdate(), password: { $literal: user.password }, mfaChallenges: [], mfaAttempts: MFA_NO_ATTEMPTS } },
+            {
+              $set: {
+                ...credentialFenceUpdate(),
+                password: { $literal: user.password },
+                mfaChallenges: [],
+                mfaAttempts: MFA_NO_ATTEMPTS,
+                // The link reached the account's address, which confirms it.
+                emailConfirmedAt: new Date(),
+              },
+            },
             { $unset: 'mfa.passkeys' },
           ],
           { returnDocument: 'before', updatePipeline: true },

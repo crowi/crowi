@@ -1,5 +1,5 @@
 import { createOAuth2Driver, createOidcDriver } from '@crowi/plugin-api';
-import type { CrowiPlugin, PluginConfigVerificationResult } from '@crowi/plugin-api';
+import type { FeedChannelDirectory, CrowiPlugin, PluginConfigVerificationResult } from '@crowi/plugin-api';
 import { CrowiConfigFileSchema } from '@crowi/runner';
 import { z } from 'zod/v3';
 import { z as zV4 } from 'zod';
@@ -1417,5 +1417,33 @@ describe('PluginManager.isMailReady', () => {
     withSelectedDrivers(manager, { mail: 'smtp', storage: 's3' });
 
     expect(manager.isMailReady()).toBe(expected);
+  });
+});
+
+describe('PluginManager.activateAll — registerFeedDigest', () => {
+  it('hands the hook a scope that registers under the target name', async () => {
+    const digestDriver = { sendDigest: async () => ({ ok: true as const }) };
+    const manager = new PluginManager(makeFakeCrowi());
+    await activateAll(manager, [stubPlugin({ name: '@crowi/plugin-digest', registerFeedDigest: (scope) => scope.register('slack', digestDriver) })]);
+    // biome-ignore lint/suspicious/noExplicitAny: test access to private fields
+    expect((manager as any).feedDigest.get('slack')).toBe(digestDriver);
+  });
+});
+
+describe('PluginManager.activateAll — registerFeedChannelDirectory', () => {
+  it('hands the hook a scope that registers under the target name, and skips plugins without it', async () => {
+    const directory: FeedChannelDirectory = {
+      listChannels: async () => ({ ok: true, channels: [], truncated: false, privateChannels: 'included' }),
+      resolveChannel: async () => ({ ok: false, code: 'not-selectable' }),
+      inspectChannel: async () => ({ ok: false, code: 'transient' }),
+    };
+    const manager = new PluginManager(makeFakeCrowi());
+    await activateAll(manager, [
+      stubPlugin({ name: '@crowi/plugin-plain' }),
+      stubPlugin({ name: '@crowi/plugin-channels', registerFeedChannelDirectory: (scope) => scope.register('slack', directory) }),
+    ]);
+    // biome-ignore lint/suspicious/noExplicitAny: test access to private fields
+    expect((manager as any).feedChannel.get('slack')).toBe(directory);
+    expect(manager.getFailedPlugins()).toEqual([]);
   });
 });

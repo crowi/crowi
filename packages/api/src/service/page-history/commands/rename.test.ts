@@ -2,6 +2,7 @@ import { Types } from 'mongoose';
 import { STATUS_PUBLISHED, STATUS_RENAMING } from 'src/models/page';
 import { deletePageRowAfterPrepareRevision } from 'src/test/authorization-fixtures';
 import { crowi, Fixture } from 'src/test/setup';
+import * as searchIndex from 'src/util/page-search-index';
 import * as contentSequenceModule from '../content-sequence';
 import { renamePageCommand, resumeRenameCommand } from './rename';
 import { pushRevisionForTest } from 'src/test/page-write-helpers';
@@ -186,6 +187,21 @@ describe('service/page-history/commands/rename (RFC-0021 Phase 2c-2a)', () => {
 
       const event = await PageHistoryEvent.findOne({ page: page._id, kind: 'page_renamed' }).lean();
       expect(event.payload.redirectCreated).toBe(true);
+    });
+
+    test('a move that leaves a stub still indexes the moved page under its new path, and one without a stub leaves it to the event', async () => {
+      const reindex = jest.spyOn(searchIndex, 'indexPageInSearchById').mockResolvedValue(undefined);
+      try {
+        const redirected = await createReadyPage('/rename/reindex-stub');
+        await run(redirected, '/rename/reindex-stub-moved', true);
+        expect(reindex.mock.calls.map(([, id]) => id)).toEqual([String(redirected._id)]);
+
+        reindex.mockClear();
+        await run(await createReadyPage('/rename/reindex-plain'), '/rename/reindex-plain-moved');
+        expect(reindex).not.toHaveBeenCalled();
+      } finally {
+        reindex.mockRestore();
+      }
     });
 
     test('AC-4: no stub is requested, none is created, and it is recorded false', async () => {
@@ -781,7 +797,6 @@ describe('rename under the activation arm (RFC-0026 J-5 / L-3)', () => {
   const fixtures = require('src/test/authorization-fixtures') as typeof import('src/test/authorization-fixtures');
   const hierarchy = require('src/test/hierarchy-fixtures') as typeof import('src/test/hierarchy-fixtures');
   const policyModel = require('src/models/page-access-policy') as typeof import('src/models/page-access-policy');
-  const searchIndex = require('src/util/page-search-index') as typeof import('src/util/page-search-index');
   const renameModule = require('./rename') as typeof import('./rename');
   const writeHelpers = require('src/test/page-write-helpers') as typeof import('src/test/page-write-helpers');
   /* eslint-enable @typescript-eslint/no-require-imports */

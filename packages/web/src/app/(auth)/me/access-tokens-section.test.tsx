@@ -169,6 +169,20 @@ describe('AccessTokensSection scope picker', () => {
     expect(m['me.access_tokens.scope_write_all_hint']({}, { locale: 'en' })).toBe('All read and write access');
   });
 
+  it('offers the feed scopes with hints, covered by the umbrellas and promoted when write is unticked', () => {
+    openDialog();
+    expect(checkbox('feeds:read').closest('label')).toHaveTextContent(m['me.access_tokens.scope_feeds_read_hint']());
+    expect(checkbox('feeds:write').closest('label')).toHaveTextContent(m['me.access_tokens.scope_feeds_write_hint']());
+    expectFixed('feeds:read');
+    expectEditable('feeds:write', false);
+    click('write');
+    expectFixed('feeds:read');
+    expectFixed('feeds:write');
+    click('write');
+    expectEditable('feeds:write', true);
+    expectFixed('feeds:read');
+  });
+
   it('lets an explicit permission scope be ticked on its own, sent alongside the umbrella, with its hint', async () => {
     openDialog();
     expect(checkbox('roles:read').closest('label')).toHaveTextContent(m['oauth.consent.scope_roles_read']());

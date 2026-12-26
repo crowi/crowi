@@ -87,6 +87,7 @@ import { adminAppRoutes } from './contracts/admin/app';
 import { adminArtifactRoutes } from './contracts/admin/artifact';
 import { adminAuthProvidersRoutes } from './contracts/admin/auth-providers';
 import { adminAuthTestSignInRoutes } from './contracts/admin/auth-test-sign-in';
+import { adminFeedRoutes } from './contracts/admin/feed';
 import { adminMailRoutes } from './contracts/admin/mail';
 import { adminPageDeletionRoutes } from './contracts/admin/page-deletion';
 import { adminPasswordSignInRoutes } from './contracts/admin/password-sign-in';
@@ -110,6 +111,9 @@ import { draftRoutes } from './contracts/draft';
 import { emailChangeRoutes } from './contracts/email-change';
 import { federatedAuthRoutes } from './contracts/federated-auth';
 import { federatedRegistrationRoutes } from './contracts/federated-registration';
+import { feedRoutes } from './contracts/feed';
+import { feedNotificationRoutes } from './contracts/feed-notification';
+import { feedSlackRoutes } from './contracts/feed-slack';
 import { installerRoutes } from './contracts/installer';
 import { inviteAcceptRoutes } from './contracts/invite-accept';
 import { mcpConnectionRoutes } from './contracts/mcp-connection';
@@ -119,6 +123,7 @@ import { notificationRoutes } from './contracts/notification';
 import { oauthRoutes } from './contracts/oauth';
 import { oauthSessionRoutes } from './contracts/oauth-session';
 import { batchMoveRoutes, pageRoutes } from './contracts/page';
+import { pageReadRoutes } from './contracts/page-read';
 import { pageAccessRoutes } from './contracts/page-access';
 import { pageCollabRoutes } from './contracts/page-collab';
 import { getPageHistoryRoute } from './contracts/page-history';
@@ -223,6 +228,7 @@ import type {
 import type { PageHistoryResponseSchema } from './schemas/page-history';
 import type { PreviewPageResponseSchema } from './schemas/page-preview';
 import type { LikersResponseSchema, PresenceTokenResponseSchema } from './schemas/presence';
+import type { PageChangeViewResponse } from './schemas/page-change-view';
 import type { GetRevisionResponseSchema, GetRevisionsResponseSchema, ListRevisionsResponseSchema } from './schemas/revision';
 import type { SearchPagesResponseSchema } from './schemas/search';
 import type { ListUsersResponseSchema, UserBookmarksResponseSchema, UserPageResponseSchema, UserPagesResponseSchema } from './schemas/user';
@@ -515,6 +521,16 @@ const stubRevision = {
 };
 const stubGetRevision: GetRevisionResponse = { revision: stubRevision };
 const stubGetRevisions: GetRevisionsResponse = { revisions: [] };
+const stubPageChangeView: PageChangeViewResponse = {
+  page_id: '',
+  current_revision_id: '',
+  base_revision_id: '',
+  renderer_version: '',
+  mode: 'full',
+  reason: 'no_change',
+  blocks: [],
+  changed_blocks: 0,
+};
 const stubListNotifications: ListNotificationsResponse = { notifications: [], pager: stubPager };
 const stubMarkAllAsRead: MarkAllAsReadResponse = { ok: true };
 const stubNotificationStatus: NotificationStatusResponse = { count: 0 };
@@ -825,6 +841,7 @@ const bookmarkBacklinkCommentRevisionChain = new OpenAPIHono()
   // ordering matters.
   .openapi(revisionRoutes.getRevisionsRoute, (c) => c.json(stubGetRevisions, 200))
   .openapi(revisionRoutes.getRevisionRoute, (c) => c.json(stubGetRevision, 200))
+  .openapi(revisionRoutes.getPageChangesRoute, (c) => c.json(stubPageChangeView, 200))
   // RFC-0021 Phase 3 — the merged timeline sits with the revision routes: it is
   // the same page-scoped read, and this is the shallower of the two `/pages/*`
   // chains (the split exists to keep the inferred types under TS2589).
@@ -1389,6 +1406,98 @@ const selfAccessContractApp = new OpenAPIHono().openapi(selfAccessRoutes.getMyAc
   ),
 );
 
+const stubFeed = {
+  feed: {
+    id: '',
+    owner: { id: '', username: '', name: '' },
+    name: '',
+    description: null,
+    visibility: 'private' as const,
+    createdAt: '',
+    updatedAt: '',
+    version: 0,
+    definition: { schemaVersion: 1 as const, match: [{ field: 'depth' as const, max: 1 }], sort: { by: 'updatedAt' as const, dir: 'desc' as const } },
+  },
+};
+
+const stubFeedSchema = {
+  schemaVersion: 1 as const,
+  description: '',
+  sort: { by: 'updatedAt' as const, dir: 'desc' as const },
+  limits: {
+    maxConditions: 0,
+    maxValuesPerCondition: 0,
+    maxPathValueLength: 0,
+    maxPathSegments: 0,
+    maxDepth: 0,
+    maxWithinDays: 0,
+    maxNameLength: 0,
+    maxDescriptionLength: 0,
+    maxDefinitionBytes: 0,
+    maxTextQueryLength: 0,
+    maxFeedsPerOwner: 0,
+    maxAudience: 0,
+    maxLimit: 0,
+    maxCursorLength: 0,
+    maxCount: 0,
+  },
+  withinUnits: [],
+  visibility: { values: [], default: 'private' as const, disclosure: '' },
+  conditions: [],
+  roles: [],
+  createdAtMeaning: '',
+};
+
+const stubFeedNotification = {
+  feedId: '',
+  owner: { id: '', name: '' },
+  messageLocale: 'en' as const,
+  canEdit: false,
+  slack: {
+    available: false,
+    enabled: false,
+    channel: null,
+    timing: 'daily' as const,
+    timeOfDay: '09:00',
+    timeZone: 'UTC',
+    content: 'title_and_excerpt' as const,
+    pageScope: 'everyone' as const,
+  },
+  crowi: { enabled: false },
+};
+
+/** The feed notification routes, on their own chain (TS2589 mitigation, see the file header). */
+const feedNotificationContractApp = new OpenAPIHono()
+  .openapi(feedNotificationRoutes.getFeedNotificationRoute, (c) => c.json(stubFeedNotification, 200))
+  .openapi(feedNotificationRoutes.updateFeedSlackNotificationRoute, (c) => c.json(stubFeedNotification, 200))
+  .openapi(feedNotificationRoutes.updateFeedCrowiNotificationRoute, (c) => c.json({ enabled: false }, 200))
+  .openapi(feedNotificationRoutes.testFeedSlackNotificationRoute, (c) => c.json({ ok: true as const }, 200))
+  .openapi(feedNotificationRoutes.resumeFeedSlackNotificationRoute, (c) => c.json(stubFeedNotification, 200))
+  .openapi(feedSlackRoutes.getFeedSlackChannelsRoute, (c) =>
+    c.json({ available: false, reason: null, channels: [], truncated: false, privateChannels: 'unavailable' as const }, 200),
+  );
+
+/** `/feeds` and the admin feed deletion, on their own chain (TS2589 mitigation, see the file header). */
+const feedContractApp = new OpenAPIHono()
+  .openapi(feedRoutes.listFeedsRoute, (c) => c.json({ feeds: [] }, 200))
+  .openapi(feedRoutes.createFeedRoute, (c) => c.json(stubFeed, 201))
+  .openapi(feedRoutes.getFeedSchemaRoute, (c) => c.json(stubFeedSchema, 200))
+  .openapi(feedRoutes.previewFeedRoute, (c) => c.json({ items: [] }, 200))
+  .openapi(feedRoutes.getFeedRoute, (c) => c.json(stubFeed, 200))
+  .openapi(feedRoutes.updateFeedRoute, (c) => c.json(stubFeed, 200))
+  .openapi(feedRoutes.deleteFeedRoute, (c) => c.json({ ok: true as const }, 200))
+  .openapi(feedRoutes.listFeedItemsRoute, (c) => c.json({ items: [] }, 200))
+  .openapi(feedRoutes.getFeedUnreadCountsRoute, (c) => c.json({ counts: [], truncated: false }, 200))
+  .openapi(feedRoutes.markFeedReadRoute, (c) => c.json({ results: [] }, 200))
+  .openapi(feedRoutes.markFeedReadAllRoute, (c) => c.json({ changes: [], count: 0, truncated: false }, 200))
+  .openapi(feedRoutes.undoFeedReadAllRoute, (c) => c.json({ restored: 0 }, 200))
+  .openapi(adminFeedRoutes.adminDeleteFeedRoute, (c) => c.json({ ok: true as const }, 200));
+
+/** A reader's read state of one page, on its own chain. */
+const pageReadContractApp = new OpenAPIHono()
+  .openapi(pageReadRoutes.markPageReadRoute, (c) => c.json({ pageId: '', marked: false, revisionId: null, previousRevisionId: null, readAt: null }, 200))
+  .openapi(pageReadRoutes.markPageUnreadRoute, (c) => c.json({ pageId: '', previousRevisionId: null }, 200));
+
 const adminPageDeletionContractApp = new OpenAPIHono()
   .openapi(adminPageDeletionRoutes.listPageDeletionsRoute, (c) => c.json({ records: [] }, 200))
   .openapi(adminPageDeletionRoutes.getPageDeletionsByPathRoute, (c) => c.json({ records: [] }, 200))
@@ -1550,6 +1659,9 @@ export type AccessChangeApprovalContractApp = typeof accessChangeApprovalContrac
 export type AccessChangeRestoreContractApp = typeof accessChangeRestoreContractApp;
 export type AccessRolesContractApp = typeof accessRolesContractApp;
 export type SelfAccessContractApp = typeof selfAccessContractApp;
+export type FeedContractApp = typeof feedContractApp;
+export type FeedNotificationContractApp = typeof feedNotificationContractApp;
+export type PageReadContractApp = typeof pageReadContractApp;
 export type AdminAuthorizationContractApp = typeof adminAuthorizationContractApp;
 export type OAuthContractApp = typeof oauthContractApp;
 export type TwoFactorContractApp = typeof twoFactorContractApp;
@@ -1604,6 +1716,9 @@ export type CrowiApiClient = ReturnType<typeof hc<AppAuthMeUserChain>> &
   ReturnType<typeof hc<AccessChangeRestoreContractApp>> &
   ReturnType<typeof hc<AccessRolesContractApp>> &
   ReturnType<typeof hc<SelfAccessContractApp>> &
+  ReturnType<typeof hc<FeedContractApp>> &
+  ReturnType<typeof hc<FeedNotificationContractApp>> &
+  ReturnType<typeof hc<PageReadContractApp>> &
   ReturnType<typeof hc<AdminAuthorizationContractApp>> &
   ReturnType<typeof hc<OAuthContractApp>> &
   ReturnType<typeof hc<TwoFactorContractApp>> &

@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import { apiClient } from './api-client';
 import { backoffDelayMs, type CloseCodePolicy, createReconnectingSocket } from './create-reconnecting-socket';
+import { feedKeys } from './feed-api';
 import { resolveWsUrl } from './resolve-ws-url';
 import { useAuth } from './use-auth';
 import { notificationKeys } from './use-notifications';
@@ -30,7 +31,8 @@ import { subscribeTokenRefreshed } from './token-refresh-notifier';
  *   2. open `wss://<host>/notifications/<userId>?token=<token>` and
  *      hold the socket open indefinitely
  *   3. on `changed`, debounce 200ms and invalidate
- *      `notificationKeys.all` so every notification query refetches
+ *      `notificationKeys.all` so every notification query refetches; on
+ *      `feed-changed`, invalidate that feed's detail query only
  *   4. on (re)connect open, fire a one-shot invalidate to catch up
  *      any change that landed while we were disconnected
  *   5. on unclean close, exponential backoff reconnect (1s → 15s);
@@ -334,7 +336,11 @@ export function useNotificationsSocket(options: UseNotificationsSocketOptions = 
         // same effect run — otherwise each doomed retry's `onopen` would fan
         // out a catch-up refetch, the very storm `onOpen`'s guard prevents.
         hasClosedBefore = false;
-        scheduleInvalidate();
+        if (message.data.type === 'feed-changed') {
+          void queryClient.invalidateQueries({ queryKey: feedKeys.detailOf(message.data.feedId) });
+        } else {
+          scheduleInvalidate();
+        }
         return 'reset-backoff';
       },
 

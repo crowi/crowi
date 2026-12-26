@@ -48,9 +48,9 @@ function findBannedInFile(path, bytes) {
   return findBanned(`${asLatin1(path)}\n${bytes.toString('latin1')}`, SOURCE_BANNED, asLatin1)
 }
 
-const ROADMAP_VERSIONS = ['2.0', '2.1', '2.2', '2.3', '2.4']
+const ROADMAP_VERSIONS = ['2.0', '2.1', '2.2', '2.3', '2.4', '2.5']
 const ROADMAP_STATUSES = ['released', 'next', 'planned']
-const ROADMAP_INTERNAL = ['RFC', 'feature-', 'dev-2', '2.5']
+const ROADMAP_INTERNAL = ['RFC', 'feature-', 'dev-2', '2.6']
 
 function checkRoadmap(roadmap) {
   assert.deepEqual(
@@ -127,7 +127,7 @@ test('banned wording is found in dictionaries, in file bytes and in file names',
   assert.deepEqual(findBannedInFile('public/crowi-reignite.webp', Buffer.from('x')), ['Reignite'])
 })
 
-test('the roadmap lists 2.0 to 2.4 with public wording', () => {
+test('the roadmap lists 2.0 to 2.5 with public wording', () => {
   for (const locale of LOCALES) checkRoadmap(dictionaries[locale].roadmap)
 })
 

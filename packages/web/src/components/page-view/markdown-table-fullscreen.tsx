@@ -24,7 +24,7 @@ type ChildrenProps = { children?: React.ReactNode; className?: unknown };
  * Table *identity* (guarding against an open dialog silently showing a
  * DIFFERENT logical table after a re-render swaps `hast-util-to-jsx-runtime`
  * positional keys) is NOT handled here — the page-view caller
- * (`page-content.tsx`) adds a whole-container `key={revisionId}` so a new
+ * (`page-body.tsx`) adds a whole-container `key={revisionId}` so a new
  * revision remounts the whole subtree and discards any stale `open` state.
  */
 export const MarkdownTableFullscreen = memo(function MarkdownTableFullscreen({ children, className, ...props }: ChildrenProps) {

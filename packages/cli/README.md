@@ -46,6 +46,7 @@ renaming, deleting, and watching pages plus `whoami`. Pass `--scope
 | `attach` (list/add/download) | `attachments:read attachments:write` |
 | `bookmark` (get/list/add/remove) | `bookmarks:read bookmarks:write` |
 | `watch` (get/set) | none — rides the default `pages:*` |
+| `feed` (list/show/read/preview/create/edit/delete/schema) | `feeds:read feeds:write` (`read` / `preview` also need `pages:read`) |
 
 `--scope` is validated against the server's issuable catalog before any request
 leaves your machine, so a typo or a reserved `admin:*` scope fails fast.
@@ -108,7 +109,7 @@ profile: <alias>`, see [Errors & exit codes](#errors--exit-codes)).
 
 Auth / lifecycle: `login`, `logout`, `whoami`, `profiles`. Read: `search`,
 `get` (alias `cat`), `toc`, `section`, `diff`, `ls`, `recent`, `guidelines`. Write: `create`, `edit`, `update`, `mv`, `rm`, `batch-move`.
-Phase 2 (need extra scopes): `comment`, `attach`, `bookmark`, `watch`, `open`.
+Phase 2 (need extra scopes): `comment`, `attach`, `bookmark`, `watch`, `open`. Saved feeds: `feed`.
 
 ### The wiki's page-organization guidelines (`guidelines`)
 

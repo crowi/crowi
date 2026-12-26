@@ -28,6 +28,10 @@ export type UserRepository = Readonly<{
   findByUsername: (username: string) => Promise<UserProfileRow | null>;
   /** The row with the id `id`, whatever its status, or null. An id that is not an ObjectId rejects. */
   findById: (id: string) => Promise<UserProfileRow | null>;
+  /** The rows with these usernames whatever their status, in the database's own order; a name with no row is left out. */
+  findByUsernames: (usernames: readonly string[]) => Promise<readonly UserProfileRow[]>;
+  /** The rows with these ids whatever their status, in the database's own order; an id with no row is left out. */
+  findByIds: (ids: readonly string[]) => Promise<readonly UserProfileRow[]>;
   /** The users with these ids whatever their status, in the database's own order; a missing user is left out. An id that is not an ObjectId rejects. */
   findPageChildUpdatersByIds: (ids: readonly string[]) => Promise<readonly PageChildUpdaterRow[]>;
 }>;

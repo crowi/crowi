@@ -44,6 +44,9 @@ const debug = Debug('crowi:util:oauth-client-seed');
  * ones added once. A row an operator narrowed or extended no longer
  * matches that filter and is left alone, and after the addition the
  * `$size` no longer matches, so a restart is a no-op.
+ *
+ * Every seeded first-party row of these clients also gets the feed scopes
+ * added (RFC-0027 §9), so one an operator removed comes back at the next boot.
  */
 const CROWI_CLI_CLIENT_ID = 'crowi-cli';
 const CROWI_IOS_CLIENT_ID = 'crowi-ios';
@@ -66,6 +69,7 @@ const PRE_EXPLICIT_SCOPES = [
 ] as const;
 
 const EXPLICIT_ISSUABLE_SCOPES = ISSUABLE_SCOPES.filter(isExplicitPermissionScope);
+const FEED_SCOPES = ['feeds:read', 'feeds:write'] as const;
 
 interface OAuthClientSeedSpec {
   clientId: string;
@@ -130,5 +134,13 @@ export async function runOAuthClientSeed(crowi: Crowi): Promise<void> {
   );
   if (extended.modifiedCount) {
     console.log(`[crowi] Added the explicit permission scopes to OAuth client '${CROWI_CLI_CLIENT_ID}'.`);
+  }
+
+  const withFeeds = await OAuthClient.updateMany(
+    { source: 'seeded', firstParty: true, clientId: { $in: SEED_SPECS.map((spec) => spec.clientId) } },
+    { $addToSet: { allowedScopes: { $each: [...FEED_SCOPES] } } },
+  );
+  if (withFeeds.modifiedCount) {
+    console.log(`[crowi] Added the feed scopes to ${withFeeds.modifiedCount} first-party OAuth client(s).`);
   }
 }

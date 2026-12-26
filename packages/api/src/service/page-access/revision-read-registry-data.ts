@@ -263,6 +263,16 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
     'every requested body under one authorized scope, or nothing',
     true,
   ),
+  site(
+    'terminal-read',
+    'packages/api/src/repository/mongoose/revision-repository.ts#readRenderSources:find',
+    'B',
+    'feed-excerpt',
+    PHASE3,
+    'user',
+    'render sources without the body, of the canonical pointers of Page rows that already passed the list read filter; never a caller id',
+    true,
+  ),
   tombstone(
     'terminal-read',
     'packages/api/src/repository/mongoose-revision-list.ts#listReachableRevisions:find',
@@ -1064,6 +1074,16 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
     PHASE6,
     'user',
     "first-party plugin capture of the Revision model; ids come only from the pointers of Pages the viewer's read filter returned, for the id-only body match and then the bodies of the returned hits",
+    true,
+  ),
+  site(
+    'terminal-read',
+    'packages/plugin-search-mongo/src/driver.ts#createMongoSearchDriver.queryTimeSorted:find',
+    'B',
+    'search-plugin-capture',
+    PHASE6,
+    'user',
+    "first-party plugin capture of the Revision model; ids come only from the pointers of Pages the viewer's read filter returned, and each matched row is checked against its Page before it counts",
     true,
   ),
   site(

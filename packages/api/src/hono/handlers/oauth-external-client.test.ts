@@ -286,19 +286,19 @@ describe('External OAuth clients (/api/oauth)', () => {
 
   it('the scope cap narrows external exchange and refresh and never widens', async () => {
     const pair = await connect();
-    expect(pair.scope).toBe('pages:read pages:write attachments:write');
+    expect(pair.scope).toBe('pages:read pages:write attachments:write feeds:read');
     const cli = await token(await authorizeCode('crowi-cli', CLI_REDIRECT));
 
     const capped = await authorizeCode();
     await savePolicy({ scopeCap: 'read' });
     const exchanged = await token(capped);
-    expect(exchanged.body.scope).toBe('pages:read');
+    expect(exchanged.body.scope).toBe('pages:read feeds:read');
     const refreshed = await token(refreshBody(pair.refresh_token));
-    expect(refreshed.body.scope).toBe('pages:read');
+    expect(refreshed.body.scope).toBe('pages:read feeds:read');
     expect((await token(refreshBody(cli.body.refresh_token, 'crowi-cli'))).body.scope).toBe('pages:read pages:write');
 
     await savePolicy({ scopeCap: 'read_write' });
-    expect((await token(refreshBody(refreshed.body.refresh_token))).body.scope).toBe('pages:read');
+    expect((await token(refreshBody(refreshed.body.refresh_token))).body.scope).toBe('pages:read feeds:read');
 
     // Nothing left under the cap: refused.
     serveWriteOnlyDocument();
@@ -361,13 +361,8 @@ describe('External OAuth clients (/api/oauth)', () => {
       };
     };
     const server = async () => (await request(app).get('/.well-known/oauth-authorization-server')).body.scopes_supported;
-    const readWrite = {
-      metadata: [
-        ['pages:read', 'pages:write', 'attachments:write'],
-        ['pages:read', 'pages:write', 'attachments:write'],
-      ],
-      challenge: 'pages:read pages:write attachments:write',
-    };
+    const readWriteScopes = ['pages:read', 'pages:write', 'attachments:write', 'feeds:read', 'feeds:write'];
+    const readWrite = { metadata: [readWriteScopes, readWriteScopes], challenge: readWriteScopes.join(' ') };
 
     await clearPolicy();
     expect(await advertised()).toEqual(readWrite);
@@ -377,7 +372,8 @@ describe('External OAuth clients (/api/oauth)', () => {
     expect(await advertised()).toEqual(readWrite);
 
     await savePolicy({ scopeCap: 'read' });
-    expect(await advertised()).toEqual({ metadata: [['pages:read'], ['pages:read']], challenge: 'pages:read' });
+    const readScopes = ['pages:read', 'feeds:read'];
+    expect(await advertised()).toEqual({ metadata: [readScopes, readScopes], challenge: readScopes.join(' ') });
     expect(await server()).toEqual(serverScopes);
   });
 });

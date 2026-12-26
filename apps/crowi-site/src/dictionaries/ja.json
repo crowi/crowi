@@ -200,7 +200,8 @@
       { "version": "2.1", "status": "next", "statusLabel": "次のリリース", "title": "AI ツールとつながる", "body": "ブラウザでの承認だけで MCP をつなげます。編集中のページに AI が書き込んでも書きかけは消えず、本文に HTML アーティファクトを埋め込めます。" },
       { "version": "2.2", "status": "planned", "statusLabel": "予定", "title": "Discord ログインとロール同期", "body": "Discord でログインし、サーバーのロールを Wiki の権限に反映します。" },
       { "version": "2.3", "status": "planned", "statusLabel": "予定", "title": "iOS アプリ", "body": "iPhone と iPad から、複数の Wiki を切り替えて読み書きできます。" },
-      { "version": "2.4", "status": "planned", "statusLabel": "予定", "title": "2 段階認証とパスキー", "body": "認証アプリのワンタイムコードと、パスキーでのログインに対応します。ログインと登録を外部アカウントだけに絞る設定も入ります。" }
+      { "version": "2.4", "status": "planned", "statusLabel": "予定", "title": "2 段階認証とパスキー", "body": "認証アプリのワンタイムコードと、パスキーでのログインに対応します。ログインと登録を外部アカウントだけに絞る設定も入ります。" },
+      { "version": "2.5", "status": "planned", "statusLabel": "予定", "title": "カスタマイズフィード", "body": "キーワードやページの条件で、一覧を保存して共有・閲覧できます。" }
     ]
   },
   "customers": {

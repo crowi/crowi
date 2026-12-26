@@ -93,10 +93,9 @@ function watchSideEffects(page: Page) {
   return { evilRequests, mutations, popups };
 }
 
-/** API mutations a plain page view makes on its own (seen-by, presence); anything beyond these came from the body. */
-function unexpectedMutations(mutations: string[], baseline: string[]): string[] {
-  const allowed = new Set(baseline.map((m) => m.replace(/[0-9a-f]{24}/g, ':id')));
-  return mutations.filter((m) => !allowed.has(m.replace(/[0-9a-f]{24}/g, ':id')));
+/** API mutations a plain page view makes on its own (seen-by, read, presence); anything beyond these came from the body. */
+function unexpectedMutations(mutations: string[]): string[] {
+  return mutations.filter((m) => !/\/seen|\/presence|^POST \/api\/pages\/read$/.test(m));
 }
 
 async function openBody(page: Page, path: string, timeout = 5_000): Promise<Locator> {
@@ -241,7 +240,6 @@ test.describe('page body isolation (RFC-0026 §13)', () => {
     await createPageViaApi(userAPage.context(), { path: cleanPath, body: '# Clean\n\nNothing to see.' });
     await createPageViaApi(userAPage.context(), { path: hostilePath, body: `# Hostile\n\n${HOSTILE_HTML}\n\nafter the attack` });
 
-    const baselineEffects = watchSideEffects(adminPage);
     await openBody(adminPage, cleanPath);
     const control = moreActions(adminPage);
     await expect(control).toBeVisible();
@@ -267,7 +265,7 @@ test.describe('page body isolation (RFC-0026 §13)', () => {
 
     expect(effects.evilRequests).toEqual([]);
     expect(effects.popups).toEqual([]);
-    expect(unexpectedMutations(effects.mutations, baselineEffects.mutations)).toEqual([]);
+    expect(unexpectedMutations(effects.mutations)).toEqual([]);
 
     await test.step('sanitization OFF: a kept offset stays clipped inside the body box', async () => {
       const relaxedPath = uniquePath('hostile-relaxed');
@@ -458,7 +456,7 @@ test.describe('page body isolation (RFC-0026 §13)', () => {
     await expect(adminPage.getByRole('dialog')).toHaveCount(0);
 
     expect(effects.evilRequests).toEqual([]);
-    expect(effects.mutations.filter((m) => !/\/seen|\/presence/.test(m))).toEqual([]);
+    expect(unexpectedMutations(effects.mutations)).toEqual([]);
   });
 
   // The trash list renders no bodies (a deleted page's original path is a

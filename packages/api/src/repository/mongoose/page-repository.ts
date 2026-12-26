@@ -1,13 +1,16 @@
+import { FEED_LIMITS } from '@crowi/api-contract';
 import { Types } from 'mongoose';
 
+import type Crowi from 'src/crowi';
 import { buildPageListReadFilter, pageListScopeToViewer } from 'src/models/page-list-read-filter';
 import { creatorPageListMatch, readStartWithPageListMatch } from 'src/models/page-visibility';
 import type { AuthorizedLocatedPageRead, LocatedPageRead, PageDocument, PageModel } from 'src/models/page';
 import type { ModelAccessHandle } from 'src/service/page-authorization-evaluator';
 import type { ListAccessTarget } from 'src/service/page-list-read-authorizer';
 import type { PageListReadScope } from 'src/service/page-list-read-scope';
+import { populateCanonicalRevisions } from 'src/service/page-access/revision-reachability';
 import type { PageViewTarget } from 'src/service/page-read-authorizer';
-import { PAGE_LIST_PAGE_SELECT } from 'src/util/page-list-projection';
+import { PAGE_LIST_PAGE_SELECT, PAGE_LIST_REVISION_SELECT } from 'src/util/page-list-projection';
 import { toPageListRowSource, toPageMutationRowSource, toPageViewRowSource } from 'src/util/page-response';
 import { escapeRegExp } from 'src/util/regex';
 import { toStringId } from 'src/util/ts-rest-helpers';
@@ -21,6 +24,15 @@ import type {
   PageViewReadEvidence,
   PortalCandidate,
 } from '../page-repository';
+import { FeedPageQueryTimeoutError } from '../page-repository';
+import {
+  buildFeedCandidateFilter,
+  buildFeedPageFilter,
+  buildFeedPageOptions,
+  buildReadableFeedPositionsFilter,
+  FEED_QUERY_MAX_TIME_MS,
+  MAX_TIME_MS_EXPIRED,
+} from './feed-query-filter';
 
 /** What one view authorization decided, kept for the reads that follow it: the Page row and Revision it allowed, who for, and the access snapshot it was decided under. */
 export type PageViewReadRecord = {
@@ -76,8 +88,10 @@ export type MongoosePageMutationStorage = Readonly<{
   get: (scope: PageMutationReadEvidence) => PageDocument;
 }>;
 
+/** `crowi` is needed by `findFeedPage` only. */
 export const createMongoosePageRepository = (
   pages: PageModel,
+  crowi?: Crowi,
 ): PageRepository & { viewStorage: MongoosePageViewStorage; listStorage: MongoosePageListStorage; mutationStorage: MongoosePageMutationStorage } => {
   const mutationPages = new WeakMap<PageMutationReadEvidence, PageDocument>();
   const mutationStorage: MongoosePageMutationStorage = {
@@ -157,10 +171,107 @@ export const createMongoosePageRepository = (
   const sortDirection = (order: PageListOptions['order']): 1 | -1 => (order === 'asc' ? 1 : -1);
   const excludedObjectIds = (ids: readonly string[]): Types.ObjectId[] => ids.map((id) => new Types.ObjectId(id));
 
+  const rethrowFeedQueryError = (err: unknown): never => {
+    if ((err as { code?: unknown }).code === MAX_TIME_MS_EXPIRED) throw new FeedPageQueryTimeoutError('the feed query timed out');
+    throw err;
+  };
+
+  // Hydrated on purpose: the access projection needs the documents and the evidence they were read with.
+  const toFeedRows = async (crowiInstance: Crowi, scope: PageListReadScope, found: PageDocument[]) => {
+    const populated = (await pages.populate(found, [{ path: 'creator' }, { path: 'lastUpdateUser' }])) as unknown as PageDocument[];
+    const withRevisions = await populateCanonicalRevisions(crowiInstance, populated, { author: true, select: PAGE_LIST_REVISION_SELECT });
+    return toListResult(scope, withRevisions, 0).rows;
+  };
+
   return {
     viewStorage,
     listStorage,
     mutationStorage,
+    findFeedPage: async ({ limit, ...selection }) => {
+      if (!crowi) throw new Error('findFeedPage needs the repository to be built with crowi');
+      const { sort, fetchLimit, maxTimeMS } = buildFeedPageOptions(limit);
+      let found: PageDocument[];
+      try {
+        // Authorization is inside the filter: nothing is dropped from the rows afterwards.
+        found = await pages.find(buildFeedPageFilter(selection)).sort(sort).limit(fetchLimit).select(PAGE_LIST_PAGE_SELECT).maxTimeMS(maxTimeMS).exec();
+      } catch (err) {
+        return rethrowFeedQueryError(err);
+      }
+      return { rows: await toFeedRows(crowi, selection.scope, found.slice(0, limit)), hasMore: found.length > limit };
+    },
+    countFeedPages: async (selection) => {
+      try {
+        const found = await pages
+          .countDocuments(buildFeedPageFilter(selection), { limit: FEED_LIMITS.maxCount + 1 })
+          .maxTimeMS(FEED_QUERY_MAX_TIME_MS)
+          .exec();
+        return { kind: 'count', value: Math.min(found, FEED_LIMITS.maxCount), capped: found > FEED_LIMITS.maxCount };
+      } catch {
+        // A count is only shown, so a failed one is reported as unknown; the error can quote the filter.
+        return { kind: 'unknown' };
+      }
+    },
+    findFeedPageRevisions: async ({ limit, ...selection }) => {
+      const { sort, fetchLimit, maxTimeMS } = buildFeedPageOptions(limit);
+      try {
+        const found = await pages
+          .find(buildFeedPageFilter(selection))
+          .sort(sort)
+          .limit(fetchLimit)
+          .select('_id revision updatedAt path lastUpdateUser')
+          .maxTimeMS(maxTimeMS)
+          .lean<{ _id: Types.ObjectId; revision?: Types.ObjectId | null; updatedAt?: Date | null; path: string; lastUpdateUser?: Types.ObjectId | null }[]>()
+          .exec();
+        return {
+          rows: found.slice(0, limit).map((doc) => ({
+            id: toStringId(doc._id),
+            revisionId: doc.revision ? toStringId(doc.revision) : null,
+            updatedAt: doc.updatedAt ?? null,
+            path: doc.path,
+            lastUpdateUserId: doc.lastUpdateUser ? toStringId(doc.lastUpdateUser) : null,
+          })),
+          hasMore: found.length > limit,
+        };
+      } catch (err) {
+        return rethrowFeedQueryError(err);
+      }
+    },
+    readReadablePageRevisions: async (scope, pageIds) => {
+      if (pageIds.length === 0) return [];
+      const found = await pages
+        .find({ _id: { $in: pageIds.map((id) => new Types.ObjectId(id)) }, $and: [buildPageListReadFilter(scope)] })
+        .select('_id revision')
+        .lean<{ _id: Types.ObjectId; revision?: Types.ObjectId | null }[]>()
+        .exec();
+      return found.map((doc) => ({ pageId: toStringId(doc._id), revisionId: doc.revision ? toStringId(doc.revision) : null }));
+    },
+    // Primary-pinned, as the search walk is: a secondary could still be behind the positions the search driver reported.
+    findFeedCandidates: async (input) => {
+      if (!crowi) throw new Error('findFeedCandidates needs the repository to be built with crowi');
+      if (input.candidates.length === 0) return [];
+      let found: PageDocument[];
+      try {
+        found = await pages.find(buildFeedCandidateFilter(input)).select(PAGE_LIST_PAGE_SELECT).read('primary').maxTimeMS(FEED_QUERY_MAX_TIME_MS).exec();
+      } catch (err) {
+        return rethrowFeedQueryError(err);
+      }
+      return toFeedRows(crowi, input.scope, found);
+    },
+    findReadableFeedPositions: async (input) => {
+      if (input.candidates.length === 0) return [];
+      try {
+        const found = await pages
+          .find(buildReadableFeedPositionsFilter(input))
+          .select('_id updatedAt')
+          .read('primary')
+          .maxTimeMS(FEED_QUERY_MAX_TIME_MS)
+          .lean<{ _id: Types.ObjectId; updatedAt: Date }[]>()
+          .exec();
+        return found.map((doc) => ({ id: toStringId(doc._id), updatedAt: doc.updatedAt }));
+      } catch (err) {
+        return rethrowFeedQueryError(err);
+      }
+    },
     // Primary-pinned: a secondary could still show a Page that was just deleted.
     existsForRelationWrite: async (pageId) =>
       (await pages
