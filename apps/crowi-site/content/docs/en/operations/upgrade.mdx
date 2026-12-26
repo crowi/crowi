@@ -129,23 +129,15 @@ The command is idempotent. Confirm every replica runs the new version, then run 
 
 ### The release that sends feed notifications to Slack
 
-If you use the Slack integration, **an administrator must add `channels:read` to the Slack app and reinstall it to the workspace.**
+If you use the Slack integration, **an administrator must add `channels:read`, `groups:read`, `users:read` and `users:read.email` to the Slack app and reinstall it to the workspace.** `channels:read` lists public channels; the other three make private channels available as destinations.
 
 1. After upgrading, click **"Generate Slack App manifest"** in the Slack settings of the admin screen to generate the manifest again.
 2. Open the app in [Your Apps](https://api.slack.com/apps), replace **"App Manifest"** with the new contents, and save.
-3. Reinstall the app from **"Install App"** and approve the new permission.
+3. Reinstall the app from **"Install App"** and approve the new permissions.
 
-Link unfurling keeps working as before until you reinstall. Only the channel list in a feed's notification settings is unavailable (sending to an already saved channel works). See [Slack integration](./slack#feed-notifications).
+Link unfurling keeps working as before until you reinstall. Only choosing a channel in a feed's notification settings is unavailable. See [Slack integration](./slack#feed-notifications).
 
-Replace all api replicas together. A replica on the old version has no channel list API, so a screen that reaches it cannot read the list.
-
-### The release that sends feed notifications to private channels
-
-To send to private channels, **an administrator must add `groups:read`, `users:read` and `users:read.email` to the Slack app and reinstall it to the workspace.** The steps are the same as above (generate the manifest again, replace it and reinstall the app).
-
-Until then, listing, saving and sending to public channels keep working as before. Private channels are not listed. See [Slack integration](./slack#destination-channels).
-
-Replace all api replicas together. A replica on the old version does not know private channels, so saving from a screen can fail while the fleet is mixed.
+Replace all api replicas together. A replica on the old version has no feed notification API, so a screen that reaches it can neither read nor save the settings.
 
 ### Moving Redis to a different endpoint
 
