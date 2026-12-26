@@ -14,6 +14,7 @@ import type {
 import { acquireRenderSlot, type RenderPriority } from '../core/render-admission';
 import { MongoCacheStorage } from './mongodb-cache';
 import { errorPlaceholder, sizeLimitPlaceholder, structuredErrorPlaceholder, structuredSizeLimitPlaceholder } from './reservation';
+import { DEFAULT_STALE_MULTIPLIER, MAX_TTL_SEC, STALE_IF_ERROR_MAX_AGE_SEC } from './retention';
 
 export type { CacheSetReject, CacheSetVerdict } from './mongodb-cache';
 export { createMongoCacheStorage, MongoCacheStorage } from './mongodb-cache';
@@ -26,18 +27,13 @@ export {
   structuredErrorPlaceholder,
   structuredSizeLimitPlaceholder,
 } from './reservation';
+export { DEFAULT_STALE_MULTIPLIER, MAX_TTL_SEC, STALE_IF_ERROR_MAX_AGE_SEC } from './retention';
 
 /**
  * Default fresh-TTL when `RenderResult.ttlSec` is unset. RFC §"Stale-
  * while-revalidate".
  */
 export const DEFAULT_FRESH_TTL_SEC = 5 * 60; // 5min
-/**
- * Default `staleAfterSec` multiplier — entries stay revalidate-in-
- * background until `ttlSec * 4`, after which a read blocks on the
- * re-render.
- */
-export const DEFAULT_STALE_MULTIPLIER = 4;
 
 /**
  * Per-code TTLs for cached error responses (RFC §"Error caching").
@@ -63,15 +59,6 @@ export const RENDER_ERROR_TTL: Readonly<Record<RenderError['code'], number>> = {
 };
 
 /**
- * How long a stale-if-error entry is allowed to keep showing its
- * last-good `html` while revalidation keeps failing. Once the last-good
- * render is older than this, `renderAndStore` degrades to
- * `errorHtml ?? errorPlaceholder(...)` instead — a dead URL/upstream
- * doesn't keep showing an ancient card/diagram forever.
- */
-export const STALE_IF_ERROR_MAX_AGE_SEC = 24 * 60 * 60; // 24h
-
-/**
  * Error codes whose failures may keep displaying the last-good `html`
  * (stale-if-error). Deliberately an allowlist of transient/availability
  * failures: a policy-level rejection (`blocked` — e.g. a host newly
@@ -87,16 +74,6 @@ export const STALE_IF_ERROR_MAX_AGE_SEC = 24 * 60 * 60; // 24h
  * card/diagram either.
  */
 export const STALE_IF_ERROR_RETAINABLE_CODES: ReadonlySet<RenderError['code']> = new Set(['network', 'timeout', 'rate_limit', 'not_found', 'unknown', 'busy']);
-
-/**
- * Upper bound for any plugin/upstream-supplied TTL (`RenderResult.ttlSec`,
- * `RenderError.retryAfterSec`). Plugin values are untrusted at this
- * boundary — operator-installed third-party plugins, or an upstream's
- * attacker-controlled `Retry-After` header, could otherwise produce an
- * `Invalid Date` `expiresAt` (failing the cache write and losing the
- * fallback rendering) or an effectively-permanent entry.
- */
-export const MAX_TTL_SEC = 24 * 60 * 60; // 24h
 
 /**
  * Compute the cache embed-key for an input. Default
