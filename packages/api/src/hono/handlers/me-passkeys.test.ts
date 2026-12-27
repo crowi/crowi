@@ -3,6 +3,7 @@ import { listSecurityEvents } from 'src/models/security-event';
 import { releaseRegistrationIntent } from 'src/service/webauthn-challenge';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
 import { enrollTotpForTest, totpCodeForTest } from 'src/test/mfa-fixtures';
+import { withFixedDate } from 'src/test/fixed-date';
 import {
   authenticator,
   authorizeRegistration,
@@ -155,21 +156,23 @@ describe('/me/passkeys', () => {
       const redis = crowi.redis;
       crowi.redis = null;
       try {
-        for (let i = 0; i < 10; i += 1) {
+        await withFixedDate(async () => {
+          for (let i = 0; i < 10; i += 1) {
+            const started = await startRegistration(user.accessToken);
+            const res = await authorizeRegistration(user.accessToken, cookieOf(started, 'crowi.preauth')!, started.body.intentToken, {
+              kind: 'password',
+              password: 'wrong password',
+            });
+            expect(codeOf(res)).toBe('CURRENT_PASSWORD_INVALID');
+          }
           const started = await startRegistration(user.accessToken);
           const res = await authorizeRegistration(user.accessToken, cookieOf(started, 'crowi.preauth')!, started.body.intentToken, {
             kind: 'password',
-            password: 'wrong password',
+            password: PASSKEY_PASSWORD,
           });
-          expect(codeOf(res)).toBe('CURRENT_PASSWORD_INVALID');
-        }
-        const started = await startRegistration(user.accessToken);
-        const res = await authorizeRegistration(user.accessToken, cookieOf(started, 'crowi.preauth')!, started.body.intentToken, {
-          kind: 'password',
-          password: PASSKEY_PASSWORD,
+          expect(res.status).toBe(429);
+          expect(res.body.error).toMatchObject({ code: 'PASSKEY_RATE_LIMITED', details: { retryAfterSeconds: expect.any(Number) } });
         });
-        expect(res.status).toBe(429);
-        expect(res.body.error).toMatchObject({ code: 'PASSKEY_RATE_LIMITED', details: { retryAfterSeconds: expect.any(Number) } });
       } finally {
         crowi.redis = redis;
       }

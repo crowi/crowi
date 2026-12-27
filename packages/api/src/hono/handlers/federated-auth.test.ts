@@ -8,6 +8,7 @@ import type { FederatedHandoffStore } from 'src/service/federated-handoff';
 import { createLinkCompletionStore } from 'src/service/link-completion';
 import * as externalRoleSync from 'src/service/page-access/external-role-sync';
 import { saveTwoFactorRequirement } from 'src/service/two-factor-requirement';
+import { withFixedDate } from 'src/test/fixed-date';
 import { failQueriesOf } from 'src/test/authorization-fixtures';
 import { enrollTotpForTest, totpCodeForTest } from 'src/test/mfa-fixtures';
 import { setPasswordSignInScope } from 'src/test/password-sign-in';
@@ -1347,15 +1348,17 @@ describe('federated auth (RFC-0014 phase 1)', () => {
 
       it('shares its attempt budget with the /me/two-factor routes', async () => {
         const { token, backupCodes } = await enrolled();
-        for (let i = 0; i < 5; i++) {
-          expect((await start(token, factor('totp', 'abcdef'))).status).toBe(400);
-          const viaMe = await withOrigin(request(app).delete('/api/me/two-factor'))
-            .set('authorization', `Bearer ${token}`)
-            .send(factor('totp', 'abcdef').factor);
-          expect(viaMe.status).not.toBe(429);
-        }
-        const res = await start(token, factor('backup_code', backupCodes[0]));
-        expect([res.status, codeOf(res)]).toEqual([429, 'TWO_FACTOR_RATE_LIMITED']);
+        await withFixedDate(async () => {
+          for (let i = 0; i < 5; i++) {
+            expect((await start(token, factor('totp', 'abcdef'))).status).toBe(400);
+            const viaMe = await withOrigin(request(app).delete('/api/me/two-factor'))
+              .set('authorization', `Bearer ${token}`)
+              .send(factor('totp', 'abcdef').factor);
+            expect(viaMe.status).not.toBe(429);
+          }
+          const res = await start(token, factor('backup_code', backupCodes[0]));
+          expect([res.status, codeOf(res)]).toEqual([429, 'TWO_FACTOR_RATE_LIMITED']);
+        });
       });
     });
 

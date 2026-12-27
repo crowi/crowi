@@ -7,6 +7,7 @@ import { dispatchToHonoApp } from 'src/hono/path-rewrite';
 import { listSecurityEvents } from 'src/models/security-event';
 import * as enrollment from 'src/service/mfa-enrollment';
 import { saveTwoFactorRequirement } from 'src/service/two-factor-requirement';
+import { withFixedDate } from 'src/test/fixed-date';
 import { enrollTotpForTest, totpCodeForTest } from 'src/test/mfa-fixtures';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, closeServer, cookieAuthHeaders, createTestUser } from 'src/test/test-helpers';
@@ -568,18 +569,20 @@ describe('/me/two-factor', () => {
       }
 
       const bad = factor('totp', 'abc');
-      for (let i = 0; i < 10; i++) {
-        const send = [() => attempt(user.token), () => regenerate(user.token, bad), () => disable(user.token, bad)][i % 3];
-        expect((await send()).status).not.toBe(429);
-      }
+      await withFixedDate(async () => {
+        for (let i = 0; i < 10; i++) {
+          const send = [() => attempt(user.token), () => regenerate(user.token, bad), () => disable(user.token, bad)][i % 3];
+          expect((await send()).status).not.toBe(429);
+        }
 
-      const before = await userRow(user.id);
-      const good = factor('backup_code', user.backupCodes[0]);
-      for (const res of [await attempt(user.token), await regenerate(user.token, good), await disable(user.token, good)]) {
-        expect([res.status, codeOf(res)]).toEqual([429, 'TWO_FACTOR_RATE_LIMITED']);
-        expect(Number(res.headers['retry-after'])).toBeGreaterThan(0);
-      }
-      expect(await userRow(user.id)).toEqual(before);
+        const before = await userRow(user.id);
+        const good = factor('backup_code', user.backupCodes[0]);
+        for (const res of [await attempt(user.token), await regenerate(user.token, good), await disable(user.token, good)]) {
+          expect([res.status, codeOf(res)]).toEqual([429, 'TWO_FACTOR_RATE_LIMITED']);
+          expect(Number(res.headers['retry-after'])).toBeGreaterThan(0);
+        }
+        expect(await userRow(user.id)).toEqual(before);
+      });
       expect((await regenerate(other.token, bad)).status).toBe(400);
     });
 
@@ -592,9 +595,11 @@ describe('/me/two-factor', () => {
       const server = createServer(getRequestListener((req, env) => dispatchToHonoApp(hono, req, env)));
       await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
       try {
-        for (let i = 0; i < 10; i++) expect((await attempt(user.token, server)).status).toBe(409);
-        const res = await attempt(user.token, server);
-        expect([res.status, codeOf(res)]).toEqual([429, 'TWO_FACTOR_RATE_LIMITED']);
+        await withFixedDate(async () => {
+          for (let i = 0; i < 10; i++) expect((await attempt(user.token, server)).status).toBe(409);
+          const res = await attempt(user.token, server);
+          expect([res.status, codeOf(res)]).toEqual([429, 'TWO_FACTOR_RATE_LIMITED']);
+        });
       } finally {
         await closeServer(server);
       }
