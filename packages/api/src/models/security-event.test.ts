@@ -8,6 +8,14 @@ import { appendSecurityEvent, listSecurityEvents, type SecurityEventInput } from
 describe('models/security-event', () => {
   const base = (userId: Types.ObjectId): SecurityEventInput => ({ kind: 'two_factor.admin_reset', userId, actorId: null, outcome: 'succeeded' });
 
+  // First in the file: nothing has been recorded yet, so only the boot can have created these.
+  it('has its collection and indexes before the first event is recorded', async () => {
+    const db = crowi.getMongo().connection.db!;
+    expect(await db.listCollections({ name: 'securityevents' }).toArray()).toHaveLength(1);
+    const keys = (await db.collection('securityevents').indexes()).map((index) => index.key);
+    expect(keys).toEqual(expect.arrayContaining([{ userId: 1, at: -1 }, { at: -1 }]));
+  });
+
   it('appends one row holding only the listed fields, newest first', async () => {
     const userId = new Types.ObjectId();
     await appendSecurityEvent(crowi, { ...base(userId), reason: 'lost phone', operationId: 'op-1', metadata: { source: 'operator' } });

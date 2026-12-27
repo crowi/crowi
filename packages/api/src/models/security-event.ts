@@ -93,6 +93,11 @@ function securityEventModel(_crowi: Crowi): Model<SecurityEventRow> {
   return compiled;
 }
 
+/** Creates the collection and its indexes. */
+export async function prepareSecurityEvents(crowi: Crowi): Promise<void> {
+  await securityEventModel(crowi).init();
+}
+
 function validateMetadata(metadata: object): void {
   for (const [key, value] of Object.entries(metadata)) {
     const allowed: readonly string[] | undefined = Object.hasOwn(METADATA_VALUES, key) ? METADATA_VALUES[key as keyof typeof METADATA_VALUES] : undefined;

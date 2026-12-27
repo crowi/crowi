@@ -24,6 +24,7 @@ import { createRenderer, type Renderer } from 'src/renderer';
 import { MailService } from 'src/service/mail';
 import { installPageWriteBoundary } from 'src/models/page-write-boundary';
 import { ensureRenderCacheRetention } from 'src/models/plugin-render-cache';
+import { prepareSecurityEvents } from 'src/models/security-event';
 import { ensureAccessPolicyBootstrap } from 'src/service/page-access/access-policy-bootstrap';
 import { deriveLiveCommandStatics } from 'src/service/page-access/page-write-registry';
 import { type BootLayer, type BootReporter, createBootReporter, formatFailMarker } from 'src/util/boot-reporter';
@@ -789,6 +790,18 @@ class Crowi {
       if (db && (await ensureRenderCacheRetention(db))) debug('render cache TTL index moved to the current retention');
     } catch (err) {
       this.bootNote(() => console.warn(`[crowi] could not update the render cache retention; continuing: ${(err as Error).message}`));
+    }
+  }
+
+  /**
+   * An event is recorded between ending the old session and answering with the new one. Creating the collection there
+   * can take seconds on a busy disk, long enough for another request to be refused and sign the user out.
+   */
+  async prepareSecurityEvents(): Promise<void> {
+    try {
+      await prepareSecurityEvents(this);
+    } catch (err) {
+      this.bootNote(() => console.warn(`[crowi] could not prepare the security event log; continuing: ${(err as Error).message}`));
     }
   }
 
