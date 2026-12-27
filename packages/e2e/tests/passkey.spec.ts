@@ -130,6 +130,10 @@ async function addPasskey(page: Page, name: string, proof: { backupCode?: string
  * The sign-in screen also waits for a passkey behind its email field, and a virtual authenticator with presence on
  * answers that wait at once, signing in before the button can be pressed. So presence stays off until the press has
  * ended the wait, and the button's own request is held until presence is on.
+ *
+ * Holding the requests lets the ended wait's one still reach the server together with the button's. Without the binding
+ * cookie each would set its own, and the sign-in is refused when the wrong one is stored last, so the browser gets the
+ * cookie first and both requests carry it.
  */
 async function pressSignIn(target: Page | Locator, authenticator: Authenticator): Promise<void> {
   let release = () => {};
@@ -140,6 +144,9 @@ async function pressSignIn(target: Page | Locator, authenticator: Authenticator)
     await answerable;
     await route.continue();
   });
+  // Not a request of the page, so the hold above does not apply to it.
+  const primed = await authenticator.page.request.post(PASSKEY_OPTIONS_URL, { headers: { origin: E2E_WEB_URL }, data: {} });
+  expect(primed.ok()).toBe(true);
   await target.getByRole('button', { name: TEXT.signIn }).click();
   await authenticator.presence(true);
   release();
