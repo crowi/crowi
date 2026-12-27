@@ -380,8 +380,9 @@ describe('FeedNotifySettings', () => {
     api.test.mockReturnValue(new Promise((resolve) => (answer = resolve)));
     await renderScreen();
 
-    await act(async () => fireEvent.click(testButton()));
-    expect(testButton()).toBeDisabled();
+    fireEvent.click(testButton());
+    // The query client announces the pending request from a timer, which `act` does not wait for.
+    await waitFor(() => expect(testButton()).toBeDisabled());
     await act(async () => answer(makeApiResponse(200, { ok: true })));
 
     expect(toasts.map((toast) => toast.message)).toEqual([m['feeds.notify.test_sent']()]);
