@@ -57256,7 +57256,7 @@ export interface components {
             ok: true;
         };
         /** @enum {string} */
-        Capability: "oauth" | "oauth:auth-code" | "oauth:device" | "oauth:pkce" | "pat" | "pages" | "comments" | "bookmarks" | "attachments" | "notifications" | "search" | "collab" | "collab:redis" | "link-card";
+        Capability: "oauth" | "oauth:auth-code" | "oauth:device" | "oauth:pkce" | "pat" | "pages" | "comments" | "bookmarks" | "attachments" | "notifications" | "page-access:propose" | "search" | "collab" | "collab:redis" | "link-card";
         PageChangeViewResponse: {
             page_id: string;
             current_revision_id: string;
