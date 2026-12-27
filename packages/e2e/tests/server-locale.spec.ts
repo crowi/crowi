@@ -40,7 +40,8 @@ for (const [viewer, other, mailHeading, guidelinesHeading] of [
         ['/admin/wiki-guidelines', guidelinesHeading],
       ] as const) {
         await adminPage.locator(`a[href="${path}"]`).first().click();
-        await expect(adminPage).toHaveURL(new RegExp(`${path}$`));
+        // The dev server compiles a page on its first visit, and the URL changes only after that.
+        await expect(adminPage).toHaveURL(new RegExp(`${path}$`), { timeout: 30_000 });
         await expect(adminPage.getByRole('heading', { level: 1 })).toHaveText(heading);
       }
     } finally {
