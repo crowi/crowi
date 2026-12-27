@@ -81,7 +81,7 @@ describe('resolveBootOrder', () => {
 });
 
 describe('ALL_BOOT_STEPS', () => {
-  it('declares each of the 17 runInitLayers steps exactly once', () => {
+  it('declares each runInitLayers step exactly once', () => {
     const names = ALL_BOOT_STEPS.map((s) => s.name);
     expect(names).toEqual([
       'encryption',
@@ -95,6 +95,7 @@ describe('ALL_BOOT_STEPS', () => {
       'artifactPolicy',
       'bootMigrations',
       'passkeyCapability',
+      'securityEvents',
       'relationUniqueIndexes',
       'accessPolicyBootstrap',
       'seedOAuthClients',
@@ -153,6 +154,7 @@ describe('ALL_BOOT_STEPS', () => {
       artifactPolicy: 'checkArtifactPolicy',
       bootMigrations: 'runBootMigrations',
       passkeyCapability: 'reportPasskeyCapabilityAtBoot',
+      securityEvents: 'prepareSecurityEvents',
       relationUniqueIndexes: 'ensureRelationUniqueIndexes',
       accessPolicyBootstrap: 'ensureAccessPolicyBootstrap',
       seedOAuthClients: 'seedOAuthClients',
