@@ -97,11 +97,5 @@ jobs:
         working-directory: apps/apple/CrowiKit
         run: |
           swift build --build-tests
-          failed=0
-          for n in $(seq 1 20); do
-            if swift test --skip-build > run.log 2>&1; then result=pass; else result=FAIL; failed=1; fi
-            echo "=== run $n $result"
-            grep -A60 "BACKUPDIAG before" run.log | sed '/BACKUPDIAG after/q' | grep BACKUPDIAG | cut -c1-400 || true
-            grep -E "error: -" run.log || true
-          done
-          exit $failed
+          for n in $(seq 1 8); do swift test --skip-build --filter BackupFlagProbeTests 2>&1 | grep -E "PROBE|error: -"; done
+          swift test --skip-build
