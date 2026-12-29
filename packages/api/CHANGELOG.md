@@ -1,5 +1,15 @@
 # @crowi/api
 
+## 2.1.0-rc.2
+
+### Patch Changes
+
+- bd0d05d: Includes the fix released in 2.0.6: "Mark all as read" now clears the unread mark on every notification as well as the badge.
+- b391f24: The iOS app can now ask for the "propose page access changes" permission (`page-access:propose`) through the consent screen, so page managers can propose permission changes from the app and approve them in the in-app browser. The permission is only granted when the user allows it on the consent screen, and the server advertises it through `capabilities` in `GET /app/info`.
+- Updated dependencies [b391f24]
+  - @crowi/api-contract@2.1.0-rc.2
+  - @crowi/plugin-api@2.1.0-rc.2
+
 ## 2.1.0-rc.1
 
 ### Patch Changes
