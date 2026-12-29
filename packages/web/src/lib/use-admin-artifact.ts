@@ -5,6 +5,7 @@ import * as m from '@paraglide/messages.js';
 
 import { apiClient } from './api-client';
 import { createAdminSettingsHooks } from './admin-settings-factory';
+import { appInfoKeys } from './use-app-info';
 
 export const adminArtifactKeys = {
   all: ['admin', 'artifact'] as const,
@@ -39,6 +40,11 @@ const hooks = createAdminSettingsHooks<GetArtifactSettingsResponse, UpdateArtifa
       return new ArtifactSettingsRejectedFailure(m['admin.artifact.error_same_origin_requires_client_url']());
     }
     return null;
+  },
+  // Pages decide whether and from where to show an artifact from
+  // `useAppInfo().artifactDelivery`, which is otherwise cached for 5 minutes.
+  onUpdateSuccess: (_data, queryClient) => {
+    queryClient.invalidateQueries({ queryKey: appInfoKeys.all });
   },
 });
 
