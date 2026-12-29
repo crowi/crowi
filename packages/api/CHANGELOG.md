@@ -37,6 +37,14 @@
   - @crowi/plugin-api@2.1.0-rc.0
   - @crowi/runner@0.1.1-rc.0
 
+## 2.0.6
+
+### Patch Changes
+
+- efc5b56: "Mark all as read" now clears the unread mark on every notification as well as the badge. Until now the marks stayed, so the button looked as if it had done nothing.
+- @crowi/api-contract@2.0.6
+  - @crowi/plugin-api@2.0.6
+
 ## 2.0.5
 
 ### Patch Changes
