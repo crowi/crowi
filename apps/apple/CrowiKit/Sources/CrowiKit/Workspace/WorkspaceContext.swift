@@ -25,6 +25,11 @@ public struct WorkspaceContext: Sendable {
 
     private let tokenStore: any WorkspaceTokenStoring
     private let containerBaseDirectory: URL
+    /// Replaced only by tests: the protection `confidential` selects is an
+    /// iOS-only file attribute, so on macOS the call itself is all there is to observe.
+    var applyRestStateProtections: @Sendable (_ directory: URL, _ confidential: Bool) -> Void = {
+        WorkspaceModelContainerFactory.applyRestStateProtections(directory: $0, confidential: $1)
+    }
 
     init(workspace: Workspace, tokenStore: any WorkspaceTokenStoring, containerBaseDirectory: URL) {
         self.workspace = workspace
@@ -106,9 +111,9 @@ public struct WorkspaceContext: Sendable {
     /// store directory too, not only on the next cold launch.
     public func applyConfidentialStorageProtection(_ confidential: Bool) {
         let directory = WorkspaceModelContainerFactory.storeDirectory(workspaceId: workspace.id, baseDirectory: containerBaseDirectory)
-        WorkspaceModelContainerFactory.applyRestStateProtections(directory: directory, confidential: confidential)
+        applyRestStateProtections(directory, confidential)
         let drafts = WorkspaceModelContainerFactory.unsentTextDirectory(workspaceId: workspace.id, baseDirectory: containerBaseDirectory)
-        WorkspaceModelContainerFactory.applyRestStateProtections(directory: drafts, confidential: confidential)
+        applyRestStateProtections(drafts, confidential)
     }
 
     /// `feature-ios-phase1-read` — the ONE refreshed `/app/info` cache for

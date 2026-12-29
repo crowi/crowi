@@ -24,15 +24,13 @@ final class WorkspaceSessionTests: XCTestCase {
     /// from `appInfoBodies` — one body per successive `activated()`/
     /// `foregrounded()` call, mirroring `WorkspaceContext`'s exact factory
     /// pattern (`makeAppInfoCache`/`makeAPIClient`/`makeImageCache`) rather
-    /// than constructing any of these ad hoc. Also returns the workspace id
-    /// + `containerBaseDirectory` used, so a caller can independently locate
-    /// `WorkspaceModelContainerFactory.storeDirectory` on disk (needed by
-    /// `testActivatedEscalatesTheModelContainerStoreDirectoryProtectionWhenConfidential`).
+    /// than constructing any of these ad hoc.
     private func makeSession(
         appInfoBodies: [Data],
         tokenStore: InMemoryTokenStore = InMemoryTokenStore(),
-        tokens: StoredTokenPair = StoredTokenPair(accessToken: "at", refreshToken: "rt", expiresAt: Date().addingTimeInterval(3600))
-    ) throws -> (session: WorkspaceSession, workspaceId: String, containerBaseDirectory: URL) {
+        tokens: StoredTokenPair = StoredTokenPair(accessToken: "at", refreshToken: "rt", expiresAt: Date().addingTimeInterval(3600)),
+        applyRestStateProtections: (@Sendable (URL, Bool) -> Void)? = nil
+    ) throws -> (session: WorkspaceSession, workspaceId: String) {
         let containerBaseDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let store = WorkspaceStore(
             indexStore: WorkspaceIndexStore(defaults: UserDefaults(suiteName: "wiki.crowi.ios.tests.\(UUID().uuidString)")!, key: "index"),
@@ -46,7 +44,8 @@ final class WorkspaceSessionTests: XCTestCase {
                 tokens: tokens
             )
         )
-        let context = try XCTUnwrap(store.context(for: workspace))
+        var context = try XCTUnwrap(store.context(for: workspace))
+        if let applyRestStateProtections { context.applyRestStateProtections = applyRestStateProtections }
 
         installAppInfoOnlyHandler(appInfoBodies: appInfoBodies)
 
@@ -56,7 +55,7 @@ final class WorkspaceSessionTests: XCTestCase {
             schemaVersion: 1,
             urlSession: MockURLProtocol.makeSession()
         )
-        return (session, workspace.id, containerBaseDirectory)
+        return (session, workspace.id)
     }
 
     /// Serves the sequenced app-info fixtures ONLY to `/app/info`:
@@ -81,7 +80,7 @@ final class WorkspaceSessionTests: XCTestCase {
     /// a signed-out workspace.
     func testAWorkspaceWhoseCredentialIsGoneAsksForSignInAndTakesOneBack() async throws {
         let tokenStore = InMemoryTokenStore()
-        let (session, workspaceId, _) = try makeSession(
+        let (session, workspaceId) = try makeSession(
             appInfoBodies: [
                 appInfoJSON(capabilities: ["pages"]),
                 appInfoJSON(capabilities: ["pages"]),
@@ -128,7 +127,7 @@ final class WorkspaceSessionTests: XCTestCase {
     /// than leaving every screen to report its own load failure.
     func testARefusedRefreshAsksForSignIn() async throws {
         let tokenStore = InMemoryTokenStore()
-        let (session, workspaceId, _) = try makeSession(appInfoBodies: [], tokenStore: tokenStore, tokens: Self.expiredTokens)
+        let (session, workspaceId) = try makeSession(appInfoBodies: [], tokenStore: tokenStore, tokens: Self.expiredTokens)
         installTokenEndpointHandler(tokenStatus: 400, tokenBody: #"{"error":"invalid_grant"}"#)
 
         await session.refreshUnreadNotificationCount()
@@ -144,7 +143,7 @@ final class WorkspaceSessionTests: XCTestCase {
     /// stays signed in, and the next request simply tries again.
     func testAnUnavailableServerKeepsTheWorkspaceSignedIn() async throws {
         let tokenStore = InMemoryTokenStore()
-        let (session, workspaceId, _) = try makeSession(appInfoBodies: [], tokenStore: tokenStore, tokens: Self.expiredTokens)
+        let (session, workspaceId) = try makeSession(appInfoBodies: [], tokenStore: tokenStore, tokens: Self.expiredTokens)
         installTokenEndpointHandler(tokenStatus: 503, tokenBody: "Service Unavailable")
 
         await session.refreshUnreadNotificationCount()
@@ -161,7 +160,7 @@ final class WorkspaceSessionTests: XCTestCase {
     /// against on every `@Published` change), not only on `AppInfoCache`'s
     /// own internal cached value.
     func testSearchCapabilityGateFollowsThreeSuccessiveRefreshesOnThePublishedProperty() async throws {
-        let (session, _, _) = try makeSession(appInfoBodies: [
+        let (session, _) = try makeSession(appInfoBodies: [
             appInfoJSON(capabilities: ["pages", "search"]),
             appInfoJSON(capabilities: ["pages"]),
             appInfoJSON(capabilities: ["pages", "search"]),
@@ -178,7 +177,7 @@ final class WorkspaceSessionTests: XCTestCase {
     }
 
     func testConfidentialPublishedPropertyReflectsTheLatestRefresh() async throws {
-        let (session, _, _) = try makeSession(appInfoBodies: [
+        let (session, _) = try makeSession(appInfoBodies: [
             appInfoJSON(capabilities: ["pages"], confidential: "INTERNAL USE ONLY"),
             appInfoJSON(capabilities: ["pages"], confidential: nil),
         ])
@@ -195,41 +194,37 @@ final class WorkspaceSessionTests: XCTestCase {
     /// `context.applyConfidentialStorageProtection` — leaving an
     /// already-open SwiftData workspace store at its construction-time
     /// baseline even after the workspace was detected as confidential.
-    /// `WorkspaceModelContainerFactoryTests` already pins that
-    /// `WorkspaceContext.applyConfidentialStorageProtection` itself targets
-    /// the right directory in isolation; this test pins the wiring
-    /// `WorkspaceSession.activated()`/`foregrounded()` must exercise it
-    /// through. Since `NSFileProtection`'s actual value is iOS-only (`#if os(iOS)`,
-    /// absent from the macOS SDK this suite runs on) and `isExcludedFromBackup`
-    /// is already `true` from construction regardless of `confidential`
-    /// (so simply re-reading it after `activated()` would pass even with the
-    /// call missing), this test first resets the flag to `false` directly on
-    /// disk — simulating "the protection call never reached this directory"
-    /// — so that only `refreshAppInfo` actually re-applying the protection
-    /// can flip it back to `true`.
+    /// `WorkspaceModelContainerFactoryTests` pins that the protection reaches
+    /// the disk; this pins that `activated()` asks for it, as confidential, on
+    /// the directory the open store lives in.
     func testActivatedEscalatesTheModelContainerStoreDirectoryProtectionWhenConfidential() async throws {
-        let (session, workspaceId, containerBaseDirectory) = try makeSession(appInfoBodies: [
-            appInfoJSON(capabilities: ["pages"], confidential: "INTERNAL USE ONLY")
-        ])
-
-        var storeDirectory = WorkspaceModelContainerFactory.storeDirectory(workspaceId: workspaceId, baseDirectory: containerBaseDirectory)
-        var resetValues = URLResourceValues()
-        resetValues.isExcludedFromBackup = false
-        try storeDirectory.setResourceValues(resetValues)
-        let baseline = try storeDirectory.resourceValues(forKeys: [.isExcludedFromBackupKey])
-        XCTAssertEqual(baseline.isExcludedFromBackup, false, "the reset must actually take effect, or this test would pass vacuously")
+        let calls = ProtectionCalls()
+        let (session, _) = try makeSession(
+            appInfoBodies: [appInfoJSON(capabilities: ["pages"], confidential: "INTERNAL USE ONLY")],
+            applyRestStateProtections: { calls.record($0, confidential: $1) }
+        )
+        let openStore = try XCTUnwrap(session.modelContainer.configurations.first?.url)
 
         await session.activated()
 
-        // A URL keeps the values it has read until its run loop turns, so
-        // without this the read below can return the baseline from the cache.
-        storeDirectory.removeAllCachedResourceValues()
-        let after = try storeDirectory.resourceValues(forKeys: [.isExcludedFromBackupKey])
         XCTAssertEqual(
-            after.isExcludedFromBackup,
-            true,
+            calls.confidential(for: openStore.deletingLastPathComponent()),
+            [true],
             "activated() on a confidential workspace must re-apply the SwiftData store directory's rest-state protection, not only the image cache's"
         )
+    }
+
+    private final class ProtectionCalls: @unchecked Sendable {
+        private let lock = NSLock()
+        private var calls: [(path: String, confidential: Bool)] = []
+
+        func record(_ directory: URL, confidential: Bool) {
+            lock.withLock { calls.append((directory.standardizedFileURL.path, confidential)) }
+        }
+
+        func confidential(for directory: URL) -> [Bool] {
+            lock.withLock { calls.filter { $0.path == directory.standardizedFileURL.path }.map(\.confidential) }
+        }
     }
 
     // MARK: - feature-ios-phase3: the unread badge on the session (§11)
@@ -281,7 +276,7 @@ final class WorkspaceSessionTests: XCTestCase {
     /// wrapper) — this pins that the poll nudge in `foregrounded()` and the
     /// two write helpers actually move it, badge-decrement included.
     func testUnreadNotificationBadgeFollowsForegroundNudgeAndMarkAllRead() async throws {
-        let (session, _, _) = try makeSession(appInfoBodies: [appInfoJSON(capabilities: ["pages"])])
+        let (session, _) = try makeSession(appInfoBodies: [appInfoJSON(capabilities: ["pages"])])
         NotificationRoutes(unread: 3, appInfoBody: appInfoJSON(capabilities: ["pages"])).install()
 
         XCTAssertEqual(session.unreadNotificationCount, 0, "badge hidden until the first successful poll")
@@ -295,7 +290,7 @@ final class WorkspaceSessionTests: XCTestCase {
     }
 
     func testOpeningANotificationDecrementsThePublishedBadge() async throws {
-        let (session, _, _) = try makeSession(appInfoBodies: [appInfoJSON(capabilities: ["pages"])])
+        let (session, _) = try makeSession(appInfoBodies: [appInfoJSON(capabilities: ["pages"])])
         NotificationRoutes(unread: 2, appInfoBody: appInfoJSON(capabilities: ["pages"])).install()
 
         await session.refreshUnreadNotificationCount()
@@ -306,7 +301,7 @@ final class WorkspaceSessionTests: XCTestCase {
     }
 
     func testAFailedBadgePollKeepsTheLastKnownValue() async throws {
-        let (session, _, _) = try makeSession(appInfoBodies: [appInfoJSON(capabilities: ["pages"])])
+        let (session, _) = try makeSession(appInfoBodies: [appInfoJSON(capabilities: ["pages"])])
         NotificationRoutes(unread: 4, appInfoBody: appInfoJSON(capabilities: ["pages"])).install()
 
         await session.refreshUnreadNotificationCount()

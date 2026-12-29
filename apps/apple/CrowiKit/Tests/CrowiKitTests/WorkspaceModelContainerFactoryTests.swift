@@ -193,12 +193,21 @@ final class WorkspaceModelContainerFactoryTests: XCTestCase {
     func testWorkspaceContextAppliesConfidentialStorageProtectionToTheSameDirectoryTheContainerOpened() throws {
         let workspace = Workspace(id: "workspace-1", workspaceOrigin: WorkspaceOrigin(URL(string: "https://wiki.example.com")!), displayTitle: "wiki")
         let context = WorkspaceContext(workspace: workspace, tokenStore: InMemoryTokenStore(), containerBaseDirectory: baseDirectory)
-        _ = try context.makeModelContainer(models: [FixtureRecord.self], schemaVersion: 1)
+        // Opening the store sets the flag too, so the directory is made by hand
+        // and the store opened last. Clearing the flag instead is not reliable:
+        // hosted macOS runners have been seen to lose a set that follows a clear.
+        let directory = WorkspaceModelContainerFactory.storeDirectory(workspaceId: "workspace-1", baseDirectory: baseDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
         context.applyConfidentialStorageProtection(true)
 
-        let directory = WorkspaceModelContainerFactory.storeDirectory(workspaceId: "workspace-1", baseDirectory: baseDirectory)
         let values = try directory.resourceValues(forKeys: [.isExcludedFromBackupKey])
-        XCTAssertEqual(values.isExcludedFromBackup, true, "must apply the rest-state protection to the SAME directory makeModelContainer opened, not a stale/wrong one")
+        XCTAssertEqual(values.isExcludedFromBackup, true, "must apply the rest-state protection to the store directory")
+        let container = try context.makeModelContainer(models: [FixtureRecord.self], schemaVersion: 1)
+        XCTAssertEqual(
+            container.configurations.first?.url.deletingLastPathComponent().standardizedFileURL.path,
+            directory.standardizedFileURL.path,
+            "the protected directory must be the one makeModelContainer opens"
+        )
     }
 }
