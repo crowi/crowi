@@ -9,6 +9,7 @@ import type Crowi from 'src/crowi';
 import type { OAuthClientDocument, OAuthClientSource, OAuthClientStatus } from 'src/models/oauth-client';
 
 import { EXTERNAL_CLIENT_SCOPES, externalScopesOf } from './external-oauth-policy';
+import { findFixedExternalClient } from './fixed-external-client';
 
 /**
  * What `crowi-mcp` is, regardless of its row. The row exists so sessions and
@@ -22,7 +23,7 @@ export interface OAuthClientResolution {
   clientId: string;
   /** seeded: `name`; cimd: `approvedName`, or `clientId` while no document was verified. */
   displayName: string;
-  /** cimd: lower-cased hostname of `client_id`; seeded: null. */
+  /** cimd: lower-cased hostname of `client_id`, or the service's host for a fixed external client; seeded: null. */
   metadataHost: string | null;
   /** seeded: `redirectUris`; cimd: `approvedRedirectUris`, from the last verified document. */
   redirectUris: readonly string[];
@@ -100,14 +101,16 @@ export function toOAuthClientResolution(doc: OAuthClientDocument): OAuthClientRe
   }
 
   if (source !== 'cimd') return null;
-  const metadataHost = externalClientHost(clientId);
+  // Redirects of a fixed client come from the code, so editing its row never widens them.
+  const fixed = findFixedExternalClient(clientId);
+  const metadataHost = fixed ? fixed.host : externalClientHost(clientId);
   if (metadataHost === null) return null;
   if (type !== 'public' || doc.secretHash !== null || doc.firstParty !== false || doc.trusted !== false) return null;
   return {
     ...common,
     displayName: doc.approvedName ?? clientId,
     metadataHost,
-    redirectUris: [...doc.approvedRedirectUris],
+    redirectUris: [...(fixed?.redirectUris ?? doc.approvedRedirectUris)],
     allowedScopes: externalScopesOf(doc.allowedScopes),
     trusted: false,
     firstParty: false,
