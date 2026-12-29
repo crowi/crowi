@@ -13,6 +13,7 @@ vi.mock('./api-client', () => ({
   apiClient: { admin: { artifact: { $get: artifactGet, $put: artifactPut } } },
 }));
 
+import { appInfoKeys } from './use-app-info';
 import { ArtifactSettingsRejectedFailure, useUpdateAdminArtifactSettings } from './use-admin-artifact';
 
 function makeClient() {
@@ -102,5 +103,23 @@ describe('useUpdateAdminArtifactSettings — mapValidationError discrimination',
 
     expect(caught).not.toBeInstanceOf(ArtifactSettingsRejectedFailure);
     expect(caught).toBeInstanceOf(Error);
+  });
+});
+
+describe('useUpdateAdminArtifactSettings — app info invalidation', () => {
+  const request = { sameOriginEnabled: true, allowWebFonts: false, maxBytes: 2 * 1024 * 1024 };
+
+  it('marks the app info query stale after a successful save', async () => {
+    artifactPut.mockResolvedValue({ status: 200, json: async () => ({ settings: request }) });
+
+    const client = makeClient();
+    client.setQueryData(appInfoKeys.all, { artifactDelivery: { enabled: false, origin: null } });
+    const { result } = renderHook(() => useUpdateAdminArtifactSettings(), { wrapper: wrapperFor(client) });
+
+    await act(async () => {
+      await result.current.mutateAsync(request);
+    });
+
+    expect(client.getQueryState(appInfoKeys.all)?.isInvalidated).toBe(true);
   });
 });
