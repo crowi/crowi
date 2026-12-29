@@ -289,9 +289,7 @@ printf '%s\n' "/agmsg actas <id>" > <scratch>/kickoff-actas.txt
 ~/.dotfiles/bin/tmux-submit "<claude の pane_id>" <scratch>/kickoff-actas.txt
 ```
 
-   投入した role は **worktree セッション自身が終端で drop する**
-   (`/crowi-complete-feature` か `/crowi-handoff`)。`actas` の排他ロックは
-   セッション ID に紐づくので、main 側から外して回ることはできない。
+   投入した role は、統合のときに `integrate-worktree` が登録を消す。中断したときは `/crowi-handoff` が外す。
 
 5. 指示を投入する。actas の送信が `SUBMITTED` を返してから送る。slash メニューの誤発火を避けるため
    **平文で書き、行頭を `/` にしない**:
