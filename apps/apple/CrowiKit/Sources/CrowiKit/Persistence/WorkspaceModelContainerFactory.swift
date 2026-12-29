@@ -172,7 +172,13 @@ public enum WorkspaceModelContainerFactory {
         var directoryURL = directory
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
-        try? directoryURL.setResourceValues(values)
+        do {
+            try directoryURL.setResourceValues(values)
+            let size = getxattr(directory.path, "com.apple.metadata:com_apple_backup_excludeItem", nil, 0, 0, 0)
+            print("BACKUPDIAG set ok xattr=\(size) errno=\(size < 0 ? errno : 0) \(directory.path)")
+        } catch {
+            print("BACKUPDIAG set threw \(error) \(directory.path)")
+        }
 
         #if os(iOS)
         let protection: FileProtectionType = confidential ? .complete : .completeUntilFirstUserAuthentication

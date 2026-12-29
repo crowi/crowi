@@ -219,7 +219,18 @@ final class WorkspaceSessionTests: XCTestCase {
         let baseline = try storeDirectory.resourceValues(forKeys: [.isExcludedFromBackupKey])
         XCTAssertEqual(baseline.isExcludedFromBackup, false, "the reset must actually take effect, or this test would pass vacuously")
 
+        func report(_ label: String) {
+            let path = storeDirectory.path
+            var info = stat()
+            let found = stat(path, &info)
+            let size = getxattr(path, "com.apple.metadata:com_apple_backup_excludeItem", nil, 0, 0, 0)
+            let fresh = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
+            print("BACKUPDIAG \(label) stat=\(found) inode=\(info.st_ino) xattr=\(size) fresh=\(String(describing: fresh)) confidential=\(String(describing: session.confidential)) \(path)")
+        }
+        report("before")
         await session.activated()
+        report("after")
+        XCTAssertEqual(session.confidential, "INTERNAL USE ONLY", "the refresh must have read the confidential notice, or the protection below has no reason to be applied")
 
         // A URL keeps the values it has read until its run loop turns, so
         // without this the read below can return the baseline from the cache.
