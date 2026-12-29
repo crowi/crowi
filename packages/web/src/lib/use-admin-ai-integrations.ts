@@ -13,6 +13,8 @@ import type {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiClient } from './api-client';
+import { mcpConnectionKeys } from './use-mcp-connection';
+import { oauthSessionKeys } from './use-oauth-sessions';
 
 export const adminAiIntegrationKeys = {
   all: ['admin', 'ai-integrations'] as const,
@@ -58,6 +60,8 @@ export function useUpdateAdminAiIntegrationPolicy() {
     mutationFn: async (policy: UpdateAiIntegrationPolicyRequest) => readOk<AiIntegrationSettingsResponse>(await routes().$put({ json: policy })),
     onSuccess: (data) => {
       queryClient.setQueryData(adminAiIntegrationKeys.settings, data);
+      // The personal settings list the allowed hosts and the scope cap from their own query.
+      queryClient.invalidateQueries({ queryKey: mcpConnectionKeys.all, exact: true });
     },
   });
 }
@@ -76,6 +80,8 @@ function useClientMutation<TInput, TResult>(mutationFn: (input: TInput) => Promi
     mutationFn,
     onSettled: (_data, error) => {
       if (error && !(error instanceof AiIntegrationRequestError && error.status === 409)) return;
+      // The administrator's own connections through this client are listed in the personal settings.
+      queryClient.invalidateQueries({ queryKey: oauthSessionKeys.all });
       return queryClient.invalidateQueries({ queryKey: adminAiIntegrationKeys.clients });
     },
   });
