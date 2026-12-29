@@ -341,6 +341,16 @@ source worktree はコンフリクト解消前の状態を含む場合があり�
 
 ### Step 6: worktree close
 
+この節の前提を確かめて閉じられると分かったら、`gw end` の直前に、worktree のセッションが持っている agmsg の role の登録を消す。role 名は worktree 名と同じ:
+
+```bash
+ROLE=$(basename "$WORKTREE_PATH"); ROLE="${ROLE#crowi-}"
+AGMSG_RESOLVE_PROJECT=0 ~/.agents/skills/agmsg/scripts/reset.sh "$WORKTREE_PATH" claude-code "$ROLE"
+~/.agents/skills/agmsg/scripts/reset.sh "$WORKTREE_PATH" claude-code "$ROLE"
+```
+
+2 回打つのは、登録先が worktree のパスのことも main の checkout のパスのこともあるため (1 回目が前者、2 回目が後者を消す)。片方の `No registrations removed.` は正常で、両方がそう出たら role が無かっただけなので、そのまま進む。スクリプトが無いか失敗したときも統合は止めず、報告に 1 行書く。
+
 `gw` ラッパーで worktree を削除し、merge 済みブランチを削除:
 
 ```bash
