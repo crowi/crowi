@@ -26,6 +26,13 @@
 - Updated dependencies [a74b606]
   - @crowi/api@2.1.0-rc.0
 
+## 2.0.6
+
+### Patch Changes
+
+- Updated dependencies [efc5b56]
+  - @crowi/api@2.0.6
+
 ## 2.0.5
 
 ### Patch Changes
