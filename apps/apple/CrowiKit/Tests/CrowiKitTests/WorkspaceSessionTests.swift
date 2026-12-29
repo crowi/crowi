@@ -221,6 +221,9 @@ final class WorkspaceSessionTests: XCTestCase {
 
         await session.activated()
 
+        // A URL keeps the values it has read until its run loop turns, so
+        // without this the read below can return the baseline from the cache.
+        storeDirectory.removeAllCachedResourceValues()
         let after = try storeDirectory.resourceValues(forKeys: [.isExcludedFromBackupKey])
         XCTAssertEqual(
             after.isExcludedFromBackup,
