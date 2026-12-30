@@ -1,15 +1,16 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { queryObjects } from 'node:v8';
-import { runInThisContext } from 'node:vm';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { ADMINS, pageRecords, personRecord, planAccess, readyPlan, sealAccessBundle, world } from 'src/test/import-access-fixtures';
 import * as computation from './access-computation';
 import * as inheritance from './access-inheritance';
 
-// Marks the per-page source values of a computation, so that the ones still reachable can be counted. `queryObjects`
-// only sees objects of the realm Node itself runs in, not of jest's, so the class is made there.
-const PageSources = runInThisContext('(class PageSources extends Array {})') as ArrayConstructor;
+// Every computation carries a buffer of this size, so the buffers left after a collection tell how many are still held.
+// A WeakRef would hold its target until the synchronous loop ends, and `queryObjects` takes time in proportion to the
+// heap the jest worker brings from earlier files: over 30 s in CI.
+const BALLAST_BYTES = 1024 * 1024;
 
 // The exports are replaced by hand: a jest spy would itself keep every value the function returned.
 const computeModule = computation as { computePageAccess: typeof computation.computePageAccess };
@@ -18,6 +19,14 @@ const placeModule = inheritance as { allocateExplicitImportPolicies: typeof inhe
 describe('the memory held while the pages are computed (AC-22)', () => {
   const compute = computation.computePageAccess;
   const allocate = inheritance.allocateExplicitImportPolicies;
+  setFlagsFromString('--expose_gc');
+  const collectGarbage = runInNewContext('gc') as () => void;
+  const bufferBytes = () => {
+    // The first may only finish a collection already under way, which keeps what was made since that began.
+    collectGarbage();
+    collectGarbage();
+    return process.memoryUsage().arrayBuffers;
+  };
   let root: string;
   beforeAll(async () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'plan-access-retention-'));
@@ -35,12 +44,13 @@ describe('the memory held while the pages are computed (AC-22)', () => {
 
     computeModule.computePageAccess = (universe, page) => {
       const result = compute(universe, page);
-      return { ...result, expected: { ...result.expected, sources: PageSources.from(result.expected.sources) } };
+      return { ...result, expected: { ...result.expected, sources: Object.assign([...result.expected.sources], { ballast: new ArrayBuffer(BALLAST_BYTES) }) } };
     };
+    const before = bufferBytes();
     let retained: number | null = null;
     placeModule.allocateExplicitImportPolicies = (input) => {
       // Placement runs after the last page, while everything the check keeps is still reachable.
-      retained = queryObjects(PageSources, { format: 'count' }) as unknown as number;
+      retained = (bufferBytes() - before) / BALLAST_BYTES;
       return allocate(input);
     };
 

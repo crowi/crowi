@@ -43,7 +43,7 @@ import {
 } from 'src/test/access-change-plan-helpers';
 import { crowi } from 'src/test/setup';
 import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
-import { AccessChangeRefusal, type AccessChangePrincipal, proposeAccessChange } from './access-change-plans';
+import { AccessChangeRefusal, type AccessChangePrincipal, proposeAccessChange, readAccessChangeStatus } from './access-change-plans';
 import { approveAccessChange, rejectAccessChange, resumeAccessChangeExecution, reviewAccessChange } from './access-change-approval';
 import * as executionModule from './access-change-execution';
 import * as restoreModule from './access-change-restore';
@@ -374,6 +374,166 @@ describe('access change approval (service)', () => {
     });
   });
 
+  describe('counts that move under an open plan', () => {
+    /** Alice keeps MANAGE and a Role loses READ on a Page that keeps its own policy, so members and Pages below move the counts. */
+    async function setup(options: { proposerIsAdmin?: boolean } = {}) {
+      const admin = await adminUser();
+      const alice = options.proposerIsAdmin ? admin : await makeUser(crowi);
+      const bob = await makeUser(crowi);
+      const roleId = await makeRole(crowi);
+      await joinRole(crowi, roleId, bob._id);
+      const keep = [binding('user', alice._id, 'manage'), ...(alice._id.equals(admin._id) ? [] : [binding('user', admin._id, 'manage')])];
+      const { pageId, head } = await ownedPage([...keep, binding('role', roleId, 'read')]);
+      const path = (await collectionOf('pages').findOne({ _id: pageId }))?.path as string;
+      const approver = principal(admin._id, { admin: true });
+      const proposer = principal(alice._id, { admin: options.proposerIsAdmin === true });
+      const plan = await propose(proposer, replace(pageId, keep));
+      const addPage = async (name: string) => {
+        const childId = newId();
+        await pageUnder(head, { _id: childId, path: `${path}/${name}` });
+        return childId;
+      };
+      const addMember = async () => joinRole(crowi, roleId, (await makeUser(crowi))._id);
+      return { admin, approver, proposer, plan, pageId, head, path, roleId, addPage, addMember };
+    }
+
+    const policyRevisionOf = async (head: { _id: Types.ObjectId }) => (await readCurrentPolicy(crowi, head._id))?.headRevision;
+
+    it('keeps an admin plan proposed when Pages or members are added below, and reviews it with the new counts (AC-37)', async () => {
+      const { approver, plan, addPage, addMember } = await setup({ proposerIsAdmin: true });
+      await addPage('child');
+      await addMember();
+
+      const reviewed = await review(approver, plan);
+      expect(reviewed.impact.counts).toMatchObject({ usersLosingRead: 2, governedPageCount: 2 });
+      expect((await reload(plan)).state).toBe('proposed');
+      expect(okOf(await approve(approver, plan, approvalBody(plan, reviewed)))).toMatchObject({ state: 'completed', execution: { outcome: 'applied' } });
+    });
+
+    it('still marks the plan stale when the policy, the Page or the direction of the change moved (AC-37)', async () => {
+      const moved = await setup({ proposerIsAdmin: true });
+      await publishPolicyOnto(moved.pageId, [binding('user', moved.admin._id, 'manage')]);
+      expect(refusalOf(await reviewAccessChange(crowi, moved.approver, await reload(moved.plan))).code).toBe('PLAN_STALE');
+
+      const generation = await setup({ proposerIsAdmin: true });
+      await collectionOf('pages').updateOne({ _id: generation.pageId }, { $inc: { accessGeneration: 1 } });
+      expect(refusalOf(await reviewAccessChange(crowi, generation.approver, await reload(generation.plan))).code).toBe('PLAN_STALE');
+
+      // A Role nobody is in takes nothing from anyone, until it gets a member.
+      const admin = await adminUser();
+      const who = principal(admin._id, { admin: true });
+      const roleId = await makeRole(crowi);
+      const { pageId } = await ownedPage([binding('user', admin._id, 'manage'), binding('role', roleId, 'read')]);
+      const plan = await propose(who, replace(pageId, [binding('user', admin._id, 'manage')]));
+      await joinRole(crowi, roleId, (await makeUser(crowi))._id);
+      expect(refusalOf(await reviewAccessChange(crowi, who, await reload(plan))).code).toBe('PLAN_STALE');
+      expect(await reload(plan)).toMatchObject({ state: 'stale', staleReason: 'evidence-changed' });
+    });
+
+    async function publishPolicyOnto(pageId: Types.ObjectId, bindings: Array<ReturnType<typeof binding>>): Promise<void> {
+      const other = await ownedPage(bindings);
+      await collectionOf('pages').updateOne({ _id: pageId }, { $set: { effectiveAccessPolicyId: other.head._id } });
+    }
+
+    it('refuses an approval when the counts moved after the review, and one whose review holds no comparison (AC-38)', async () => {
+      const { approver, plan, head, addPage, addMember } = await setup({ proposerIsAdmin: true });
+      const before = await policyRevisionOf(head);
+
+      for (const change of [() => addPage('child'), addMember]) {
+        const reviewed = await review(approver, plan);
+        await change();
+        expect(refusalOf(await approve(approver, plan, approvalBody(plan, reviewed))).code).toBe('REVIEW_STALE');
+      }
+
+      const reviewed = await review(approver, plan);
+      await plans().updateOne({ _id: plan._id }, { $unset: { 'latestReview.evidence.comparison': '' } });
+      expect(refusalOf(await approve(approver, plan, approvalBody(plan, reviewed))).code).toBe('REVIEW_STALE');
+
+      expect(await reload(plan)).toMatchObject({ state: 'proposed', execution: null });
+      expect(await operations().countDocuments({})).toBe(0);
+      expect(await policyRevisionOf(head)).toBe(before);
+    });
+
+    it("compares for the approver's own reader class, so an admin approving a non-admin's plan is refused when the people move (AC-42)", async () => {
+      const { approver, plan, addMember } = await setup();
+      const reviewed = await review(approver, plan);
+      expect(reviewed.impact.counts.usersLosingRead).toBe(1);
+      await addMember();
+
+      expect(refusalOf(await approve(approver, plan, approvalBody(plan, reviewed))).code).toBe('REVIEW_STALE');
+      expect(await operations().countDocuments({})).toBe(0);
+    });
+
+    /** Approve, stopping the operation before its validation, then `change` and let a later holder run it. */
+    async function approveThenRun(change: (context: Awaited<ReturnType<typeof setup>>) => Promise<unknown>) {
+      const context = await setup({ proposerIsAdmin: true });
+      const { approver, plan } = context;
+      const reviewed = await review(approver, plan);
+      const before = await policyRevisionOf(context.head);
+      jest.spyOn(executionModule, 'runPlanValidationGate').mockResolvedValueOnce({ kind: 'lease-lost' });
+      expect(okOf(await approve(approver, plan, approvalBody(plan, reviewed)))).toMatchObject({ state: 'executing' });
+      jest.mocked(executionModule.runPlanValidationGate).mockRestore();
+      await change(context);
+      await operations().updateOne({ idempotencyKey: `accessplan_${hexOf(plan._id)}` }, { $set: { 'lease.until': new Date(Date.now() - 1000) } });
+      const answer = okOf(await resumeAccessChangeExecution(crowi, approver, await reload(plan), dispatcher()));
+      return { answer, before, after: await policyRevisionOf(context.head) };
+    }
+
+    it('applies nothing when the number of people moved between the approval and the execution (AC-43)', async () => {
+      const { answer, before, after } = await approveThenRun(({ addMember }) => addMember());
+      expect(answer).toMatchObject({ state: 'failed', execution: { failureCode: 'plan-stale' } });
+      expect(after).toBe(before);
+    });
+
+    it('applies the change when only the number of Pages moved between the approval and the execution (AC-43)', async () => {
+      const { answer, before, after } = await approveThenRun(({ addPage }) => addPage('late'));
+      expect(answer).toMatchObject({ state: 'completed', execution: { outcome: 'applied' } });
+      expect(after).not.toBe(before);
+    });
+
+    it.each([
+      ['an admin', true],
+      ['a non-admin', false],
+    ])('keeps showing %s approver the Pages and counts of the review they approved (AC-40)', async (_label, approverIsAdmin) => {
+      const context = await setup();
+      const { plan, addPage, addMember } = context;
+      const approver = approverIsAdmin ? context.approver : context.proposer;
+      await addPage('reviewed');
+      const reviewed = await review(approver, plan);
+      expect(reviewed.impact.pages).toHaveLength(2);
+      okOf(await approve(approver, plan, approvalBody(plan, reviewed)));
+      await addPage('later');
+      await addMember();
+
+      const shown = okOf(await readAccessChangeStatus(crowi, approver, hexOf(plan._id)));
+      expect(shown.state).toBe('completed');
+      expect(shown.details?.impact.pages).toEqual(reviewed.impact.pages);
+      expect(shown.details?.impact.counts).toEqual(reviewed.impact.counts);
+      expect(shown.details?.impact.evaluatedAt).toBe(reviewed.impact.evaluatedAt);
+      expect(shown.details?.risk).toEqual(reviewed.risk);
+    });
+
+    it('never shows the path of a Page the approver can no longer read, and reads the others from the current Page (AC-44)', async () => {
+      const { approver, plan, path, addPage } = await setup({ proposerIsAdmin: true });
+      const secret = await addPage('secret');
+      const renamed = await addPage('before-rename');
+      const reviewed = await review(approver, plan);
+      expect(reviewed.impact.pages.map((p) => p.path)).toContain(`${path}/secret`);
+      okOf(await approve(approver, plan, approvalBody(plan, reviewed)));
+
+      const stranger = await makeUser(crowi);
+      await publishPolicyOnto(secret, [binding('user', stranger._id, 'manage')]);
+      await collectionOf('pages').updateOne({ _id: renamed }, { $set: { path: `${path}/after-rename` } });
+
+      const shown = okOf(await readAccessChangeStatus(crowi, approver, hexOf(plan._id)));
+      expect(shown.details?.impact.pages.map((p) => p.path).sort()).toEqual([path, `${path}/after-rename`]);
+      expect(shown.details?.impact.hiddenCount).toBe(1);
+      const wire = JSON.stringify(shown);
+      expect(wire).not.toContain(`${path}/secret`);
+      expect(wire).not.toContain(`${path}/before-rename`);
+    });
+  });
+
   describe('install and inherit topology (AC-04)', () => {
     it('keeps an install plan proposed while another topology holds the gate, and runs it once the gate is free', async () => {
       const alice = await makeUser(crowi);
@@ -404,6 +564,8 @@ describe('access change approval (service)', () => {
       const roleId = await makeRole(crowi);
       const plan = await propose(who, { kind: 'role.update', roleId: hexOf(roleId), values: { order: 9 } });
       const reviewed = await review(who, plan);
+      // The diff of a Role names no one; the review adds the proposer.
+      expect(reviewed.userNames).toEqual({ [hexOf(admin._id)]: expect.objectContaining({ username: expect.any(String) }) });
       const answer = okOf(await approve(who, plan, approvalBody(plan, reviewed)));
       expect(answer).toMatchObject({ state: 'completed', execution: { outcome: 'applied' } });
       expect(await collectionOf('roles').findOne({ _id: roleId })).toMatchObject({ order: 9 });

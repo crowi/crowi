@@ -570,7 +570,11 @@ describe('restore of a plan-completed page-policy change (service)', () => {
       const row = (await readAccessChangePlan(crowi, new Types.ObjectId(plan.planId))) as NonNullable<Awaited<ReturnType<typeof readAccessChangePlan>>>;
       const reviewed = await review(i.who, row);
       await setPage(i.c, { path: `${i.base}/elsewhere/c` });
-      expect(refusalOf(await approve(i.who, row, approvalBody(row, reviewed))).code).toBe('PLAN_STALE');
+      // The region lost a Page, so the approval no longer matches its review; reviewing again finds the source conflict.
+      expect(refusalOf(await approve(i.who, row, approvalBody(row, reviewed))).code).toBe('REVIEW_STALE');
+      const { reviewAccessChange } = await import('./access-change-approval');
+      expect(refusalOf(await reviewAccessChange(crowi, i.who, await reload(row))).code).toBe('PLAN_STALE');
+      expect(await reload(row)).toMatchObject({ state: 'stale', staleReason: 'restore-source-conflict' });
       const anchorHead = await readPolicyByScope(crowi, { kind: 'page', anchorPageId: i.anchor });
       expect((await pageById(i.anchor))?.effectiveAccessPolicyId).toEqual(anchorHead?._id);
     });
