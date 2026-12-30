@@ -58,6 +58,21 @@ The top page (`/`) cannot have settings of its own. It follows the wiki-wide def
 
 Only users with **Manage** can change settings, and saving takes place in the Web interface. A change that would leave you unable to manage access, or leave nobody able to manage it, asks for confirmation before saving. The CLI and AI tools can propose changes; a person approves and applies them in the Web interface (see [CLI (command line)](./cli) / [Using Crowi from AI tools (MCP)](./mcp)).
 
+## User pages
+
+You can always manage your own user page (`/user/<username>`) and every page below it, whatever the wiki-wide default permissions say and whatever permissions other people set there.
+
+- Where no individual permission is set, other people get exactly the current default permissions. Changing the default applies there at once, without rewriting anything.
+- In the permission panel, your own row cannot be removed or lowered.
+- "Inherit again" on a user page returns it to "follows the default permissions, and its owner can manage it". If you create individual permissions instead, apart from your own manage permission they behave like any page's own settings and no longer follow the default.
+- If you have no user page yet, you can create it whatever the permissions above say.
+- A page moved into a user page's area gains the owner's manage permission. Moving a page out with "Keep the permissions this page has now" keeps what applied at that moment (the owner's manage permission plus the default) as the page's own settings, which no longer follow the default. With "Follow the destination's permissions" it takes the destination's settings.
+- An account later created with the same username as a deleted user does not become the owner of the old user page.
+
+On old data where `/user` itself has its own permissions, a user page keeps a copy of them as its own settings, so narrowing `/user` later does not reach it (pages can no longer be created at `/user` or `/user/`).
+
+If you go back to an older version, only the owner can read a user page and the pages below it (nobody sees more than before). Editing such a page's permissions there makes it, after upgrading again, individual settings that no longer follow the default.
+
 ## Roles
 
 Administrators create roles:
