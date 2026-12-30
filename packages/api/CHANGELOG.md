@@ -1,5 +1,29 @@
 # @crowi/api
 
+## 2.0.8
+
+### Patch Changes
+
+- b18d4ab: Saving an HTML artifact whose CSS has a very large number of rules no longer keeps the server busy. The check now takes time in proportion to the size of the CSS, and empty rules and comments are now limited to 100,000 per document.
+- c564f4a: Fonts embedded in an HTML artifact as data: URIs are now shown. They were accepted when saving but blocked when the artifact was displayed.
+- c564f4a: HTML artifacts are now served with instructions to the browser not to open WebRTC connections and not to look up the hosts of links in advance; a browser that does not support them ignores them. The guide now says that the sandbox makes it harder for an artifact to send data elsewhere, not that it prevents it, and the admin screen no longer describes artifacts without Google Fonts as fully offline.
+- 5ad90ba: Listing your bookmarks (`GET /api/bookmarks/me`), adding one (`POST /api/bookmarks`) and rendering a preview (`POST /api/pages/preview`) now need the `pages:read` scope, the first two in addition to their bookmark scope. A token that holds only `bookmarks:read` or `bookmarks:write` is refused there with `INSUFFICIENT_SCOPE`. Browser sessions are unaffected, and the `crowi bookmark` commands now name both scopes when they ask you to log in again.
+- 565f063: An attachment or profile picture upload that fails while the file is being written no longer leaves a partial temporary file on the server.
+- eef6f44: Link cards now connect only to the addresses that passed the check for private and internal networks. Every address of the site is checked, the connection uses exactly those addresses, and IPv6 addresses that embed an IPv4 address are judged by that IPv4 address.
+- 8e5d68a: `GET /api/auth/providers/identities`, which lists the sign-in providers linked to an account, now answers only a web session. Personal access tokens and OAuth access tokens get `403`, like the other linked-account routes.
+- f66c8e6: `GET /api/pages` with a malformed `page_id` now answers 404, and `GET /api/pages/list` with a malformed `user` answers an empty list. Both used to fail with a 500.
+- 5b85d52: The per-user MCP rate limit now counts every message of a JSON-RPC batch. A batch used to count as a single call however many it carried.
+- c586149: MCP listings, search results, path completions and operation previews now return page paths and snippets inside the same "data, not instructions" delimiters as page bodies. Their structured data, and that of the permission tools, carries the same `trust: "untrusted"` flag. New pages, drafts and renames refuse a path that contains a control character such as a line break; pages that already have one can still be read and renamed.
+- 28b7f36: MCP tool results now describe the people attached to a page (its creator, last editor, revision authors) by id, username and name only. Listings, page history, search results and backlinks also carried the whole profile, including the email address. `crowi_whoami` still returns your own address to a token with `profile:read`.
+- 5db5ca5: A pending app or CLI sign-in that was authorized before a password change or reset can no longer be completed afterwards. Start the sign-in again to connect.
+- 5db5ca5: Responses from the OAuth endpoints are now marked `Cache-Control: no-store`, so a proxy or browser does not keep the codes and tokens in them.
+- 495ef49: The authorized apps list no longer shows the same connection twice when an app refreshed its sign-in from two places at once.
+- 8ac4841: Page path completion now always offers the best matches first. When more than 200 pages matched what was typed, the page with exactly that path or name could be missing from the suggestions. A path typed without its leading slash (`docs/api`) is matched as the path itself as well.
+- a5de440: The API now refuses an oversized request body with `413 REQUEST_TOO_LARGE` instead of loading it into memory: 64 KiB on the sign-in, OAuth, installer and invitation routes, and 32 MiB on the other routes. Attachment uploads keep their own limit (`CROWI_UPLOAD_MAX_BYTES`).
+- Updated dependencies [8e5d68a]
+  - @crowi/api-contract@2.0.8
+  - @crowi/plugin-api@2.0.8
+
 ## 2.0.7
 
 ### Patch Changes
