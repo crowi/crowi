@@ -17,8 +17,8 @@ import request from 'supertest';
  *  - DELETE leaves an already-issued access token usable within its TTL (AC-11)
  *  - clientName resolution failure after revoke still returns 200 with a raw clientId, and does not resurrect the family (AC-12)
  *  - old (already-rotated) tip id still reaches the family while its document exists; TTL-deleted before/after the ownership lookup both 404 but a post-lookup deletion still revokes the family (AC-13)
- *  - concurrent refresh on the SAME predecessor forks into 2 active successors; deleting either revokes both (AC-14)
- *  - a single refresh's transient 2-row window converges to 1 row (AC-15)
+ *  - concurrent refresh on the SAME predecessor forks into 2 active successors, listed as one session; deleting it revokes both (AC-14)
+ *  - a single refresh in flight never shows the session twice (AC-15)
  *  - a refresh that straddles a DELETE (before the successor insert, before the post-insert check, after it) never leaves a usable token
  *  - failure injection: record save, bulk update, and retry
  */
@@ -385,7 +385,7 @@ describe('Routes /api/me/oauth-sessions (Hono)', () => {
       expect((await Refresh().findById(legacy._id))?.revokedAt).toBeNull();
     });
 
-    it('a concurrent refresh fork produces 2 unlinked active successors; deleting one revokes both (AC-14)', async () => {
+    it('a concurrent refresh fork is listed as one session, and deleting it revokes both successors (AC-14)', async () => {
       const pair = await getInitialPair();
 
       const arrive = twoPartyBarrier();
@@ -413,17 +413,18 @@ describe('Routes /api/me/oauth-sessions (Hono)', () => {
       expect(refreshB.status).toBe(200);
       expect(refreshA.body.refresh_token).not.toBe(refreshB.body.refresh_token);
 
+      const tips = await Refresh().find({ userId: user._id, revokedAt: null }).sort({ createdAt: -1 });
+      expect(tips).toHaveLength(2);
+
       const res = await list();
       expect(res.status).toBe(200);
-      expect(res.body.oauthSessions).toHaveLength(2);
+      expect(res.body.oauthSessions).toHaveLength(1);
+      expect(res.body.oauthSessions[0].lastRefreshedAt).toBe(tips[0].createdAt.toISOString());
 
-      const idToDelete = res.body.oauthSessions[0].id as string;
-      const otherId = res.body.oauthSessions[1].id as string;
-
-      const delRes = await del(idToDelete);
+      const delRes = await del(res.body.oauthSessions[0].id as string);
       expect(delRes.status).toBe(200);
 
-      expect((await Refresh().findById(otherId))?.revokedAt).not.toBeNull();
+      expect(await Refresh().countDocuments({ userId: user._id, revokedAt: null })).toBe(0);
       for (const r of [refreshA, refreshB]) {
         const reuse = await tokenRequest({ grant_type: 'refresh_token', refresh_token: r.body.refresh_token, client_id: 'crowi-cli' });
         expect(reuse.status).toBe(400);
@@ -627,7 +628,7 @@ describe('Routes /api/me/oauth-sessions (Hono)', () => {
       });
     });
 
-    it('the transient 2-row window of a single ordinary rotation converges to 1 row, and is NOT the AC-14 fork (AC-15)', async () => {
+    it('lists one session while a single ordinary rotation is in flight, and after it (AC-15)', async () => {
       const pair = await getInitialPair();
 
       let markCreateReached: (() => void) | undefined;
@@ -661,7 +662,7 @@ describe('Routes /api/me/oauth-sessions (Hono)', () => {
         await createReached;
         const midFlight = await list();
         expect(midFlight.status).toBe(200);
-        expect(midFlight.body.oauthSessions).toHaveLength(2);
+        expect(midFlight.body.oauthSessions).toHaveLength(1);
       } finally {
         releaseCreate?.();
         spy.mockRestore();
