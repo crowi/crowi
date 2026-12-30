@@ -170,9 +170,10 @@ export const deviceAuthorizeRoute = createRoute({
   path: '/oauth/device/authorize',
   tags: ['oauth'],
   summary: 'Start a device authorization grant — issue device_code + user_code (RFC 8628)',
-  // Public, no PKCE / redirect_uri. JSON body is validated (CLIs post JSON,
-  // mirroring PHASE3-Q3); the device grant on /oauth/token still parses form
-  // bodies itself.
+  // Public, no PKCE / redirect_uri. Only the JSON body (what the typed client
+  // sends) is declared; RFC 8628 §3.1 clients send
+  // `application/x-www-form-urlencoded`, which skips this validator and is
+  // parsed + validated by the handler.
   request: {
     body: {
       content: { 'application/json': { schema: DeviceAuthorizeRequestSchema } },
