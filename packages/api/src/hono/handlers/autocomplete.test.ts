@@ -140,6 +140,34 @@ describe('Routes /api/{users,pages}/autocomplete (Hono autocomplete)', () => {
       expect(byLeaf).toHaveLength(10);
     });
 
+    it('treats a query that holds a slash but does not start with one as a path from the root too', async () => {
+      const pages = crowi.model('Page').collection;
+      const row = (path: string) => ({
+        _id: new Types.ObjectId(),
+        path,
+        status: 'published',
+        grant: 1,
+        creator: new Types.ObjectId(aliceId),
+        redirectTo: null,
+        updatedAt: new Date(),
+      });
+      const typed = `${PATH_PREFIX.slice(1)}zz/api`;
+      // Sort before the page itself and hold the typed text further down their path.
+      await pages.insertMany(Array.from({ length: 210 }, (_, i) => row(`${PATH_PREFIX}a${String(i).padStart(3, '0')}/${typed}`)));
+      await pages.insertMany([row(`/${typed}`), row(`/${typed}-guide`), row(`${PATH_PREFIX}b/x${typed}`)]);
+
+      const res = await request(app).get('/api/pages/autocomplete').set(authHeaders(aliceToken)).query({ q: typed });
+      const labels = res.body.results.map((r: { label: string }) => r.label);
+      expect(labels.slice(0, 2)).toEqual([`/${typed}`, `/${typed}-guide`]);
+      expect(labels).toHaveLength(10);
+      // Text before the typed part still matches, as anywhere in a path does.
+      const inner = await request(app)
+        .get('/api/pages/autocomplete')
+        .set(authHeaders(aliceToken))
+        .query({ q: `x${typed}` });
+      expect(inner.body.results.map((r: { label: string }) => r.label)).toEqual([`${PATH_PREFIX}b/x${typed}`]);
+    });
+
     it("excludes another user's owner-granted page", async () => {
       // grant 4 = GRANT_OWNER — only bob can read it.
       await createPage(bobToken, 'bob-private', 4);

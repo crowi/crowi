@@ -62,11 +62,14 @@ const buildMatcher = (q: string, anchor: 'substring' | 'prefix'): RegExp => {
 
 /**
  * Matchers for the page candidates, best score first (see `scoreCandidate`): the query as a whole path or leaf, then
- * as the start of one, then anywhere. A query with a `/` can only match a path, one without only a leaf.
+ * as the start of one, then anywhere. A query with a `/` can only match a path, one without only a leaf. The leading
+ * `/` of a path may be left out (`docs/api` for `/docs/api`), except in the `'prefix'` mode, which types it out.
  */
 const pageMatcherTiers = (q: string, anchor: 'substring' | 'prefix'): RegExp[] => {
   const escaped = escapeRegExp(q);
-  const wholeOrStart = anchor === 'prefix' || q.includes('/') ? [`^${escaped}$`, `^${escaped}`] : [`(?:^|/)${escaped}/*$`, `(?:^|/)${escaped}[^/]*/*$`];
+  const start = anchor === 'prefix' ? '^' : '^/?';
+  const wholeOrStart =
+    anchor === 'prefix' || q.includes('/') ? [`${start}${escaped}$`, `${start}${escaped}`] : [`(?:^|/)${escaped}/*$`, `(?:^|/)${escaped}[^/]*/*$`];
   return [...wholeOrStart.map((source) => new RegExp(source, 'i')), ...(anchor === 'prefix' ? [] : [buildMatcher(q, anchor)])];
 };
 
@@ -189,17 +192,16 @@ export const registerAutocompleteRoutes = (app: CrowiRouteApp, crowi: Crowi) => 
           if (found.size >= limit) break;
         }
         const candidates = [...found.values()];
+        const queryForms = anchor === 'prefix' || !q.includes('/') || q.startsWith('/') ? [q] : [q, `/${q}`];
 
         const results: AutocompleteResult[] = candidates
           .map((cand) => {
             const leaf = pathLeaf(cand.path);
-            const score = scoreCandidate(
-              [
-                { text: cand.path, weight: 30 },
-                { text: leaf, weight: 15 },
-              ],
-              q,
-            );
+            const fields = [
+              { text: cand.path, weight: 30 },
+              { text: leaf, weight: 15 },
+            ];
+            const score = Math.max(...queryForms.map((query) => scoreCandidate(fields, query)));
             return { cand, leaf, score };
           })
           .filter((entry) => entry.score > 0)
