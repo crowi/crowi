@@ -28,6 +28,7 @@ const SESSION = {
   external: false,
   clientHost: null,
   clientStatus: 'active',
+  blockedByPolicy: false,
 };
 
 beforeEach(() => {
@@ -118,12 +119,13 @@ describe('OAuthSessionsSection', () => {
       clientHost: 'chatgpt.com',
       resource: 'https://wiki.example.com/api/mcp',
     };
-    const revoked = { ...external, id: 's3', clientName: 'Revoked app', clientStatus: 'revoked' };
+    const revoked = { ...external, id: 's3', clientName: 'Revoked app', clientStatus: 'revoked', blockedByPolicy: true };
+    const blocked = { ...external, id: 's5', clientName: 'Stopped app', blockedByPolicy: true };
     const unknown = { ...SESSION, id: 's4', clientName: 'gone-client', clientStatus: 'unknown' };
-    useOAuthSessions.mockReturnValue({ data: { oauthSessions: [SESSION, external, revoked, unknown] }, isLoading: false, error: null });
+    useOAuthSessions.mockReturnValue({ data: { oauthSessions: [SESSION, external, revoked, unknown, blocked] }, isLoading: false, error: null });
     render(<OAuthSessionsSection />);
 
-    const [seededRow, externalRow, revokedRow, unknownRow] = screen.getAllByRole('listitem').map((row) => within(row));
+    const [seededRow, externalRow, revokedRow, unknownRow, blockedRow] = screen.getAllByRole('listitem').map((row) => within(row));
     expect(seededRow.queryByText('chatgpt.com')).not.toBeInTheDocument();
     expect(seededRow.queryByText(/使えません/)).not.toBeInTheDocument();
     expect(externalRow.getByText('chatgpt.com')).toBeInTheDocument();
@@ -131,8 +133,11 @@ describe('OAuthSessionsSection', () => {
     expect(externalRow.queryByText(/使えません/)).not.toBeInTheDocument();
     expect(revokedRow.getByText(m['me.oauth_sessions.unusable_revoked']())).toBeInTheDocument();
     expect(unknownRow.getByText(m['me.oauth_sessions.unusable_unknown']())).toBeInTheDocument();
-    for (const row of [revokedRow, unknownRow]) expect(row.getByRole('button', { name: '失効' })).toBeEnabled();
+    const stopped = m['me.oauth_sessions.blocked_by_policy']();
+    expect(blockedRow.getByText(stopped)).toBeInTheDocument();
+    for (const row of [externalRow, revokedRow]) expect(row.queryByText(stopped)).not.toBeInTheDocument();
+    for (const row of [revokedRow, unknownRow, blockedRow]) expect(row.getByRole('button', { name: '失効' })).toBeEnabled();
     // Each row's only control is revoke: there is no way to raise a connection's access here.
-    expect(screen.getAllByRole('button')).toHaveLength(4);
+    expect(screen.getAllByRole('button')).toHaveLength(5);
   });
 });

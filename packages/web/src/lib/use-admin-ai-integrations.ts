@@ -45,13 +45,21 @@ const readOk = async <T>(response: Response): Promise<T> => {
 
 const routes = () => apiClient.admin['ai-integrations'];
 
+const fetchSettings = async () => readOk<AiIntegrationSettingsResponse>(await routes().$get());
+
 export function useAdminAiIntegrationSettings() {
   return useQuery({
     queryKey: adminAiIntegrationKeys.settings,
-    queryFn: async () => readOk<AiIntegrationSettingsResponse>(await routes().$get()),
+    queryFn: fetchSettings,
     // The form copies these into its own state; a refetch on focus would not reach it.
     refetchOnWindowFocus: false,
   });
+}
+
+/** Reads the stored settings now, past the cache, for a form whose save was refused as out of date. */
+export function useReloadAdminAiIntegrationSettings() {
+  const queryClient = useQueryClient();
+  return () => queryClient.fetchQuery({ queryKey: adminAiIntegrationKeys.settings, queryFn: fetchSettings, staleTime: 0 });
 }
 
 export function useUpdateAdminAiIntegrationPolicy() {
@@ -62,6 +70,9 @@ export function useUpdateAdminAiIntegrationPolicy() {
       queryClient.setQueryData(adminAiIntegrationKeys.settings, data);
       // The personal settings list the allowed hosts and the scope cap from their own query.
       queryClient.invalidateQueries({ queryKey: mcpConnectionKeys.all, exact: true });
+      // Both lists mark the clients the policy stops.
+      queryClient.invalidateQueries({ queryKey: adminAiIntegrationKeys.clients });
+      queryClient.invalidateQueries({ queryKey: oauthSessionKeys.all });
     },
   });
 }

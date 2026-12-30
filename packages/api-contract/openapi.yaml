@@ -753,6 +753,8 @@ components:
             - revoked
             - unknown
             - null
+        blockedByPolicy:
+          type: boolean
       required:
         - id
         - clientId
@@ -765,6 +767,7 @@ components:
         - external
         - clientHost
         - clientStatus
+        - blockedByPolicy
     ListOAuthSessionsResponse:
       type: object
       properties:
@@ -812,6 +815,8 @@ components:
                   - revoked
                   - unknown
                   - null
+              blockedByPolicy:
+                type: boolean
             required:
               - id
               - clientId
@@ -824,6 +829,7 @@ components:
               - external
               - clientHost
               - clientStatus
+              - blockedByPolicy
       required:
         - oauthSessions
     McpConnectionResponse:
@@ -17032,6 +17038,8 @@ paths:
                             - revoked
                             - unknown
                             - null
+                        blockedByPolicy:
+                          type: boolean
                       required:
                         - id
                         - clientId
@@ -17044,6 +17052,7 @@ paths:
                         - external
                         - clientHost
                         - clientStatus
+                        - blockedByPolicy
                 required:
                   - oauthSessions
         '401':
@@ -17201,6 +17210,8 @@ paths:
                       - revoked
                       - unknown
                       - null
+                  blockedByPolicy:
+                    type: boolean
                 required:
                   - id
                   - clientId
@@ -17213,6 +17224,7 @@ paths:
                   - external
                   - clientHost
                   - clientStatus
+                  - blockedByPolicy
         '401':
           description: Authentication required
           content:
@@ -86966,6 +86978,8 @@ paths:
                       - enabled
                       - allowedHosts
                       - scopeCap
+                  revision:
+                    type: string
                   endpoints:
                     type:
                       - object
@@ -86983,6 +86997,7 @@ paths:
                       - protectedResourceMetadataUrl
                 required:
                   - policy
+                  - revision
                   - endpoints
         '401':
           description: Authentication required
@@ -87080,10 +87095,13 @@ paths:
                   enum:
                     - read
                     - read_write
+                revision:
+                  type: string
               required:
                 - enabled
                 - allowedHosts
                 - scopeCap
+                - revision
       responses:
         '200':
           description: Saved policy and endpoints
@@ -87110,6 +87128,8 @@ paths:
                       - enabled
                       - allowedHosts
                       - scopeCap
+                  revision:
+                    type: string
                   endpoints:
                     type:
                       - object
@@ -87127,6 +87147,7 @@ paths:
                       - protectedResourceMetadataUrl
                 required:
                   - policy
+                  - revision
                   - endpoints
         '400':
           description: Invalid request
@@ -87213,6 +87234,33 @@ paths:
                     required:
                       - code
                       - message
+                required:
+                  - error
+        '409':
+          description: Refused for the reason in `error.reason`
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - CONFLICT
+                      message:
+                        type: string
+                      reason:
+                        type: string
+                        enum:
+                          - wrong-state
+                          - policy-changed
+                    required:
+                      - code
+                      - message
+                      - reason
                 required:
                   - error
         '500':
@@ -87349,6 +87397,8 @@ paths:
                         connectedUserCount:
                           type: integer
                           minimum: 0
+                        blockedByPolicy:
+                          type: boolean
                       required:
                         - clientId
                         - source
@@ -87365,6 +87415,7 @@ paths:
                         - createdAt
                         - connectionCount
                         - connectedUserCount
+                        - blockedByPolicy
                   truncated:
                     type: boolean
                 required:
@@ -87608,6 +87659,7 @@ paths:
                         type: string
                         enum:
                           - wrong-state
+                          - policy-changed
                     required:
                       - code
                       - message

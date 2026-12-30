@@ -73,6 +73,7 @@ const toOAuthSessionResponse = (fields: OAuthSessionFields, summaries: Map<strin
     external: client?.source === 'cimd',
     clientHost: client?.metadataHost ?? null,
     clientStatus: summaries === null ? null : (client?.status ?? 'unknown'),
+    blockedByPolicy: client?.blockedByPolicy ?? false,
   };
 };
 

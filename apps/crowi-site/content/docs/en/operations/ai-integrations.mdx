@@ -109,7 +109,7 @@ Raising the maximum back to read and write does not widen existing connections. 
 | --- | --- | --- |
 | A user revokes the connection under authorized apps | It stops from that connection's next MCP request | Does not resume |
 | An administrator revokes the client | The next request of every user stops. The same `client_id` cannot be restored | Does not resume |
-| An administrator removes the host from the list, or turns the permission off | The affected connections stop | Resumes when restored |
+| An administrator removes the host from the list, or turns the permission off | The affected connections stop. The admin list and the users' authorized apps say that the service is not allowed | Resumes when restored |
 
 A user's revocation stops an MCP connection without waiting for the access token already issued to expire. This differs from revoking a token for the general API, such as the CLI's (see [Account and security](../guide/account-security)).
 
@@ -162,7 +162,7 @@ Tools that run on the user's computer, such as Claude Code and Codex CLI, can co
 
 - They can only read and write pages and add files, and their tokens only work at the MCP URL. They never get more than a personal access token can already do.
 - On a wiki not served over `https`, the tools themselves refuse to connect (except on `localhost`). Users of such a wiki connect with a personal access token.
-- The "Maximum access for external connections" setting reaches these connections through the permission the tools ask for when they connect. On a wiki capped to read only, the tools ask for read only, so connections of local tools can only read too; writing needs a personal access token. Lowering the cap later does not narrow the connections of local tools that already exist.
+- "Maximum access for external connections" also applies to these connections when they are newly approved. On a wiki capped at read only, the consent screen offers read only. Use a personal access token to write. Lowering the cap later does not narrow the connections of local tools that already exist.
 - There is no administrator switch that stops them all. To stop one, the user revokes the `MCP client (Claude Code, Codex, etc.)` connection under "Authorized apps" in [Account and security](../guide/account-security). It stops from the next request.
 
 ## Related pages

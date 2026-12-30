@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { OAuthRefreshTokenModel } from 'src/models/oauth-refresh-token';
 import type { UserDocument } from 'src/models/user';
+import { EXTERNAL_OAUTH_POLICY_KEY, saveExternalOAuthPolicy } from 'src/service/external-oauth-policy';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, cookieAuthHeaders, createTestUser } from 'src/test/test-helpers';
@@ -46,6 +47,7 @@ const pkce = () => {
 
 const SESSION_KEYS = [
   'authorizedAt',
+  'blockedByPolicy',
   'clientHost',
   'clientId',
   'clientName',
@@ -230,11 +232,28 @@ describe('Routes /api/me/oauth-sessions (Hono)', () => {
 
       const res = await list();
       expect(res.status).toBe(200);
-      const seededFacts = { clientId: 'crowi-cli', external: false, clientHost: null, clientStatus: 'active' };
+      const seededFacts = { clientId: 'crowi-cli', external: false, clientHost: null, clientStatus: 'active', blockedByPolicy: false };
       expect(res.body.oauthSessions).toHaveLength(2);
       expect(res.body.oauthSessions).toEqual(
         expect.arrayContaining([expect.objectContaining({ ...seededFacts, resource }), expect.objectContaining({ ...seededFacts, resource: null })]),
       );
+    });
+
+    it('marks a connection the administrator policy stops, until the host is allowed', async () => {
+      const clientId = 'https://claude.ai/oauth/client.json';
+      await OAuthClient().create({ clientId, name: clientId, type: 'public', source: 'cimd', status: 'active', approvedName: 'Claude' });
+      try {
+        await createRow('crowi_rt_blocked_client', { clientId });
+        for (const allowedHosts of [[], ['claude.ai']]) {
+          await saveExternalOAuthPolicy(crowi, { enabled: true, allowedHosts, scopeCap: 'read_write' });
+          expect((await list()).body.oauthSessions).toEqual([
+            expect.objectContaining({ clientId, clientStatus: 'active', blockedByPolicy: allowedHosts.length === 0 }),
+          ]);
+        }
+      } finally {
+        await OAuthClient().deleteMany({ clientId });
+        await crowi.model('Config').deleteMany({ ns: 'crowi', key: EXTERNAL_OAUTH_POLICY_KEY });
+      }
     });
 
     it("keeps a revoked external client's connection listed and revocable", async () => {
@@ -316,7 +335,7 @@ describe('Routes /api/me/oauth-sessions (Hono)', () => {
       }
     });
 
-    it('the fetched row carries EXACTLY the 11 public metadata fields — no tokenHash / secrets (AC-3)', async () => {
+    it('the fetched row carries EXACTLY the 12 public metadata fields — no tokenHash / secrets (AC-3)', async () => {
       await getInitialPair();
       const res = await list();
       expect(res.status).toBe(200);

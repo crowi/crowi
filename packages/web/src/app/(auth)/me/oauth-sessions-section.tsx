@@ -85,6 +85,9 @@ export function OAuthSessionsSection() {
                 </div>
                 {session.clientStatus === 'revoked' && <p className="text-sm text-destructive">{m['me.oauth_sessions.unusable_revoked']()}</p>}
                 {session.clientStatus === 'unknown' && <p className="text-sm text-destructive">{m['me.oauth_sessions.unusable_unknown']()}</p>}
+                {session.blockedByPolicy && session.clientStatus !== 'revoked' && (
+                  <p className="text-sm text-destructive">{m['me.oauth_sessions.blocked_by_policy']()}</p>
+                )}
                 <p className="text-sm wrap-anywhere">{summarizeOAuthScopes(session.scopes).join(m['admin.ai_integrations.scope_summary_separator']())}</p>
                 <p className="text-xs text-muted-foreground">
                   {m['me.oauth_sessions.last_used']({ date: formatDate(session.lastRefreshedAt) })}

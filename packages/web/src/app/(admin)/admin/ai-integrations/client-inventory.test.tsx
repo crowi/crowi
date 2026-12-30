@@ -51,6 +51,7 @@ const client = (over: Partial<AiIntegrationClient>): AiIntegrationClient => ({
   createdAt: '2026-01-01T00:00:00.000Z',
   connectionCount: 0,
   connectedUserCount: 0,
+  blockedByPolicy: false,
   ...over,
 });
 const seeded = (over: Partial<AiIntegrationClient> = {}) =>
@@ -210,6 +211,20 @@ describe('AiIntegrationClientInventory', () => {
     expect(marks('Unused')).toEqual([notConnected]);
     // A pending row without a stored name is listed by its client_id, and still in use, so it carries no mark.
     expect(marks('https://d.example.com/c')).toEqual([]);
+  });
+
+  it('marks a client the policy stops, but calls a revoked one revoked', () => {
+    showClients(
+      client({ displayName: 'Stopped', connectionCount: 1, connectedUserCount: 1, blockedByPolicy: true }),
+      client({ clientId: 'https://b.example.com/c', displayName: 'Gone', status: 'revoked', blockedByPolicy: true }),
+      client({ clientId: 'https://c.example.com/c', displayName: 'Allowed' }),
+    );
+    render(<AiIntegrationClientInventory />);
+    const blocked = m['admin.ai_integrations.status_blocked']();
+    expect(item('Stopped').summary).toHaveTextContent(blocked);
+    expect(item('Gone').summary).toHaveTextContent(m['admin.ai_integrations.status_revoked']());
+    expect(item('Gone').summary).not.toHaveTextContent(blocked);
+    expect(item('Allowed').summary).not.toHaveTextContent(blocked);
   });
 
   it('offers revoke and the connections only where they apply, and reports a refusal', async () => {

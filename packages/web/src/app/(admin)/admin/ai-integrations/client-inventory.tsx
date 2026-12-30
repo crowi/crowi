@@ -34,6 +34,7 @@ import {
 
 const REFUSAL_MESSAGES: Record<AiIntegrationRefusalReason, () => string> = {
   'wrong-state': () => m['admin.ai_integrations.refused_wrong_state'](),
+  'policy-changed': () => m['admin.ai_integrations.policy_changed'](),
 };
 
 const failureMessage = (error: unknown): string =>
@@ -45,9 +46,10 @@ const formatDate = (value: string | null): string =>
 const userLabel = (user: AdminUserRef): string =>
   user.username ? `${user.name ?? user.username} (@${user.username})` : m['admin.ai_integrations.deleted_user']({ id: user.id });
 
-/** At most one mark: a revoked client, or a row left pending that nobody is connected through. A pending row still in use needs none. */
+/** At most one mark: a revoked client, one the policy stops, or a row left pending that nobody is connected through. A pending row still in use needs none. */
 const statusMark = (client: AiIntegrationClient): string | null => {
   if (client.status === 'revoked') return m['admin.ai_integrations.status_revoked']();
+  if (client.blockedByPolicy) return m['admin.ai_integrations.status_blocked']();
   if (client.status === 'pending' && client.connectionCount === 0) return m['admin.ai_integrations.status_not_connected']();
   return null;
 };

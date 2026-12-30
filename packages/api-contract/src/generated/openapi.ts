@@ -3183,6 +3183,7 @@ export interface paths {
                                 clientHost: string | null;
                                 /** @enum {string|null} */
                                 clientStatus: "active" | "pending" | "revoked" | "unknown" | null;
+                                blockedByPolicy: boolean;
                             }[];
                         };
                     };
@@ -3296,6 +3297,7 @@ export interface paths {
                             clientHost: string | null;
                             /** @enum {string|null} */
                             clientStatus: "active" | "pending" | "revoked" | "unknown" | null;
+                            blockedByPolicy: boolean;
                         };
                     };
                 };
@@ -31799,6 +31801,7 @@ export interface paths {
                                 /** @enum {string} */
                                 scopeCap: "read" | "read_write";
                             };
+                            revision: string;
                             endpoints: {
                                 issuer: string;
                                 mcpUrl: string;
@@ -31874,6 +31877,7 @@ export interface paths {
                         allowedHosts: string[];
                         /** @enum {string} */
                         scopeCap: "read" | "read_write";
+                        revision: string;
                     };
                 };
             };
@@ -31891,6 +31895,7 @@ export interface paths {
                                 /** @enum {string} */
                                 scopeCap: "read" | "read_write";
                             };
+                            revision: string;
                             endpoints: {
                                 issuer: string;
                                 mcpUrl: string;
@@ -31950,6 +31955,23 @@ export interface paths {
                                 /** @enum {string} */
                                 message: "Admin permission required";
                                 redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Refused for the reason in `error.reason` */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "CONFLICT";
+                                message: string;
+                                /** @enum {string} */
+                                reason: "wrong-state" | "policy-changed";
                             };
                         };
                     };
@@ -32033,6 +32055,7 @@ export interface paths {
                                 createdAt: string;
                                 connectionCount: number;
                                 connectedUserCount: number;
+                                blockedByPolicy: boolean;
                             }[];
                             truncated: boolean;
                         };
@@ -32218,7 +32241,7 @@ export interface paths {
                                 code: "CONFLICT";
                                 message: string;
                                 /** @enum {string} */
-                                reason: "wrong-state";
+                                reason: "wrong-state" | "policy-changed";
                             };
                         };
                     };
@@ -40969,6 +40992,7 @@ export interface components {
             clientHost: string | null;
             /** @enum {string|null} */
             clientStatus: "active" | "pending" | "revoked" | "unknown" | null;
+            blockedByPolicy: boolean;
         };
         ListOAuthSessionsResponse: {
             oauthSessions: {
@@ -40987,6 +41011,7 @@ export interface components {
                 clientHost: string | null;
                 /** @enum {string|null} */
                 clientStatus: "active" | "pending" | "revoked" | "unknown" | null;
+                blockedByPolicy: boolean;
             }[];
         };
         McpConnectionResponse: {

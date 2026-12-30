@@ -84,7 +84,7 @@ describe('ExternalConsentCard', () => {
 
   it.each([
     ['read', '読むだけ', 'pages:read'],
-    ['read_write', '書き込み (このアプリは読み取りを求めていません)', 'pages:read pages:write attachments:write'],
+    ['read_write', '読み書き', 'pages:read pages:write attachments:write'],
   ] as const)('states a single %s permission without radios', (only, label, scope) => {
     const onApprove = vi.fn();
     render(<ExternalConsentCard {...props({ scopeChoice: { options: [only], preselect: only }, onApprove })} />);

@@ -3,12 +3,14 @@ import * as m from '@paraglide/messages.js';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { mutateAsync, RequestError } = vi.hoisted(() => ({
+const { mutateAsync, reload, RequestError } = vi.hoisted(() => ({
   mutateAsync: vi.fn(),
+  reload: vi.fn(),
   RequestError: class extends Error {
     constructor(
       readonly status: number,
       readonly fieldErrors: Record<string, string[]> = {},
+      readonly reason: string | null = null,
     ) {
       super('refused');
     }
@@ -16,6 +18,7 @@ const { mutateAsync, RequestError } = vi.hoisted(() => ({
 }));
 vi.mock('@/lib/use-admin-ai-integrations', () => ({
   AiIntegrationRequestError: RequestError,
+  useReloadAdminAiIntegrationSettings: () => reload,
   useUpdateAdminAiIntegrationPolicy: () => ({ mutateAsync, isPending: false }),
 }));
 
@@ -32,13 +35,17 @@ beforeEach(() => {
   Element.prototype.hasPointerCapture ??= vi.fn(() => false);
   Element.prototype.releasePointerCapture ??= vi.fn();
   mutateAsync.mockReset();
-  mutateAsync.mockImplementation(async (policy: AiIntegrationPolicy) => ({ policy, endpoints: null }));
+  mutateAsync.mockImplementation(async ({ revision: _revision, ...policy }: AiIntegrationPolicy & { revision: string }) => ({
+    policy,
+    revision: 'r2',
+    endpoints: null,
+  }));
 });
 afterEach(cleanup);
 
 describe('AiIntegrationPolicyForm', () => {
   it('sends the whole policy and announces server field errors', async () => {
-    render(<AiIntegrationPolicyForm policy={POLICY} />);
+    render(<AiIntegrationPolicyForm policy={POLICY} revision="r1" />);
     fireEvent.change(hosts(), { target: { value: '  chatgpt.com \r\n\n claude.ai\n   \n' } });
     expect(hosts()).not.toHaveAttribute('aria-invalid');
 
@@ -50,7 +57,7 @@ describe('AiIntegrationPolicyForm', () => {
     fireEvent.keyDown(screen.getByRole('option', { name: m['admin.ai_integrations.scope_cap_read']() }), { key: 'Enter' });
 
     save();
-    expect(mutateAsync).toHaveBeenCalledWith({ enabled: false, allowedHosts: ['chatgpt.com', 'claude.ai'], scopeCap: 'read' });
+    expect(mutateAsync).toHaveBeenCalledWith({ enabled: false, allowedHosts: ['chatgpt.com', 'claude.ai'], scopeCap: 'read', revision: 'r1' });
     expect(await screen.findByRole('status')).toHaveTextContent(m['admin.ai_integrations.saved']());
 
     mutateAsync.mockRejectedValueOnce(new RequestError(400, { allowedHosts: ['invalid'] }));
@@ -74,7 +81,7 @@ describe('AiIntegrationPolicyForm', () => {
   });
 
   it('adds a known service host once, keeps what was typed, and saves nothing by itself', () => {
-    render(<AiIntegrationPolicyForm policy={{ ...POLICY, allowedHosts: ['claude.ai'] }} />);
+    render(<AiIntegrationPolicyForm policy={{ ...POLICY, allowedHosts: ['claude.ai'] }} revision="r1" />);
     const preset = (name: string) => screen.getByRole('button', { name });
     const add = (service: string) => m['admin.ai_integrations.host_preset_add']({ service });
     const added = (service: string) => m['admin.ai_integrations.host_preset_added']({ service });
@@ -94,11 +101,29 @@ describe('AiIntegrationPolicyForm', () => {
     fireEvent.click(preset(add('Muse')));
     expect(hosts()).toHaveValue('muse.ai');
     save();
-    expect(mutateAsync).toHaveBeenCalledWith({ enabled: false, allowedHosts: ['muse.ai'], scopeCap: 'read_write' });
+    expect(mutateAsync).toHaveBeenCalledWith({ enabled: false, allowedHosts: ['muse.ai'], scopeCap: 'read_write', revision: 'r1' });
+  });
+
+  it('does not overwrite a change another administrator made: shows the latest settings and saves from those', async () => {
+    render(<AiIntegrationPolicyForm policy={{ enabled: true, allowedHosts: ['chatgpt.com', 'claude.ai'], scopeCap: 'read_write' }} revision="r1" />);
+    mutateAsync.mockRejectedValueOnce(new RequestError(409, {}, 'policy-changed'));
+    reload.mockResolvedValueOnce({ policy: { enabled: true, allowedHosts: ['chatgpt.com'], scopeCap: 'read_write' }, revision: 'r9', endpoints: null });
+    fireEvent.click(screen.getByRole('button', { name: m['admin.ai_integrations.host_preset_add']({ service: 'Muse' }) }));
+    save();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(m['admin.ai_integrations.policy_changed']());
+    expect(hosts()).toHaveValue('chatgpt.com');
+    save();
+    await waitFor(() => expect(mutateAsync).toHaveBeenLastCalledWith({ enabled: true, allowedHosts: ['chatgpt.com'], scopeCap: 'read_write', revision: 'r9' }));
+
+    mutateAsync.mockRejectedValueOnce(new RequestError(409, {}, 'policy-changed'));
+    reload.mockRejectedValueOnce(new RequestError(500));
+    save();
+    expect(await screen.findByText(m['admin.ai_integrations.save_failed']())).toBeInTheDocument();
   });
 
   it('explains what the host list is for and to add only trusted services', () => {
-    render(<AiIntegrationPolicyForm policy={POLICY} />);
+    render(<AiIntegrationPolicyForm policy={POLICY} revision="r1" />);
     const help = document.getElementById('ai-integrations-hosts-help');
     expect(help).toHaveTextContent(
       '利用者が接続できるサービスの一覧です。上のボタンを押すか、chatgpt.com のようなホスト名を書いて追加します。信頼できるサービスだけを追加してください。',

@@ -79,7 +79,7 @@ This connection can only read (`pages:read`) and write (`pages:write`) pages and
 
 **It does not work on a wiki that is not served over `https`.** Claude Code and Codex refuse to exchange OAuth tokens with an `http://` wiki (except one opened on `localhost`). Use an access token for such a wiki. "MCP setup" in your personal settings tells you why when OAuth is not available and shows only the access token steps.
 
-On a wiki whose administrator set "Maximum access for external connections" in AI integrations to read only, the tools ask for read only, so this connection can only read too. Use an access token to write. Lowering the cap later does not narrow the connections of local tools that already exist.
+On a wiki whose administrator set "Maximum access for external connections" in AI integrations to read only, the consent screen offers read only. Use an access token to write. Lowering the cap later does not narrow the connections of local tools that already exist.
 
 The connection is listed as `MCP client (Claude Code, Codex, etc.)` under "Authorized apps" in [Account and security](./account-security). Revoking it there stops it from the next request.
 
