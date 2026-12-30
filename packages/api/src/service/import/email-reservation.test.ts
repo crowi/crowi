@@ -312,7 +312,7 @@ describe('an imported person through the admin screens', () => {
     try {
       // Each operation once with the store refusing it, then once for real.
       for (const path of ['/status/active', '/status/suspended']) {
-        const failing = jest.spyOn(User(), 'findOneAndUpdate').mockRejectedValueOnce(driverError());
+        const failing = jest.spyOn(User().prototype, 'save').mockRejectedValueOnce(driverError());
         expect((await put(person, path)).status).toBeGreaterThanOrEqual(400);
         failing.mockRestore();
         expect((await put(person, path)).status).toBe(200);
@@ -341,7 +341,7 @@ describe('an imported person through the admin screens', () => {
       expect(JSON.stringify(transport.mock.calls)).not.toContain(person.name);
       warnings.push(...after);
 
-      jest.spyOn(User(), 'findOneAndUpdate').mockRejectedValueOnce(driverError());
+      jest.spyOn(User().prototype, 'save').mockRejectedValueOnce(driverError());
       await expect(call('statusDelete')()).resolves.toBeInstanceOf(Error);
       jest.spyOn(User().prototype, 'save').mockRejectedValueOnce(driverError());
       await expect(call('makeAdmin')()).resolves.toBeInstanceOf(Error);

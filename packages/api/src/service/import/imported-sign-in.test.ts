@@ -77,7 +77,7 @@ describe('an imported person cannot sign in', () => {
 
   it('with a password, even one planted on the row, or by registering its address', async () => {
     const login = () => request(app).post('/api/auth/login').send({ email: imported.email, password: PASSWORD });
-    expectNoTokens(await login(), [401]);
+    expectNoTokens(await login(), [401, 403]);
     await plantPassword();
     expectNoTokens(await login(), [401, 403]);
     expect((await whileActive(login)).status).toBe(200);

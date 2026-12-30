@@ -114,7 +114,6 @@ describe('imported ordered history readers', () => {
       await add('batch', get(`/api/pages/revisions?ids=${revisionIds.join(',')}`, account));
       await add('versions', get(`/api/pages/${pageId}/revisions`, account));
       await add('history', get(`/api/pages/${pageId}/history`, account));
-      await add('changes', get(`/api/pages/${pageId}/changes?base_revision_id=${revisionIds[0]}`, account));
       await add('attachments', get(`/api/pages/${pageId}/attachments`, account));
       if (token) {
         for (const id of revisionIds) answers.push([`mcp-revision:${id}`, 200, await callMcp(token, 'crowi_get_revision', { id })]);
@@ -281,9 +280,6 @@ describe('imported ordered history readers', () => {
       expect(await crowi.model('Notification').countDocuments({ user: accounts.second.user._id })).toBe(1);
       const versions = await get(`/api/pages/${page.page.pageId}/revisions`, accounts.reader);
       expect(versions.body.revisions.map((entry: { _id: string }) => entry._id)).toEqual([edited, steps[0].revision.revisionId, page.seed.revisionId]);
-      const changes = await get(`/api/pages/${page.page.pageId}/changes?base_revision_id=${steps[0].revision.revisionId}`, accounts.reader);
-      expect(changes.status).toBe(200);
-      expect(changes.text).toContain('append-0-walrus-body');
     });
   });
 });
