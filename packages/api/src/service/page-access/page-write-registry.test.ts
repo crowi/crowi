@@ -607,12 +607,13 @@ describe('Page write and Revision read registry gate', () => {
         export async function work() {
           await writer.updateOne(crowi, { _id: 1 }, { $set: { historySequence: 1 } });
           await writer.findOneAndUpdate(crowi, { _id: 1 }, { $set: { historySequence: 2 } }, { returnDocument: 'after' });
+          await writer.bulkUpdateOne(crowi, [{ filter: { _id: 1 }, update: { $set: { historySequence: 3 } } }]);
         }
       `,
     });
     expect(scan.discovered.map((site) => `${site.kind}:${site.key}`)).toEqual(['site-writer:service/y.ts#work']);
     expect(scan.unresolved).toEqual([]);
-    expect(scan.siteWriterWrites.map((write) => write.operation).sort()).toEqual(['findOneAndUpdate', 'updateOne']);
+    expect(scan.siteWriterWrites.map((write) => write.operation).sort()).toEqual(['bulkUpdateOne', 'findOneAndUpdate', 'updateOne']);
     // In the real tree every sanctioned writer call is classified this way and nothing is unresolved.
     expect(pageScan.siteWriterWrites.length).toBeGreaterThan(5);
     expect(pageScan.unresolved).toEqual([]);

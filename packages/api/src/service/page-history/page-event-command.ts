@@ -11,6 +11,8 @@ import {
 } from 'src/models/page-history-event';
 import { acquirePageWriteSite } from 'src/models/page-write-site';
 import { materializePendingEntry } from './materialize';
+import { guarded } from 'src/models/authorization-model-support';
+import { createLogger } from 'src/util/logger';
 
 /**
  * RFC-0021 §6.2 (Phase 2c-1) — the shared command skeleton every metadata-
@@ -198,8 +200,179 @@ const markerClause = (marker: MarkerPinnedPageEventExpected | undefined): Record
     : { accessPolicyTransition: null };
 
 /** The marker release a `clearMarker` command adds to its own terminal write, or nothing. */
-const markerReleaseSet = (input: PageEventCommandInput): Record<string, unknown> =>
+const markerReleaseSet = (input: Pick<PageEventCommandInput, 'clearMarker' | 'marker'>): Record<string, unknown> =>
   input.clearMarker && input.marker ? { accessPolicyTransition: null, accessGeneration: input.marker.accessGeneration + 1 } : {};
+
+type EventToWrite = NonNullable<Extract<PageCommandPlanResult, { decision: 'write' }>['event']>;
+
+/** The event branch's terminal write: the domain change, the next sequence and the outbox entry, at the sequence read. */
+function eventTerminalWrite(
+  input: Pick<PageEventCommandInput, 'pageId' | 'actor' | 'source' | 'marker' | 'clearMarker'> & {
+    expected: Record<string, unknown>;
+    set: Record<string, unknown>;
+    sequence: number;
+    operationId: string;
+    event: EventToWrite;
+  },
+) {
+  const entryId = new Types.ObjectId();
+  // Generated BEFORE the write it identifies (RFC §5.3 — the materialization idempotency key), same timing
+  // principle as `content-sequence.ts`'s own `entryId`/`operationId`.
+  const eventId = new Types.ObjectId();
+  const sequence = input.sequence + 1;
+  return {
+    eventId,
+    filter: {
+      _id: input.pageId,
+      ...input.expected,
+      'historyTracking.state': 'ready',
+      historySequence: input.sequence,
+      pendingHistoryEntry: null,
+      ...markerClause(input.marker),
+    } as Record<string, unknown>,
+    update: {
+      $set: {
+        ...input.set,
+        ...markerReleaseSet(input),
+        historySequence: sequence,
+        pendingHistoryEntry: {
+          entryId,
+          type: 'page_event',
+          event: {
+            _id: eventId,
+            page: input.pageId,
+            sequence,
+            kind: input.event.kind,
+            actor: input.actor,
+            occurredAt: new Date(),
+            operationId: input.operationId,
+            source: input.source,
+            payload: input.event.payload,
+          },
+        },
+      },
+    },
+  };
+}
+
+/**
+ * The no-event branch's terminal write (F-3/F-4, DC-3/DC-4): only the domain fields change.
+ * `historySequence`/`pendingHistoryEntry` are neither pinned nor written — the filter's ONLY history-field clause
+ * is whichever tracking state was actually observed (DC-2: "イベントを書かない branch の filter は…観測した tracking
+ * 状態を pin するだけ"). A Page in the (unreachable-by-any-current-writer) `migrating` state matches neither clause
+ * and falls through to `contended` — fail closed, per the open question on that state.
+ */
+function noEventTerminalWrite(
+  input: Pick<PageEventCommandInput, 'pageId' | 'marker' | 'clearMarker'> & {
+    expected: Record<string, unknown>;
+    set: Record<string, unknown>;
+    isReady: boolean;
+  },
+) {
+  const trackingFilter: Record<string, unknown> = input.isReady
+    ? { 'historyTracking.state': 'ready' }
+    : { $or: [{ 'historyTracking.state': 'untracked' }, { 'historyTracking.state': null }] };
+  return {
+    filter: { _id: input.pageId, ...input.expected, ...trackingFilter, ...markerClause(input.marker) } as Record<string, unknown>,
+    update: { $set: { ...input.set, ...markerReleaseSet(input) } },
+  };
+}
+
+export interface MarkerReleaseEventItem {
+  pageId: Types.ObjectId;
+  marker: MarkerPinnedPageEventExpected;
+  /** The release's own CAS clauses, as a single command's `expected` would give them. */
+  expected: Record<string, unknown>;
+  event: EventToWrite;
+}
+
+export type MarkerReleaseEventBatchResult =
+  /** `complete`: every item's marker is released. Otherwise the caller reads the Pages again. */
+  { kind: 'attempted'; complete: boolean; threw: boolean } | { kind: 'lease-lost' };
+
+/**
+ * The marker release of {@link runPageEventCommand} (`clearMarker`, an event when the Page is `ready`) for many
+ * Pages, sent once: each Page's release and outbox entry are still one `updateOne` with the single command's filter.
+ * A busy outbox is drained first; a Page whose outbox stays busy is left for the caller's next attempt.
+ */
+export async function runMarkerReleaseEventBatch(
+  crowi: Crowi,
+  input: {
+    actor: Types.ObjectId | null;
+    source: PageHistoryEventSource;
+    operationId: string;
+    items: readonly MarkerReleaseEventItem[];
+    renew: () => Promise<'ok' | 'lease-lost'>;
+  },
+): Promise<MarkerReleaseEventBatchResult> {
+  const read = async (ids: Types.ObjectId[]): Promise<Map<string, PageCommandSnapshot>> => {
+    const rows = await guarded('page', () =>
+      crowi
+        .model('Page')
+        .find({ _id: { $in: ids } })
+        .select(SNAPSHOT_PROJECTION)
+        .lean()
+        .exec(),
+    );
+    return new Map((rows as unknown as PageCommandSnapshot[]).map((row) => [String(row._id), row]));
+  };
+  const snapshots = await read(input.items.map((item) => item.pageId));
+  const occupied = input.items.filter((item) => {
+    const snapshot = snapshots.get(String(item.pageId));
+    return snapshot?.historyTracking?.state === 'ready' && snapshot.pendingHistoryEntry != null;
+  });
+  if (occupied.length > 0) {
+    for (const item of occupied) {
+      try {
+        await materializePendingEntry(crowi, item.pageId);
+      } catch {
+        // A stuck occupant is `repair.ts`'s to finish; the Page stays marked.
+      }
+    }
+    for (const [key, snapshot] of await read(occupied.map((item) => item.pageId))) snapshots.set(key, snapshot);
+  }
+
+  const events: ReturnType<typeof eventTerminalWrite>[] = [];
+  const noEvents: ReturnType<typeof noEventTerminalWrite>[] = [];
+  for (const item of input.items) {
+    const snapshot = snapshots.get(String(item.pageId));
+    if (!snapshot) continue;
+    const release = { pageId: item.pageId, marker: item.marker, clearMarker: true as const, expected: item.expected, set: {} };
+    if (snapshot.historyTracking?.state !== 'ready') {
+      noEvents.push(noEventTerminalWrite({ ...release, isReady: false }));
+      continue;
+    }
+    const sequence = snapshot.historySequence;
+    if (snapshot.pendingHistoryEntry != null || typeof sequence !== 'number' || !Number.isFinite(sequence)) continue;
+    events.push(
+      eventTerminalWrite({
+        ...release,
+        actor: input.actor,
+        source: input.source,
+        operationId: input.operationId,
+        sequence,
+        event: item.event,
+      }),
+    );
+  }
+
+  let matched = 0;
+  let threw = false;
+  for (const [writer, writes] of [
+    [eventWriter, events],
+    [noEventWriter, noEvents],
+  ] as const) {
+    if (writes.length === 0) continue;
+    if ((await input.renew()) === 'lease-lost') return { kind: 'lease-lost' };
+    try {
+      matched += (await writer.bulkUpdateOne(crowi, writes)).matchedCount;
+    } catch (err) {
+      threw = true;
+      createLogger('crowi:page-history:release').warn('a bulk page write failed', { errorName: err instanceof Error ? err.name : 'unknown' });
+    }
+  }
+  return { kind: 'attempted', complete: matched === input.items.length, threw };
+}
 
 export async function runPageEventCommand(crowi: Crowi, input: PageEventCommandInput): Promise<PageEventCommandOutcome> {
   if (input.clearMarker && !input.marker) return { status: 'rejected', reason: 'clear-without-marker' };
@@ -266,47 +439,20 @@ export async function runPageEventCommand(crowi: Crowi, input: PageEventCommandI
         }
         claimAttemptsUsed += 1;
 
-        const entryId = new Types.ObjectId();
-        // Generated BEFORE the write it identifies (RFC §5.3 — the
-        // materialization idempotency key), same timing principle as
-        // `content-sequence.ts`'s own `entryId`/`operationId`.
-        const eventId = new Types.ObjectId();
         // A caller may pin one logical operation across retries/pages;
         // `eventId` stays attempt-local because a losing CAS persists nothing.
-        const operationId = input.operationId ?? randomUUID();
-        const occurredAt = new Date();
-        const event = result.event as NonNullable<(typeof result)['event']>;
-
-        const filter: Record<string, unknown> = {
-          _id: input.pageId,
-          ...result.expected,
-          'historyTracking.state': 'ready',
-          historySequence: n,
-          pendingHistoryEntry: null,
-          ...markerClause(input.marker),
-        };
-        const update = {
-          $set: {
-            ...result.set,
-            ...markerReleaseSet(input),
-            historySequence: n + 1,
-            pendingHistoryEntry: {
-              entryId,
-              type: 'page_event',
-              event: {
-                _id: eventId,
-                page: input.pageId,
-                sequence: n + 1,
-                kind: event.kind,
-                actor: input.actor,
-                occurredAt,
-                operationId,
-                source: input.source,
-                payload: event.payload,
-              },
-            },
-          },
-        };
+        const { eventId, filter, update } = eventTerminalWrite({
+          pageId: input.pageId,
+          actor: input.actor,
+          source: input.source,
+          marker: input.marker,
+          clearMarker: input.clearMarker,
+          expected: result.expected,
+          set: result.set,
+          sequence: n,
+          operationId: input.operationId ?? randomUUID(),
+          event: result.event as EventToWrite,
+        });
 
         const after = await eventWriter.findOneAndUpdate(crowi, filter, update, { returnDocument: 'after' });
         if (after == null) {
@@ -332,31 +478,21 @@ export async function runPageEventCommand(crowi: Crowi, input: PageEventCommandI
         return { status: 'committed', page: after, sequence: n + 1, eventId, materialized };
       }
 
-      // No-event branch (F-3/F-4, DC-3/DC-4): only the domain fields
-      // change. `historySequence`/`pendingHistoryEntry` are neither pinned
-      // nor written, and the outbox is never consulted — the filter's ONLY
-      // history-field clause is whichever tracking state was actually
-      // observed (DC-2: "イベントを書かない branch の filter は…観測した tracking
-      // 状態を pin するだけ"). A Page in the (unreachable-by-any-current-writer)
-      // `migrating` state matches neither clause below and falls through to
-      // `contended` after the claim budget is spent — fail closed, per the
-      // open question on that state.
-      const trackingFilter: Record<string, unknown> = isReady
-        ? { 'historyTracking.state': 'ready' }
-        : { $or: [{ 'historyTracking.state': 'untracked' }, { 'historyTracking.state': null }] };
-
+      // No-event branch: see `noEventTerminalWrite`.
       if (claimAttemptsUsed >= maxClaimAttempts) {
         return { status: 'contended', reason: 'claim-budget-exhausted' };
       }
       claimAttemptsUsed += 1;
 
-      const noEventFilter: Record<string, unknown> = { _id: input.pageId, ...result.expected, ...trackingFilter, ...markerClause(input.marker) };
-      const after = await noEventWriter.findOneAndUpdate(
-        crowi,
-        noEventFilter,
-        { $set: { ...result.set, ...markerReleaseSet(input) } },
-        { returnDocument: 'after' },
-      );
+      const noEvent = noEventTerminalWrite({
+        pageId: input.pageId,
+        marker: input.marker,
+        clearMarker: input.clearMarker,
+        expected: result.expected,
+        set: result.set,
+        isReady,
+      });
+      const after = await noEventWriter.findOneAndUpdate(crowi, noEvent.filter, noEvent.update, { returnDocument: 'after' });
       if (after == null) {
         // Lost the race, or the tracking state moved between our read and
         // this write (e.g. a concurrent content save promoted the Page to
