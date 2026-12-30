@@ -91,6 +91,9 @@ describe('McpSetupSection', () => {
     expect(codeTexts()).toContain(OAUTH_CLAUDE);
     expect(fetchMock).toHaveBeenCalledWith(RESOURCE_URL, expect.objectContaining({ headers: { Accept: 'application/json' } }));
 
+    expect(codeTexts()).toContain('claude mcp remove crowi');
+    expect(container).not.toHaveTextContent('`');
+
     const details = container.querySelector('details');
     expect(details).not.toBeNull();
     expect(details?.open).toBe(false);
@@ -105,6 +108,19 @@ describe('McpSetupSection', () => {
     fireEvent.mouseDown(screen.getAllByRole('tab', { name: 'Codex CLI' })[0], { button: 0 });
     await waitFor(() => expect(codeTexts()).toContain(`codex mcp add crowi --url ${ENDPOINT} --oauth-client-id crowi-mcp`));
     expect(codeTexts()).toContain(`[mcp_servers.crowi]\nurl = "${ENDPOINT}"\n\n[mcp_servers.crowi.oauth]\nclient_id = "crowi-mcp"`);
+  });
+
+  it('shows the config and the sign-in command of the tools set up from a file', async () => {
+    renderSection();
+    await screen.findByText('手元のツールから接続する');
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Grok Build' }), { button: 0 });
+    await waitFor(() => expect(codeTexts()).toContain('grok mcp login crowi'));
+    expect(codeTexts()).toContain(`[mcp_servers.crowi]\nurl = "${ENDPOINT}"\n\n[mcp_servers.crowi.oauth]\nclientId = "crowi-mcp"`);
+
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'OpenCode' }), { button: 0 });
+    await waitFor(() => expect(codeTexts()).toContain('opencode mcp auth crowi'));
+    const config = codeTexts().find((code) => code?.startsWith('{')) as string;
+    expect(JSON.parse(config)).toEqual({ mcp: { servers: { crowi: { type: 'remote', url: ENDPOINT, oauth: { client_id: 'crowi-mcp' } } } } });
   });
 
   it('only checks while the metadata is pending', () => {

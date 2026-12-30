@@ -99,7 +99,10 @@ export function AiIntegrationPolicyForm({ policy }: { policy: AiIntegrationPolic
 
   return (
     <form onSubmit={handleSubmit} noValidate className="space-y-6">
-      <h2 className="text-lg font-semibold">{m['admin.ai_integrations.policy_heading']()}</h2>
+      <div>
+        <h2 className="text-lg font-semibold">{m['admin.ai_integrations.policy_heading']()}</h2>
+        <p className="text-muted-foreground text-sm">{m['admin.ai_integrations.policy_lead']()}</p>
+      </div>
 
       {failure && (
         <Alert variant="destructive">

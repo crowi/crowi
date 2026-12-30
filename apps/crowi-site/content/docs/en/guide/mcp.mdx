@@ -44,12 +44,38 @@ url = "https://wiki.example.com/api/mcp"
 client_id = "crowi-mcp"
 ```
 
+For Grok Build, add the following to `~/.grok/config.toml`, then run `grok mcp login crowi`.
+
+```toml
+[mcp_servers.crowi]
+url = "https://wiki.example.com/api/mcp"
+
+[mcp_servers.crowi.oauth]
+clientId = "crowi-mcp"
+```
+
+For OpenCode, add the following to `~/.config/opencode/opencode.json`, then run `opencode mcp auth crowi`.
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "crowi": {
+        "type": "remote",
+        "url": "https://wiki.example.com/api/mcp",
+        "oauth": { "client_id": "crowi-mcp" }
+      }
+    }
+  }
+}
+```
+
 - When Crowi's consent screen opens in your browser, choose "Read only" or "Read and write" under "Permission to grant" and allow it. The consent screen says "App on your computer", and you can check that it returns to your own computer (`http://localhost:…` or `http://127.0.0.1:…`).
 - If the tool says the option does not exist, update it to a newer version.
 - If you registered a server with the same name before (for example with an access token), remove it first with `claude mcp remove crowi` / `codex mcp remove crowi`.
 - Where there is no browser, run `claude mcp login --no-browser crowi` / `codex mcp login --no-browser crowi` and open the URL it prints in a browser on another computer.
 
-This connection can only read (`pages:read`) and write (`pages:write`) pages, and only through the MCP URL. Its token cannot call the HTTP API.
+This connection can only read (`pages:read`) and write (`pages:write`) pages and add files (`attachments:write`), and only through the MCP URL. Its token cannot call the HTTP API.
 
 **It does not work on a wiki that is not served over `https`.** Claude Code and Codex refuse to exchange OAuth tokens with an `http://` wiki (except one opened on `localhost`). Use an access token for such a wiki. "MCP setup" in your personal settings tells you why when OAuth is not available and shows only the access token steps.
 

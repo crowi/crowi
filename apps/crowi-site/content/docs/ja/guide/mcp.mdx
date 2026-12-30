@@ -44,12 +44,38 @@ url = "https://wiki.example.com/api/mcp"
 client_id = "crowi-mcp"
 ```
 
+Grok Build では `~/.grok/config.toml` に次の内容を書き足し、`grok mcp login crowi` を実行します。
+
+```toml
+[mcp_servers.crowi]
+url = "https://wiki.example.com/api/mcp"
+
+[mcp_servers.crowi.oauth]
+clientId = "crowi-mcp"
+```
+
+OpenCode では `~/.config/opencode/opencode.json` に次の内容を書き足し、`opencode mcp auth crowi` を実行します。
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "crowi": {
+        "type": "remote",
+        "url": "https://wiki.example.com/api/mcp",
+        "oauth": { "client_id": "crowi-mcp" }
+      }
+    }
+  }
+}
+```
+
 - ブラウザで Crowi の同意の画面が開いたら、「許可する権限」で「読むだけ」か「読み書き」を選んで許可します。同意の画面には「手元のアプリ」と表示され、戻り先が手元のコンピュータ (`http://localhost:…` か `http://127.0.0.1:…`) であることを確かめられます。
 - オプションが無いと言われたら、ツールを新しいバージョンに更新してください。
 - 前に同じ名前で登録しているとき (アクセストークンでつないでいたときなど) は、`claude mcp remove crowi` / `codex mcp remove crowi` で消してから登録します。
 - ブラウザの無い環境では、`claude mcp login --no-browser crowi` / `codex mcp login --no-browser crowi` で表示される URL を、別のコンピュータのブラウザで開きます。
 
-この接続で使えるのは、ページの読み取り (`pages:read`) と書き込み (`pages:write`) だけで、MCP の URL にしか使えません。同じトークンで HTTP API を呼ぶことはできません。
+この接続で使えるのは、ページの読み取り (`pages:read`)・書き込み (`pages:write`) と、ファイルの追加 (`attachments:write`) だけで、MCP の URL にしか使えません。同じトークンで HTTP API を呼ぶことはできません。
 
 **`https` ではない wiki では使えません。** Claude Code と Codex は、`http://` の wiki とは OAuth のやり取りをしません (`localhost` で開いている wiki を除きます)。その wiki ではアクセストークンでつないでください。個人設定の「MCP 設定」は、使えないときに理由を表示し、アクセストークンの手順だけを出します。
 
