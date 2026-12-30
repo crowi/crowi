@@ -3,13 +3,13 @@ import type Crowi from 'src/crowi';
 import { CREATION_MARKER_KIND } from 'src/models/access-components';
 import { type AuthorizationReadBudget, guarded, isObjectId, readBudgetMaxTimeMs, SnapshotIntegrityError } from 'src/models/authorization-model-support';
 import { type CanonicalPageAccessBinding, objectIdHex } from 'src/models/page-access-canonical';
-import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
 import { type PolicySnapshotHead, readCurrentPolicy, readPageScopePoliciesByAnchors, readPolicyByScope } from 'src/models/page-access-policy';
 import { readSnapshotManifest } from 'src/models/page-access-snapshot-manifest';
 import { isLegacyPageGrantedFor, STATUS_DELETED } from 'src/models/page-visibility';
 import { escapeRegExp } from 'src/util/regex';
 import { type AccessContext, AuthorizationUnstableError, type Decision, getPageAuthorizationService } from '../page-authorization';
 import { readRequestAuthority } from '../page-authorization-evaluator';
+import { readEffectiveBindings } from './default-overlay';
 
 /**
  * Where an authorization pointer comes from (R-1), which Pages an anchor governs (R-2), and the structural check an
@@ -378,7 +378,7 @@ export async function authorizeStructuralPolicy(
     if (target.bindings) bindings = target.bindings;
     else {
       try {
-        bindings = await readCurrentPolicyGrants(crowi, head);
+        bindings = await readEffectiveBindings(crowi, head);
       } catch (err) {
         if (err instanceof SnapshotIntegrityError) return { kind: 'unavailable', code: err.code };
         throw err;
@@ -412,10 +412,10 @@ export async function actorManagesBindings(crowi: Crowi, actorId: Types.ObjectId
   return context !== null && (await decideActorManage(crowi, context, bindings)) === 'allow';
 }
 
-/** The verified bindings of a head, or `null` when they cannot be trusted. */
+/** The bindings that decide under a head (the default composed in for a marked one), or `null` when they cannot be trusted. */
 export async function readVerifiedBindings(crowi: Crowi, head: PolicySnapshotHead): Promise<readonly CanonicalPageAccessBinding[] | null> {
   try {
-    return await readCurrentPolicyGrants(crowi, head);
+    return await readEffectiveBindings(crowi, head);
   } catch (err) {
     if (err instanceof SnapshotIntegrityError) return null;
     throw err;

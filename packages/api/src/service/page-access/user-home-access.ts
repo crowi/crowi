@@ -1,0 +1,301 @@
+/**
+ * A user always manages `/user/<username>` and everything below it. This module names that range and its owner, and
+ * brings the stored policies up to it: the home gets a "follows the default" policy (or, under an ancestor anchor, that
+ * anchor's bindings with the owner added) and every anchor below that lacks the owner's `manage` gets it.
+ */
+import { Types } from 'mongoose';
+import type Crowi from 'src/crowi';
+import { guarded, isObjectId, isRecord, SnapshotIntegrityError, sha256Hex } from 'src/models/authorization-model-support';
+import { listPendingPathPrefixOperations, readAuthorizationOperationPrimary } from 'src/models/authorization-operation';
+import { type LowercaseObjectIdHex, objectIdHex } from 'src/models/page-access-canonical';
+import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
+import { type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
+import { STATUS_DELETED } from 'src/models/page-visibility';
+import { readPointerOperationGate } from 'src/models/pointer-operation-gate';
+import { createLogger } from 'src/util/logger';
+import { loadRawPageVersionEvidence, PageEvidenceMalformedError, type PageVersionEvidence, readRequestAuthority } from '../page-authorization-evaluator';
+import { runUserHomePolicyEdit } from './anchor-ops';
+import { nestedAnchors, readOwnAnchorPolicy, resolveNearestAnchor } from './anchor-resolver';
+import {
+  beginAuthorizationOperation,
+  createDefaultAuthorizationPorts,
+  type DispatchContext,
+  readOperationProgress,
+  reclaimAuthorizationOperation,
+} from './authorization-operations';
+import { followsDefaultOwnerOf, isFollowsDefaultHead } from './default-overlay';
+import {
+  beginPointerOperation,
+  findOverlappingPendingTopology,
+  pointerTargetDigest,
+  reconcilePointerOperation,
+  USER_HOME_AUTHORIZATION,
+  USER_HOME_COMMAND,
+} from './pointer-operation';
+import type { UnvalidatedBinding } from './policy-bindings';
+
+const PENDING_SCAN = 1_000;
+const STATUS_USER_DELETED = 4;
+
+const logger = () => createLogger('crowi:authorization:user-home');
+
+/** The username whose user page range `path` lies in (`/user/<name>` or below), or `null`. Case matters. */
+export function userHomeNameOf(path: string): string | null {
+  return /^\/user\/([^/]+)(?:\/|$)/.exec(path)?.[1] ?? null;
+}
+
+/** Whether `path` is the user page itself, not merely within its range. */
+export const isUserHomePagePath = (path: string): boolean => /^\/user\/[^/]+$/.test(path);
+
+async function readUserRow(crowi: Crowi, filter: Record<string, unknown>): Promise<{ _id: Types.ObjectId; status?: number } | null> {
+  return guarded('user', () =>
+    crowi
+      .model('User')
+      .findOne(filter as never)
+      .select('_id status')
+      .read('primary')
+      .lean<{ _id: Types.ObjectId; status?: number } | null>()
+      .exec(),
+  );
+}
+
+async function readHomeRow(crowi: Crowi, name: string): Promise<Record<string, unknown> | null> {
+  return guarded('page', () => crowi.model('Page').collection.findOne({ path: `/user/${name}` }, { readPreference: 'primary' })) as Promise<Record<
+    string,
+    unknown
+  > | null>;
+}
+
+/**
+ * The owner of the range `path` lies in: the user with that username who is not deleted (a suspended one still owns it).
+ * Nobody owns it when the user page follows the default for another user, or when it does not and was created by a user
+ * since deleted: a later account under the same username must not inherit those pages.
+ */
+export async function resolveUserHomeOwner(crowi: Crowi, path: string): Promise<Types.ObjectId | null> {
+  const name = userHomeNameOf(path);
+  if (!name) return null;
+  const user = await readUserRow(crowi, { username: name, status: { $ne: STATUS_USER_DELETED } });
+  if (!user) return null;
+  const home = await readHomeRow(crowi, name);
+  if (!home || (home.redirectTo ?? null) !== null) return user._id;
+
+  let head: PolicySnapshotHead | null = null;
+  if (isObjectId(home.effectiveAccessPolicyId)) {
+    try {
+      head = await readCurrentPolicy(crowi, home.effectiveAccessPolicyId);
+    } catch (err) {
+      if (!(err instanceof SnapshotIntegrityError)) throw err;
+    }
+  }
+  if (head && isFollowsDefaultHead(head)) return followsDefaultOwnerOf(head) === objectIdHex(user._id) ? user._id : null;
+  if (isObjectId(home.creator)) {
+    const creator = await readUserRow(crowi, { _id: home.creator });
+    if (!creator || creator.status === STATUS_USER_DELETED) return null;
+  }
+  return user._id;
+}
+
+/** `bindings` with the owner bound to `manage`: a lower entry of theirs is replaced, a missing one appended. */
+export function withOwnerBinding<T extends UnvalidatedBinding>(bindings: readonly T[], ownerHex: string): (T | UnvalidatedBinding)[] {
+  const isOwner = (b: UnvalidatedBinding) => b.principalType === 'user' && b.principalId === ownerHex;
+  if (bindings.some(isOwner)) return bindings.map((b) => (isOwner(b) ? { ...b, level: 'manage' } : b));
+  return [...bindings, { principalType: 'user', principalId: ownerHex, level: 'manage' }];
+}
+
+const hasOwnerManage = (bindings: readonly UnvalidatedBinding[], ownerHex: string): boolean =>
+  bindings.some((b) => b.principalType === 'user' && b.principalId === ownerHex && b.level === 'manage');
+
+export type EnsureUserHomeResult = { state: 'done' } | { state: 'pending'; code: 'gate-busy' | 'search-failed' | 'obligation-pending' };
+
+const DONE: EnsureUserHomeResult = { state: 'done' };
+const pending = (code: Extract<EnsureUserHomeResult, { state: 'pending' }>['code']): EnsureUserHomeResult => ({ state: 'pending', code });
+
+const newOwner = (): string => `user-home:${objectIdHex(new Types.ObjectId())}`;
+
+const context = (): DispatchContext => ({ ports: createDefaultAuthorizationPorts(), portNotRegistered: () => undefined });
+
+async function codeOfPending(crowi: Crowi, operationId: Types.ObjectId): Promise<EnsureUserHomeResult> {
+  const holder = (await readPointerOperationGate(crowi)).operationId;
+  if (holder && !holder.equals(operationId)) return pending('gate-busy');
+  const operation = await readAuthorizationOperationPrimary(crowi, operationId);
+  return pending(operation && isRecord(readOperationProgress(operation).strictFailure) ? 'search-failed' : 'obligation-pending');
+}
+
+/** Take over this page's own unfinished install, so a failed or interrupted one is finished rather than repeated. */
+async function resumePendingInstall(crowi: Crowi, path: string): Promise<EnsureUserHomeResult | null> {
+  for (const candidate of await listPendingPathPrefixOperations(crowi, { limit: PENDING_SCAN })) {
+    if (candidate.prefix !== path) continue;
+    const operation = await readAuthorizationOperationPrimary(crowi, candidate.id);
+    if (!operation || operation.command !== USER_HOME_COMMAND || operation.state !== 'pending') continue;
+    const reclaimed = await reclaimAuthorizationOperation(crowi, operation._id, newOwner());
+    // Still leased (running now, or ended moments ago): a later call takes it over once the lease lapses.
+    if (reclaimed.kind !== 'ok') return codeOfPending(crowi, operation._id);
+    const executed = await reconcilePointerOperation(crowi, reclaimed.operation, reclaimed.token, context());
+    if (executed.outcome !== 'completed') return codeOfPending(crowi, operation._id);
+  }
+  return null;
+}
+
+/** Install the home's own policy, moving every Page below that follows the same source. */
+async function installHomePolicy(crowi: Crowi, page: PageVersionEvidence, ownerId: Types.ObjectId): Promise<EnsureUserHomeResult> {
+  if (!page.effectiveAccessPolicyId) return pending('obligation-pending');
+  const source = await readCurrentPolicy(crowi, page.effectiveAccessPolicyId);
+  const resolved = await resolveNearestAnchor(crowi, page.path, { ignoreAnchorPageIds: [objectIdHex(page.pageId)] });
+  if (!source?.headRevision || resolved.kind !== 'ok') return pending('obligation-pending');
+
+  const ownerHex = objectIdHex(ownerId);
+  const root = resolved.anchor.kind === 'root' ? resolved.anchor.policy : null;
+  const bindings: UnvalidatedBinding[] = root
+    ? [{ principalType: 'user', principalId: ownerHex, level: 'manage' }]
+    : withOwnerBinding(
+        (await readCurrentPolicyGrants(crowi, resolved.anchor.policy)).map((b) => ({ ...b })),
+        ownerHex,
+      );
+
+  const retained = await readPolicyByScope(crowi, { kind: 'page', anchorPageId: page.pageId });
+  const policyId = retained?._id ?? new Types.ObjectId();
+  const policyRevision = objectIdHex(new Types.ObjectId()) as LowercaseObjectIdHex;
+  const mode = 'install';
+  const identity = sha256Hex(JSON.stringify([objectIdHex(page.pageId), source.headRevision, page.accessGeneration]));
+  const begun = await beginAuthorizationOperation(crowi, {
+    kind: 'page-transition',
+    actorKey: ownerHex,
+    command: USER_HOME_COMMAND,
+    idempotencyKey: identity,
+    requestFingerprint: identity,
+    intent: {
+      version: 1,
+      mode,
+      transition: {
+        kind: 'pointer',
+        targetDigest: pointerTargetDigest({ mode, anchorPageId: page.pageId, anchorPath: page.path, targetPolicyId: policyId }),
+        region: { kind: 'path-prefix', prefix: page.path },
+      },
+      pointer: {
+        anchorPageId: objectIdHex(page.pageId),
+        anchorPath: page.path,
+        targetPolicyId: objectIdHex(policyId),
+        targetHeadRevision: policyRevision,
+        newPolicy: !retained,
+        expected: {
+          anchorPolicyId: null,
+          anchorHeadRevision: null,
+          inheritedPolicyId: objectIdHex(source._id),
+          inheritedHeadRevision: source.headRevision,
+          ...(root ? { defaultPolicyId: objectIdHex(root._id), defaultHeadRevision: root.headRevision } : {}),
+        },
+        removalDigest: null,
+        actorId: ownerHex,
+        source: 'system',
+        historyAction: 'install',
+        linkClaimRetirement: null,
+        authorization: USER_HOME_AUTHORIZATION,
+      },
+      policy: {
+        policyId: objectIdHex(policyId),
+        policyRevision,
+        expectedHeadRevision: retained?.headRevision ?? null,
+        ownerId: ownerHex,
+        ...(root ? { followsDefault: true } : {}),
+      },
+      bindings,
+      confirmation: { destructive: false },
+      audit: null,
+      invalidation: { kind: 'policy', policyId: objectIdHex(policyId) },
+    },
+    owner: newOwner(),
+  });
+
+  if (begun.kind === 'busy') return pending('gate-busy');
+  if (begun.kind === 'replay') return begun.state === 'succeeded' ? DONE : pending('obligation-pending');
+  if (begun.kind !== 'created' && begun.kind !== 'resume') return pending('obligation-pending');
+  const executed =
+    begun.kind === 'created'
+      ? await beginPointerOperation(crowi, begun.operation, begun.token, begun.freshStartPermit, context())
+      : await reconcilePointerOperation(crowi, begun.operation, begun.token, context());
+  return executed.outcome === 'completed' ? DONE : codeOfPending(crowi, begun.operation._id);
+}
+
+/** Add the owner's `manage` to one anchor's stored bindings, keeping every other binding as it is. */
+async function addOwnerToAnchor(
+  crowi: Crowi,
+  anchor: { _id: Types.ObjectId; head: PolicySnapshotHead },
+  ownerId: Types.ObjectId,
+): Promise<EnsureUserHomeResult> {
+  if (isFollowsDefaultHead(anchor.head)) return DONE;
+  let stored: Awaited<ReturnType<typeof readCurrentPolicyGrants>>;
+  try {
+    stored = await readCurrentPolicyGrants(crowi, anchor.head);
+  } catch (err) {
+    if (err instanceof SnapshotIntegrityError) return pending('obligation-pending');
+    throw err;
+  }
+  const ownerHex = objectIdHex(ownerId);
+  if (hasOwnerManage(stored, ownerHex)) return DONE;
+  const page = await loadRawPageVersionEvidence(crowi, anchor._id);
+  if (!page) return DONE;
+  const applied = await runUserHomePolicyEdit(crowi, {
+    pageId: anchor._id,
+    ownerId,
+    head: anchor.head,
+    accessGeneration: page.accessGeneration,
+    bindings: withOwnerBinding(
+      stored.map((b) => ({ ...b })),
+      ownerHex,
+    ),
+  });
+  return applied ? DONE : pending('obligation-pending');
+}
+
+/**
+ * Idempotent. Gives the owner of `/user/<username>` what the range promises them, as far as it can now; `pending` is what
+ * a later call (an activation retry, an administrator's retry) picks up.
+ */
+export async function ensureUserHomeAccess(crowi: Crowi, username: string): Promise<EnsureUserHomeResult> {
+  if (readRequestAuthority(crowi).mode !== 'model') return DONE;
+  const path = `/user/${username}`;
+  const row = await readHomeRow(crowi, username);
+  if (!row || (row.redirectTo ?? null) !== null || row.status === STATUS_DELETED) return DONE;
+  const ownerId = await resolveUserHomeOwner(crowi, path);
+  if (!ownerId) return DONE;
+  const pageId = row._id as Types.ObjectId;
+
+  const resumed = await resumePendingInstall(crowi, path);
+  if (resumed) return resumed;
+  if ((await readPointerOperationGate(crowi)).operationId || (await findOverlappingPendingTopology(crowi, path))) return pending('gate-busy');
+
+  let page: PageVersionEvidence | null;
+  try {
+    page = await loadRawPageVersionEvidence(crowi, pageId);
+  } catch (err) {
+    if (err instanceof PageEvidenceMalformedError) return pending('obligation-pending');
+    throw err;
+  }
+  if (!page) return DONE;
+  if (page.accessPolicyTransition !== null) return pending('gate-busy');
+
+  const own = await readOwnAnchorPolicy(crowi, { _id: page.pageId, effectiveAccessPolicyId: page.effectiveAccessPolicyId });
+  const home = own ? await addOwnerToAnchor(crowi, { _id: page.pageId, head: own }, ownerId) : await installHomePolicy(crowi, page, ownerId);
+  if (home.state !== 'done') return home;
+
+  for (const anchor of await nestedAnchors(crowi, path, page.pageId)) {
+    const evidence = await loadRawPageVersionEvidence(crowi, anchor._id);
+    const head = evidence ? await readOwnAnchorPolicy(crowi, { _id: evidence.pageId, effectiveAccessPolicyId: evidence.effectiveAccessPolicyId }) : null;
+    if (!head) continue;
+    const added = await addOwnerToAnchor(crowi, { _id: anchor._id, head }, ownerId);
+    if (added.state !== 'done') return added;
+  }
+  return DONE;
+}
+
+/** `ensureUserHomeAccess` for a caller whose own work has already happened: a failure is logged, never thrown. */
+export async function ensureUserHomeAccessQuietly(crowi: Crowi, username: string): Promise<EnsureUserHomeResult> {
+  try {
+    const result = await ensureUserHomeAccess(crowi, username);
+    if (result.state === 'pending') logger().warn('user page access is not finished', { code: result.code });
+    return result;
+  } catch (err) {
+    logger().warn('user page access could not be prepared', { errorName: err instanceof Error ? err.name : 'unknown' });
+    return pending('obligation-pending');
+  }
+}

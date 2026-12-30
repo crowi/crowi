@@ -18,6 +18,7 @@ import {
   resetNonRootPolicies,
   withPointerGateHeld,
 } from 'src/test/authorization-fixtures';
+import { expireLease } from 'src/test/authorization-operation-fixtures';
 import { creationFor, enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
 import { app, crowi, Fixture, randomUsername } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
@@ -2169,6 +2170,31 @@ describe('drainUserActivation — the home apart from the activation under page-
     expect(await Page().collection.countDocuments({ 'creationReceipt.requestedPath': Page().getUserPagePath(user) })).toBe(1);
   });
 
+  it("keeps the home it created on the marker when its owner's access has to wait, and the next drain finishes it", async () => {
+    setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+    const user = await activeUser();
+    const path = Page().getUserPagePath(user);
+    // No invalidation runtime: the page is created, and publishing its own access cannot be completed.
+    crowi.authorizationInvalidation = null;
+    const pending = await drainUserActivation(crowi, user._id);
+    expect(pending).toMatchObject({ state: 'pending' });
+    const home = await Page().collection.findOne({ path });
+    expect(String((await UserActivation().findOne({ userId: user._id }))?.homeCreationPageId)).toBe(String(home?._id));
+
+    crowi.authorizationInvalidation = { publish: async () => undefined } as never;
+    try {
+      // The install that was accepted is taken over once its lease has lapsed.
+      const install = await collectionOf('authorizationoperations').findOne({ command: 'pages.access.user-home' });
+      await expireLease(collectionOf('authorizationoperations'), install!._id as Types.ObjectId);
+      expect(await drainUserActivation(crowi, user._id)).toEqual({ state: 'done' });
+    } finally {
+      crowi.authorizationInvalidation = null;
+    }
+    const settled = await Page().collection.findOne({ path });
+    const own = await collectionOf('pageaccesspolicies').findOne({ _id: settled?.effectiveAccessPolicyId });
+    expect(own?.headPrincipals).toContain('followsDefault');
+  });
+
   it('creates nothing for an account that is not active', async () => {
     const user = await activeUser();
     await collectionOf('users').updateOne({ _id: user._id }, { $set: { status: crowi.model('User').STATUS_SUSPENDED } });
@@ -2212,9 +2238,17 @@ describe('model user-homeの既定PUBLIC継承、shared system入口の非PUBLIC
     const user = await activeUser();
     const root = await policies.readPolicyByScope(crowi, { kind: 'root' });
     await asModel(async () => {
+      // The page's own access is published through the realtime invalidation a started server holds.
+      crowi.authorizationInvalidation = { publish: async () => undefined } as never;
       expect(await drainUserActivation(crowi, user._id)).toEqual({ state: 'done' });
       const home = await Page().collection.findOne({ path: Page().getUserPagePath(user) });
-      expect({ grant: home?.grant, pointer: String(home?.effectiveAccessPolicyId) }).toEqual({ grant: 1, pointer: String(root?._id) });
+      expect(home?.grant).toBe(1);
+      // The page gets its own policy, which stores its owner alone and follows the root for everyone else.
+      const own = await policies.readCurrentPolicy(crowi, home?.effectiveAccessPolicyId as Types.ObjectId);
+      expect(String(own?.anchorPageId)).toBe(String(home?._id));
+      expect(own?.headPrincipals).toEqual(['followsDefault', `user:${user._id}`]);
+      expect(String(own?._id)).not.toBe(String(root?._id));
+      crowi.authorizationInvalidation = null;
 
       const other = await activeUser();
       await expect(

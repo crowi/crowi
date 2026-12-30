@@ -74,23 +74,38 @@ export async function ensureUserPage(
   const Page = crowi.model('Page');
   const userPagePath = Page.getUserPagePath(user);
   const { getActivationSnapshot } = await import('src/service/page-access/activation-snapshot');
+  const { ensureUserHomeAccessQuietly } = await import('src/service/page-access/user-home-access');
+  // The page exists once it is created; its owner's access is what a `pending` marker still has to finish.
+  const withAccess = async (creationPageId: Types.ObjectId | null): Promise<UserHomeOutcome> => {
+    const access = await ensureUserHomeAccessQuietly(crowi, user.username);
+    return access.state === 'done' ? { state: 'done' } : { state: 'pending', code: access.code, creationPageId };
+  };
+
+  // Whether this activation created the page itself: its access is then this activation's to finish on a retry.
+  const createdHere = (pageId: unknown): boolean => !!activation?.creationPageId && String(pageId) === String(activation.creationPageId);
 
   if (!getActivationSnapshot(crowi).arms['page-marker-producers'] || !activation) {
     const existing = await Page.findPage(userPagePath, user, undefined, true);
-    if (existing) return { state: 'done' };
+    if (existing) return createdHere(existing._id) ? withAccess(existing._id as Types.ObjectId) : { state: 'done' };
+    let created: { _id: unknown };
     try {
-      await Page.createPage(userPagePath, homeBody(user), user, { creation: systemPageCreation('registration'), contentType: 'markdown' });
+      created = await Page.createPage(userPagePath, homeBody(user), user, { creation: systemPageCreation('registration'), contentType: 'markdown' });
     } catch (err) {
       // Duplicate/conflict race (another drain won first) — re-check for idempotent success instead of surfacing.
       const reloaded = await Page.findPage(userPagePath, user, undefined, true);
       if (reloaded) return { state: 'done' };
       throw err;
     }
-    return { state: 'done' };
+    return withAccess(created._id as Types.ObjectId);
   }
 
   const existing = await readHomeRow(crowi, userPagePath);
   if (existing) {
+    // The page this activation created itself, whose access was left unfinished.
+    if (createdHere(existing._id)) {
+      const access = await withAccess(existing._id as Types.ObjectId);
+      if (access.state !== 'done') return access;
+    }
     return (await isUsableHome(crowi, existing, user)) ? { state: 'done' } : { state: 'blocked', code: HOME_PATH_OCCUPIED, creationPageId: null };
   }
 
@@ -98,7 +113,7 @@ export async function ensureUserPage(
   if (activation.creationPageId) {
     // The creation this activation started earlier: re-entered by its id, never matched by content.
     const resumed = await hierarchy.finishHierarchyCreation(crowi, { pageId: activation.creationPageId, requester: { kind: 'internal' } });
-    if (resumed.kind === 'created' || resumed.kind === 'published') return { state: 'done' };
+    if (resumed.kind === 'created' || resumed.kind === 'published') return withAccess(activation.creationPageId);
     if (resumed.kind === 'pending') return { state: 'pending', code: resumed.code, creationPageId: activation.creationPageId };
     if (resumed.kind !== 'cancelled' && resumed.kind !== 'not-found') {
       return { state: 'blocked', code: resumed.kind === 'path-conflict' ? HOME_PATH_OCCUPIED : resumed.kind, creationPageId: activation.creationPageId };
@@ -106,11 +121,11 @@ export async function ensureUserPage(
   }
 
   try {
-    await Page.createPage(userPagePath, homeBody(user), user, {
+    const created = await Page.createPage(userPagePath, homeBody(user), user, {
       creation: systemPageCreation('user-home-page', { activationId: activation.activationId, userId: user._id }),
       contentType: 'markdown',
     });
-    return { state: 'done' };
+    return withAccess(created._id as Types.ObjectId);
   } catch (err) {
     if (err instanceof hierarchy.CreationNotPublishedError) {
       if (err.kind === 'pending') return { state: 'pending', code: err.code, creationPageId: err.pageId };

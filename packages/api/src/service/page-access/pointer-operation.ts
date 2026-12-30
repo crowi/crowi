@@ -14,7 +14,7 @@ import {
 } from 'src/models/authorization-operation';
 import { canonicalizeBindings, isLowercaseObjectIdHex, type LowercaseObjectIdHex, objectIdHex, type PrincipalKey } from 'src/models/page-access-canonical';
 import { readSnapshotGrants } from 'src/models/page-access-grant';
-import { insertHeadedPolicy, type PolicySnapshotHead, readCurrentPolicy } from 'src/models/page-access-policy';
+import { insertHeadedPolicy, type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
 import { readSnapshotManifest } from 'src/models/page-access-snapshot-manifest';
 import type { PageHistoryEventSource, StoredPageHistoryPayloadByKind } from 'src/models/page-history-event';
 import { acquirePointerOperationGate, readPointerOperationGate, releasePointerOperationGate } from 'src/models/pointer-operation-gate';
@@ -108,6 +108,7 @@ import {
   type PolicyPublisher,
   type UnvalidatedBinding,
   validatePageAccessBindings,
+  validateUserHomeBindings,
 } from './policy-bindings';
 import {
   accessPolicyChangedEvent,
@@ -118,6 +119,7 @@ import {
   pointerChangeOf,
 } from './policy-history-sides';
 import { createThrottledRenewer } from './throttled-renew';
+import { resolveUserHomeOwner } from './user-home-access';
 
 /**
  * The topology coordinator (O): every operation that moves authorization pointers across a region — installing an
@@ -173,6 +175,9 @@ export interface PointerOperationIntent {
     expectedHeadRevision: LowercaseObjectIdHex | null;
     newPolicy: boolean;
     bindings: UnvalidatedBinding[];
+    /** The user page's owner, whose server-added `manage` skips the active-user check. */
+    ownerId?: string;
+    followsDefault?: boolean;
   } | null;
   confirmation: OperationConfirmation;
   /** What the request compared against; compared again under the gate before the first marker. */
@@ -181,6 +186,9 @@ export interface PointerOperationIntent {
     anchorHeadRevision: LowercaseObjectIdHex | null;
     inheritedPolicyId: Types.ObjectId | null;
     inheritedHeadRevision: LowercaseObjectIdHex | null;
+    /** The root head the request compared, when what it saw was the default composed for a user page. */
+    defaultPolicyId?: Types.ObjectId;
+    defaultHeadRevision?: LowercaseObjectIdHex | null;
   };
   /** For a removal: the inherited source's bindings digest the request confirmed against, when it needed confirming. */
   removalDigest: string | null;
@@ -197,7 +205,7 @@ export interface PointerOperationIntent {
    * authorized by RFC §9's metadata repair (an active administrator, the maintenance capability and the repair's own
    * fixed request), never by MANAGE over the broken pointer, and marks with the pointer it observed.
    */
-  authorization: 'manage' | typeof RECOVERY_POINTER_AUTHORIZATION;
+  authorization: 'manage' | typeof RECOVERY_POINTER_AUTHORIZATION | typeof USER_HOME_AUTHORIZATION;
   /** `recovery-pointer` only: the pointer the repair observed, as the marker's source, and the repair that owns it. */
   recovery: { observedPointer: Types.ObjectId | null; repairOperationId: Types.ObjectId; expectedGeneration: number } | null;
   /** Set when the operation executes a stored permission-change plan; null for a raw request. */
@@ -205,6 +213,10 @@ export interface PointerOperationIntent {
 }
 
 export const RECOVERY_POINTER_AUTHORIZATION = 'recovery-pointer' as const;
+
+/** The server giving a user page its owner's access: it checks who owns the page rather than anyone's MANAGE. */
+export const USER_HOME_AUTHORIZATION = 'user-home' as const;
+export const USER_HOME_COMMAND = 'pages.access.user-home';
 
 const hexOrNull = (value: unknown): LowercaseObjectIdHex | null => (isLowercaseObjectIdHex(value) ? (value as LowercaseObjectIdHex) : null);
 const idOf = (value: unknown): Types.ObjectId | null => (isLowercaseObjectIdHex(value) ? new Types.ObjectId(value as string) : null);
@@ -236,6 +248,11 @@ export function readIntentConfirmation(raw: unknown): OperationConfirmation | nu
   return null;
 }
 
+const publishExtrasOf = (policy: Record<string, unknown>): { ownerId?: string; followsDefault?: boolean } => ({
+  ...(isLowercaseObjectIdHex(policy.ownerId) ? { ownerId: policy.ownerId as string } : {}),
+  ...(policy.followsDefault === true ? { followsDefault: true } : {}),
+});
+
 /** Read a pointer operation's intent back; `null` when anything it needs is missing or malformed. */
 export function readPointerOperationIntent(operation: Pick<AuthorizationOperationDocument, 'intent' | 'command'>): PointerOperationIntent | null {
   const intent = operation.intent;
@@ -263,6 +280,7 @@ export function readPointerOperationIntent(operation: Pick<AuthorizationOperatio
       expectedHeadRevision: hexOrNull(intent.policy.expectedHeadRevision),
       newPolicy: pointer.newPolicy === true,
       bindings,
+      ...publishExtrasOf(intent.policy),
     };
   }
   const historyAction = pointer.historyAction === 'install' || pointer.historyAction === 'remove' ? pointer.historyAction : null;
@@ -278,6 +296,8 @@ export function readPointerOperationIntent(operation: Pick<AuthorizationOperatio
     if (typeof generation !== 'number' || !Number.isSafeInteger(generation) || generation < 0) return null;
     authorization = RECOVERY_POINTER_AUTHORIZATION;
     recovery = { observedPointer: observed, repairOperationId, expectedGeneration: generation };
+  } else if (pointer.authorization === USER_HOME_AUTHORIZATION) {
+    authorization = USER_HOME_AUTHORIZATION;
   } else if (pointer.authorization !== undefined && pointer.authorization !== 'manage') {
     return null;
   }
@@ -296,6 +316,9 @@ export function readPointerOperationIntent(operation: Pick<AuthorizationOperatio
       anchorHeadRevision: hexOrNull(expected.anchorHeadRevision),
       inheritedPolicyId: idOf(expected.inheritedPolicyId),
       inheritedHeadRevision: hexOrNull(expected.inheritedHeadRevision),
+      ...(idOf(expected.defaultPolicyId)
+        ? { defaultPolicyId: idOf(expected.defaultPolicyId) as Types.ObjectId, defaultHeadRevision: hexOrNull(expected.defaultHeadRevision) }
+        : {}),
     },
     removalDigest: typeof pointer.removalDigest === 'string' ? pointer.removalDigest : null,
     actorId,
@@ -461,6 +484,7 @@ export function readExtensionOperationIntent(
       expectedHeadRevision: hexOrNull(intent.policy.expectedHeadRevision),
       newPolicy: pointer.newPolicy === true,
       bindings,
+      ...publishExtrasOf(intent.policy),
     };
   }
   return {
@@ -672,6 +696,17 @@ async function holdGate(exec: Execution): Promise<Step> {
   return recorded === 'recorded' ? CONTINUE : stop('lease-lost');
 }
 
+/** Whether the user a user-home operation acts for still owns the range its anchor lies in. */
+async function ownsUserHome(crowi: Crowi, intent: { anchorPath: string; actorId: Types.ObjectId }): Promise<boolean> {
+  return (await resolveUserHomeOwner(crowi, intent.anchorPath))?.equals(intent.actorId) === true;
+}
+
+/** Whether the root head a request compared still is the root's head. */
+export async function defaultHeadUnmoved(crowi: Crowi, policyId: Types.ObjectId, headRevision: string | null): Promise<boolean> {
+  const root = await readPolicyByScope(crowi, { kind: 'root' });
+  return !!root && root._id.equals(policyId) && root.headRevision === headRevision;
+}
+
 /** P-2 under the gate: the anchor and the inherited source still are what the request compared against. */
 async function recheckExpected(exec: Execution): Promise<Step> {
   const { handle, intent } = exec;
@@ -687,6 +722,9 @@ async function recheckExpected(exec: Execution): Promise<Step> {
   // An install rooted at `/` from any caller must not reach its region, which is the whole wiki.
   if (intent.mode === 'install' && isTopPagePath(intent.anchorPath)) return failBeforeMarkers(exec, ROOT_PAGE_FOLLOWS_DEFAULT);
   if (intent.authorization === RECOVERY_POINTER_AUTHORIZATION) return recheckRecoveryPointer(exec, 'before-mark');
+  if (intent.authorization === USER_HOME_AUTHORIZATION && !(await ownsUserHome(crowi, intent))) return failBeforeMarkers(exec, 'policy-revision-stale');
+  if (intent.expected.defaultPolicyId && !(await defaultHeadUnmoved(crowi, intent.expected.defaultPolicyId, intent.expected.defaultHeadRevision ?? null)))
+    return failBeforeMarkers(exec, 'policy-revision-stale');
   let page: PageVersionEvidence | null;
   try {
     page = await loadRawPageVersionEvidence(crowi, intent.anchorPageId);
@@ -754,8 +792,10 @@ async function checkRestoreSourceUnderGate(exec: Execution): Promise<Step | null
  * Who publishes an operation's policy change: the person a manage-authorised install or removal acts for, whose own
  * loss of MANAGE needs confirming; a recovery repair and a move publish as the system and never ask it.
  */
-const publisherOf = (intent: Pick<CoordinatorIntent, 'authorization' | 'extension' | 'actorId'>): PolicyPublisher =>
-  intent.authorization === 'manage' && !intent.extension ? { actorId: intent.actorId } : 'system';
+const publisherOf = (intent: Pick<CoordinatorIntent, 'authorization' | 'extension' | 'actorId'>): PolicyPublisher => {
+  if (intent.authorization === USER_HOME_AUTHORIZATION) return 'user-home';
+  return intent.authorization === 'manage' && !intent.extension ? { actorId: intent.actorId } : 'system';
+};
 
 /**
  * The terminal result keeps only a failure's code, never the reason of a missing confirmation. A plan operation that
@@ -769,7 +809,10 @@ async function prepareSnapshot(exec: Execution): Promise<Step> {
   const { handle, intent } = exec;
   const publish = intent.publish;
   if (!publish || !intent.anchorPageId) return CONTINUE;
-  const validation = await validatePageAccessBindings(handle.crowi, publish.bindings);
+  const validation =
+    intent.authorization === USER_HOME_AUTHORIZATION && publish.ownerId
+      ? await validateUserHomeBindings(handle.crowi, publish.bindings, publish.ownerId)
+      : await validatePageAccessBindings(handle.crowi, publish.bindings, { ownerId: publish.ownerId });
   if (validation.kind !== 'ok') return failBeforeMarkers(exec, 'validation-error');
   if (exec.permit) consumeFreshStartPermit(exec.permit);
   if ((await renewOperation(handle)) === 'lease-lost') return stop('lease-lost');
@@ -781,6 +824,7 @@ async function prepareSnapshot(exec: Execution): Promise<Step> {
     bindings: validation.bindings,
     scope: { kind: 'page', anchorPageId: intent.anchorPageId, publisher: publisherOf(intent) },
     confirmation: snapshotConfirmation(intent.confirmation),
+    followsDefault: publish.followsDefault,
   });
   if (snapshot.kind === 'destructive-confirmation-required')
     return failBeforeMarkers(exec, confirmationFailureCode(intent, snapshot.reason), { digest: snapshot.digest, reason: snapshot.reason });
@@ -954,6 +998,9 @@ async function recheckStructure(exec: Execution): Promise<Step> {
   // A region that left out its own anchor would publish a policy nothing follows and still report it applied.
   if ((intent.mode === 'install' || intent.mode === 'remove') && !marked.some((page) => page.pageId.equals(intent.anchorPageId))) {
     return abandonMarkers(exec, 'policy-revision-stale');
+  }
+  if (intent.authorization === USER_HOME_AUTHORIZATION) {
+    return (await ownsUserHome(handle.crowi, intent)) ? CONTINUE : abandonMarkers(exec, 'policy-revision-stale');
   }
   const targets: StructuralTarget[] = [];
   const heads = new Map<string, PolicySnapshotHead>();
