@@ -1535,6 +1535,24 @@ describe('link claims: a change that takes link access away asks first, in the s
     expect(people(dialog)).toContain(m['edit.page_access.confirm_link_share_maybe_revoked']());
   });
 
+  it('says that those people can still open the page when the new settings let everyone', async () => {
+    api.policy.mockImplementation(() =>
+      respond(
+        200,
+        explicitPolicy({
+          bindings: [
+            { principalType: 'role', principalId: EVERYONE, level: 'read' },
+            { principalType: 'user', principalId: id('1'), level: 'manage' },
+          ],
+        }),
+      ),
+    );
+    await startEdit();
+    const dialog = await save(linkRefusal({ linkClaimantCount: 12 }));
+    expect(dialog.textContent).toContain(m['access_plan.link_record_removed']({ count: 12 }));
+    expect(dialog.textContent).not.toContain(m['edit.page_access.confirm_link_claims_count']({ count: 12 }));
+  });
+
   it('sends the link confirmation under a new key with the same revision, and the existing reason asked next carries it along', async () => {
     await startEdit();
     const dialog = await save(linkRefusal());

@@ -16,22 +16,21 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
+import { formatPlanTime, type PlanKind, planTitle } from '@/lib/access-change-plan-title';
 import {
   acknowledgementSentence,
-  claimsRetire,
   type Conclusion,
+  claimsRetire,
+  everyoneReads,
   formatExpiry,
-  formatPlanTime,
   mergeBindingRows,
   opLabel,
   type PagesSection,
-  type PlanKind,
   type PlanView,
   pagesCount,
   pagesSection,
   planConclusion,
   planSubject,
-  planTitle,
   proposerLabel,
   refusalText,
   roleLabelOf,
@@ -394,7 +393,6 @@ export function AccessChangePlanReview({ planId }: { planId: string }) {
   // The last warning asked, latched so the dialog keeps its wording while it closes.
   const [lastWarning, setLastWarning] = useState(linkClaimConfirmation);
   if (linkClaimConfirmation && linkClaimConfirmation !== lastWarning) setLastWarning(linkClaimConfirmation);
-  const warningCopy = lastWarning ? linkClaimRetirementCopy({ count: lastWarning.linkClaimantCount, linkShareRevoked: lastWarning.linkShareRevoked }) : null;
   const [busy, setBusy] = useState(false);
   const [ticked, setTicked] = useState<{ key: string; checked: boolean }>({ key: '', checked: false });
 
@@ -478,6 +476,13 @@ export function AccessChangePlanReview({ planId }: { planId: string }) {
   const kind = details?.command.kind ?? null;
   const view: PlanView | null = details === null ? null : ((proposed ? reviewDisplay : null) ?? details);
   const actorIsProposer = plan.proposerId === actorId;
+  const warningCopy = lastWarning
+    ? linkClaimRetirementCopy({
+        count: lastWarning.linkClaimantCount,
+        linkShareRevoked: lastWarning.linkShareRevoked,
+        stillReadable: view?.diff.kind === 'page-policy' && everyoneReads(view.diff, view.everyoneRoleId),
+      })
+    : null;
   const subject = view && kind ? planSubject(kind, view) : null;
   const conclusion = planConclusion({ plan, kind, view, actorIsProposer, now });
   const section = view && kind ? pagesSection(view, kind) : null;
