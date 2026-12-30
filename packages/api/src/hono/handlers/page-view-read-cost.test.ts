@@ -1065,26 +1065,27 @@ describe('GET /api/pages: database reads per page view', () => {
         'children of an empty prefix': { cold: 18, warm: 16, query: 1, page: 0, revalidations: 0, aggregates: 0 },
       },
     };
+    // Up to three candidate reads: whole matches, then the start of one, then anywhere, until the limit is met.
     const AUTOCOMPLETE_BUDGETS: Record<string, Record<string, Budget>> = {
       model: {
-        'autocomplete limit 1': { cold: 14, warm: 12, query: 1, page: 0, revalidations: 0, aggregates: 0 },
-        'autocomplete limit 10': { cold: 14, warm: 12, query: 1, page: 0, revalidations: 0, aggregates: 0 },
-        'autocomplete without a match': { cold: 14, warm: 12, query: 1, page: 0, revalidations: 0, aggregates: 0 },
+        'autocomplete limit 1': { cold: 16, warm: 14, query: 1, page: 0, revalidations: 0, aggregates: 0 },
+        'autocomplete limit 10': { cold: 16, warm: 14, query: 1, page: 0, revalidations: 0, aggregates: 0 },
+        'autocomplete without a match': { cold: 16, warm: 14, query: 1, page: 0, revalidations: 0, aggregates: 0 },
       },
       legacy: {
-        'autocomplete limit 1': { cold: 2, warm: 2, query: 0, page: 0, revalidations: 0, aggregates: 0 },
-        'autocomplete limit 10': { cold: 2, warm: 2, query: 0, page: 0, revalidations: 0, aggregates: 0 },
-        'autocomplete without a match': { cold: 2, warm: 2, query: 0, page: 0, revalidations: 0, aggregates: 0 },
+        'autocomplete limit 1': { cold: 4, warm: 4, query: 0, page: 0, revalidations: 0, aggregates: 0 },
+        'autocomplete limit 10': { cold: 4, warm: 4, query: 0, page: 0, revalidations: 0, aggregates: 0 },
+        'autocomplete without a match': { cold: 4, warm: 4, query: 0, page: 0, revalidations: 0, aggregates: 0 },
       },
       frozen: {
-        'autocomplete limit 1': { cold: 2, warm: 2, query: 0, page: 0, revalidations: 0, aggregates: 0 },
-        'autocomplete limit 10': { cold: 2, warm: 2, query: 0, page: 0, revalidations: 0, aggregates: 0 },
-        'autocomplete without a match': { cold: 2, warm: 2, query: 0, page: 0, revalidations: 0, aggregates: 0 },
+        'autocomplete limit 1': { cold: 4, warm: 4, query: 0, page: 0, revalidations: 0, aggregates: 0 },
+        'autocomplete limit 10': { cold: 4, warm: 4, query: 0, page: 0, revalidations: 0, aggregates: 0 },
+        'autocomplete without a match': { cold: 4, warm: 4, query: 0, page: 0, revalidations: 0, aggregates: 0 },
       },
       compare: {
-        'autocomplete limit 1': { cold: 18, warm: 16, query: 1, page: 0, revalidations: 0, aggregates: 0 },
-        'autocomplete limit 10': { cold: 18, warm: 16, query: 1, page: 0, revalidations: 0, aggregates: 0 },
-        'autocomplete without a match': { cold: 18, warm: 16, query: 1, page: 0, revalidations: 0, aggregates: 0 },
+        'autocomplete limit 1': { cold: 20, warm: 18, query: 1, page: 0, revalidations: 0, aggregates: 0 },
+        'autocomplete limit 10': { cold: 20, warm: 18, query: 1, page: 0, revalidations: 0, aggregates: 0 },
+        'autocomplete without a match': { cold: 20, warm: 18, query: 1, page: 0, revalidations: 0, aggregates: 0 },
       },
     };
     const BASELINE: Record<string, Record<string, Budget>> = Object.fromEntries(
@@ -1116,11 +1117,10 @@ describe('GET /api/pages: database reads per page view', () => {
               expect({ scenario: scenario.name, key, value: record[key] <= budget[key] }).toEqual({ scenario: scenario.name, key, value: true });
           }
         }
-        // Row, folder and candidate counts must not move any read count: the batch reads are one query each.
+        // Row and folder counts must not move any read count: the batch reads are one query each.
         for (const [one, many] of [
           ['children depth 1, 1 folder', 'children depth 1, 10 folders'],
           ['children depth 2, 1 folder', 'children depth 2, 10 folders'],
-          ['autocomplete limit 1', 'autocomplete limit 10'],
         ] as const)
           expect({ pair: one, byModelOp: seen[many].byModelOp }).toEqual({ pair: one, byModelOp: seen[one].byModelOp });
       };

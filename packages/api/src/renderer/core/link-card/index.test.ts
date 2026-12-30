@@ -2,6 +2,7 @@ import { Types } from 'mongoose';
 import type { PluginLogger, RenderContext } from '@crowi/plugin-api';
 import type { PluginRenderCacheModel } from 'src/models/plugin-render-cache';
 import { crowi } from 'src/test/setup';
+import * as pinnedFetchModule from 'src/util/pinned-fetch';
 import { createMongoCacheStorage, RENDER_ERROR_TTL, scopeForPlugin } from '../../cache';
 import { createPipelineEsmDepsLoader, runPipeline } from '../../pipeline';
 import { CORE_RENDERER_IDENTITY, RendererRegistryImpl, createAuthContextStub } from '../../registry';
@@ -268,14 +269,13 @@ describe('createLinkCardRenderer — security:linkCardEnabled toggle (spec §6.2
  */
 describe('e2e: core `card` embed tag through the real registry/pipeline/cache', () => {
   let pageId: string;
-  let originalFetch: typeof globalThis.fetch | undefined;
   let fetchMock: jest.Mock;
 
   const loadDeps = createPipelineEsmDepsLoader();
 
   // A public IP-literal target: `checkHostnameSsrf` allows it via the
   // literal-address fast path, so no `dns.lookup` (and therefore no
-  // real DNS traffic) is ever involved — the mocked `globalThis.fetch`
+  // real DNS traffic) is ever involved — the mocked `pinnedFetch`
   // below is the only thing standing between this test and the
   // network, so these tests never touch it.
   const TARGET_URL = 'http://93.184.216.34/page';
@@ -291,17 +291,8 @@ describe('e2e: core `card` embed tag through the real registry/pipeline/cache', 
     pageId = new Types.ObjectId().toHexString();
     const PluginRenderCache = crowi.model('PluginRenderCache') as unknown as PluginRenderCacheModel;
     await PluginRenderCache.deleteMany({}).exec();
-    originalFetch = globalThis.fetch;
     fetchMock = jest.fn();
-    (globalThis as unknown as { fetch: typeof fetchMock }).fetch = fetchMock;
-  });
-
-  afterEach(() => {
-    if (originalFetch) {
-      globalThis.fetch = originalFetch;
-    } else {
-      delete (globalThis as Partial<{ fetch: unknown }>).fetch;
-    }
+    jest.spyOn(pinnedFetchModule, 'pinnedFetch').mockImplementation(fetchMock);
   });
 
   function htmlResponse(html: string): Response {

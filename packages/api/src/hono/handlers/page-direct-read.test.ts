@@ -45,6 +45,15 @@ describe('GET /pages answers a live Page the caller may not read with 403, and k
   const readById = (id: string, token: string) => request(app).get('/api/pages').query({ page_id: id }).set(authHeaders(token));
   const answer = (res: request.Response) => ({ status: res.status, code: res.body.error?.code });
 
+  it('answers a malformed page id as not found, and lists nothing for a malformed user id', async () => {
+    for (const id of ['not-an-id', '123']) {
+      expect(answer(await readById(id, owner.accessToken))).toEqual({ status: 404, code: 'PAGE_NOT_FOUND' });
+      const listed = await request(app).get('/api/pages/list').query({ user: id }).set(authHeaders(owner.accessToken));
+      expect(listed.status).toBe(200);
+      expect(listed.body).toMatchObject({ pages: [], total: 0 });
+    }
+  });
+
   it('answers 403 PAGE_NOT_GRANTED by path, by id and at a revision, and still lets a reader through', async () => {
     const portal = await anchored(`${PREFIX}salary/`);
     const revision = String((await crowi.model('Page').findById(portal.id))?.revision);

@@ -53,7 +53,7 @@ Concurrency is capped at four renders per process, and two per user within one p
 
 ## The link-card fetch guard
 
-Fetching OGP metadata for `@[card](url)` runs behind an SSRF guard. A host whose DNS resolution lands on a private, loopback, link-local, unique-local or metadata address is refused, and the same check applies whether the address arrived as an IP literal, through DNS, or via a redirect (redirects are not followed automatically: up to three hops are walked by hand, re-validating each). Any scheme other than `http(s)` is refused outright, the fetch times out after five seconds, and only the first 512KB of the response is read.
+Fetching OGP metadata for `@[card](url)` runs behind an SSRF guard. A host whose DNS resolution lands on a private, loopback, link-local, unique-local or metadata address is refused, and the same check applies whether the address arrived as an IP literal, through DNS, or via a redirect (redirects are not followed automatically: up to three hops are walked by hand, re-validating each). Every address the name resolves to is checked, and the connection is made only to those addresses, without resolving the name again. An IPv6 address that embeds an IPv4 one, such as a NAT64 address, is judged by the IPv4 address inside it. Any scheme other than `http(s)` is refused outright, the fetch times out after five seconds, and only the first 512KB of the response is read.
 
 ## Design documents
 

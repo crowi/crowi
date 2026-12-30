@@ -53,7 +53,7 @@ description: crowi コマンドのサブコマンド・フラグ・終了コー�
 | `attach list <path-or-id>` | 添付ファイルを一覧する (行頭に添付 ID) | — | `pages:read` / `attachments:read` |
 | `attach add <path-or-id> <file>` | 添付ファイルをアップロードする | — | `pages:read` / `attachments:write` |
 | `attach download <id>` | 添付ファイルを取り出す | `-o, --output <file>` | `attachments:read` |
-| `bookmark list` | ブックマークを一覧する | `--limit <n>` / `--offset <n>` | `bookmarks:read` |
+| `bookmark list` | ブックマークを一覧する | `--limit <n>` / `--offset <n>` | `pages:read` / `bookmarks:read` |
 | `bookmark add <path-or-id>` | ブックマークに追加する | — | `pages:read` / `bookmarks:write` |
 | `bookmark remove <path-or-id>` | ブックマークから外す | — | `pages:read` / `bookmarks:write` |
 | `access show <path-or-id>` | ページの権限の要約 (アカウントのレベル・このトークンで使えるレベルと操作・管理できるか・policy の由来) を表示する | — | `pages:read` |

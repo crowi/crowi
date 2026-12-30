@@ -79,6 +79,12 @@ ChatGPT and Claude.ai can now connect over OAuth (see [AI integrations](./ai-int
 
 Existing OAuth client records are migrated automatically at boot, with nothing extra for the operator to do. External connections are off by default, so upgrading alone does not open the wiki to them.
 
+### The release that made attachments resumable
+
+Attachment delivery now supports ETags and range requests. If your reverse proxy compresses responses, exclude everything under `/api/attachments/`. Attachments still open while they are compressed, but an interrupted download starts over instead of resuming. The updated examples are in [Deployment](./deployment).
+
+This release removes `findPortalPage` and `findChildSegments` from the `Page` model. If a plugin of your own calls either of them, change it before upgrading. The official plugins do not use them.
+
 ### The release that added two-step verification
 
 <Callout type="warn">

@@ -274,6 +274,8 @@ const streamResponse = (stream: Readable | null, delivery: Delivery, status = 20
   return new Response(body, { status, headers });
 };
 
+/** A cache may keep the bytes but must ask again, so that a permission change applies to the next request. */
+const REVALIDATE = { 'Cache-Control': 'private, no-cache, no-transform' } as const;
 const NO_STORE = { 'Cache-Control': 'private, no-store' } as const;
 
 /**
@@ -447,7 +449,7 @@ export const registerAttachmentStreamRoutes = (app: CrowiRouteApp, crowi: Crowi)
         if (missing) return { kind: 'missing', source: 'legacy', forceFull: noStore };
         throw err;
       }
-      return { kind: 'response', response: streamResponse(stream, delivery, 200, noStore ? NO_STORE : undefined) };
+      return { kind: 'response', response: streamResponse(stream, delivery, 200, noStore ? NO_STORE : REVALIDATE) };
     };
 
     if (forceFull) return serveLegacy(true);
@@ -477,7 +479,7 @@ export const registerAttachmentStreamRoutes = (app: CrowiRouteApp, crowi: Crowi)
       });
       const method = c.req.raw.method === 'HEAD' ? 'HEAD' : 'GET';
       const decision = evaluateAttachmentRequest({ method, headers: c.req.raw.headers, etag, size });
-      const validators = { 'Cache-Control': 'private, no-cache, no-transform', ETag: etag, 'Accept-Ranges': 'bytes' };
+      const validators = { ...REVALIDATE, ETag: etag, 'Accept-Ranges': 'bytes' };
 
       if (decision.status === 416) {
         return {

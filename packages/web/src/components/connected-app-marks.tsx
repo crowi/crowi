@@ -57,6 +57,15 @@ export function PerplexityMark({ className }: BrandIconProps) {
   );
 }
 
+/** The OpenCode mark. Drawn in the text colour. */
+export function OpenCodeMark({ className }: BrandIconProps) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden focusable="false">
+      <path d="M22 24H2V0h20zM17 4.8H7v14.4h10z" />
+    </svg>
+  );
+}
+
 /** The Grok mark. Drawn in the text colour, like the vendor's own. */
 export function GrokMark({ className }: BrandIconProps) {
   return (

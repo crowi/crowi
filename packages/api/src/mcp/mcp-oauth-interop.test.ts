@@ -151,10 +151,11 @@ describe('MCP OAuth interoperability (end to end)', () => {
 
   const admin = {
     savePolicy: async (patch: Partial<typeof OPEN_POLICY> = {}) => {
+      const { revision } = (await request(app).get('/api/admin/ai-integrations').set(bearerAuthHeaders(adminToken))).body;
       const res = await request(app)
         .put('/api/admin/ai-integrations')
         .set(bearerAuthHeaders(adminToken))
-        .send({ ...OPEN_POLICY, ...patch });
+        .send({ ...OPEN_POLICY, ...patch, revision });
       expect(res.status).toBe(200);
     },
     findClient: async (clientId: string) => {

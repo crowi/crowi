@@ -40,6 +40,8 @@ export interface OAuthDeviceCodeDocument extends Document {
   grantedScopes: string[];
   status: OAuthDeviceCodeStatus;
   userId: Types.ObjectId | null;
+  /** `User.authVersion` when the code was approved; an approval from before a password reset is refused. Missing means 0. */
+  authVersion?: number;
   expiresAt: Date;
   interval: number;
   lastPolledAt: Date | null;
@@ -118,6 +120,9 @@ export default (_crowi: Crowi) => {
       type: Schema.Types.ObjectId,
       ref: 'User',
       default: null,
+    },
+    authVersion: {
+      type: Number,
     },
     expiresAt: {
       type: Date,

@@ -15,7 +15,7 @@ import {
 import { z } from 'zod';
 
 import type { ApiToolError } from '../dispatch';
-import { errorResult, generateNonce, type McpToolResult, okResult, wrapUntrusted } from '../result';
+import { errorResult, type McpToolResult, okResult, okUntrustedResult } from '../result';
 import type { ToolDescriptor } from '../server';
 import { GUIDELINES_DESCRIPTION_NOTE } from './guidelines';
 import { requestFromIdempotencyKey } from './page';
@@ -46,7 +46,7 @@ const OperationSchema = z.object({ operationId: OperationIdField }).strict();
 
 const keyOf = (args: Record<string, unknown>): string => (typeof args.idempotencyKey === 'string' ? args.idempotencyKey : '');
 
-const fenced = (value: unknown): string => wrapUntrusted(JSON.stringify(value, null, 2), generateNonce());
+const asJson = (value: unknown): string => JSON.stringify(value, null, 2);
 
 const resumeGuidance = (key: string): string =>
   `To continue this same operation, call crowi_batch_move again with the same arguments and idempotencyKey "${key}".`;
@@ -58,10 +58,9 @@ const mapBatchMove = (body: unknown, args: Record<string, unknown>): McpToolResu
     const next = preview.canExecute
       ? `Before executing, save the moves, the previewToken and the idempotencyKey. Then call crowi_batch_move with the same moves, previewToken "${preview.previewToken}" and idempotencyKey "${key}".`
       : 'It cannot run yet: fix the conflicts and preview again.';
-    return okResult(`Preview only, nothing was moved. canExecute: ${preview.canExecute}. ${next}\n${fenced(preview)}`, {
+    return okUntrustedResult(`Preview only, nothing was moved. canExecute: ${preview.canExecute}. ${next}\n`, asJson(preview), {
       preview,
       idempotencyKey: key,
-      trust: 'untrusted',
     });
   }
 
@@ -75,9 +74,10 @@ const mapBatchMove = (body: unknown, args: Record<string, unknown>): McpToolResu
   }
 
   const result = BatchMoveResultSchema.parse(body);
-  return okResult(
-    `Moved ${result.counts.moved} pages (operation ${result.operationId}, idempotencyKey "${key}"). To move them back, call crowi_batch_move_reverse with this operationId.\n${fenced(result.entries)}`,
-    { ...result, idempotencyKey: key, trust: 'untrusted' },
+  return okUntrustedResult(
+    `Moved ${result.counts.moved} pages (operation ${result.operationId}, idempotencyKey "${key}"). To move them back, call crowi_batch_move_reverse with this operationId.\n`,
+    asJson(result.entries),
+    { ...result, idempotencyKey: key },
   );
 };
 
@@ -148,7 +148,7 @@ const mapBatchMoveReverse = (body: unknown): McpToolResult => {
     lines.push(`${remaining} more row(s) remain: after this table has been executed, call crowi_batch_move_reverse again with the same operationId.`);
   }
   lines.push(notice);
-  return okResult(`${lines.join('\n')}\n${fenced({ moves, entries })}`, { ...reverse, trust: 'untrusted' });
+  return okUntrustedResult(`${lines.join('\n')}\n`, asJson({ moves, entries }), reverse);
 };
 
 export const batchMoveTools: ToolDescriptor[] = [

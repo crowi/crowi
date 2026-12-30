@@ -385,6 +385,7 @@ describe('artifact-stream (the token-authenticated serve route and the JWT-authe
       // Global middleware adds exactly 1 occurrence — the route itself must not duplicate it.
       expect(res.headers['x-content-type-options']).toBe('nosniff');
       expect(res.headers['content-security-policy']).toBe(expected.header);
+      expect(res.headers['x-dns-prefetch-control']).toBe('off');
     });
 
     test('AC-DL-7: the serve route success logs only pageId/revisionId/outcome — never the token, its payload segment, or the secret', async () => {

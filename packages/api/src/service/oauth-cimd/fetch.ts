@@ -7,11 +7,11 @@ import type { LookupAddress } from 'node:dns';
 import { lookup } from 'node:dns/promises';
 import type { ClientRequest, IncomingMessage } from 'node:http';
 import https from 'node:https';
-import type { LookupFunction } from 'node:net';
 
 import Debug from 'debug';
 
 import { isBlockedAddress } from '../../renderer/core/link-card/ssrf-guard';
+import { pinnedLookup } from '../../util/pinned-fetch';
 import { type CimdClientId, isCimdFetchableUrl } from './client-id';
 
 const debug = Debug('crowi:service:oauth-cimd:fetch');
@@ -62,17 +62,6 @@ const keptHeaders = (response: IncomingMessage): CimdResponseHeaders => {
   }
   return headers;
 };
-
-/** Hands the socket only the checked addresses. */
-const pinnedLookup =
-  (addresses: LookupAddress[]): LookupFunction =>
-  (_hostname, options, callback) => {
-    // Deferred like a real lookup: the socket's error listeners are attached after `connect` returns.
-    setImmediate(() => {
-      if (options.all) callback(null, addresses);
-      else callback(null, addresses[0].address, addresses[0].family);
-    });
-  };
 
 const parseDocument = (body: Buffer, headers: CimdResponseHeaders): CimdFetchResult => {
   let value: unknown;

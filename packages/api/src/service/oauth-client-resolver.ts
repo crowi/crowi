@@ -11,7 +11,14 @@ import type { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import type { OAuthClientSource, OAuthClientStatus } from 'src/models/oauth-client';
 
-import { type ExternalOAuthPolicy, permittedExternalScopes, readExternalOAuthPolicy } from './external-oauth-policy';
+import {
+  DEFAULT_EXTERNAL_OAUTH_POLICY,
+  type ExternalOAuthPolicy,
+  isHostAllowed,
+  permittedExternalScopes,
+  readExternalOAuthPolicy,
+  readPermittedExternalScopes,
+} from './external-oauth-policy';
 import { resolveCimdClientWithMetadata } from './oauth-cimd/resolve';
 import { CROWI_MCP_SCOPES, type OAuthClientResolution, readOAuthClientRecord, toOAuthClientResolution } from './oauth-client-record';
 
@@ -49,14 +56,17 @@ export async function resolveOAuthClient(crowi: Crowi, clientId: string, mode: R
 export function admitOAuthClient(client: OAuthClientResolution, policy: ExternalOAuthPolicy | null, path: OAuthClientPath): boolean {
   if (client.source === 'seeded') return !(client.mcpOnly && path === 'device');
   if (policy === null || path === 'device') return false;
-  if (!policy.enabled || client.metadataHost === null || !policy.allowedHosts.includes(client.metadataHost)) return false;
+  if (!isHostAllowed(policy, client.metadataHost)) return false;
   // A `pending` row left by an earlier build keeps its existing connections; the next authorization activates it.
   return path === 'authorize' ? client.status === 'active' : client.status !== 'revoked';
 }
 
 /**
- * Resolve and admit in one step. Seeded clients never cause a policy read; an
- * MCP-only seeded client (`crowi-mcp`) is held to its fixed scopes instead.
+ * Resolve and admit in one step. The policy never admits or refuses a seeded
+ * client, but its scope cap bounds what a new sign-in of an MCP-only one
+ * (`crowi-mcp`) can be granted: a tool that asks for no scope would otherwise
+ * be offered write access on a read-only wiki. Its existing connections keep
+ * the scopes they were granted.
  */
 export async function resolveAdmittedOAuthClient(
   crowi: Crowi,
@@ -70,7 +80,8 @@ export async function resolveAdmittedOAuthClient(
   const policy = client.source === 'cimd' ? await readExternalOAuthPolicy(crowi) : null;
   if (!admitOAuthClient(client, policy, path)) return { ok: false };
   if (policy) return { ok: true, client, permittedScopes: permittedExternalScopes(policy) };
-  return { ok: true, client, permittedScopes: client.mcpOnly ? CROWI_MCP_SCOPES : null };
+  if (!client.mcpOnly) return { ok: true, client, permittedScopes: null };
+  return { ok: true, client, permittedScopes: path === 'authorize' ? await readPermittedExternalScopes(crowi) : CROWI_MCP_SCOPES };
 }
 
 /**
@@ -86,7 +97,10 @@ export async function touchExternalOAuthClient(crowi: Crowi, client: OAuthClient
   }
 }
 
-export type OAuthClientSummary = Pick<OAuthClientResolution, 'displayName' | 'metadataHost' | 'source' | 'status'>;
+export type OAuthClientSummary = Pick<OAuthClientResolution, 'displayName' | 'metadataHost' | 'source' | 'status'> & {
+  /** An external client the current policy does not let connect. */
+  blockedByPolicy: boolean;
+};
 
 /**
  * What a session list shows about a set of client ids. An id without a usable
@@ -99,12 +113,19 @@ export async function resolveOAuthClientSummaries(crowi: Crowi, clientIds: reado
       .model('OAuthClient')
       .find({ clientId: { $in: [...clientIds] } })
       .exec();
+    const policy = docs.some((doc) => doc.source === 'cimd') ? await readExternalOAuthPolicy(crowi) : null;
     const summaries = new Map<string, OAuthClientSummary>();
     for (const doc of docs) {
       const client = toOAuthClientResolution(doc);
       if (!client) continue;
       const { clientId, displayName, metadataHost, source, status } = client;
-      summaries.set(clientId, { displayName, metadataHost, source, status });
+      summaries.set(clientId, {
+        displayName,
+        metadataHost,
+        source,
+        status,
+        blockedByPolicy: source === 'cimd' && !isHostAllowed(policy ?? DEFAULT_EXTERNAL_OAUTH_POLICY, metadataHost),
+      });
     }
     return summaries;
   } catch {

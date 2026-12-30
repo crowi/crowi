@@ -20,7 +20,7 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { summarizeOAuthScopes } from '@/lib/oauth-scope-summary';
 import {
@@ -34,19 +34,22 @@ import {
 
 const REFUSAL_MESSAGES: Record<AiIntegrationRefusalReason, () => string> = {
   'wrong-state': () => m['admin.ai_integrations.refused_wrong_state'](),
+  'policy-changed': () => m['admin.ai_integrations.policy_changed'](),
 };
 
 const failureMessage = (error: unknown): string =>
   error instanceof AiIntegrationRequestError && error.reason ? REFUSAL_MESSAGES[error.reason]() : m['admin.ai_integrations.action_failed']();
 
-const formatDate = (value: string | null): string => (value ? new Date(value).toLocaleString(getLocale() === 'ja' ? 'ja-JP' : 'en-US') : '—');
+const formatDate = (value: string | null): string =>
+  value ? new Date(value).toLocaleString(getLocale() === 'ja' ? 'ja-JP' : 'en-US', { dateStyle: 'medium', timeStyle: 'short' }) : '—';
 
 const userLabel = (user: AdminUserRef): string =>
   user.username ? `${user.name ?? user.username} (@${user.username})` : m['admin.ai_integrations.deleted_user']({ id: user.id });
 
-/** At most one mark: a revoked client, or a row left pending that nobody is connected through. A pending row still in use needs none. */
+/** At most one mark: a revoked client, one the policy stops, or a row left pending that nobody is connected through. A pending row still in use needs none. */
 const statusMark = (client: AiIntegrationClient): string | null => {
   if (client.status === 'revoked') return m['admin.ai_integrations.status_revoked']();
+  if (client.blockedByPolicy) return m['admin.ai_integrations.status_blocked']();
   if (client.status === 'pending' && client.connectionCount === 0) return m['admin.ai_integrations.status_not_connected']();
   return null;
 };
@@ -72,20 +75,18 @@ export function ClientConnectionsDialog({ clientId, name }: { clientId: string; 
           {m['admin.ai_integrations.show_connections']()}
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-4xl">
+      <DialogContent aria-describedby={undefined} className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="break-all">{m['admin.ai_integrations.connections_title']({ name })}</DialogTitle>
-          <DialogDescription>{m['admin.ai_integrations.connections_help']()}</DialogDescription>
         </DialogHeader>
-        <ConnectionsTable clientId={clientId} />
+        <ConnectionList clientId={clientId} />
       </DialogContent>
     </Dialog>
   );
 }
 
-function ConnectionsTable({ clientId }: { clientId: string }) {
+function ConnectionList({ clientId }: { clientId: string }) {
   const { data, isLoading, error } = useAdminAiIntegrationConnections(clientId);
-  const captionId = useId();
 
   if (isLoading) return <LoadingSpinner />;
   if (error || !data) {
@@ -96,47 +97,22 @@ function ConnectionsTable({ clientId }: { clientId: string }) {
     );
   }
 
-  const headings = [
-    m['admin.ai_integrations.column_user'](),
-    m['admin.ai_integrations.column_resource'](),
-    m['admin.ai_integrations.column_scopes'](),
-    m['admin.ai_integrations.column_authorized_at'](),
-    m['admin.ai_integrations.column_last_refreshed_at'](),
-    m['admin.ai_integrations.column_expires_at'](),
-  ];
-
   return (
     <div className="min-w-0 space-y-2">
       {data.truncated && <p className="text-muted-foreground text-sm">{m['admin.ai_integrations.connections_truncated']()}</p>}
-      {/* Focusable so that a keyboard user can scroll the table sideways. */}
-      <div role="region" tabIndex={0} aria-labelledby={captionId} className="max-w-full overflow-x-auto">
-        <table className="w-full text-left text-sm">
-          <caption id={captionId} className="text-muted-foreground pb-2 text-left">
-            {m['admin.ai_integrations.connections_caption']()}
-          </caption>
-          <thead>
-            <tr className="border-b">
-              {headings.map((heading) => (
-                <th key={heading} scope="col" className="p-2 font-medium whitespace-nowrap">
-                  {heading}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {data.connections.map((connection, index) => (
-              <tr key={`${connection.user.id}-${connection.authorizedAt}-${index}`} className="border-b align-top">
-                <td className="p-2">{userLabel(connection.user)}</td>
-                <td className="p-2">{connection.resource ?? '—'}</td>
-                <td className="p-2">{connection.scopes.join(' ')}</td>
-                <td className="p-2 whitespace-nowrap">{formatDate(connection.authorizedAt)}</td>
-                <td className="p-2 whitespace-nowrap">{formatDate(connection.lastRefreshedAt)}</td>
-                <td className="p-2 whitespace-nowrap">{formatDate(connection.expiresAt)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <ul className="divide-y border-y">
+        {data.connections.map((connection, index) => (
+          <li key={`${connection.user.id}-${connection.authorizedAt}-${index}`} className="space-y-0.5 py-3">
+            <p className="font-medium wrap-anywhere">{userLabel(connection.user)}</p>
+            <p className="text-sm wrap-anywhere">{summarizeOAuthScopes(connection.scopes).join(m['admin.ai_integrations.scope_summary_separator']())}</p>
+            <p className="text-muted-foreground text-xs">
+              {m['admin.ai_integrations.last_used']({ date: formatDate(connection.lastRefreshedAt ?? connection.authorizedAt) })}
+              {' · '}
+              {m['admin.ai_integrations.connected_at']({ date: formatDate(connection.authorizedAt) })}
+            </p>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

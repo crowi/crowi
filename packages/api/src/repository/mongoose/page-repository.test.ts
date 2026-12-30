@@ -622,7 +622,7 @@ describe('mongoose page repository child scan and completion on stored data', ()
     expect(found.map((row) => row.path)).toEqual([`${ROOT}/cap/visible`]);
   });
 
-  it('returns the first 200 readable matches in the database order, as the previous query did, with its projection and no sort', async () => {
+  it('returns the first 200 readable matches by path, with only the fields a completion needs', async () => {
     await Page().collection.insertMany(Array.from({ length: 230 }, (_, i) => rawRow(`${ROOT}/many/p-${String(i).padStart(3, '0')}`)) as never);
     const repository = createMongoosePageRepository(Page());
     const scope = await scopeOf(viewer);
@@ -633,20 +633,28 @@ describe('mongoose page repository child scan and completion on stored data', ()
     } finally {
       capture.restore();
     }
-    const previous = await Page()
-      .find({ path: new RegExp(`^${`${ROOT}/many/P-`.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}`, 'i'), $and: [pageListScopeToViewer(scope).readFilter] })
-      .select('_id path updatedAt')
-      .limit(200)
-      .lean()
-      .exec();
-    expect(found).toHaveLength(200);
-    expect(found.map((row) => row.id)).toEqual(previous.map((row) => String(row._id)));
+    expect(found.map((row) => row.path)).toEqual(Array.from({ length: 200 }, (_, i) => `${ROOT}/many/p-${String(i).padStart(3, '0')}`));
     const query = capture.records.find(
       (record) => record.model === 'Page' && record.op === 'find' && (record.filter.path as RegExp | undefined)?.source?.includes('many'),
     );
     expect(query?.fields).toEqual({ _id: 1, path: 1, updatedAt: 1 });
-    expect(query?.options).toMatchObject({ limit: 200 });
-    expect(query?.options).not.toHaveProperty('sort');
+    expect(query?.options).toMatchObject({ limit: 200, sort: { path: 1 } });
+  });
+
+  it('reads whole matches first and stops at the tier that found enough', async () => {
+    await Page().collection.insertMany([
+      ...Array.from({ length: 205 }, (_, i) => rawRow(`${ROOT}/tier/a-zqmeeting-${i}`)),
+      rawRow(`${ROOT}/tier/zqmeeting-notes`),
+      rawRow(`${ROOT}/tier/zqmeeting`),
+    ] as never);
+    const repository = createMongoosePageRepository(Page());
+    const scope = await scopeOf(viewer);
+    const paths = async (wanted?: number) => (await repository.findAutocompleteCandidates('zqMeeting', 'substring', scope, wanted)).map((row) => row.path);
+    expect(await paths(1)).toEqual([`${ROOT}/tier/zqmeeting`]);
+    expect(await paths(2)).toEqual([`${ROOT}/tier/zqmeeting`, `${ROOT}/tier/zqmeeting-notes`]);
+    expect((await paths()).slice(0, 2)).toEqual([`${ROOT}/tier/zqmeeting`, `${ROOT}/tier/zqmeeting-notes`]);
+    const withoutSlash = `${ROOT}/tier/zqmeeting`.slice(1);
+    expect((await repository.findAutocompleteCandidates(withoutSlash, 'substring', scope, 1)).map((row) => row.path)).toEqual([`${ROOT}/tier/zqmeeting`]);
   });
 });
 

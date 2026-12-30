@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import type { MovePreview, MoveStrategy } from '@crowi/api-contract';
+import { hasControlCharOrLoneSurrogate, type MovePreview, type MoveStrategy } from '@crowi/api-contract';
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { nullOrValue } from 'src/models/access-components';
@@ -695,14 +695,16 @@ export async function buildMovePlan(crowi: Crowi, request: MovePlanRequest): Pro
       if (root) {
         // A trashed Page is restored first; renaming it would carry its deleted status out of the trash.
         if (rootStatus === STATUS_DELETED) return refuse({ status: 404 });
-        if (!Page.isCreatableName(newPath) || !Page.isRenamableName(newPath)) {
+        if (!Page.isCreatableName(newPath) || !Page.isRenamableName(newPath) || hasControlCharOrLoneSurrogate(newPath)) {
           return badRequest('PAGE_INVALID_NAME', `Cannot rename to this page name (${newPath})`);
         }
         if (!Page.isRenamableName(rootFrom)) return badRequest('PAGE_INVALID_NAME', `This page cannot be renamed (${rootFrom})`);
         rootTo = newPath;
       } else {
         const newBase = segmentBase(newPath);
-        if (newBase === '' || !Page.isCreatableName(newBase)) return badRequest('PAGE_INVALID_NAME', `Cannot move the subtree to this path (${newPath})`);
+        if (newBase === '' || !Page.isCreatableName(newBase) || hasControlCharOrLoneSurrogate(newBase)) {
+          return badRequest('PAGE_INVALID_NAME', `Cannot move the subtree to this path (${newPath})`);
+        }
         rootTo = newBase;
       }
       break;
