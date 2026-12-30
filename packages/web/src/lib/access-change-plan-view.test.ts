@@ -39,7 +39,8 @@ const counts = (over: Partial<PlanView['impact']['counts']> = {}): PlanView['imp
   ...over,
 });
 
-const pageDiff = (linkChange: 'enabled' | 'lowered' | 'disabled' | 'unchanged' = 'unchanged'): PlanView['diff'] => ({
+type PageDiff = Extract<PlanView['diff'], { kind: 'page-policy' }>;
+const pageDiff = (linkChange: PageDiff['linkShare']['change'] = 'unchanged'): PageDiff => ({
   kind: 'page-policy',
   pageId: ID,
   path: '/founders/',
@@ -174,11 +175,12 @@ describe('planConclusion (table C)', () => {
 
   it('adds the link share line, the approver and proposer lines and the hidden counts note', () => {
     setLocale('ja', { reload: false });
-    const level = m['edit.page_access.level_read']();
-    expect(conclude({ diff: pageDiff('enabled') }).lines).toContain(m['access_plan.link_enabled']({ level }));
-    expect(conclude({ diff: pageDiff('lowered') }).lines).toContain(m['access_plan.link_lowered']({ level }));
-    expect(conclude({ diff: pageDiff('disabled') }).lines).toContain(m['access_plan.link_disabled']());
-    expect(conclude({ diff: pageDiff('enabled') }).lines.join(' ')).not.toContain('Anyone with the link');
+    const level = m['access_plan.link_level_read']();
+    const counted = (change: PageDiff['linkShare']['change']) => conclude({ diff: pageDiff(change), counts: { usersGainingRead: 1 } }).lines;
+    expect(counted('enabled')).toContain(m['access_plan.link_enabled']({ level }));
+    expect(counted('lowered')).toContain(m['access_plan.link_lowered']({ level }));
+    expect(counted('disabled')).toContain(m['access_plan.link_disabled']());
+    expect(counted('enabled').join(' ')).not.toContain('Anyone with the link');
     expect(conclude({ risk: { approverLosesManage: false } }).lines).toContain(m['access_plan.approver_keeps']());
     expect(conclude({ risk: { approverLosesManage: true, proposerLosesManage: true } }, { actorIsProposer: false }).lines).toEqual(
       expect.arrayContaining([m['access_plan.approver_loses'](), m['access_plan.proposer_loses']()]),
@@ -202,6 +204,96 @@ describe('planConclusion (table C)', () => {
     expect(conclude({ counts: { usersGainingRead: 1, pageUserPairsGainingRead: 12, governedPageCount: 12 } }).headline).toBe(
       m['access_plan.concl_gaining_pages']({ people: people(1), pages: pages(12) }),
     );
+    // The page pairs include whoever came in by the link, so a change to the link names no number of pages.
+    expect(conclude({ diff: pageDiff('disabled'), counts: { usersLosingRead: 1, pageUserPairsLosingRead: 2, governedPageCount: 1 } }).headline).toBe(
+      m['access_plan.concl_losing']({ people: people(1) }),
+    );
+  });
+});
+
+describe.each(['ja', 'en'] as const)('link sharing in the conclusion and the confirmation (%s, AC-39)', (locale) => {
+  const word = (level: 'read' | 'comment' | 'edit') =>
+    (locale === 'ja' ? { read: '閲覧', comment: 'コメント', edit: '編集' } : { read: 'view', comment: 'comment on', edit: 'edit' })[level];
+  const link = (change: PageDiff['linkShare']['change'], before: 'read' | 'comment' | 'edit' | null, after: 'read' | 'comment' | 'edit' | null): PageDiff => ({
+    ...pageDiff(change),
+    policyState: { before: 'explicit', after: 'explicit' },
+    linkShare: { before, after, change, explanation: 'Anyone with the link' },
+  });
+
+  it.each([
+    ['enabled', null, 'read', 'warning', () => m['access_plan.link_enabled']({ level: word('read') })],
+    ['raised', 'read', 'edit', 'warning', () => m['access_plan.link_enabled']({ level: word('edit') })],
+    ['lowered', 'edit', 'comment', 'danger', () => m['access_plan.link_lowered']({ level: word('comment') })],
+    ['disabled', 'read', null, 'danger', () => m['access_plan.link_disabled']()],
+  ] as const)('heads a %s link with its own sentence when nobody else is counted', (change, before, after, tone, headline) => {
+    setLocale(locale, { reload: false });
+    const card = conclude({ diff: link(change, before, after), risk: { expands: true } });
+    expect(card).toMatchObject({ rule: 'C-12', tone, headline: headline() });
+    expect(card.lines).toEqual([m['access_plan.link_checked_on_approval']()]);
+  });
+
+  it('says so when other rows change too, and keeps the link line under a counted headline', () => {
+    setLocale(locale, { reload: false });
+    const diff = link('disabled', 'read', null);
+    const others = { ...diff, bindings: { before: [], after: [{ principalType: 'role' as const, principalId: ROLE, level: 'edit' as const }] } };
+    expect(conclude({ diff: others }).lines).toContain(m['access_plan.others_change']());
+    const counted = conclude({ diff, counts: { usersLosingRead: 1 } });
+    expect(counted.rule).toBe('C-7');
+    expect(counted.lines).toEqual(expect.arrayContaining([m['access_plan.link_disabled'](), m['access_plan.link_not_counted']()]));
+    const hidden = conclude({ diff, impact: { countsVisibility: 'admin-only' }, risk: { contracts: true } });
+    expect(hidden.rule).toBe('C-10');
+    expect(hidden.lines).toContain(m['access_plan.link_disabled']());
+    expect(hidden.lines).not.toContain(m['access_plan.link_not_counted']());
+  });
+
+  it('does not say the same people read when leaving the permissions above drops who came in by the link', () => {
+    setLocale(locale, { reload: false });
+    const diff: PageDiff = { ...link('unchanged', 'read', 'read'), policyState: { before: 'inherited', after: 'explicit' } };
+    for (const risk of [{}, { expands: true }, { contracts: true }]) {
+      const card = conclude({ diff, risk });
+      expect(card).toMatchObject({ tone: 'warning', headline: m['access_plan.link_may_close']() });
+      expect(card.lines).toContain(m['access_plan.link_not_counted']());
+    }
+    expect(conclude({ diff, risk: { contracts: true } }).lines).toContain(m['access_plan.also_contracts']());
+    expect(conclude({ diff: { ...diff, linkShare: { before: null, after: null, change: 'unchanged', explanation: null } } }).rule).toBe('C-11');
+  });
+
+  it('names the link and its level in the confirmation', () => {
+    setLocale(locale, { reload: false });
+    const sentence = (diff: PageDiff, required: 'scope-expands' | 'scope-contracts', over: ViewOptions = {}) =>
+      acknowledgementSentence([required], { view: view({ diff, ...over }), actorIsProposer: true });
+    const phrase = (phrases: string) => m['access_plan.ack_sentence']({ phrases });
+    const join = (parts: string[]) => (locale === 'ja' ? parts.join('と、') : new Intl.ListFormat('en').format(parts));
+
+    expect(sentence(link('enabled', null, 'comment'), 'scope-expands')).toBe(phrase(m['access_plan.ack_link']({ level: word('comment') })));
+    expect(sentence(link('raised', 'read', 'edit'), 'scope-expands', { counts: { usersGainingRead: 2 } })).toBe(
+      phrase(join([m['access_plan.ack_gain']({ people: m['access_plan.people']({ n: 2 }) }), m['access_plan.ack_link']({ level: word('edit') })])),
+    );
+    expect(sentence(link('disabled', 'read', null), 'scope-contracts')).toBe(phrase(m['access_plan.ack_link_disabled']()));
+    expect(sentence(link('lowered', 'edit', 'read'), 'scope-contracts', { counts: { usersLosingRead: 1 } })).toBe(
+      phrase(join([m['access_plan.ack_lose']({ people: m['access_plan.people_one']() }), m['access_plan.ack_link_lowered']({ level: word('read') })])),
+    );
+  });
+});
+
+describe('people who can no longer manage (AC-41)', () => {
+  it('adds their number to the counted conclusions and turns the gaining, unchanged and link ones red', () => {
+    setLocale('ja', { reload: false });
+    const line = m['access_plan.losing_manage']({ n: 2 });
+    const cases: Array<[ViewOptions, string, string]> = [
+      [{ counts: { usersLosingRead: 1, usersGainingRead: 1 } }, 'C-6', 'warning'],
+      [{ counts: { usersLosingRead: 1 } }, 'C-7', 'danger'],
+      [{ counts: { usersGainingRead: 1 } }, 'C-8', 'danger'],
+      [{ risk: { contracts: true } }, 'C-9', 'danger'],
+      [{ risk: { expands: true } }, 'C-9', 'danger'],
+      [{ diff: pageDiff('enabled') }, 'C-12', 'danger'],
+    ];
+    for (const [options, rule, tone] of cases) {
+      const card = conclude({ ...options, counts: { ...options.counts, usersLosingManage: 2 } });
+      expect(card).toMatchObject({ rule, tone });
+      expect(card.lines).toContain(line);
+    }
+    expect(conclude({ counts: { usersGainingRead: 1 } }).lines.join()).not.toContain(m['access_plan.losing_manage']({ n: 0 }));
   });
 });
 
@@ -228,7 +320,9 @@ describe('mergeBindingRows', () => {
     const gone = mergeBindingRows({ before: [{ principalType: 'user', principalId: USER, level: 'read' }], after: [] }, view());
     expect(gone[0].afterText).toBe(m['access_plan.unspecified']());
     const blocked = mergeBindingRows({ before: [], after: [{ principalType: 'user', principalId: USER, level: 'none' }] }, view());
-    expect(blocked[0]).toMatchObject({ direction: 'down', beforeText: m['access_plan.unspecified']() });
+    // No colour claims a direction when one side of a user row is "not set" (AC-41).
+    expect(blocked[0]).toMatchObject({ direction: 'changed', beforeText: m['access_plan.unspecified']() });
+    expect(gone[0].direction).toBe('changed');
   });
 });
 

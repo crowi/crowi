@@ -163,20 +163,23 @@ function readSentence(side: 'lose' | 'gain', people: number, pairs: number | nul
     : m['access_plan.concl_gaining_pages']({ people: who, pages: what });
 }
 
-/** A level name as it reads inside a sentence. */
-function spokenLevel(level: string | null): string {
-  const label = level === null ? '' : levelLabel(level);
-  return getLocale() === 'ja' ? label : label.toLowerCase();
+/** A link level as the verb of a sentence; a link never gives more than edit. */
+function linkLevelWord(level: LinkShare['after']): string {
+  if (level === 'edit') return m['access_plan.link_level_edit']();
+  if (level === 'comment') return m['access_plan.link_level_comment']();
+  return m['access_plan.link_level_read']();
 }
 
+const linkWidens = (link: LinkShare): boolean => link.change === 'enabled' || link.change === 'raised';
+
 export function linkShareLine(linkShare: LinkShare): string | null {
-  const spoken = spokenLevel(linkShare.after);
+  const level = linkLevelWord(linkShare.after);
   switch (linkShare.change) {
     case 'enabled':
     case 'raised':
-      return m['access_plan.link_enabled']({ level: spoken });
+      return m['access_plan.link_enabled']({ level });
     case 'lowered':
-      return m['access_plan.link_lowered']({ level: spoken });
+      return m['access_plan.link_lowered']({ level });
     case 'disabled':
       return m['access_plan.link_disabled']();
     default:
@@ -272,6 +275,26 @@ function stateConclusion({ plan, kind, view, now = new Date() }: ConclusionInput
   }
 }
 
+type PageDiff = Extract<AccessChangeDiff, { kind: 'page-policy' }>;
+
+/** Whether any row other than the link holder's changes. */
+function otherRowsChange({ bindings }: PageDiff): boolean {
+  const rows = (side: PageDiff['bindings']['before']): string =>
+    side
+      .filter((binding) => binding.principalType !== 'linkClaimant')
+      .map((binding) => `${binding.principalType}:${binding.principalId}:${binding.level}`)
+      .sort()
+      .join();
+  return rows(bindings.before) !== rows(bindings.after);
+}
+
+/** Leaving or joining the permissions above drops the record of who came in through a link, even one set up the same. */
+const claimsMayDrop = ({ policyState, linkShare }: PageDiff): boolean =>
+  policyState.before !== policyState.after && linkShare.before !== null && linkShare.change === 'unchanged';
+
+/** Whether the change can cut off or admit people who come in by a link: the counts of people leave them out, those of pages do not. */
+const linkHoldersAffected = (diff: PageDiff): boolean => diff.linkShare.change !== 'unchanged' || claimsMayDrop(diff);
+
 function effectConclusion({ kind, view }: ConclusionInput & { view: PlanView }): Conclusion {
   const { impact, risk } = view;
   const card = (rule: string, tone: Tone, headline: string, lines: string[] = []): Conclusion => ({ rule, tone, headline, lines });
@@ -280,7 +303,11 @@ function effectConclusion({ kind, view }: ConclusionInput & { view: PlanView }):
   if (!view.approvable) return card('C-4', 'warning', m['access_plan.concl_not_approvable'](), impact.blockers.map(blockerText));
   if (kind === 'role.create') return card('C-5', 'success', m['access_plan.concl_role_create'](), [m['access_plan.concl_role_create_next']()]);
 
-  const { usersLosingRead, usersGainingRead, pageUserPairsLosingRead, pageUserPairsGainingRead, governedPageCount } = impact.counts;
+  const { usersLosingRead, usersGainingRead, governedPageCount } = impact.counts;
+  // A page count worked out from pairs that include link holders would not belong to the people counted.
+  const mixed = view.diff.kind === 'page-policy' && linkHoldersAffected(view.diff);
+  const pageUserPairsLosingRead = mixed ? null : impact.counts.pageUserPairsLosingRead;
+  const pageUserPairsGainingRead = mixed ? null : impact.counts.pageUserPairsGainingRead;
   if (impact.countsVisibility === 'admin' && usersLosingRead !== null && usersGainingRead !== null) {
     if (usersLosingRead >= 1 && usersGainingRead >= 1)
       return card('C-6', 'warning', m['access_plan.concl_both']({ lose: peopleCount(usersLosingRead), gain: peopleCount(usersGainingRead) }));
@@ -300,6 +327,15 @@ function effectConclusion({ kind, view }: ConclusionInput & { view: PlanView }):
       );
   }
   if (impact.countsVisibility === 'admin') {
+    const page = view.diff.kind === 'page-policy' ? view.diff : null;
+    // Nobody counted reads more or less, yet the link may: the counts leave out whoever comes in through it.
+    const link = page && usersLosingRead === 0 && usersGainingRead === 0 ? linkShareLine(page.linkShare) : null;
+    if (page && link !== null)
+      return card('C-12', linkWidens(page.linkShare) ? 'warning' : 'danger', link, otherRowsChange(page) ? [m['access_plan.others_change']()] : []);
+    if (page && claimsMayDrop(page)) {
+      const lines = [...(risk.expands ? [m['access_plan.also_expands']()] : []), ...(risk.contracts ? [m['access_plan.also_contracts']()] : [])];
+      return card(risk.expands || risk.contracts ? 'C-9' : 'C-11', 'warning', m['access_plan.link_may_close'](), lines);
+    }
     if (risk.expands || risk.contracts) {
       const headline = risk.expands
         ? risk.contracts
@@ -316,22 +352,35 @@ function effectConclusion({ kind, view }: ConclusionInput & { view: PlanView }):
   return card('C-10', 'neutral', m['access_plan.concl_direction_none']());
 }
 
+/** The rows of table C that speak of numbers of people, or of their being the same people. */
+const PEOPLE_RULES = new Set(['C-6', 'C-7', 'C-8', 'C-9', 'C-11', 'C-12']);
+const LOSING_MANAGE_RULES = new Set(['C-6', 'C-7', 'C-8', 'C-9', 'C-12']);
+
 /** The one card of the screen: the first row of table C that applies, with the lines that complete its headline. */
 export function planConclusion(input: ConclusionInput): Conclusion {
   const { view, plan, actorIsProposer } = input;
   if (plan.state !== 'proposed' || !view) return stateConclusion(input);
   const conclusion = effectConclusion({ ...input, view });
+  const { rule } = conclusion;
+  let { tone } = conclusion;
   const lines = [...conclusion.lines];
   const { diff, risk, impact } = view;
   if (diff.kind === 'page-policy') {
     const link = linkShareLine(diff.linkShare);
-    if (link) lines.push(link);
+    if (link && rule !== 'C-12') lines.push(link);
+    if (linkHoldersAffected(diff) && PEOPLE_RULES.has(rule))
+      lines.push(rule === 'C-12' ? m['access_plan.link_checked_on_approval']() : m['access_plan.link_not_counted']());
+  }
+  const { usersLosingManage } = impact.counts;
+  if (usersLosingManage !== null && usersLosingManage >= 1 && LOSING_MANAGE_RULES.has(rule)) {
+    lines.push(m['access_plan.losing_manage']({ n: usersLosingManage }));
+    if (rule === 'C-8' || rule === 'C-9' || rule === 'C-12') tone = 'danger';
   }
   if (risk.approverLosesManage === false) lines.push(m['access_plan.approver_keeps']());
   if (risk.approverLosesManage === true) lines.push(m['access_plan.approver_loses']());
   if (risk.proposerLosesManage === true && !actorIsProposer) lines.push(m['access_plan.proposer_loses']());
-  if (impact.countsVisibility === 'admin-only' && conclusion.rule !== 'C-5') lines.push(m['access_plan.counts_admin_only']());
-  return { ...conclusion, lines };
+  if (impact.countsVisibility === 'admin-only' && rule !== 'C-5') lines.push(m['access_plan.counts_admin_only']());
+  return { rule, tone, headline: conclusion.headline, lines };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -348,7 +397,8 @@ export interface BindingRow {
   name: string;
   before: string | null;
   after: string | null;
-  direction: 'up' | 'down' | 'same';
+  /** `changed`: a user row that is missing on one side, where the row alone does not say whether it widens or narrows. */
+  direction: 'up' | 'down' | 'same' | 'changed';
   beforeText: string;
   afterText: string;
 }
@@ -378,12 +428,13 @@ export function mergeBindingRows(bindings: Bindings, names: Names): BindingRow[]
     .map(([key, row]) => {
       // A missing user binding is "not set" (the Roles decide), a missing Role or link binding grants nothing.
       const absentText = row.principalType === 'user' ? m['access_plan.unspecified']() : m['edit.page_access.level_none']();
-      const absentRank = row.principalType === 'user' ? 0.5 : 0;
-      const beforeRank = row.before === null ? absentRank : (RANK[row.before] ?? 0);
-      const afterRank = row.after === null ? absentRank : (RANK[row.after] ?? 0);
+      const beforeRank = row.before === null ? 0 : (RANK[row.before] ?? 0);
+      const afterRank = row.after === null ? 0 : (RANK[row.after] ?? 0);
       const beforeText = row.before === null ? absentText : levelLabel(row.before);
       const afterText = row.after === null ? absentText : levelLabel(row.after);
-      const direction: BindingRow['direction'] = beforeText === afterText ? 'same' : afterRank > beforeRank ? 'up' : 'down';
+      // While a user has no binding of their own, their Roles and `everyone` decide, so it cannot be ranked.
+      const unranked = row.principalType === 'user' && (row.before === null || row.after === null);
+      const direction: BindingRow['direction'] = beforeText === afterText ? 'same' : unranked ? 'changed' : afterRank > beforeRank ? 'up' : 'down';
       return { key, ...row, name: nameOf(row.principalType, row.principalId), direction, beforeText, afterText };
     })
     .sort((a, b) => group(a) - group(b) || a.name.localeCompare(b.name));
@@ -480,15 +531,20 @@ export function acknowledgementSentence(
   const { usersGainingRead, usersLosingRead } = impact.counts;
   const has = (id: AccessChangeAcknowledgement) => required.includes(id);
   const phrases: string[] = [];
+  const link = diff.kind === 'page-policy' ? diff.linkShare : null;
   if (has('scope-expands')) {
-    const link = diff.kind === 'page-policy' ? diff.linkShare : null;
-    if (usersGainingRead !== null && usersGainingRead >= 1) phrases.push(m['access_plan.ack_gain']({ people: peopleCount(usersGainingRead) }));
-    else if (link && (link.change === 'enabled' || link.change === 'raised')) phrases.push(m['access_plan.ack_link']({ level: spokenLevel(link.after) }));
-    else phrases.push(m['access_plan.ack_expands']());
+    const counted = usersGainingRead !== null && usersGainingRead >= 1;
+    const widens = link !== null && linkWidens(link);
+    if (counted) phrases.push(m['access_plan.ack_gain']({ people: peopleCount(usersGainingRead) }));
+    if (widens) phrases.push(m['access_plan.ack_link']({ level: linkLevelWord(link.after) }));
+    if (!counted && !widens) phrases.push(m['access_plan.ack_expands']());
   }
   if (has('scope-contracts')) {
-    if (usersLosingRead !== null && usersLosingRead >= 1) phrases.push(m['access_plan.ack_lose']({ people: peopleCount(usersLosingRead) }));
-    else phrases.push(m['access_plan.ack_contracts']());
+    const counted = usersLosingRead !== null && usersLosingRead >= 1;
+    if (counted) phrases.push(m['access_plan.ack_lose']({ people: peopleCount(usersLosingRead) }));
+    if (link?.change === 'disabled') phrases.push(m['access_plan.ack_link_disabled']());
+    else if (link?.change === 'lowered') phrases.push(m['access_plan.ack_link_lowered']({ level: linkLevelWord(link.after) }));
+    else if (!counted) phrases.push(m['access_plan.ack_contracts']());
   }
   if (has('approver-loses-manage')) phrases.push(m['access_plan.ack_approver_loses_manage']());
   if (has('proposer-loses-manage')) {

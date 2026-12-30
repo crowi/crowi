@@ -419,7 +419,8 @@ describe('AccessChangePlanReview review and approval', () => {
     const first = mount();
     const gain = m['access_plan.ack_gain']({ people: m['access_plan.people']({ n: 2 }) });
     const lose = m['access_plan.ack_lose']({ people: m['access_plan.people_one']() });
-    const phrases = [gain, lose, m['access_plan.ack_approver_loses_manage']()].join('と、');
+    const link = m['access_plan.ack_link']({ level: m['access_plan.link_level_read']() });
+    const phrases = [gain, link, lose, m['access_plan.ack_approver_loses_manage']()].join('と、');
     expect(await screen.findByLabelText(ackText(phrases))).toBeTruthy();
     first.unmount();
 

@@ -33,8 +33,9 @@ import {
   projectAccessChangePlan,
   projectEvaluation,
   viewOfEvaluation,
-  hmacHex,
+  witnessRuleOf,
 } from './access-change-plans';
+import { hmacHex, peopleKeyOf } from './access-change-digest';
 import { touchProposalNotification } from './access-change-notification';
 import type { AccessChangePrincipal } from './access-change-plans';
 import { readExecutionOperation, readPlanCommand, readPlanIntent, reevaluateAccessChange, settlePlanFromOperation } from './access-change-execution';
@@ -125,6 +126,10 @@ function reviewDigestOf(input: {
     }),
   );
 }
+
+/** HMAC of what `principal` is shown of an evaluation; an approval whose re-evaluation differs from its review is refused. */
+const comparisonOf = (evaluation: AccessChangeEvaluation, principal: AccessChangePrincipal): string =>
+  hmacHex(comparisonKey(evaluation, witnessRuleOf(principal)));
 
 const sameSet = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && new Set(a).size === a.length && b.every((x) => a.includes(x));
 
@@ -224,7 +229,13 @@ export async function reviewAccessChange(
       approverId: principal.userId,
       digest: plan.digest,
       reviewDigest,
-      evidence: { requiredAcknowledgements: acknowledgements },
+      // What the approver was shown: the comparison for their own reader class (not the proposer's), and, when they
+      // saw numbers of people, those numbers alone for the check before execution.
+      evidence: {
+        requiredAcknowledgements: acknowledgements,
+        comparison: comparisonOf(evaluation, principal),
+        people: principal.admin ? peopleKeyOf(evaluation.impact.counts) : null,
+      },
       impact: evaluation.impact as unknown as Record<string, unknown>,
       risk,
       evaluatedAt: new Date(evaluation.impact.evaluatedAt),
@@ -682,6 +693,8 @@ export async function approveAccessChange(
   if (result.kind !== 'ok') return refusalForReevaluation(crowi, plan, result, now);
   const { evaluation, evidence } = result;
   if (!evaluation.hasChanges) return refuse('NO_CHANGES', { planId: hex(plan._id) });
+  // The stored proposal tolerates changed counts, so what this approver saw is checked against their own review.
+  if (asRecord(review.evidence)?.comparison !== comparisonOf(evaluation, principal)) return refuse('REVIEW_STALE', { planId: hex(plan._id) });
 
   // What the approver confirms is what the review they read required. Self-loss is not worked out again here: a path to
   // MANAGE that changed since is met by the command itself, which asks for the confirmation this approval did not give.

@@ -922,7 +922,7 @@ export const stripPaths = (diff: AccessChangeDiff): unknown => {
  * non-admin plan the counts are null and expands / contracts are the membership-blind ones, so a change to what the
  * proposer was never shown cannot make two evaluations differ.
  */
-export function comparisonProjection(evaluation: AccessChangeEvaluation, witnessRule: WitnessRule): unknown {
+export function comparisonProjection(evaluation: AccessChangeEvaluation, witnessRule: WitnessRule) {
   const adminView = witnessRule === 'any';
   const { impact, risk } = evaluation;
   return {
@@ -951,9 +951,16 @@ export function comparisonProjection(evaluation: AccessChangeEvaluation, witness
 export const comparisonKey = (evaluation: AccessChangeEvaluation, witnessRule: WitnessRule): string =>
   canonicalJson(comparisonProjection(evaluation, witnessRule));
 
+/** The comparison projection without the counts, which change as Pages and members are added under the target. */
+const proposalKey = (evaluation: AccessChangeEvaluation, witnessRule: WitnessRule): string => {
+  const { impact, ...rest } = comparisonProjection(evaluation, witnessRule);
+  const { counts: _counts, ...shown } = impact;
+  return canonicalJson({ ...rest, impact: shown });
+};
+
 /**
- * R-7 "re-evaluation match": a stored proposal and a fresh evaluation are the same when their comparison projections
- * are equal. A fresh evaluation that now breaks the manager guard is told apart from a plain difference. Both sides
+ * R-7 "re-evaluation match": a stored proposal and a fresh evaluation are the same when their comparison projections,
+ * counts aside, are equal. A fresh evaluation that now breaks the manager guard is told apart from a plain difference. Both sides
  * are projected for the stored plan's `witnessRule`, never for whoever happens to be looking.
  */
 export function compareAccessChangeEvidence(
@@ -961,7 +968,7 @@ export function compareAccessChangeEvidence(
   reevaluation: AccessChangeEvaluation,
 ): 'same' | 'manager-guard' | 'different' {
   if (reevaluation.guard.violations.length > 0 && stored.evaluation.guard.violations.length === 0) return 'manager-guard';
-  return comparisonKey(stored.evaluation, stored.witnessRule) === comparisonKey(reevaluation, stored.witnessRule) ? 'same' : 'different';
+  return proposalKey(stored.evaluation, stored.witnessRule) === proposalKey(reevaluation, stored.witnessRule) ? 'same' : 'different';
 }
 
 // ---------------------------------------------------------------------------------------------
