@@ -44,6 +44,9 @@ export type PageSiteUpdate<K extends PageWriteSiteKey> = {
 
 export type PageSiteFilter = Readonly<Record<string, unknown>>;
 
+/** One conditional `updateOne` of a batch. */
+export type PageSiteBulkOperation<K extends PageWriteSiteKey> = { readonly filter: PageSiteFilter; readonly update: PageSiteUpdate<K> };
+
 export interface PageSiteFindOneAndUpdateOptions {
   returnDocument: 'after' | 'before';
 }
@@ -57,6 +60,8 @@ export interface SanctionedPageWriter<K extends PageWriteSiteKey = PageWriteSite
   readonly key: K;
   updateOne(crowi: Crowi, filter: PageSiteFilter, update: PageSiteUpdate<K>): Promise<mongo.UpdateResult>;
   findOneAndUpdate(crowi: Crowi, filter: PageSiteFilter, update: PageSiteUpdate<K>, options: PageSiteFindOneAndUpdateOptions): Promise<PageDocument | null>;
+  /** The same conditional `updateOne`s in one unordered `bulkWrite`. Every element is checked before any is sent. */
+  bulkUpdateOne(crowi: Crowi, operations: readonly PageSiteBulkOperation<K>[]): Promise<mongo.BulkWriteResult>;
   /**
    * Delete one exact row. Only a key whose profile declares `deleteOne` may use it, and only with a filter that names
    * the row by a single ObjectId `_id`, pins `historyTransition: null` and pins exactly one form of the access
@@ -143,6 +148,14 @@ export function acquirePageWriteSite<K extends PageWriteSiteKey>(key: K): Sancti
       const Page = resolveRawPageModel(crowi);
       assertUpdateWithinProfile(profile, update);
       return Page.findOneAndUpdate(filter as Record<string, unknown>, update as Record<string, unknown>, { returnDocument: options.returnDocument }).exec();
+    },
+    async bulkUpdateOne(crowi: Crowi, operations: readonly PageSiteBulkOperation<K>[]) {
+      const Page = resolveRawPageModel(crowi);
+      for (const { update } of operations) assertUpdateWithinProfile(profile, update);
+      return Page.bulkWrite(
+        operations.map(({ filter, update }) => ({ updateOne: { filter: filter as Record<string, unknown>, update: update as Record<string, unknown> } })),
+        { ordered: false },
+      );
     },
     async deleteOne(crowi: Crowi, filter: PageSiteFilter) {
       if (profile.deleteOne !== 'exact-identity') throw new PageWriteBoundaryError('profile-violation');
