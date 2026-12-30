@@ -39,6 +39,7 @@ import {
   type WitnessRule,
 } from './access-change-impact';
 import { isTopPagePath } from './anchor-resolver';
+import { createProposalNotification } from './access-change-notification';
 import { computeAccessChangeCapabilities, projectAccessChangeExecution, readExecutionOperation, readPlanCommand } from './access-change-execution';
 import { loadLivePageEvidence, readInheritedFrom } from './inherited-from';
 import { readPrincipalNames } from './active-roles';
@@ -129,7 +130,7 @@ export interface AccessChangeProposeRequest {
   previewDigest?: string;
 }
 
-const isPageCommand = <T extends { kind: string }>(command: T): command is Extract<T, { kind: 'page-policy.replace' | 'page-policy.inherit' }> =>
+export const isPageCommand = <T extends { kind: string }>(command: T): command is Extract<T, { kind: 'page-policy.replace' | 'page-policy.inherit' }> =>
   command.kind === 'page-policy.replace' || command.kind === 'page-policy.inherit';
 
 const PAGE_SCOPES: readonly Scope[] = ['page-access:propose', 'pages:read'];
@@ -665,6 +666,8 @@ export async function proposeAccessChange(
     const winner = await readAccessChangePlanByCreationKey(crowi, lookup);
     return winner ? replayOf(crowi, principal, winner, fingerprint) : refuse('AUTHORIZATION_UNAVAILABLE');
   }
+  // A proposal made on the Web is already in front of its proposer.
+  if (principal.credential.kind !== 'web') await createProposalNotification(crowi, doc);
   return projectAccessChangePlan(crowi, principal, doc, { now, replay: false });
 }
 

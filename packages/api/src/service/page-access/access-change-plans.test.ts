@@ -147,6 +147,63 @@ describe('access change plans (service)', () => {
     });
   });
 
+  describe('the notification of a proposal', () => {
+    const notifications = () => collectionOf('notifications');
+    const roleCreate = (): AccessChangeCommand => ({ kind: 'role.create', values: { displayName: `notified role ${seq++}` } });
+    const tokenPrincipal = (userId: Types.ObjectId, kind: 'pat' | 'oauth' = 'pat') => principal(userId, { admin: true, credential: { kind, scopes: [] } });
+
+    afterEach(async () => {
+      await notifications().deleteMany({});
+    });
+
+    it('gives the proposer one row for a token proposal, a restore included, and none for a Web one or a replay', async () => {
+      const admin = await makeUser(crowi);
+      const k = key();
+      const command = roleCreate();
+      const stored = planOf(await proposeAccessChange(crowi, tokenPrincipal(admin._id), { command }, k));
+      planOf(await proposeAccessChange(crowi, tokenPrincipal(admin._id), { command }, k));
+      const restored = planOf(
+        await proposeAccessChange(crowi, tokenPrincipal(admin._id, 'oauth'), { command: roleCreate() }, key(), { restoreOfOperationId: hexOf(newId()) }),
+      );
+      planOf(await proposeAccessChange(crowi, principal(admin._id, { admin: true }), { command: roleCreate() }, key()));
+
+      const rows = await notifications().find({}).sort({ createdAt: 1 }).toArray();
+      expect(rows.map((row) => String(row.target))).toEqual([stored.planId, restored.planId]);
+      expect(rows[0]).toMatchObject({ user: admin._id, targetModel: 'AccessChangePlan', action: 'ACCESS_CHANGE', status: 'UNREAD', activities: [] });
+      expect((rows[0].createdAt as Date).toISOString()).toBe(stored.createdAt);
+    });
+
+    it('makes one row when the same proposal is sent twice at once', async () => {
+      const admin = await makeUser(crowi);
+      const k = key();
+      const command = roleCreate();
+      const results = await Promise.all([1, 2].map(() => proposeAccessChange(crowi, tokenPrincipal(admin._id), { command }, k)));
+      expect(results.filter(isPlan).length).toBeGreaterThanOrEqual(1);
+      expect(await notifications().countDocuments({})).toBe(1);
+    });
+
+    it('stores the proposal when the row cannot be created, and never calls a notifier', async () => {
+      const admin = await makeUser(crowi);
+      const send = jest.fn().mockResolvedValue(undefined);
+      const host = crowi as unknown as { pluginRegistries?: unknown };
+      const registries = host.pluginRegistries;
+      host.pluginRegistries = { active: { notifiers: [{ send }] } };
+      try {
+        planOf(await proposeAccessChange(crowi, tokenPrincipal(admin._id), { command: roleCreate() }, key()));
+        expect(await notifications().countDocuments({})).toBe(1);
+
+        jest.spyOn(crowi.model('Notification'), 'createForAccessChange').mockRejectedValue(new Error('insert failed'));
+        const stored = planOf(await proposeAccessChange(crowi, tokenPrincipal(admin._id), { command: roleCreate() }, key()));
+        expect(stored.state).toBe('proposed');
+        expect(await plans().countDocuments({})).toBe(2);
+        expect(await notifications().countDocuments({})).toBe(1);
+        expect(send).not.toHaveBeenCalled();
+      } finally {
+        host.pluginRegistries = registries;
+      }
+    });
+  });
+
   describe('replay and idempotency (AC-05)', () => {
     it('returns the stored plan for the same key after the world changed, and refuses another request with the key', async () => {
       const alice = await makeUser(crowi);

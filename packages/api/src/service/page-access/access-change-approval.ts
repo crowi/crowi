@@ -35,6 +35,7 @@ import {
   viewOfEvaluation,
   hmacHex,
 } from './access-change-plans';
+import { touchProposalNotification } from './access-change-notification';
 import type { AccessChangePrincipal } from './access-change-plans';
 import { readExecutionOperation, readPlanCommand, readPlanIntent, reevaluateAccessChange, settlePlanFromOperation } from './access-change-execution';
 import { comparisonKey, isPageIntent } from './access-change-impact';
@@ -170,7 +171,7 @@ async function refusalForReevaluation(
       return refuse(command.kind === 'page-policy.replace' || command.kind === 'page-policy.inherit' ? 'PAGE_NOT_GRANTED' : 'ADMIN_REQUIRED');
     }
     case 'stale':
-      await staleAccessChangePlan(crowi, { planId: plan._id, digest: plan.digest, reason: result.reason, now });
+      if (await staleAccessChangePlan(crowi, { planId: plan._id, digest: plan.digest, reason: result.reason, now })) touchProposalNotification(crowi, plan);
       if (result.reason === 'no-actionable-manager') return refuse('NO_ACTIONABLE_MANAGER', { blockers: result.blockers ?? [] });
       return refuse('PLAN_STALE', { planId: hex(plan._id) });
   }
@@ -282,6 +283,7 @@ export async function rejectAccessChange(
     const current = await readAccessChangePlan(crowi, plan._id);
     return (current && (await refusalForState(crowi, current, now))) || refuse('PLAN_STALE', { planId: hex(plan._id) });
   }
+  touchProposalNotification(crowi, plan);
   return { planId: hex(plan._id), state: 'rejected' };
 }
 
@@ -737,6 +739,8 @@ export async function approveAccessChange(
     if (current.execution) return statusOf(crowi, principal, plan._id);
     return (await refusalForState(crowi, current, await readPrimaryServerTime(crowi))) ?? refuse('REVIEW_STALE', { planId: hex(plan._id) });
   }
+
+  touchProposalNotification(crowi, plan);
 
   // (d)-(g)
   const fixed = await readAccessChangePlan(crowi, plan._id);

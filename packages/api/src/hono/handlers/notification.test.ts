@@ -1,9 +1,29 @@
+import { ALL_SCOPES, type AccessChangeCommand } from '@crowi/api-contract';
 import { Types } from 'mongoose';
 import request from 'supertest';
 
 import type { ActivityDocument } from 'src/models/activity';
 import type { NotificationDocument } from 'src/models/notification';
+import { readAccessChangePlan } from 'src/models/access-change-plan';
+import { createAdminAuthorizationDispatcher } from 'src/service/page-access/admin-operations';
+import { approveAccessChange, rejectAccessChange, reviewAccessChange } from 'src/service/page-access/access-change-approval';
+import * as accessChangeExecution from 'src/service/page-access/access-change-execution';
+import { type AccessChangePrincipal, AccessChangeRefusal, proposeAccessChange } from 'src/service/page-access/access-change-plans';
+import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import * as authorizationRead from 'src/service/page-authorization-read';
+import {
+  binding,
+  clearCollections,
+  collectionOf,
+  hexOf,
+  joinRole,
+  makeRole,
+  makeUser,
+  newId,
+  pageUnder,
+  publishPolicy,
+  resetNonRootPolicies,
+} from 'src/test/authorization-fixtures';
 import { type MongoOp, projectionOf, recordMongoOps } from 'src/test/mongo-ops';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser, createPageViaApi } from 'src/test/test-helpers';
@@ -74,6 +94,29 @@ const seedNotification = async (params: {
 };
 
 const REDACTED_TARGET = { _id: '', path: '', status: null };
+
+let planSeq = 0;
+const planKey = () => `notification-plan-${Date.now().toString(36)}-${planSeq++}-xxxxxxxx`;
+
+const webPrincipal = (userId: Types.ObjectId): AccessChangePrincipal => ({
+  userId,
+  admin: true,
+  scopes: ALL_SCOPES,
+  credential: { kind: 'web', scopes: [] },
+});
+
+/** A proposal a token made, so it gets a notification row. */
+const proposeByToken = async (userId: Types.ObjectId, command: AccessChangeCommand) => {
+  const result = await proposeAccessChange(crowi, { ...webPrincipal(userId), credential: { kind: 'pat', scopes: [] } }, { command }, planKey());
+  if (result instanceof AccessChangeRefusal) throw new Error(`refused: ${result.code}`);
+  return result;
+};
+
+const planDocOf = async (planId: string) => {
+  const doc = await readAccessChangePlan(crowi, new Types.ObjectId(planId));
+  if (!doc) throw new Error('no plan');
+  return doc;
+};
 
 describe('Routes /api/notifications (Hono)', () => {
   const PATH_PREFIX = '/hono-notification-test/';
@@ -510,6 +553,171 @@ describe('Routes /api/notifications (Hono)', () => {
       const otherRes = await request(app).get('/api/notifications/status').set(authHeaders(actorToken));
       expect(otherRes.status).toBe(200);
       expect(otherRes.body).toEqual({ count: 1 });
+    });
+  });
+
+  describe('permission-change proposals', () => {
+    let admin: { _id: Types.ObjectId };
+    let adminToken: string;
+
+    beforeAll(async () => {
+      const created = await createTestUser({ name: 'Notif Admin', username: 'honoNotifAdmin', email: 'hono-notif-admin@example.com' });
+      admin = created.user;
+      adminToken = created.accessToken;
+    });
+
+    beforeEach(async () => {
+      setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+      await crowi.model('User').collection.updateOne({ _id: admin._id }, { $set: { admin: true } });
+    });
+
+    afterEach(async () => {
+      setRequestAuthorityForTests(crowi, null);
+      await clearCollections('accesschangeplans', 'authorizationoperations', 'userauthorizationstates', 'rolememberships');
+      await collectionOf('pages').deleteMany({ path: { $regex: '^/authz-notif' } });
+      await collectionOf('roles').deleteMany({ normalizedName: { $ne: 'everyone' } });
+      await collectionOf('notifications').deleteMany({ user: admin._id });
+      await resetNonRootPolicies();
+    });
+
+    const roleCreate = (displayName = `notif role ${planSeq++}`): AccessChangeCommand => ({ kind: 'role.create', values: { displayName } });
+    const list = async (query: Record<string, string> = { includeAccessChanges: 'true' }) => {
+      const res = await request(app).get('/api/notifications').set(authHeaders(adminToken)).query(query);
+      expect(res.status).toBe(200);
+      return res.body.notifications;
+    };
+    const count = async (query: Record<string, string> = { includeAccessChanges: 'true' }) => {
+      const res = await request(app).get('/api/notifications/status').set(authHeaders(adminToken)).query(query);
+      expect(res.status).toBe(200);
+      return res.body.count;
+    };
+
+    it('leaves proposals out of the list and the count unless asked for, and refuses another value', async () => {
+      await proposeByToken(admin._id, roleCreate());
+
+      expect(await list({})).toEqual([]);
+      expect(await list({ includeAccessChanges: 'false' })).toEqual([]);
+      expect(await count({})).toBe(0);
+      expect(await list()).toHaveLength(1);
+      expect(await count()).toBe(1);
+      expect((await request(app).get('/api/notifications').set(authHeaders(adminToken)).query({ includeAccessChanges: 'yes' })).status).toBe(400);
+    });
+
+    it('pages over the rows the caller gets, without the proposals it did not ask for', async () => {
+      const page = await createPageViaApi(adminToken, `${PATH_PREFIX}mixed`, '# mixed');
+      await seedNotification({ recipient: admin._id, actor: actor._id, pageId: page._id, createdAt: new Date(Date.now() - 60_000) });
+      await proposeByToken(admin._id, roleCreate());
+
+      expect((await list({ limit: '1' })).map((n: { action: string }) => n.action)).toEqual(['COMMENT']);
+      expect((await list({ limit: '1', includeAccessChanges: 'true' })).map((n: { action: string }) => n.action)).toEqual(['ACCESS_CHANGE']);
+      expect(await count()).toBe(2);
+      expect(await count({})).toBe(1);
+    });
+
+    it('describes a proposal row, hides Role and member names from someone no longer an admin, and opens it the same way', async () => {
+      const roleName = `notif named ${planSeq++}`;
+      const roleId = await makeRole(crowi);
+      const member = await makeUser(crowi);
+      const gone = await makeUser(crowi);
+      const created = await proposeByToken(admin._id, roleCreate(roleName));
+      await proposeByToken(admin._id, { kind: 'membership.add', roleId: hexOf(roleId), userId: hexOf(member._id) });
+      await joinRole(crowi, roleId, gone._id);
+      await proposeByToken(admin._id, { kind: 'membership.remove', roleId: hexOf(roleId), userId: hexOf(gone._id) });
+      await collectionOf('users').updateOne({ _id: gone._id }, { $set: { status: crowi.model('User').STATUS_DELETED } });
+
+      const [removed, added, role] = await list();
+      expect(role).toMatchObject({ targetModel: 'AccessChangePlan', action: 'ACCESS_CHANGE', status: 'UNREAD', target: REDACTED_TARGET, actionUsers: [] });
+      expect(role.accessChange).toEqual({
+        planId: created.planId,
+        kind: 'role.create',
+        state: 'proposed',
+        expiresAt: created.expiresAt,
+        path: null,
+        roleName,
+        userName: null,
+        userDeleted: false,
+      });
+      expect(added.accessChange).toMatchObject({ kind: 'membership.add', roleName: expect.any(String), userName: expect.any(String), userDeleted: false });
+      expect(removed.accessChange).toMatchObject({ kind: 'membership.remove', userName: null, userDeleted: true });
+
+      await crowi.model('User').collection.updateOne({ _id: admin._id }, { $set: { admin: false } });
+      const hidden = await list();
+      expect(hidden).toHaveLength(3);
+      for (const row of hidden) expect(row.accessChange).toMatchObject({ path: null, roleName: null, userName: null, userDeleted: false });
+
+      const opened = await request(app).post(`/api/notifications/${role._id}/open`).set(authHeaders(adminToken));
+      expect(opened.status).toBe(200);
+      expect(opened.body.notification.status).toBe('OPENED');
+      expect(opened.body.notification.accessChange).toMatchObject({ planId: created.planId, roleName: null });
+    });
+
+    it('names a page only to a reader who may read it now, and lists the row even when the decision fails', async () => {
+      const pageId = newId();
+      const path = `/authz-notif-${planSeq++}`;
+      const head = await publishPolicy(crowi, [binding('user', admin._id, 'manage'), binding('linkClaimant', '*', 'read')], {
+        kind: 'page',
+        anchorPageId: pageId,
+      });
+      await pageUnder(head, { _id: pageId, path });
+      await proposeByToken(admin._id, {
+        kind: 'page-policy.replace',
+        pageId: hexOf(pageId),
+        bindings: [{ principalType: 'user', principalId: hexOf(admin._id), level: 'manage' }],
+      });
+      expect((await list())[0].accessChange).toMatchObject({ kind: 'page-policy.replace', path });
+
+      const decision = jest.spyOn(authorizationRead, 'authorizePageRead').mockResolvedValue('deny-hidden');
+      expect((await list())[0].accessChange).toMatchObject({ path: null });
+      decision.mockRejectedValue(new Error('authorization unavailable'));
+      expect((await list())[0].accessChange).toMatchObject({ kind: 'page-policy.replace', path: null, state: 'proposed' });
+    });
+
+    it('counts a proposal only while it waits for approval', async () => {
+      const plan = await proposeByToken(admin._id, roleCreate());
+      const row = { _id: new Types.ObjectId(plan.planId) };
+      expect(await count()).toBe(1);
+      for (const state of ['executing', 'completed', 'failed', 'rejected', 'stale', 'expired']) {
+        await collectionOf('accesschangeplans').updateOne(row, { $set: { state } });
+        expect([state, await count()]).toEqual([state, 0]);
+      }
+      // Past its expiry but never written as expired.
+      await collectionOf('accesschangeplans').updateOne(row, { $set: { state: 'proposed', expiresAt: new Date(Date.now() - 1000) } });
+      expect(await count()).toBe(0);
+      const [listed] = await list();
+      expect(listed.accessChange.state).toBe('expired');
+    });
+
+    it('ticks the proposer when a proposal is approved, rejected or turns stale', async () => {
+      const dispatcher = createAdminAuthorizationDispatcher(crowi, { invalidationPublisher: async () => undefined });
+      const rejected = await proposeByToken(admin._id, roleCreate());
+      const approved = await proposeByToken(admin._id, roleCreate());
+      const stale = await proposeByToken(admin._id, roleCreate());
+      const emit = jest.spyOn(crowi.event('Notification'), 'emit');
+      const ticked = () => emit.mock.calls.some(([name, user]) => name === 'update' && String(user) === String(admin._id));
+
+      expect(await rejectAccessChange(crowi, webPrincipal(admin._id), await planDocOf(rejected.planId), { digest: rejected.digest })).toMatchObject({
+        state: 'rejected',
+      });
+      expect(ticked()).toBe(true);
+
+      const reviewed = await reviewAccessChange(crowi, webPrincipal(admin._id), await planDocOf(approved.planId));
+      if (reviewed instanceof AccessChangeRefusal) throw new Error(`refused: ${reviewed.code}`);
+      emit.mockClear();
+      const result = await approveAccessChange(
+        crowi,
+        webPrincipal(admin._id),
+        await planDocOf(approved.planId),
+        { digest: reviewed.digest, reviewId: reviewed.reviewId, acknowledgements: reviewed.requiredAcknowledgements },
+        dispatcher,
+      );
+      expect(result).not.toBeInstanceOf(AccessChangeRefusal);
+      expect(ticked()).toBe(true);
+
+      emit.mockClear();
+      jest.spyOn(accessChangeExecution, 'reevaluateAccessChange').mockResolvedValue({ kind: 'stale', reason: 'evidence-changed' });
+      expect(await reviewAccessChange(crowi, webPrincipal(admin._id), await planDocOf(stale.planId))).toMatchObject({ code: 'PLAN_STALE' });
+      expect(ticked()).toBe(true);
+      expect(await count()).toBe(0);
     });
   });
 });
