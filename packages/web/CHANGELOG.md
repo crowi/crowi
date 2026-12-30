@@ -1,5 +1,14 @@
 # @crowi/web
 
+## 2.0.8
+
+### Patch Changes
+
+- c564f4a: HTML artifacts are now served with instructions to the browser not to open WebRTC connections and not to look up the hosts of links in advance; a browser that does not support them ignores them. The guide now says that the sandbox makes it harder for an artifact to send data elsewhere, not that it prevents it, and the admin screen no longer describes artifacts without Google Fonts as fully offline.
+- 5d3e4b7: The device sign-in screen now shows the code and the account you are signed in with, and tells you to authorize only a sign-in you started yourself.
+- Updated dependencies [8e5d68a]
+  - @crowi/api-contract@2.0.8
+
 ## 2.0.7
 
 ### Patch Changes

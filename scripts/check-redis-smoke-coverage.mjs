@@ -4,13 +4,41 @@
 // failing on its own partial set (see packages/api/src/test/global-teardown.js),
 // and this checks that the shards together ran every category.
 //
-// Usage: node scripts/check-redis-smoke-coverage.mjs <expected shard count> <coverage file>...
+// A re-run of the failed jobs leaves the shards that passed alone, so their
+// artifacts keep the number of the attempt they ran in; each shard counts with
+// its newest one.
+//
+// Usage: node scripts/check-redis-smoke-coverage.mjs <expected shard count> <shards root>
+// with each artifact downloaded to <shards root>/flake-report-<run id>-<attempt>-shard-<n>.
 
-import { readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import path from 'node:path'
 
 const require = createRequire(import.meta.url)
 const { REDIS_SMOKE_CATEGORIES } = require('../packages/api/src/test/redis-smoke-sentinel.js')
+
+/** The artifact directory of each shard's newest attempt, in shard order. */
+export function newestShardDirs(names) {
+  const newest = new Map()
+  for (const name of names) {
+    const match = /^flake-report-\d+-(\d+)-shard-(\d+)$/.exec(name)
+    if (!match) continue
+    const attempt = Number(match[1])
+    const shard = Number(match[2])
+    if (!newest.has(shard) || newest.get(shard).attempt < attempt) newest.set(shard, { attempt, name })
+  }
+  return [...newest.entries()].sort(([a], [b]) => a - b).map(([, { name }]) => name)
+}
+
+function coverageFiles(root) {
+  if (!existsSync(root)) return []
+  return newestShardDirs(readdirSync(root)).flatMap((dir) =>
+    readdirSync(path.join(root, dir))
+      .filter((file) => /^crowi-redis-smoke-coverage\..*\.json$/.test(file))
+      .map((file) => path.join(root, dir, file)),
+  )
+}
 
 /** Returns the error to report, or null when the shards together ran every category. */
 export function checkCoverage({ expectedShards, files, categories = REDIS_SMOKE_CATEGORIES, read = (file) => readFileSync(file, 'utf8') }) {
@@ -34,7 +62,8 @@ export function checkCoverage({ expectedShards, files, categories = REDIS_SMOKE_
 }
 
 if (import.meta.main) {
-  const [expected, ...files] = process.argv.slice(2)
+  const [expected, root] = process.argv.slice(2)
+  const files = coverageFiles(root)
   const error = checkCoverage({ expectedShards: Number(expected), files })
   if (error) {
     process.stderr.write(`[redis-smoke-coverage] ${error}\n`)

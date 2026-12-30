@@ -1,6 +1,6 @@
 'use client';
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getLocale, setLocale, locales, type Locale } from '@paraglide/runtime.js';
 import type { Theme, UpdatePasswordRequest, UpdateProfileRequest } from '@crowi/api-contract';
 import { apiClient } from './api-client';
@@ -12,6 +12,15 @@ function profileLangToLocale(lang: string | undefined | null): Locale | null {
   if (locales.includes(lower as Locale)) return lower as Locale;
   const base = lower.split('-')[0];
   return locales.includes(base as Locale) ? (base as Locale) : null;
+}
+
+/**
+ * The viewer's own name and picture are embedded in most responses (the
+ * signed-in user, pages, comments, member lists, ...), so a change to them
+ * makes the whole cache stale. Only the queries on screen refetch now.
+ */
+function invalidateOwnIdentity(queryClient: QueryClient): void {
+  queryClient.invalidateQueries();
 }
 
 /**
@@ -57,7 +66,7 @@ export function useUpdateProfile() {
       throw new Error('Failed to update profile');
     },
     onSuccess: (_, variables) => {
-      queryClient.invalidateQueries({ queryKey: ['profile'] });
+      invalidateOwnIdentity(queryClient);
       const target = profileLangToLocale(variables.userForm?.lang);
       if (target && target !== getLocale()) {
         // Reloads the page so Server Components re-render in the new locale.
@@ -111,7 +120,7 @@ export function useUploadPicture() {
       throw new Error('Failed to upload picture');
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['profile'] });
+      invalidateOwnIdentity(queryClient);
     },
   });
 }
@@ -132,7 +141,7 @@ export function useDeletePicture() {
       throw new Error('Failed to delete picture');
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['profile'] });
+      invalidateOwnIdentity(queryClient);
     },
   });
 }
