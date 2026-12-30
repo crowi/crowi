@@ -1,4 +1,5 @@
 import { z } from '@hono/zod-openapi';
+import { AccessChangeCommandSchema, AccessChangePlanStateSchema } from './access-change-plans';
 import { WsCredentialRefSchema } from './collab';
 import { PageSchema, PagerSchema } from './page';
 import { UserPublicSchema } from './user-public';
@@ -20,9 +21,16 @@ export type NotificationStatus = z.infer<typeof NotificationStatusSchema>;
 // UPDATE is fanned out to watchers on a page body revision
 // (feature-page-update-notification).
 // FEED (new pages of a saved feed) and FEED_PAUSED (its Slack delivery stopped) target a Feed.
+// ACCESS_CHANGE tells a proposer that a permission change waits for approval; only a caller that asks with
+// `includeAccessChanges` ever receives it.
 const PageNotificationActionSchema = z.enum(['COMMENT', 'LIKE', 'MENTION', 'UPDATE']);
 const FeedNotificationActionSchema = z.enum(['FEED', 'FEED_PAUSED']);
-export const NotificationActionSchema = z.enum([...PageNotificationActionSchema.options, ...FeedNotificationActionSchema.options]);
+const AccessChangeNotificationActionSchema = z.literal('ACCESS_CHANGE');
+export const NotificationActionSchema = z.enum([
+  ...PageNotificationActionSchema.options,
+  ...FeedNotificationActionSchema.options,
+  AccessChangeNotificationActionSchema.value,
+]);
 export const NotificationActionEnum = {
   COMMENT: 'COMMENT',
   LIKE: 'LIKE',
@@ -30,14 +38,16 @@ export const NotificationActionEnum = {
   UPDATE: 'UPDATE',
   FEED: 'FEED',
   FEED_PAUSED: 'FEED_PAUSED',
+  ACCESS_CHANGE: 'ACCESS_CHANGE',
 } as const;
 export type NotificationAction = z.infer<typeof NotificationActionSchema>;
 
 // Notification target model enum
-export const NotificationTargetModelSchema = z.enum(['Page', 'Feed']);
+export const NotificationTargetModelSchema = z.enum(['Page', 'Feed', 'AccessChangePlan']);
 export const NotificationTargetModelEnum = {
   PAGE: 'Page',
   FEED: 'Feed',
+  ACCESS_CHANGE_PLAN: 'AccessChangePlan',
 } as const;
 export type NotificationTargetModel = z.infer<typeof NotificationTargetModelSchema>;
 
@@ -55,6 +65,19 @@ export type PageRef = z.infer<typeof PageRefSchema>;
 // Lightweight Feed reference; both fields are empty when the reader can no longer see the feed.
 export const FeedRefSchema = z.object({ _id: z.string(), name: z.string() }).strict();
 export type FeedRef = z.infer<typeof FeedRefSchema>;
+
+// What an ACCESS_CHANGE row says about its proposal, as the reader may see it now. A name the reader may not see is `null`.
+export const NotificationAccessChangeSchema = z.object({
+  planId: z.string(),
+  kind: z.enum(AccessChangeCommandSchema.options.map((option) => option.shape.kind.value)),
+  state: AccessChangePlanStateSchema,
+  expiresAt: z.string(),
+  path: z.string().nullable(),
+  roleName: z.string().nullable(),
+  userName: z.string().nullable(),
+  userDeleted: z.boolean(),
+});
+export type NotificationAccessChange = z.infer<typeof NotificationAccessChangeSchema>;
 
 const notificationBase = {
   _id: z.string(),
@@ -85,13 +108,27 @@ export const FeedNotificationSchema = z.object({
 });
 export type FeedNotification = z.infer<typeof FeedNotificationSchema>;
 
-export const NotificationSchema = z.discriminatedUnion('targetModel', [PageNotificationSchema, FeedNotificationSchema]);
+export const AccessChangeNotificationSchema = z.object({
+  ...notificationBase,
+  targetModel: z.literal('AccessChangePlan'),
+  // Always the empty reference: what the row is about is in `accessChange`, absent when the proposal could not be read.
+  target: PageRefSchema,
+  action: AccessChangeNotificationActionSchema,
+  accessChange: NotificationAccessChangeSchema.optional(),
+});
+export type AccessChangeNotification = z.infer<typeof AccessChangeNotificationSchema>;
+
+export const NotificationSchema = z.discriminatedUnion('targetModel', [PageNotificationSchema, FeedNotificationSchema, AccessChangeNotificationSchema]);
 export type Notification = z.infer<typeof NotificationSchema>;
 
-// GET /notifications?limit&offset
+// Proposal notifications are returned and counted only when asked for, so a client that does not know the kind never gets one.
+const IncludeAccessChangesSchema = z.enum(['true', 'false']).optional();
+
+// GET /notifications?limit&offset&includeAccessChanges
 export const ListNotificationsRequestSchema = z.object({
   limit: z.coerce.number().optional().default(10),
   offset: z.coerce.number().optional().default(0),
+  includeAccessChanges: IncludeAccessChangesSchema,
 });
 export type ListNotificationsRequest = z.infer<typeof ListNotificationsRequestSchema>;
 
@@ -119,7 +156,10 @@ export const OpenNotificationResponseSchema = z.object({
 });
 export type OpenNotificationResponse = z.infer<typeof OpenNotificationResponseSchema>;
 
-// GET /notifications/status
+// GET /notifications/status?includeAccessChanges
+export const NotificationStatusRequestSchema = z.object({
+  includeAccessChanges: IncludeAccessChangesSchema,
+});
 export const NotificationStatusResponseSchema = z.object({
   count: z.number(),
 });

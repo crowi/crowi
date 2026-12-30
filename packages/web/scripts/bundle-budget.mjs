@@ -27,7 +27,7 @@ export const JS_BASELINE_BYTES = {
 };
 
 /** Uncompressed bytes of all CSS files the build emits (every screen loads them). */
-export const CSS_BASELINE_BYTES = 223_642;
+export const CSS_BASELINE_BYTES = 236_273;
 
 const MESSAGES_DIR = new URL('../messages/', import.meta.url);
 

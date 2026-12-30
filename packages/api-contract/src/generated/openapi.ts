@@ -51503,6 +51503,7 @@ export interface paths {
                 query?: {
                     limit?: number | null;
                     offset?: number | null;
+                    includeAccessChanges?: "true" | "false";
                 };
                 header?: never;
                 path?: never;
@@ -51579,6 +51580,49 @@ export interface paths {
                                 action: "FEED" | "FEED_PAUSED";
                                 itemCount: number | null;
                                 truncated: boolean | null;
+                            } | {
+                                _id: string;
+                                user: string;
+                                /** @enum {string} */
+                                status: "UNREAD" | "UNOPENED" | "OPENED";
+                                actionUsers: {
+                                    _id: string;
+                                    id?: string;
+                                    username: string;
+                                    name: string;
+                                    email: string | "";
+                                    image?: string | null;
+                                    introduction?: string;
+                                    createdAt: string;
+                                    admin?: boolean;
+                                    /** @enum {integer} */
+                                    status?: 1 | 2 | 3 | 4 | 5;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
+                                }[];
+                                createdAt: string;
+                                /** @enum {string} */
+                                targetModel: "AccessChangePlan";
+                                target: {
+                                    _id: string;
+                                    path: string;
+                                    /** @enum {string|null} */
+                                    status?: "wip" | "published" | "deleted" | "deprecated" | "draft" | null;
+                                };
+                                /** @enum {string} */
+                                action: "ACCESS_CHANGE";
+                                accessChange?: {
+                                    planId: string;
+                                    /** @enum {string} */
+                                    kind: "page-policy.replace" | "page-policy.inherit" | "role.create" | "role.update" | "role.delete" | "membership.add" | "membership.remove";
+                                    /** @enum {string} */
+                                    state: "proposed" | "stale" | "rejected" | "expired" | "executing" | "completed" | "failed";
+                                    expiresAt: string;
+                                    path: string | null;
+                                    roleName: string | null;
+                                    userName: string | null;
+                                    userDeleted: boolean;
+                                };
                             })[];
                             pager: {
                                 prev: number | null;
@@ -51786,7 +51830,9 @@ export interface paths {
         /** Get the unread notification count for the current user */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    includeAccessChanges?: "true" | "false";
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -51937,6 +51983,49 @@ export interface paths {
                                 action: "FEED" | "FEED_PAUSED";
                                 itemCount: number | null;
                                 truncated: boolean | null;
+                            } | {
+                                _id: string;
+                                user: string;
+                                /** @enum {string} */
+                                status: "UNREAD" | "UNOPENED" | "OPENED";
+                                actionUsers: {
+                                    _id: string;
+                                    id?: string;
+                                    username: string;
+                                    name: string;
+                                    email: string | "";
+                                    image?: string | null;
+                                    introduction?: string;
+                                    createdAt: string;
+                                    admin?: boolean;
+                                    /** @enum {integer} */
+                                    status?: 1 | 2 | 3 | 4 | 5;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
+                                }[];
+                                createdAt: string;
+                                /** @enum {string} */
+                                targetModel: "AccessChangePlan";
+                                target: {
+                                    _id: string;
+                                    path: string;
+                                    /** @enum {string|null} */
+                                    status?: "wip" | "published" | "deleted" | "deprecated" | "draft" | null;
+                                };
+                                /** @enum {string} */
+                                action: "ACCESS_CHANGE";
+                                accessChange?: {
+                                    planId: string;
+                                    /** @enum {string} */
+                                    kind: "page-policy.replace" | "page-policy.inherit" | "role.create" | "role.update" | "role.delete" | "membership.add" | "membership.remove";
+                                    /** @enum {string} */
+                                    state: "proposed" | "stale" | "rejected" | "expired" | "executing" | "completed" | "failed";
+                                    expiresAt: string;
+                                    path: string | null;
+                                    roleName: string | null;
+                                    userName: string | null;
+                                    userDeleted: boolean;
+                                };
                             };
                         };
                     };

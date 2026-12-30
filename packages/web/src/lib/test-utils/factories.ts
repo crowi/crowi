@@ -6,7 +6,7 @@
  * principle and stay local — centralise on the 3rd copy.
  */
 
-import type { Attachment, FeedNotification, Page, PageNotification } from '@crowi/api-contract';
+import type { AccessChangeNotification, Attachment, FeedNotification, NotificationAccessChange, Page, PageNotification } from '@crowi/api-contract';
 
 /**
  * Build a minimal `Page` fixture (a list row: no revision, no grant).
@@ -73,6 +73,33 @@ export function makeNotification(overrides: Partial<PageNotification> = {}): Pag
     actionUsers: [{ _id: 'u-1', username: 'alice', name: 'Alice', email: 'alice@example.com', createdAt: '2026-05-01T00:00:00.000Z' }],
     createdAt: '2026-05-01T00:00:00.000Z',
     ...overrides,
+  };
+}
+
+/**
+ * Build a permission-change proposal `Notification` fixture: a Role waiting to be created.
+ */
+export function makeAccessChangeNotification(change: Partial<NotificationAccessChange> = {}): AccessChangeNotification {
+  return {
+    _id: 'n-plan-1',
+    user: 'recipient',
+    targetModel: 'AccessChangePlan',
+    target: REDACTED_NOTIFICATION_TARGET,
+    action: 'ACCESS_CHANGE',
+    status: 'UNREAD',
+    actionUsers: [],
+    createdAt: '2026-05-01T00:00:00.000Z',
+    accessChange: {
+      planId: 'plan-1',
+      kind: 'role.create',
+      state: 'proposed',
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      path: null,
+      roleName: '経理',
+      userName: null,
+      userDeleted: false,
+      ...change,
+    },
   };
 }
 

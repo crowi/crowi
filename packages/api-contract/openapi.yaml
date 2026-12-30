@@ -130391,6 +130391,14 @@ paths:
           required: false
           name: offset
           in: query
+        - schema:
+            type: string
+            enum:
+              - 'true'
+              - 'false'
+          required: false
+          name: includeAccessChanges
+          in: query
       responses:
         '200':
           description: Paginated notification list (newest first)
@@ -130607,6 +130615,156 @@ paths:
                             - action
                             - itemCount
                             - truncated
+                        - type: object
+                          properties:
+                            _id:
+                              type: string
+                            user:
+                              type: string
+                            status:
+                              type: string
+                              enum:
+                                - UNREAD
+                                - UNOPENED
+                                - OPENED
+                            actionUsers:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  _id:
+                                    type: string
+                                  id:
+                                    type: string
+                                  username:
+                                    type: string
+                                  name:
+                                    type: string
+                                  email:
+                                    anyOf:
+                                      - type: string
+                                        format: email
+                                      - type: string
+                                        enum:
+                                          - ''
+                                  image:
+                                    type:
+                                      - string
+                                      - 'null'
+                                  introduction:
+                                    type: string
+                                  createdAt:
+                                    type: string
+                                  admin:
+                                    type: boolean
+                                  status:
+                                    type: integer
+                                    enum:
+                                      - 1
+                                      - 2
+                                      - 3
+                                      - 4
+                                      - 5
+                                  deleted:
+                                    type: boolean
+                                    enum:
+                                      - true
+                                required:
+                                  - _id
+                                  - username
+                                  - name
+                                  - email
+                                  - createdAt
+                            createdAt:
+                              type: string
+                            targetModel:
+                              type: string
+                              enum:
+                                - AccessChangePlan
+                            target:
+                              type: object
+                              properties:
+                                _id:
+                                  type: string
+                                path:
+                                  type: string
+                                status:
+                                  type:
+                                    - string
+                                    - 'null'
+                                  enum:
+                                    - wip
+                                    - published
+                                    - deleted
+                                    - deprecated
+                                    - draft
+                                    - null
+                              required:
+                                - _id
+                                - path
+                            action:
+                              type: string
+                              enum:
+                                - ACCESS_CHANGE
+                            accessChange:
+                              type: object
+                              properties:
+                                planId:
+                                  type: string
+                                kind:
+                                  type: string
+                                  enum:
+                                    - page-policy.replace
+                                    - page-policy.inherit
+                                    - role.create
+                                    - role.update
+                                    - role.delete
+                                    - membership.add
+                                    - membership.remove
+                                state:
+                                  type: string
+                                  enum:
+                                    - proposed
+                                    - stale
+                                    - rejected
+                                    - expired
+                                    - executing
+                                    - completed
+                                    - failed
+                                expiresAt:
+                                  type: string
+                                path:
+                                  type:
+                                    - string
+                                    - 'null'
+                                roleName:
+                                  type:
+                                    - string
+                                    - 'null'
+                                userName:
+                                  type:
+                                    - string
+                                    - 'null'
+                                userDeleted:
+                                  type: boolean
+                              required:
+                                - planId
+                                - kind
+                                - state
+                                - expiresAt
+                                - path
+                                - roleName
+                                - userName
+                                - userDeleted
+                          required:
+                            - _id
+                            - user
+                            - status
+                            - actionUsers
+                            - createdAt
+                            - targetModel
+                            - target
+                            - action
                   pager:
                     type: object
                     properties:
@@ -130826,6 +130984,15 @@ paths:
       security:
         - bearerAuth: []
       summary: Get the unread notification count for the current user
+      parameters:
+        - schema:
+            type: string
+            enum:
+              - 'true'
+              - 'false'
+          required: false
+          name: includeAccessChanges
+          in: query
       responses:
         '200':
           description: Unread notification count
@@ -131113,6 +131280,156 @@ paths:
                           - action
                           - itemCount
                           - truncated
+                      - type: object
+                        properties:
+                          _id:
+                            type: string
+                          user:
+                            type: string
+                          status:
+                            type: string
+                            enum:
+                              - UNREAD
+                              - UNOPENED
+                              - OPENED
+                          actionUsers:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                _id:
+                                  type: string
+                                id:
+                                  type: string
+                                username:
+                                  type: string
+                                name:
+                                  type: string
+                                email:
+                                  anyOf:
+                                    - type: string
+                                      format: email
+                                    - type: string
+                                      enum:
+                                        - ''
+                                image:
+                                  type:
+                                    - string
+                                    - 'null'
+                                introduction:
+                                  type: string
+                                createdAt:
+                                  type: string
+                                admin:
+                                  type: boolean
+                                status:
+                                  type: integer
+                                  enum:
+                                    - 1
+                                    - 2
+                                    - 3
+                                    - 4
+                                    - 5
+                                deleted:
+                                  type: boolean
+                                  enum:
+                                    - true
+                              required:
+                                - _id
+                                - username
+                                - name
+                                - email
+                                - createdAt
+                          createdAt:
+                            type: string
+                          targetModel:
+                            type: string
+                            enum:
+                              - AccessChangePlan
+                          target:
+                            type: object
+                            properties:
+                              _id:
+                                type: string
+                              path:
+                                type: string
+                              status:
+                                type:
+                                  - string
+                                  - 'null'
+                                enum:
+                                  - wip
+                                  - published
+                                  - deleted
+                                  - deprecated
+                                  - draft
+                                  - null
+                            required:
+                              - _id
+                              - path
+                          action:
+                            type: string
+                            enum:
+                              - ACCESS_CHANGE
+                          accessChange:
+                            type: object
+                            properties:
+                              planId:
+                                type: string
+                              kind:
+                                type: string
+                                enum:
+                                  - page-policy.replace
+                                  - page-policy.inherit
+                                  - role.create
+                                  - role.update
+                                  - role.delete
+                                  - membership.add
+                                  - membership.remove
+                              state:
+                                type: string
+                                enum:
+                                  - proposed
+                                  - stale
+                                  - rejected
+                                  - expired
+                                  - executing
+                                  - completed
+                                  - failed
+                              expiresAt:
+                                type: string
+                              path:
+                                type:
+                                  - string
+                                  - 'null'
+                              roleName:
+                                type:
+                                  - string
+                                  - 'null'
+                              userName:
+                                type:
+                                  - string
+                                  - 'null'
+                              userDeleted:
+                                type: boolean
+                            required:
+                              - planId
+                              - kind
+                              - state
+                              - expiresAt
+                              - path
+                              - roleName
+                              - userName
+                              - userDeleted
+                        required:
+                          - _id
+                          - user
+                          - status
+                          - actionUsers
+                          - createdAt
+                          - targetModel
+                          - target
+                          - action
                 required:
                   - notification
         '400':

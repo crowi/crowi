@@ -1,5 +1,6 @@
-import type { FeedNotification, Notification } from '@crowi/api-contract';
+import type { FeedNotification, Notification, NotificationAccessChange as AccessChange } from '@crowi/api-contract';
 import * as m from '@paraglide/messages.js';
+import { formatPlanTime, type PlanSubject, planTitle } from './access-change-plan-view';
 import { formatDistanceToNow } from './date-utils';
 import { isRedactedNotificationTarget } from './notification-href';
 import { displayUserName } from './page-display-user';
@@ -15,6 +16,7 @@ export const formatRelativeTime = formatDistanceToNow;
  */
 export function buildNotificationMessage(notification: Notification): string {
   if (notification.targetModel === 'Feed') return buildFeedMessage(notification);
+  if (notification.targetModel === 'AccessChangePlan') return buildAccessChangeMessage(notification.accessChange);
   const { actionUsers, target, action } = notification;
   const firstUser = actionUsers[0];
   const user = firstUser ? displayUserName(firstUser) : m['notifications.unknown_user']();
@@ -49,6 +51,46 @@ function buildFeedMessage({ target, action, itemCount, truncated }: FeedNotifica
   return truncated ? m['notifications.message_feed_truncated']({ name, count }) : m['notifications.message_feed']({ name, count });
 }
 
+const accessChangeOf = (notification: Notification): AccessChange | undefined =>
+  notification.targetModel === 'AccessChangePlan' ? notification.accessChange : undefined;
+
+/** The title of the proposal, or only its kind when the reader is told none of its names. */
+function accessChangeTitle({ kind, path, roleName, userName, userDeleted }: AccessChange): string {
+  if ((kind === 'page-policy.replace' || kind === 'page-policy.inherit') && path === null) return m['notifications.access_plan_page']();
+  if ((kind === 'role.create' || kind === 'role.update' || kind === 'role.delete') && roleName === null) return m['notifications.access_plan_role']();
+  if ((kind === 'membership.add' || kind === 'membership.remove') && roleName === null && userName === null && !userDeleted)
+    return m['notifications.access_plan_membership']();
+  const subject: PlanSubject = { kind, path, roleName, userName: userDeleted ? m['users.deleted_user']() : userName };
+  return planTitle(subject);
+}
+
+const ACCESS_CHANGE_STATES: Record<Exclude<AccessChange['state'], 'proposed'>, () => string> = {
+  executing: () => m['notifications.access_plan_executing'](),
+  completed: () => m['notifications.access_plan_completed'](),
+  failed: () => m['notifications.access_plan_failed'](),
+  expired: () => m['notifications.access_plan_expired'](),
+  rejected: () => m['notifications.access_plan_rejected'](),
+  stale: () => m['notifications.access_plan_stale'](),
+};
+
+/** Plain text, without bold markers: a path or a name may hold `**` itself. */
+function buildAccessChangeMessage(accessChange: AccessChange | undefined): string {
+  if (!accessChange) return m['access_plan.title_generic']();
+  const title = accessChangeTitle(accessChange);
+  if (accessChange.state === 'proposed') return m['notifications.access_plan_pending']({ title });
+  return m['notifications.access_plan_state']({ state: ACCESS_CHANGE_STATES[accessChange.state](), title });
+}
+
+/** The second line of a row: when it happened, and for a waiting proposal whose it is and until when it can be approved. */
+export function notificationMeta(notification: Notification): string {
+  const { createdAt } = notification;
+  const accessChange = accessChangeOf(notification);
+  if (!accessChange) return formatRelativeTime(createdAt);
+  const when =
+    accessChange.state === 'proposed' ? m['notifications.access_plan_until']({ at: formatPlanTime(accessChange.expiresAt) }) : formatRelativeTime(createdAt);
+  return `${m['access_plan.by_you']()} · ${when}`;
+}
+
 /**
  * Split a notification message into alternating plain / bold runs. The
  * message templates wrap the page name and the action verb in `**...**`
@@ -63,7 +105,7 @@ export function splitMessageSegments(message: string): Array<{ text: string; bol
     .filter((segment) => segment.text.length > 0);
 }
 
-export function resolveActionLabel(action: Notification['action']): string {
+export function resolveActionLabel(action: Exclude<Notification['action'], 'ACCESS_CHANGE'>): string {
   switch (action) {
     case 'COMMENT':
       return m['notifications.action_comment']();
@@ -91,7 +133,9 @@ export function resolveActionLabel(action: Notification['action']): string {
  * Returns true when the notification has not been opened by the user yet.
  * UNREAD: never seen in any list. UNOPENED: seen in a list but not opened.
  * OPENED: viewed (target page navigated to).
+ * A proposal that no longer waits for approval is never marked.
  */
-export function isUnopenedNotification(notification: Pick<Notification, 'status'>): boolean {
+export function isUnopenedNotification(notification: Notification): boolean {
+  if (notification.targetModel === 'AccessChangePlan' && notification.accessChange?.state !== 'proposed') return false;
   return notification.status === 'UNREAD' || notification.status === 'UNOPENED';
 }

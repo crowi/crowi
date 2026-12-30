@@ -5,6 +5,8 @@ import type { NotificationPayload } from '@crowi/plugin-api';
 import ActivityDefine from 'src/util/activity-define';
 import { DECISION_PAGE_FIELDS } from './page-read-evidence';
 import { publishUserSignal } from 'src/notifications/publish';
+import { countPendingAccessChangePlans } from './access-change-plan';
+import { readPrimaryServerTime } from './authorization-operation';
 import { ActivityDocument } from './activity';
 import { UserDocument } from './user';
 
@@ -20,6 +22,14 @@ const STATUSES = [STATUS_UNREAD, STATUS_UNOPENED, STATUS_OPENED];
 const NOTIFICATION_FEED_FIELDS = 'name visibility ownerId sharedWith';
 /** The User fields `toUserPublic` reads to describe who acted. */
 const NOTIFICATION_ACTOR_FIELDS = 'username name email image introduction createdAt admin status';
+// Proposal rows exist only here: `Activity` and `Watcher` do not accept them.
+const ACTION_ACCESS_CHANGE = 'ACCESS_CHANGE';
+const MODEL_ACCESS_CHANGE_PLAN = 'AccessChangePlan';
+
+export interface NotificationReadOptions {
+  /** Proposal rows are left out unless asked for, so a client that does not know them never receives one. */
+  includeAccessChanges?: boolean;
+}
 
 export interface NotificationDocument extends Document {
   _id: Types.ObjectId;
@@ -36,7 +46,9 @@ export interface NotificationDocument extends Document {
 }
 
 export interface NotificationModel extends Model<NotificationDocument> {
-  findLatestNotificationsByUser(user: Types.ObjectId, skip: number, offset: number): Promise<NotificationDocument[]>;
+  findLatestNotificationsByUser(user: Types.ObjectId, limit: number, offset: number, options?: NotificationReadOptions): Promise<NotificationDocument[]>;
+  populateTargets(notifications: NotificationDocument[]): Promise<void>;
+  createForAccessChange(input: { user: Types.ObjectId; planId: Types.ObjectId; createdAt: Date }): Promise<NotificationDocument>;
   upsertByActivity(user: Types.ObjectId, activity: ActivityDocument, createdAt?: Date | null): Promise<NotificationDocument | null>;
   createFeedDigest(input: {
     user: Types.ObjectId | string;
@@ -53,7 +65,7 @@ export interface NotificationModel extends Model<NotificationDocument> {
   removeEmpty(filter: Record<string, unknown>): ReturnType<typeof Model.deleteMany>;
   read(user: UserDocument): ReturnType<typeof Model.updateMany>;
   open(user: UserDocument, id: Types.ObjectId): Promise<NotificationDocument | null>;
-  getUnreadCountByUser(user: Types.ObjectId): Promise<number | undefined>;
+  getUnreadCountByUser(user: Types.ObjectId, options?: NotificationReadOptions): Promise<number | undefined>;
 
   STATUS_UNREAD: string;
   STATUS_UNOPENED: string;
@@ -74,8 +86,8 @@ export default (crowi: Crowi) => {
     targetModel: {
       type: String,
       required: true,
-      // Feed values are added here only, so Activity and Watcher do not accept them.
-      enum: [...ActivityDefine.getSupportTargetModelNames(), 'Feed'],
+      // Feed and proposal values are added here only, so Activity and Watcher do not accept them.
+      enum: [...ActivityDefine.getSupportTargetModelNames(), 'Feed', MODEL_ACCESS_CHANGE_PLAN],
     },
     target: {
       type: Schema.Types.Mixed,
@@ -85,7 +97,7 @@ export default (crowi: Crowi) => {
     action: {
       type: String,
       required: true,
-      enum: [...ActivityDefine.getSupportActionNames(), 'FEED', 'FEED_PAUSED'],
+      enum: [...ActivityDefine.getSupportActionNames(), 'FEED', 'FEED_PAUSED', ACTION_ACCESS_CHANGE],
     },
     activities: [
       {
@@ -123,16 +135,38 @@ export default (crowi: Crowi) => {
   // Removing activities selects by the page and the action, across recipients.
   notificationSchema.index({ target: 1, action: 1 });
 
-  notificationSchema.statics.findLatestNotificationsByUser = function (user, limit, offset) {
+  notificationSchema.statics.findLatestNotificationsByUser = async function (user, limit, offset, options: NotificationReadOptions = {}) {
     limit = limit || 10;
 
-    return Notification.find({ user })
+    const notifications = await Notification.find(options.includeAccessChanges ? { user } : { user, action: { $ne: ACTION_ACCESS_CHANGE } })
       .sort({ createdAt: -1 })
       .skip(offset)
       .limit(limit)
-      .populate({ path: 'target', select: `${DECISION_PAGE_FIELDS} ${NOTIFICATION_FEED_FIELDS}` })
       .populate({ path: 'activities', select: 'user', populate: { path: 'user', select: NOTIFICATION_ACTOR_FIELDS } })
       .exec();
+    await Notification.populateTargets(notifications);
+    return notifications;
+  };
+
+  // A proposal row is left as it is: its model is private to its module.
+  notificationSchema.statics.populateTargets = async function (notifications: NotificationDocument[]) {
+    const rows = notifications.filter((notification) => notification.targetModel !== MODEL_ACCESS_CHANGE_PLAN);
+    if (rows.length > 0) await Notification.populate(rows, { path: 'target', select: `${DECISION_PAGE_FIELDS} ${NOTIFICATION_FEED_FIELDS}` });
+  };
+
+  /** The one row a stored proposal gets. It is not forwarded to notifier drivers. */
+  notificationSchema.statics.createForAccessChange = async function ({ user, planId, createdAt }) {
+    const notification = await Notification.create({
+      user,
+      targetModel: MODEL_ACCESS_CHANGE_PLAN,
+      target: planId,
+      action: ACTION_ACCESS_CHANGE,
+      activities: [],
+      status: STATUS_UNREAD,
+      createdAt,
+    });
+    notificationEvent.emit('update', user);
+    return notification;
   };
 
   /**
@@ -270,13 +304,18 @@ export default (crowi: Crowi) => {
     return notification;
   };
 
-  notificationSchema.statics.getUnreadCountByUser = async function (user) {
+  notificationSchema.statics.getUnreadCountByUser = async function (user, options: NotificationReadOptions = {}) {
     const query = { user, status: STATUS_UNREAD };
 
     try {
-      const count = await Notification.countDocuments(query);
+      const count = await Notification.countDocuments({ ...query, action: { $ne: ACTION_ACCESS_CHANGE } });
+      if (!options.includeAccessChanges) return count;
 
-      return count;
+      // A proposal counts only while it still waits for approval.
+      const rows = await Notification.find({ ...query, action: ACTION_ACCESS_CHANGE }, { target: 1 }).lean<{ target: Types.ObjectId }[]>();
+      if (rows.length === 0) return count;
+      const planIds = rows.map((row) => row.target);
+      return count + (await countPendingAccessChangePlans(crowi, planIds, await readPrimaryServerTime(crowi)));
     } catch (err) {
       debug('Error on getUnreadCountByUser', err);
       throw err;

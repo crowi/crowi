@@ -25,6 +25,7 @@ import {
   ListNotificationsResponseSchema,
   MarkAllAsReadResponseSchema,
   NotificationNotFoundErrorSchema,
+  NotificationStatusRequestSchema,
   NotificationStatusResponseSchema,
   NotificationsTokenResponseSchema,
   OpenNotificationParamSchema,
@@ -94,6 +95,9 @@ export const getUnreadCountRoute = createRoute({
   tags: ['notification'],
   security: [{ bearerAuth: [] }],
   summary: 'Get the unread notification count for the current user',
+  request: {
+    query: NotificationStatusRequestSchema,
+  },
   responses: {
     200: {
       description: 'Unread notification count',

@@ -20,7 +20,7 @@ import { authHeaders, createTestUser } from 'src/test/test-helpers';
 import { createJwtUtil } from 'src/util/jwt';
 import { createHonoApp, createJwtAuth } from '../app';
 import { accessChangeProposalRateLimiter, registerAccessChangePlanRoutes } from './access-change-plans';
-import { registerAccessChangeApprovalRoutes } from './access-change-approval';
+import { accessChangeReviewRateLimiter, registerAccessChangeApprovalRoutes } from './access-change-approval';
 
 type Body = Record<string, any>;
 type Call = { status: number; headers: Headers; body: Body };
@@ -169,14 +169,28 @@ describe('Routes /api/access-change-plans review, approve, resume and reject (Ho
       expect((await call(alice.token, 'POST', '/access-change-plans/not-an-id/review', { body: {} })).status).toBe(400);
     });
 
-    it('spends the shared proposal budget once per review', async () => {
+    it('spends the review budget, not the proposal budget, once per review', async () => {
       const { carol, planId } = await proposedPlan();
-      const hit = jest.spyOn(accessChangeProposalRateLimiter(crowi), 'hit');
+      const proposal = jest.spyOn(accessChangeProposalRateLimiter(crowi), 'hit');
+      const hit = jest.spyOn(accessChangeReviewRateLimiter(crowi), 'hit');
       expect((await review(carol.token, planId)).status).toBe(200);
       expect(hit).toHaveBeenCalledTimes(1);
-      hit.mockResolvedValueOnce({ allowed: false, count: 11, limit: 10, retryAfterSeconds: 25 });
+      expect(proposal).not.toHaveBeenCalled();
+    });
+
+    it('reviews after the proposal budget is spent, and refuses the 31st review of a minute with a retry time', async () => {
+      const { carol, planId, digest } = await proposedPlan();
+      const spent = await accessChangeProposalRateLimiter(crowi).hit(String(carol._id));
+      for (let i = spent.count; i <= spent.limit; i++) await accessChangeProposalRateLimiter(crowi).hit(String(carol._id));
+      expect((await accessChangeProposalRateLimiter(crowi).hit(String(carol._id))).allowed).toBe(false);
+
+      const first = await review(carol.token, planId);
+      expect(first.status).toBe(200);
+      expect(first.body.digest).toBe(digest);
+      for (let i = 0; i < 29; i++) await accessChangeReviewRateLimiter(crowi).hit(String(carol._id));
       const limited = await review(carol.token, planId);
       expect([limited.status, limited.body.error.code]).toEqual([429, 'RATE_LIMITED']);
+      expect(typeof limited.body.error.details.retryAt).toBe('string');
     });
   });
 

@@ -1,8 +1,9 @@
 // @vitest-environment node
 import * as m from '@paraglide/messages.js';
 import { describe, expect, it } from 'vitest';
-import { makeFeedNotification, makeNotification, REDACTED_NOTIFICATION_TARGET } from '@/lib/test-utils/factories';
-import { buildNotificationMessage, resolveActionLabel } from './notification-format';
+import { makeAccessChangeNotification, makeFeedNotification, makeNotification, REDACTED_NOTIFICATION_TARGET } from '@/lib/test-utils/factories';
+import { buildNotificationMessage, isUnopenedNotification, notificationMeta, resolveActionLabel } from './notification-format';
+import { resolveNotificationHref } from './notification-href';
 
 describe('buildNotificationMessage', () => {
   it('names the page by its short path segment for an ordinary target', () => {
@@ -50,5 +51,35 @@ describe('buildNotificationMessage — feeds', () => {
     expect(buildNotificationMessage(makeFeedNotification({ target: { _id: '', name: '' } }))).toBe(m['notifications.message_feed_redacted']());
     expect(resolveActionLabel('FEED')).toBe(m['notifications.action_feed']());
     expect(resolveActionLabel('FEED_PAUSED')).toBe(m['notifications.action_feed_paused']());
+  });
+});
+
+describe('permission-change proposal rows', () => {
+  const row = makeAccessChangeNotification;
+
+  it('says a waiting proposal waits, by its title, until when, and is marked unread', () => {
+    const waiting = row();
+    expect(buildNotificationMessage(waiting)).toBe(m['notifications.access_plan_pending']({ title: m['access_plan.title_role_create']({ role: '経理' }) }));
+    expect(notificationMeta(waiting)).toContain(m['access_plan.by_you']());
+    expect(isUnopenedNotification(waiting)).toBe(true);
+  });
+
+  it.each(['executing', 'completed', 'failed', 'expired', 'rejected', 'stale'] as const)('names the %s state and drops the unread mark', (state) => {
+    const settled = row({ state });
+    const title = m['access_plan.title_role_create']({ role: '経理' });
+    expect(buildNotificationMessage(settled)).toBe(m['notifications.access_plan_state']({ state: m[`notifications.access_plan_${state}`](), title }));
+    expect(isUnopenedNotification(settled)).toBe(false);
+  });
+
+  it('says only the kind when no name is told', () => {
+    const hidden = { roleName: null };
+    expect(buildNotificationMessage(row(hidden))).toContain(m['notifications.access_plan_role']());
+    expect(buildNotificationMessage(row({ ...hidden, kind: 'page-policy.inherit' }))).toContain(m['notifications.access_plan_page']());
+    expect(buildNotificationMessage(row({ ...hidden, kind: 'membership.add' }))).toContain(m['notifications.access_plan_membership']());
+    expect(buildNotificationMessage(row({ ...hidden, kind: 'membership.add', userDeleted: true }))).toContain(m['users.deleted_user']());
+  });
+
+  it('leads to the review screen although the target is redacted', () => {
+    expect(resolveNotificationHref(row({ state: 'completed' }))).toBe('/_access-change-plans/plan-1');
   });
 });

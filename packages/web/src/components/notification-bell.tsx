@@ -11,7 +11,7 @@ import { NotificationAvatar } from '@/components/notification-list/notification-
 import { NotificationMessage } from '@/components/notification-list/notification-message';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { formatRelativeTime, isUnopenedNotification } from '@/lib/notification-format';
+import { isUnopenedNotification, notificationMeta } from '@/lib/notification-format';
 import { resolveNotificationHref } from '@/lib/notification-href';
 import { SCROLL_TARGETS, scrollToSectionWhenReady } from '@/lib/scroll-to-section';
 import { useMarkAllAsRead, useNotifications, useOpenNotification, useUnreadCount } from '@/lib/use-notifications';
@@ -39,10 +39,15 @@ function NotificationRow({ notification, onOpen }: NotificationRowProps) {
     >
       <NotificationAvatar user={firstUser} action={notification.action} size="sm" />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <div className="line-clamp-2 break-words text-muted-foreground">
+        <div
+          className={cn(
+            'line-clamp-2 break-words text-muted-foreground',
+            isUnread && notification.action === 'ACCESS_CHANGE' && 'font-semibold text-foreground',
+          )}
+        >
           <NotificationMessage notification={notification} />
         </div>
-        <div className="text-xs text-muted-foreground">{formatRelativeTime(notification.createdAt)}</div>
+        <div className="text-xs text-muted-foreground">{notificationMeta(notification)}</div>
       </div>
       {isUnread ? <span className="mt-2 h-2 w-2 shrink-0 rounded-full bg-red-500" aria-hidden /> : null}
     </button>
@@ -94,8 +99,8 @@ export function NotificationBell() {
     // `scroll: false` so Next.js doesn't jump-to-top while the target
     // heading is still being rendered; page-body's hash-watching
     // MutationObserver does the in-page scroll once the AST lands.
-    // A feed has no such anchor, so it keeps the default scroll to the top.
-    router.push(href, { scroll: opened.targetModel === 'Feed' });
+    // A feed and the review screen have no such anchor, so they are read from the top.
+    router.push(href, { scroll: opened.targetModel !== 'Page' });
     // page-body's hash-watch effect only re-runs when the URL hash
     // actually changes — same-pathname/same-hash navigations (e.g.
     // re-clicking the same notification, or opening a comment

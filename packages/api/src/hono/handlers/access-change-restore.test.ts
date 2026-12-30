@@ -410,6 +410,9 @@ describe('Routes /api/access-change-plans/restore-policy (Hono)', () => {
         .mockResolvedValue(new plansService.AccessChangeRefusal('PLAN_LIMIT_EXCEEDED', { retryAt: new Date(Date.now() + 60_000).toISOString() }));
       const limited = checked(await call(alice.token, CREATE, { body: { operationId }, key: nextKey() }));
       expect([limited.status, limited.body.error.code]).toEqual([429, 'PLAN_LIMIT_EXCEEDED']);
+      expect(limited.body.error.message).toBe(
+        'Too many proposals are waiting for approval. Approve or reject older ones on the wiki; unapproved proposals expire after 24 hours.',
+      );
     });
 
     it('answers a redacted 500 INTERNAL_ERROR when the operation read, the page view or the service throws, logging only the error name and the operation id', async () => {

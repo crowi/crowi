@@ -21,6 +21,9 @@ export const notificationKeys = {
   infinite: (limit: number) => ['notifications', 'list', 'infinite', limit] as const,
 };
 
+/** This client knows the permission-change proposal rows, so it asks for them. */
+const INCLUDE_ACCESS_CHANGES = { includeAccessChanges: 'true' } as const;
+
 const EMPTY_LIST = {
   notifications: [] as Notification[],
   pager: { prev: null, next: null, offset: 0 },
@@ -73,7 +76,7 @@ export function useUnreadCount() {
   return useQuery({
     queryKey: notificationKeys.status(),
     queryFn: async () => {
-      const response = await apiClient.notifications.status.$get();
+      const response = await apiClient.notifications.status.$get({ query: INCLUDE_ACCESS_CHANGES });
       if (response.status === 401) return 0;
       if (!response.ok) throw new Error('Failed to fetch unread notification count');
       const body = await response.json();
@@ -104,7 +107,7 @@ export function useNotifications({ limit = 10, offset = 0, enabled = false }: Us
     queryKey: notificationKeys.list({ limit, offset }),
     queryFn: async () => {
       const response = await apiClient.notifications.$get({
-        query: { limit: String(limit), offset: String(offset) },
+        query: { limit: String(limit), offset: String(offset), ...INCLUDE_ACCESS_CHANGES },
       });
       if (response.status === 401) return EMPTY_LIST;
       if (!response.ok) throw new Error('Failed to fetch notifications');
@@ -126,7 +129,7 @@ export function useNotificationsInfinite(limit: number = 20) {
     queryKey: notificationKeys.infinite(limit),
     queryFn: async ({ pageParam = 0 }) => {
       const response = await apiClient.notifications.$get({
-        query: { limit: String(limit), offset: String(pageParam) },
+        query: { limit: String(limit), offset: String(pageParam), ...INCLUDE_ACCESS_CHANGES },
       });
       if (response.status === 401) throw new Error('Authentication required');
       if (!response.ok) throw new Error('Failed to fetch notifications');
