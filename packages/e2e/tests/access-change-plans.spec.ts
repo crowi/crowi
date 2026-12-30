@@ -5,20 +5,19 @@ import { expect, test } from '../src/fixtures';
 
 /**
  * A permission change a token proposes is reviewed and approved on the Web at `/_access-change-plans/{planId}`: the
- * review is a button press, never a page load; a plan is approved by a Web session only; and a plan nobody related to
- * answers 404. These scenarios drive the real web and API processes.
+ * review is taken on arrival and again on approval; a plan is approved by a Web session only; and a plan nobody related
+ * to answers 404. These scenarios drive the real web and API processes.
  *
  * Plans exist only under the model authority, so each scenario reads the authority from `/api/app/info` and skips
  * unless it is `model` (the default `pnpm e2e` run starts the legacy authority; `e2e:model` runs this file).
  */
 
-const REVIEW = /^(Review|確認する)$/;
 const APPROVE = /^(Approve and run|承認して実行)$/;
-const COMPLETED = /(Completed|完了)/;
+const COMPLETED = /(Completed|完了|Changed the permissions|権限を変えました)/;
 const APPLIED = /(Applied|適用済み)/;
-const STALE = /(Out of date|古くなりました)/;
-const STALE_REASON = /(out of date because related settings changed|提案後に関連する設定が変わったため)/;
-const MINIMAL_STATUS = /(can no longer see the content of this plan|この plan の内容を表示する権限がありません)/;
+const STALE = /(Things changed after this was proposed|提案の後で状況が変わった)/;
+const STALE_REASON = /(Related settings changed after it was proposed|提案の後で、関連する設定が変わりました)/;
+const MINIMAL_STATUS = /(do not have permission to see the content of this proposal|この提案の内容を見る権限がありません)/;
 const DENIED = /(cannot be shown|この権限変更は表示できません)/;
 const LINK_WARNING_TITLE = /(This change affects link sharing|リンク共有に影響する変更です)/;
 
@@ -98,14 +97,12 @@ async function openReview(page: Page, reviewPath: string): Promise<void> {
   await expect(page.getByTestId('access-plan-status')).toBeVisible();
 }
 
-/** Press "Review", select every acknowledgement it asks for, and press "Approve and run". */
+/** Wait for the review the screen takes on arrival, tick the confirmation when there is one, and press "Approve and run". */
 async function reviewAndApprove(page: Page): Promise<void> {
-  await page.getByRole('button', { name: REVIEW }).click();
   const approve = page.getByRole('button', { name: APPROVE });
   await expect(approve).toBeVisible();
-  const boxes = page.getByRole('checkbox');
-  const count = await boxes.count();
-  for (let i = 0; i < count; i++) await boxes.nth(i).check();
+  const box = page.getByRole('checkbox');
+  if ((await box.count()) > 0) await box.check();
   await expect(approve).toBeEnabled();
   await approve.click();
 }
@@ -128,8 +125,6 @@ test.describe('access change plans', () => {
     const { reviewPath } = await proposeReplace(token, pageId, [{ principalType: 'user', principalId: aId, level: 'manage' }]);
 
     await openReview(userAPage, reviewPath);
-    // Opening the URL changes nothing: the plan still waits for the explicit review.
-    await expect(userAPage.getByRole('button', { name: APPROVE })).toHaveCount(0);
     await reviewAndApprove(userAPage);
 
     const status = userAPage.getByTestId('access-plan-status');
@@ -199,10 +194,8 @@ test.describe('access change plans', () => {
     ]);
 
     await openReview(userAPage, reviewPath);
+    // The review taken on arrival finds the change and turns the plan stale.
     const status = userAPage.getByTestId('access-plan-status');
-    // The plan turns stale when the server next evaluates it: on the review press, if the status read has not yet.
-    const review = userAPage.getByRole('button', { name: REVIEW });
-    if (await review.isVisible()) await review.click();
     await expect(status).toContainText(STALE, { timeout: 30_000 });
     await expect(status).toContainText(STALE_REASON);
     await expect(userAPage.getByRole('button', { name: APPROVE })).toHaveCount(0);
@@ -225,7 +218,6 @@ test.describe('access change plans', () => {
 
     await userBPage.goto(reviewPath);
     await expect(userBPage.getByText(DENIED)).toBeVisible();
-    await expect(userBPage.getByRole('button', { name: REVIEW })).toHaveCount(0);
     await expect(userBPage.getByRole('button', { name: APPROVE })).toHaveCount(0);
   });
 
@@ -246,13 +238,7 @@ test.describe('access change plans', () => {
     const { reviewPath } = await proposeReplace(token, pageId, [{ principalType: 'user', principalId: aId, level: 'manage' }]);
 
     await openReview(userAPage, reviewPath);
-    await userAPage.getByRole('button', { name: REVIEW }).click();
-    const approve = userAPage.getByRole('button', { name: APPROVE });
-    await expect(approve).toBeVisible();
-    const boxes = userAPage.getByRole('checkbox');
-    const count = await boxes.count();
-    for (let i = 0; i < count; i++) await boxes.nth(i).check();
-    await approve.click();
+    await reviewAndApprove(userAPage);
 
     const dialog = userAPage.getByRole('alertdialog');
     await expect(dialog.getByText(LINK_WARNING_TITLE)).toBeVisible();
