@@ -1353,6 +1353,7 @@
   "me.mcp.read_only_local": "管理者が権限の上限を「読むだけ」にしているため、この接続は読むだけになります。書き込みにはアクセストークンを使ってください。",
   "me.mcp.external_title": "AI のサービスから接続する",
   "me.mcp.external_lead": "この wiki では、管理者が次のサービスからの接続を許可しています。",
+  "me.mcp.external_client_id": "クライアント ID を聞かれたら、次の値を入れます。",
   "me.mcp.external_steps": "サービスの custom connector の追加の画面に上の MCP の URL を貼り、開いた Crowi の画面で許可します。",
   "me.mcp.read_only_external": "管理者が権限の上限を「読むだけ」にしているため、これらのサービスからの接続は読むだけになります。",
   "me.mcp.pat_summary": "アクセストークンで接続する",
