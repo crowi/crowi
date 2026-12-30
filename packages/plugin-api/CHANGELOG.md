@@ -1,5 +1,9 @@
 # @crowi/plugin-api
 
+## 2.0.8
+
+No changes in this release.
+
 ## 2.0.7
 
 No changes in this release.

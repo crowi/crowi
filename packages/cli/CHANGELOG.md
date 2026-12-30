@@ -1,5 +1,13 @@
 # @crowi/cli
 
+## 2.0.8
+
+### Patch Changes
+
+- 5ad90ba: Listing your bookmarks (`GET /api/bookmarks/me`), adding one (`POST /api/bookmarks`) and rendering a preview (`POST /api/pages/preview`) now need the `pages:read` scope, the first two in addition to their bookmark scope. A token that holds only `bookmarks:read` or `bookmarks:write` is refused there with `INSUFFICIENT_SCOPE`. Browser sessions are unaffected, and the `crowi bookmark` commands now name both scopes when they ask you to log in again.
+- Updated dependencies [8e5d68a]
+  - @crowi/api-contract@2.0.8
+
 ## 2.0.7
 
 ### Patch Changes
