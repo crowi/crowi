@@ -48,7 +48,7 @@
   "GET /auth/federated-registration/{token}": "ed16c12f4b2f716a40ed9df0aa3daaa30c46cf713c6d9a015247217a4ab8037f",
   "GET /auth/me": "4d131fad753f9eccc16c3c33e29c0e58d7303c66585299faf0ef7fa407e99af8",
   "GET /auth/providers": "d2802e934ecc2282914b20f6cd4a0afb1fce3e2c8e0b19fdcd19897a188c17b0",
-  "GET /auth/providers/identities": "7a34601c53038de93f156881597258b6f9ab4b834a4cf1aae0666f1bc592ac59",
+  "GET /auth/providers/identities": "f5e65502f70ef293cf193a9146f65bb018a1288465520eace73a331273b14bab",
   "GET /auth/providers/{name}/callback": "8325a01ac01b42e9731dbf9b82bc2e82ce1c80ada36beed6500909742adc5b38",
   "GET /auth/providers/{name}/link-completions/{code}": "057e97c87acc92d4728816af142227874c481e5e7ecc19814b3ff9a5b49824ee",
   "GET /auth/providers/{name}/start": "494aab5ea4d26826ac9879d9d5a874543ebfcde0bb2c9cd96668cdce1e25167e",
