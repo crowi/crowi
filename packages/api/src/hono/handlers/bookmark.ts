@@ -60,6 +60,9 @@ export const registerBookmarkRoutes = (app: CrowiRouteApp, crowi: Crowi, listMyB
   applyScope(app, listMyBookmarksRoute, 'bookmarks:read');
   applyScope(app, addBookmarkRoute, 'bookmarks:write');
   applyScope(app, removeBookmarkRoute, 'bookmarks:write');
+  // These two answer with page rows (path, author, ...), so the token must also be able to read pages.
+  applyScope(app, listMyBookmarksRoute, 'pages:read');
+  applyScope(app, addBookmarkRoute, 'pages:read');
 
   return app
     .openapi(getBookmarkRoute, async (c) => {

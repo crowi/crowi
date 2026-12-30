@@ -335,6 +335,116 @@ describe('Routes /api/oauth (Hono)', () => {
     });
   });
 
+  describe('sign-ins authorized before a password reset', () => {
+    const token = (body: Record<string, unknown>) => request(app).post('/api/oauth/token').send(body);
+    const exchange = ({ code, verifier }: { code: string; verifier: string }) =>
+      token({ grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: REDIRECT, client_id: 'crowi-cli' });
+    const approveDevice = async () => {
+      const started = await request(app).post('/api/oauth/device/authorize').send({ client_id: 'crowi-cli', scope: 'pages:read' });
+      const verified = await request(app)
+        .post('/api/oauth/device/verify')
+        .set('Authorization', `Bearer ${webToken}`)
+        .send({ user_code: started.body.user_code, action: 'approve' });
+      expect(verified.status).toBe(200);
+      return started.body.device_code as string;
+    };
+    const poll = (deviceCode: string) => token({ grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: deviceCode, client_id: 'crowi-cli' });
+    const setAuthVersion = (authVersion: number) => User().updateOne({ _id: user._id }, { $set: { authVersion } });
+    const clearAuthVersion = () => User().updateOne({ _id: user._id }, { $unset: { authVersion: '' } });
+
+    afterEach(clearAuthVersion);
+
+    it('refuses an authorization code issued before the reset, and keeps it refused', async () => {
+      const issued = await authorizeOk();
+      await setAuthVersion(1);
+
+      const res = await exchange(issued);
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe('invalid_grant');
+
+      // The refused code is spent: it stays refused even when the version matches again.
+      await clearAuthVersion();
+      expect((await exchange(issued)).body.error).toBe('invalid_grant');
+      expect(await Refresh().countDocuments({ userId: user._id })).toBe(0);
+    });
+
+    it('refuses a device code approved before the reset, and keeps it refused', async () => {
+      const deviceCode = await approveDevice();
+      await setAuthVersion(1);
+
+      const res = await poll(deviceCode);
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe('invalid_grant');
+
+      await clearAuthVersion();
+      expect((await poll(deviceCode)).body.error).toBe('expired_token');
+      expect(await Refresh().countDocuments({ userId: user._id })).toBe(0);
+    });
+
+    it('accepts codes authorized after the reset', async () => {
+      await setAuthVersion(2);
+      const original = webToken;
+      const current = await User().findById(user._id);
+      webToken = createJwtUtil(crowi).generateTokens(current as UserDocument).accessToken;
+      try {
+        expect((await exchange(await authorizeOk())).status).toBe(200);
+        expect((await poll(await approveDevice())).status).toBe(200);
+      } finally {
+        webToken = original;
+      }
+    });
+
+    it('treats a code stored without a version as version 0', async () => {
+      const issued = await authorizeOk();
+      const deviceCode = await approveDevice();
+      await Code().updateMany({ userId: user._id }, { $unset: { authVersion: '' } });
+      await Device().updateMany({ userId: user._id }, { $unset: { authVersion: '' } });
+
+      expect((await exchange(issued)).status).toBe(200);
+      expect((await poll(deviceCode)).status).toBe(200);
+    });
+  });
+
+  describe('response caching', () => {
+    it.each([
+      ['post', '/api/oauth/authorize'],
+      ['post', '/api/oauth/authorize/deny'],
+      ['post', '/api/oauth/token'],
+      ['post', '/api/oauth/device/authorize'],
+      ['get', '/api/oauth/device?user_code=ZZZZ-9999'],
+      ['post', '/api/oauth/device/verify'],
+    ] as const)('marks an error from %s %s as not cacheable', async (method, path) => {
+      const res = await request(app)[method](path);
+      expect(res.status).toBeGreaterThanOrEqual(400);
+      expect(res.headers['cache-control']).toBe('no-store');
+    });
+
+    it('marks an issued code and an issued token as not cacheable', async () => {
+      const { verifier, challenge } = pkce();
+      const authorized = await authorize({
+        client_id: 'crowi-cli',
+        redirect_uri: REDIRECT,
+        scope: 'pages:read',
+        code_challenge: challenge,
+        code_challenge_method: 'S256',
+      });
+      expect(authorized.status).toBe(200);
+      expect(authorized.headers['cache-control']).toBe('no-store');
+
+      const issued = await request(app)
+        .post('/api/oauth/token')
+        .send({
+          grant_type: 'authorization_code',
+          code: new URL(authorized.body.redirectUri).searchParams.get('code'),
+          code_verifier: verifier,
+          redirect_uri: REDIRECT,
+          client_id: 'crowi-cli',
+        });
+      expect(issued.status).toBe(200);
+      expect(issued.headers['cache-control']).toBe('no-store');
+    });
+  });
+
   describe('POST /oauth/token (refresh_token)', () => {
     const token = (body: Record<string, unknown>) => request(app).post('/api/oauth/token').send(body);
 

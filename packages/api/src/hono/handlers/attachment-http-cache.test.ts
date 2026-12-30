@@ -341,7 +341,7 @@ describe('attachment delivery HTTP cache / Range (spec feature-attachment-http-c
         expect((res.body as Buffer).equals(textBody)).toBe(true);
         expect(res.headers.etag).toBeUndefined();
         expect(res.headers['accept-ranges']).toBeUndefined();
-        expect(res.headers['cache-control']).toBeUndefined();
+        expect(res.headers['cache-control']).toBe('private, no-cache, no-transform');
       } finally {
         (d as { openRead?: unknown }).openRead = original;
       }

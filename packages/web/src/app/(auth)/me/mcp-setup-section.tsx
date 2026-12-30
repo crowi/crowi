@@ -4,7 +4,7 @@ import { CROWI_MCP_CLIENT_ID, MUSE_CLIENT_HOST, MUSE_CLIENT_ID } from '@crowi/ap
 import * as m from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
 import { AlertCircle, Check, Copy, ExternalLink } from 'lucide-react';
-import { ClaudeMark, OpenAiMark } from '@/components/connected-app-marks';
+import { ClaudeMark, GrokMark, OpenAiMark, OpenCodeMark } from '@/components/connected-app-marks';
 import { ConnectedAppIcon } from '@/components/connected-app-icon';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -45,8 +45,21 @@ function CodeBlock({ code }: { code: string }) {
   );
 }
 
-function Note({ children }: { children: React.ReactNode }) {
-  return <p className="text-xs text-muted-foreground">{children}</p>;
+/** Message text whose `backticked` parts are commands, paths or values. */
+function withInlineCode(text: string): React.ReactNode {
+  return text.split('`').map((part, index) =>
+    index % 2 === 1 ? (
+      <code key={index} className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground [overflow-wrap:anywhere]">
+        {part}
+      </code>
+    ) : (
+      part
+    ),
+  );
+}
+
+function Note({ children }: { children: string }) {
+  return <p className="text-xs text-muted-foreground">{withInlineCode(children)}</p>;
 }
 
 /** Connecting a local tool by approving it in the browser: no token to issue or paste. */
@@ -54,6 +67,17 @@ function OAuthClientTabs({ endpoint, readOnly }: { endpoint: string; readOnly: b
   const claudeCommand = `claude mcp add --transport http --client-id ${CROWI_MCP_CLIENT_ID} crowi ${endpoint}\nclaude mcp login crowi`;
   const codexCommand = `codex mcp add crowi --url ${endpoint} --oauth-client-id ${CROWI_MCP_CLIENT_ID}`;
   const codexConfig = `[mcp_servers.crowi]\nurl = "${endpoint}"\n\n[mcp_servers.crowi.oauth]\nclient_id = "${CROWI_MCP_CLIENT_ID}"`;
+  const grokConfig = `[mcp_servers.crowi]\nurl = "${endpoint}"\n\n[mcp_servers.crowi.oauth]\nclientId = "${CROWI_MCP_CLIENT_ID}"`;
+  const openCodeConfig = JSON.stringify({ mcp: { servers: { crowi: { type: 'remote', url: endpoint, oauth: { client_id: CROWI_MCP_CLIENT_ID } } } } }, null, 2);
+  const configFirst = (path: string, config: string, loginCommand: string) => (
+    <>
+      <p className="text-sm text-muted-foreground">{withInlineCode(m['me.mcp.oauth_config_desc']({ path }))}</p>
+      <CodeBlock code={config} />
+      <p className="text-sm text-muted-foreground">{m['me.mcp.oauth_config_login']()}</p>
+      <CodeBlock code={loginCommand} />
+      <Note>{m['me.mcp.oauth_note_browser']()}</Note>
+    </>
+  );
   const commonNotes = (removeCommand: string) => (
     <>
       <Note>{m['me.mcp.oauth_note_browser']()}</Note>
@@ -68,7 +92,7 @@ function OAuthClientTabs({ endpoint, readOnly }: { endpoint: string; readOnly: b
       <p className="text-sm text-muted-foreground">{m['me.mcp.oauth_lead']()}</p>
       {readOnly && <p className="text-sm">{m['me.mcp.read_only_local']()}</p>}
       <Tabs defaultValue="claude" className="space-y-3">
-        <TabsList>
+        <TabsList className="h-auto flex-wrap justify-start">
           <TabsTrigger value="claude">
             <ClaudeMark />
             {m['me.mcp.tab_claude']()}
@@ -76,6 +100,14 @@ function OAuthClientTabs({ endpoint, readOnly }: { endpoint: string; readOnly: b
           <TabsTrigger value="codex">
             <OpenAiMark />
             {m['me.mcp.tab_codex']()}
+          </TabsTrigger>
+          <TabsTrigger value="grok">
+            <GrokMark />
+            Grok Build
+          </TabsTrigger>
+          <TabsTrigger value="opencode">
+            <OpenCodeMark />
+            OpenCode
           </TabsTrigger>
         </TabsList>
 
@@ -88,9 +120,17 @@ function OAuthClientTabs({ endpoint, readOnly }: { endpoint: string; readOnly: b
         <TabsContent value="codex" className="space-y-3">
           <p className="text-sm text-muted-foreground">{m['me.mcp.oauth_codex_desc']()}</p>
           <CodeBlock code={codexCommand} />
-          <p className="text-sm text-muted-foreground">{m['me.mcp.oauth_codex_config_desc']()}</p>
+          <p className="text-sm text-muted-foreground">{withInlineCode(m['me.mcp.oauth_codex_config_desc']())}</p>
           <CodeBlock code={codexConfig} />
           {commonNotes('codex mcp remove crowi')}
+        </TabsContent>
+
+        <TabsContent value="grok" className="space-y-3">
+          {configFirst('~/.grok/config.toml', grokConfig, 'grok mcp login crowi')}
+        </TabsContent>
+
+        <TabsContent value="opencode" className="space-y-3">
+          {configFirst('~/.config/opencode/opencode.json', openCodeConfig, 'opencode mcp auth crowi')}
         </TabsContent>
       </Tabs>
     </section>
@@ -174,7 +214,7 @@ function PatInstructions({ endpoint }: { endpoint: string }) {
             <p className="text-sm text-muted-foreground">{m['me.mcp.codex_desc']()}</p>
             <CodeBlock code={codexCommand} />
             <Note>{m['me.mcp.codex_env_note']()}</Note>
-            <p className="text-sm text-muted-foreground">{m['me.mcp.codex_config_desc']()}</p>
+            <p className="text-sm text-muted-foreground">{withInlineCode(m['me.mcp.codex_config_desc']())}</p>
             <CodeBlock code={codexConfig} />
             <Note>{m['me.mcp.codex_verify_note']()}</Note>
           </TabsContent>

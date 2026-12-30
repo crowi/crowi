@@ -5,7 +5,7 @@
  */
 import { z } from 'zod';
 
-import { generateNonce, okResult, wrapUntrusted } from '../result';
+import { okUntrustedResult } from '../result';
 import type { ToolDescriptor } from '../server';
 
 const IdField = (what: string) =>
@@ -22,11 +22,11 @@ const limit = z.number().int().min(1).max(200).optional().describe('Page size, 1
 
 /**
  * The text carries display names, usernames and paths, so it is fenced as untrusted once per response; the
- * structured content is the route's response object as is.
+ * structured content is the route's response object, flagged untrusted.
  */
 const jsonResult = (body: unknown) => {
   const structured = (body ?? {}) as Record<string, unknown>;
-  return okResult(wrapUntrusted(JSON.stringify(structured, null, 2), generateNonce()), structured);
+  return okUntrustedResult('', JSON.stringify(structured, null, 2), structured);
 };
 
 const readTool = (name: string, description: string, path: string, scope: string, shape: z.ZodRawShape): ToolDescriptor => ({
@@ -93,13 +93,16 @@ export const accessTools: ToolDescriptor[] = [
     { userId },
   ),
   readTool('crowi_get_my_roles', 'Get the Roles you belong to: explicit memberships and implicit ones everyone gets.', '/me/roles', 'pages:read', {}),
-  readTool(
-    'crowi_whoami',
-    'Get the user you are signed in as and the credential this request used: its `kind` (`web`, `pat` or `oauth`) and the exact `scopes` it holds (no umbrella expansion). The email address is omitted for a token without `profile:read`.',
-    '/auth/me',
-    'none (authenticated caller)',
-    {},
-  ),
+  {
+    ...readTool(
+      'crowi_whoami',
+      'Get the user you are signed in as and the credential this request used: its `kind` (`web`, `pat` or `oauth`) and the exact `scopes` it holds (no umbrella expansion). The email address is omitted for a token without `profile:read`.',
+      '/auth/me',
+      'none (authenticated caller)',
+      {},
+    ),
+    returnsOwnProfile: true,
+  },
   readTool(
     'crowi_get_my_access',
     `Get your own access overview: your explicit and implicit Roles, your level at the wiki default (\`root\`, with whether this token may create pages under it), and the readable pages whose own access policy names you or one of your Roles. \`bindingLevel\` is the level stored in a policy, \`accountLevel\` is your account's level, and \`effectiveLevel\` / \`operations\` are what this token may use. This is not every page that inherits a policy; read the target page for its current permissions. Each \`operations\` value is guidance as of this call; a write still checks authorization itself. ${PAGING}`,

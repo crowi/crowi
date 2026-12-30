@@ -36,9 +36,10 @@ import {
   putAttachmentUploadRoute,
 } from '@crowi/api-contract';
 import Debug from 'debug';
+import { bodyLimit } from 'hono/body-limit';
 import { createMiddleware } from 'hono/factory';
 
-import { embeddedArtifactMaxBytes } from 'src/artifact/constants';
+import { EMBEDDED_ARTIFACT_MAX_BYTES, embeddedArtifactMaxBytes } from 'src/artifact/constants';
 import { ingestEmbeddedArtifact, ingestEmbeddedArtifactFile } from 'src/artifact/embedded-ingest';
 import { artifactWriteRejectionBody } from 'src/artifact/write-rejection';
 import type Crowi from 'src/crowi';
@@ -68,6 +69,9 @@ import {
   saveAttachmentFromTmp,
   streamBodyToTmp,
 } from './attachment-save';
+
+/** Room for the JSON escapes of the largest accepted HTML (up to six bytes for one) and for the title. */
+const EMBED_HTML_REQUEST_MAX_BYTES = EMBEDDED_ARTIFACT_MAX_BYTES * 6 + 16 * 1024;
 
 const debug = Debug('crowi:hono:handlers:attachment-upload-url');
 
@@ -200,6 +204,12 @@ export const registerAttachmentUploadUrlRoutes = (app: CrowiRouteApp, crowi: Cro
   applyScope(app, beginAttachmentUploadRoute, PAGE_OPERATION_REQUIREMENTS.writeAttachments.scope);
   applyScope(app, embedHtmlRoute, PAGE_OPERATION_REQUIREMENTS.writeAttachments.scope);
   app.on(embedHtmlRoute.method, embedHtmlRoute.getRoutingPath(), uploadRateLimit);
+  // Refused before the JSON is read into memory; the handler still holds the HTML itself to its own limit.
+  app.on(
+    embedHtmlRoute.method,
+    embedHtmlRoute.getRoutingPath(),
+    bodyLimit({ maxSize: EMBED_HTML_REQUEST_MAX_BYTES, onError: (c) => c.json(fileTooLargeBody(EMBEDDED_ARTIFACT_MAX_BYTES), 413) }),
+  );
   // Installed before `.openapi()` so it runs ahead of the route's param
   // validation and handler (same `method + routingPath` pattern as `applyScope`).
   app.on(putAttachmentUploadRoute.method, putAttachmentUploadRoute.getRoutingPath(), uploadTokenGate, uploadRateLimit);

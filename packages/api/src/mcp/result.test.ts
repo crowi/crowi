@@ -92,36 +92,22 @@ describe('okResultWithBody for a client that shows the model only the text', () 
   });
 });
 
-describe('mapSearchResult (§2 — snippet fencing)', () => {
-  it('fences each snippet but leaves path/count/pager metadata plain', () => {
+describe('mapSearchResult', () => {
+  it('fences the hits (path and snippet) once and leaves the count plain', () => {
     const r = mapSearchResult({
-      data: [
-        { path: '/foo', snippet: 'an untrusted excerpt' },
-        { path: '/bar', snippet: 'another excerpt' },
-      ],
+      data: [{ path: '/foo', snippet: 'an untrusted\nexcerpt' }, { path: '/bar' }],
       meta: { total: 2 },
     });
     const text = r.content[0].text;
-    // server-generated scaffolding is NOT inside the fence.
-    expect(text).toContain('2 match(es)');
-    expect(text).toContain('- /foo');
-    expect(text).toContain('- /bar');
-    // each snippet IS fenced; both share the one per-response nonce.
     const nonce = text.match(NONCE_RE)?.[1];
     expect(typeof nonce).toBe('string');
-    expect(text).toContain(`<untrusted-data id="${nonce}">\nan untrusted excerpt\n</untrusted-data id="${nonce}">`);
-    expect(text).toContain(`<untrusted-data id="${nonce}">\nanother excerpt\n</untrusted-data id="${nonce}">`);
+    expect(text.startsWith('2 match(es) (showing 2):\n')).toBe(true);
+    expect(text).toContain(`<untrusted-data id="${nonce}">\n- /foo — an untrusted excerpt\n- /bar\n</untrusted-data id="${nonce}">`);
     // the raw hit array (structuredContent) is left untouched but flagged
     // untrusted (parallel to okResultWithBody's raw body + trust).
     const data = r.structuredContent?.data as Array<{ snippet: string }>;
-    expect(data[0].snippet).toBe('an untrusted excerpt');
+    expect(data[0].snippet).toBe('an untrusted\nexcerpt');
     expect(r.structuredContent?.trust).toBe('untrusted');
-  });
-
-  it('emits a plain line (no fence) for a hit without a snippet', () => {
-    const r = mapSearchResult({ data: [{ path: '/foo' }], meta: { total: 1 } });
-    expect(r.content[0].text).toContain('- /foo');
-    expect(r.content[0].text).not.toMatch(NONCE_RE);
   });
 
   it('renders the empty case without a fence', () => {

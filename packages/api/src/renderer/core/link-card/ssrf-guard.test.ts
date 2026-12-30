@@ -33,6 +33,18 @@ describe('checkHostnameSsrf — IP literal hostnames', () => {
     ['::ffff:127.0.0.1', 'IPv4-mapped loopback'],
     ['::ffff:10.0.0.1', 'IPv4-mapped RFC1918'],
     ['::ffff:169.254.169.254', 'IPv4-mapped cloud metadata'],
+    ['64:ff9b::10.0.0.1', 'NAT64 of RFC1918'],
+    ['64:ff9b::a9fe:a9fe', 'NAT64 of link-local, hex form'],
+    ['64:ff9b:1::127.0.0.1', 'local-use NAT64 of loopback'],
+    ['64:ff9b:1:a00:0:100::', 'local-use NAT64 under another prefix length'],
+    ['2002:c0a8:101::1', '6to4 of RFC1918'],
+    ['2002:7f00:1::', '6to4 of loopback'],
+    ['::10.0.0.1', 'IPv4-compatible RFC1918'],
+    ['fec0::1', 'site-local (low end)'],
+    ['feff::1', 'site-local (high end)'],
+    ['ff02::1', 'multicast'],
+    ['2001::1', 'Teredo'],
+    ['2001:0:4136:e378:8000:63bf:3fff:fdd2', 'Teredo (full form)'],
   ])('blocks IPv6 %s (%s)', async (ip) => {
     const result = await checkHostnameSsrf(ip);
     expect(result.allowed).toBe(false);
@@ -42,37 +54,66 @@ describe('checkHostnameSsrf — IP literal hostnames', () => {
     ['8.8.8.8', 'public IPv4'],
     ['93.184.216.34', 'public IPv4 (example.com-class)'],
     ['2001:4860:4860::8888', 'public IPv6'],
+    ['2606:4700::1111', 'public IPv6'],
+    ['64:ff9b::8.8.8.8', 'NAT64 of a public IPv4'],
+    ['64:ff9b::808:808', 'NAT64 of a public IPv4, hex form'],
+    ['64:ff9b:1::8.8.8.8', 'local-use NAT64 of a public IPv4'],
+    ['2002:808:808::1', '6to4 of a public IPv4'],
+    ['::ffff:8.8.8.8', 'IPv4-mapped public IPv4'],
   ])('allows public address literal %s (%s)', async (ip) => {
     const result = await checkHostnameSsrf(ip);
     expect(result.allowed).toBe(true);
-    if (result.allowed) expect(result.address).toBe(ip);
+    if (result.allowed) expect(result.addresses).toEqual([{ address: ip, family: ip.includes(':') ? 6 : 4 }]);
   });
 });
 
 describe('checkHostnameSsrf — DNS-resolved hostnames (rebinding vector)', () => {
   it('blocks a hostname whose DNS lookup resolves to a private IPv4 address', async () => {
-    const fakeLookup = jest.fn().mockResolvedValue({ address: '10.1.2.3', family: 4 });
+    const fakeLookup = jest.fn().mockResolvedValue([{ address: '10.1.2.3', family: 4 }]);
     const result = await checkHostnameSsrf('internal.example.test', fakeLookup);
     expect(result.allowed).toBe(false);
     expect(fakeLookup).toHaveBeenCalledWith('internal.example.test');
   });
 
   it('blocks a hostname whose DNS lookup resolves to the cloud metadata address', async () => {
-    const fakeLookup = jest.fn().mockResolvedValue({ address: '169.254.169.254', family: 4 });
+    const fakeLookup = jest.fn().mockResolvedValue([{ address: '169.254.169.254', family: 4 }]);
     const result = await checkHostnameSsrf('metadata.internal.example.test', fakeLookup);
     expect(result.allowed).toBe(false);
   });
 
   it('blocks a hostname whose DNS lookup resolves to an IPv6 loopback address', async () => {
-    const fakeLookup = jest.fn().mockResolvedValue({ address: '::1', family: 6 });
+    const fakeLookup = jest.fn().mockResolvedValue([{ address: '::1', family: 6 }]);
     const result = await checkHostnameSsrf('sneaky.example.test', fakeLookup);
     expect(result.allowed).toBe(false);
   });
 
   it('allows a hostname whose DNS lookup resolves to a public address', async () => {
-    const fakeLookup = jest.fn().mockResolvedValue({ address: '93.184.216.34', family: 4 });
+    const fakeLookup = jest.fn().mockResolvedValue([{ address: '93.184.216.34', family: 4 }]);
     const result = await checkHostnameSsrf('example.test', fakeLookup);
     expect(result.allowed).toBe(true);
+  });
+
+  it('returns every address of a hostname, across both families', async () => {
+    const addresses = [
+      { address: '2606:4700::1111', family: 6 },
+      { address: '93.184.216.34', family: 4 },
+    ];
+    const result = await checkHostnameSsrf('dual.example.test', jest.fn().mockResolvedValue(addresses));
+    expect(result).toEqual({ allowed: true, addresses });
+  });
+
+  it('blocks a hostname when any one of its addresses is private', async () => {
+    const fakeLookup = jest.fn().mockResolvedValue([
+      { address: '93.184.216.34', family: 4 },
+      { address: '10.1.2.3', family: 4 },
+    ]);
+    const result = await checkHostnameSsrf('mixed.example.test', fakeLookup);
+    expect(result.allowed).toBe(false);
+  });
+
+  it('blocks a hostname that resolves to no address', async () => {
+    const result = await checkHostnameSsrf('empty.example.test', jest.fn().mockResolvedValue([]));
+    expect(result.allowed).toBe(false);
   });
 
   it('fails closed (blocked) when the DNS lookup itself rejects', async () => {
@@ -94,7 +135,7 @@ describe('checkHostnameSsrf — bracketed IPv6 literals (WHATWG `URL.hostname` s
     const fakeLookup = jest.fn();
     const result = await checkHostnameSsrf('[2001:4860:4860::8888]', fakeLookup);
     expect(result.allowed).toBe(true);
-    if (result.allowed) expect(result.address).toBe('2001:4860:4860::8888');
+    if (result.allowed) expect(result.addresses).toEqual([{ address: '2001:4860:4860::8888', family: 6 }]);
     expect(fakeLookup).not.toHaveBeenCalled();
   });
 
@@ -114,7 +155,7 @@ describe('checkHostnameSsrf — malformed input fails closed', () => {
     // `net.isIP` returns 0 for this (not recognised as a literal), so it
     // falls through to the DNS path; a malformed "address" a lookup
     // shouldn't plausibly return is treated as blocked defensively.
-    const fakeLookup = jest.fn().mockResolvedValue({ address: 'not-an-ip', family: 4 });
+    const fakeLookup = jest.fn().mockResolvedValue([{ address: 'not-an-ip', family: 4 }]);
     const result = await checkHostnameSsrf('weird.example.test', fakeLookup);
     expect(result.allowed).toBe(false);
   });

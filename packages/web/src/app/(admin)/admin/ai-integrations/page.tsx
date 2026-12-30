@@ -34,7 +34,7 @@ export default function AdminAiIntegrationsPage() {
         <>
           <Card>
             <CardContent className="pt-6">
-              <AiIntegrationPolicyForm policy={data.policy} />
+              <AiIntegrationPolicyForm policy={data.policy} revision={data.revision} />
             </CardContent>
           </Card>
           <Card>

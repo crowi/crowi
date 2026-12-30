@@ -45,7 +45,7 @@ import {
 import { z } from 'zod';
 
 import { ApiToolError } from '../dispatch';
-import { errorResult, type McpToolResult, okResult, okResultWithBody } from '../result';
+import { errorResult, type McpToolResult, okResult, okResultWithBody, okUntrustedResult } from '../result';
 import type { ToolDescriptor } from '../server';
 import { PLAN_TOOL_SENTENCE } from './access-plans';
 import { ARTIFACT_HTML_RULES_NOTE } from './artifact-note';
@@ -200,12 +200,12 @@ const routeRevertPreview: NonNullable<ToolDescriptor['routeFrom']> = (args) =>
 // --- result mappers (RFC-0011 §9) ----------------------------------------
 
 /**
- * A path operation's answer: a preview as it came, an accepted operation that did not finish (not a success — it says
+ * A path operation's answer: a preview as it came (fenced, as it names wiki paths), an accepted operation that did not finish (not a success — it says
  * how to continue), or the page as every other write returns it.
  */
 const mapHierarchyResult = (body: unknown, args: Record<string, unknown>) => {
   const record = (body ?? {}) as Json;
-  if (args.preview === true) return okResult(JSON.stringify(record, null, 2), { preview: record });
+  if (args.preview === true) return okUntrustedResult('', JSON.stringify(record, null, 2), { preview: record });
   if (record.outcome === 'pending' && typeof record.operationId === 'string') {
     const key = typeof args.idempotencyKey === 'string' ? args.idempotencyKey : '';
     return okResult(
@@ -350,7 +350,8 @@ const pageIdentityWithAccess = (value: unknown): Json | null => {
 /**
  * Build a list result mapper: extract `field` from the envelope, render a
  * compact `count noun(s):` text summary (one `formatLine` per item, or
- * `empty` when none), and echo the full array plus any `extra` structured
+ * `empty` when none; the lines carry user-chosen paths, so they are fenced as
+ * untrusted), and echo the full array plus any `extra` structured
  * fields. All the `{ pages } / { children } / { revisions } / …` listings
  * share this shape (RFC-0011 §9), so each is one config row, not a copy.
  */
@@ -359,8 +360,10 @@ const listMapper =
     const env = (body as Json) ?? {};
     const items = (env[opts.field] as Array<Json> | undefined) ?? [];
     const lines = items.map(opts.formatLine);
-    const text = items.length ? `${items.length} ${opts.noun}(s):\n${lines.join('\n')}` : opts.empty;
-    return okResult(text, { [opts.field]: items, ...(opts.extra?.(env) ?? {}) });
+    const structured = { [opts.field]: items, ...(opts.extra?.(env) ?? {}) };
+    // An empty listing may still name its portal page, so its structured data carries the flag too.
+    if (items.length === 0) return okResult(opts.empty, { ...structured, trust: 'untrusted' });
+    return okUntrustedResult(`${items.length} ${opts.noun}(s):\n`, lines.join('\n'), structured);
   };
 
 /** Compact `path` list + full array for `{ pages }` listings. */

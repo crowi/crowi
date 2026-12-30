@@ -1,10 +1,10 @@
 import mongoose, { Types } from 'mongoose';
-import * as deletionModule from 'src/service/page-history/deletion';
 import * as protectedPageWrite from 'src/service/page-access/protected-page-write';
 import { getProtectedPageWriteBaseEvidence } from 'src/service/page-access/protected-page-write';
+import * as deletionModule from 'src/service/page-history/deletion';
+import { seedStoredArtifactPage } from 'src/test/artifact-fixtures';
 import { withPointerGateHeld } from 'src/test/authorization-fixtures';
 import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
-import { seedStoredArtifactPage } from 'src/test/artifact-fixtures';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
 import request from 'supertest';
@@ -127,6 +127,23 @@ describe('Routes /api/pages/drafts (Hono draft)', () => {
 
       expect(res.status).toBe(400);
       expect(res.body.error).toBe('invalid_path');
+    });
+
+    it('rejects a new path with a control character, and still returns the own draft that already has one', async () => {
+      const path = `${PATH_PREFIX}line\nbreak`;
+      const create = () => request(app).post('/api/pages/drafts').set(authHeaders(aliceToken)).send({ path });
+      const refused = await create();
+      expect(refused.status).toBe(400);
+      expect(refused.body.error).toBe('invalid_path');
+
+      const own = await request(app)
+        .post('/api/pages/drafts')
+        .set(authHeaders(aliceToken))
+        .send({ path: `${PATH_PREFIX}clean` });
+      await crowi.model('Page').collection.updateOne({ path: `${PATH_PREFIX}clean` }, { $set: { path } });
+      const resumed = await create();
+      expect(resumed.status).toBe(201);
+      expect(resumed.body.pageId).toBe(own.body.pageId);
     });
 
     it('returns 400 path_taken when a published page already occupies the path', async () => {

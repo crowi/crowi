@@ -25,12 +25,14 @@ export const AiIntegrationEndpointsSchema = z.object({
 
 export const AiIntegrationSettingsResponseSchema = z.object({
   policy: AiIntegrationPolicySchema,
+  /** Identifies the stored policy; sent back with a change so that a save from an out-of-date form is refused. */
+  revision: z.string(),
   /** `null` when the public URL of this instance cannot be built. */
   endpoints: AiIntegrationEndpointsSchema.nullable(),
 });
 
-/** The whole policy. Host syntax and count are validated by the server's policy writer, not here. */
-export const UpdateAiIntegrationPolicyRequestSchema = AiIntegrationPolicySchema;
+/** The whole policy and the revision it was edited from. Host syntax and count are validated by the server's policy writer, not here. */
+export const UpdateAiIntegrationPolicyRequestSchema = AiIntegrationPolicySchema.extend({ revision: z.string() });
 
 export const AdminUserRefSchema = z.object({
   id: z.string(),
@@ -58,6 +60,8 @@ export const AiIntegrationClientSchema = z.object({
   createdAt: z.string().datetime(),
   connectionCount: z.number().int().nonnegative(),
   connectedUserCount: z.number().int().nonnegative(),
+  /** The current policy stops this client: external clients are off or its host is not listed. Its connections resume when it is allowed again. */
+  blockedByPolicy: z.boolean(),
 });
 
 export const ListAiIntegrationClientsResponseSchema = z.object({
@@ -92,7 +96,7 @@ export const ListAiIntegrationConnectionsResponseSchema = z.object({
   truncated: z.boolean(),
 });
 
-export const AiIntegrationRefusalReasonSchema = z.enum(['wrong-state']);
+export const AiIntegrationRefusalReasonSchema = z.enum(['wrong-state', 'policy-changed']);
 
 export const AiIntegrationClientRefusedErrorSchema = ConflictErrorSchema.extend({
   error: z.object({

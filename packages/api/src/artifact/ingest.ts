@@ -1293,6 +1293,12 @@ interface CssWalkResult {
  */
 interface CssValueCounter {
   count: number;
+  /**
+   * Stylesheet nodes visited (at-rules, rules, declarations, comments), held to
+   * the same limit on their own: a node such as `{}` or a comment carries no
+   * value node, so `count` alone would leave it free.
+   */
+  stylesheetNodes: number;
 }
 
 /** C0 controls and DEL — never legitimate inside a CSS function-argument string. */
@@ -1438,9 +1444,16 @@ function isFontFaceSrcDecl(node: AtRuleLikeNode): boolean {
 
 function walkPostcssTree(root: AtRuleLikeNode, counter: CssValueCounter): CssWalkResult {
   let hasExemptFontReference = false;
-  const stack: AtRuleLikeNode[] = [...(root.nodes ?? [])];
+  const stack: AtRuleLikeNode[] = [];
+  // Reversed, so popping visits the nodes in document order and the first violation is the one reported.
+  const pushChildren = (nodes: readonly AtRuleLikeNode[] = []): void => {
+    for (let i = nodes.length - 1; i >= 0; i -= 1) stack.push(nodes[i]);
+  };
+  pushChildren(root.nodes);
   while (stack.length > 0) {
-    const node = stack.shift()!;
+    const node = stack.pop()!;
+    counter.stylesheetNodes += 1;
+    if (counter.stylesheetNodes > ARTIFACT_CSS_MAX_VALUE_NODES) return { failure: { ruleId: 'AI-R20a' }, hasExemptFontReference };
     if (node.type === 'atrule') {
       const rawName = node.name ?? '';
       const normalizedName = resolveAtRuleAllowlistName(rawName);
@@ -1481,7 +1494,7 @@ function walkPostcssTree(root: AtRuleLikeNode, counter: CssValueCounter): CssWal
         if (paramsResult.failure) return { failure: paramsResult.failure, hasExemptFontReference };
         if (paramsResult.hasExemptFontReference) hasExemptFontReference = true;
       }
-      if (node.nodes) stack.unshift(...node.nodes);
+      pushChildren(node.nodes);
       continue;
     }
     if (node.type === 'decl') {
@@ -1507,7 +1520,7 @@ function walkPostcssTree(root: AtRuleLikeNode, counter: CssValueCounter): CssWal
         counter,
       );
       if (selectorResult.failure) return { failure: selectorResult.failure, hasExemptFontReference };
-      if (node.nodes) stack.unshift(...node.nodes);
+      pushChildren(node.nodes);
     }
   }
   return { failure: null, hasExemptFontReference };
@@ -1552,7 +1565,7 @@ function computeArtifactCssAnalysis(document: DefaultTreeAdapterTypes.Document):
 
   // Shared across every root/decl/at-rule/selector for this document, per
   // AI-R20a's document-wide (not per-declaration) value-node budget.
-  const counter: CssValueCounter = { count: 0 };
+  const counter: CssValueCounter = { count: 0, stylesheetNodes: 0 };
   let hasExemptFontReference = false;
   for (const root of roots) {
     const result = walkPostcssTree(root, counter);

@@ -53,6 +53,7 @@ import { actorFromUser } from 'src/util/ts-rest-helpers';
 
 import type { CrowiRouteApp } from '../app';
 import { withRateLimit } from '../middleware/rate-limit';
+import { applyScope } from '../middleware/require-scope';
 
 import { INTERNAL_ERROR_BODY } from './_helpers/errors';
 
@@ -109,6 +110,8 @@ export const registerPagePreviewRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
       message: () => 'Preview rate limit exceeded. Try again shortly.',
     }),
   );
+
+  applyScope(app, previewPageRoute, 'pages:read');
 
   return app.openapi(previewPageRoute, async (c) => {
     const user = c.get('user');
