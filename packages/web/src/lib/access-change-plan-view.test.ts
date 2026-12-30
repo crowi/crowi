@@ -3,17 +3,16 @@ import { setLocale } from '@paraglide/runtime.js';
 import { afterAll, describe, expect, it } from 'vitest';
 import en from '../../messages/en.json';
 import ja from '../../messages/ja.json';
+import { type PlanKind, planTitle } from './access-change-plan-title';
 import {
   acknowledgementSentence,
   claimsRetire,
   groupPagesByFolder,
   mergeBindingRows,
-  type PlanKind,
   type PlanView,
   pagesSection,
   planConclusion,
   planSubject,
-  planTitle,
   refusalText,
   reviewFingerprint,
 } from './access-change-plan-view';
@@ -48,7 +47,12 @@ const pageDiff = (linkChange: PageDiff['linkShare']['change'] = 'unchanged'): Pa
   policyState: { before: 'inherited', after: 'explicit' },
   bindings: { before: [], after: [] },
   inheritedSource: { before: null, after: null },
-  linkShare: { before: null, after: linkChange === 'disabled' ? null : 'read', change: linkChange, explanation: 'Anyone with the link' },
+  linkShare: {
+    before: linkChange === 'lowered' ? 'edit' : linkChange === 'disabled' ? 'read' : null,
+    after: linkChange === 'disabled' ? null : 'read',
+    change: linkChange,
+    explanation: 'Anyone with the link',
+  },
 });
 
 interface ViewOptions {
@@ -179,7 +183,8 @@ describe('planConclusion (table C)', () => {
     const level = m['access_plan.link_level_read']();
     const counted = (change: PageDiff['linkShare']['change']) => conclude({ diff: pageDiff(change), counts: { usersGainingRead: 1 } }).lines;
     expect(counted('enabled')).toContain(m['access_plan.link_enabled']({ level }));
-    expect(counted('lowered')).toContain(m['access_plan.link_lowered']({ level }));
+    // Leaving the permissions above forgets who came in by the link, so a lower link leaves them nothing.
+    expect(counted('lowered')).toContain(m['access_plan.link_may_close']());
     expect(counted('disabled')).toContain(m['access_plan.link_disabled']());
     expect(counted('enabled').join(' ')).not.toContain('Anyone with the link');
     expect(conclude({ risk: { approverLosesManage: false } }).lines).toContain(m['access_plan.approver_keeps']());
@@ -293,6 +298,62 @@ describe.each(['ja', 'en'] as const)('link sharing in the conclusion and the con
     );
     const widened: PageDiff = { ...link(change, before, after), bindings: { before: [row('role', 'read')], after: [row('role', 'edit')] } };
     expect(conclude({ diff: widened }).lines).toContain(m['access_plan.also_expands']());
+  });
+
+  it('does not say link holders lose access when everyone can still open the page', () => {
+    setLocale(locale, { reload: false });
+    const everyone = (level: 'read' | 'edit') => [{ principalType: 'role' as const, principalId: EVERYONE, level }];
+    const withEveryone = (diff: PageDiff, level: 'read' | 'edit'): PageDiff => ({ ...diff, bindings: { before: [], after: everyone(level) } });
+    const sentence = (diff: PageDiff) => acknowledgementSentence(['scope-contracts'], { view: view({ diff }), actorIsProposer: true });
+    const cuts = [m['access_plan.link_disabled'](), m['access_plan.link_may_close']()];
+    const said = (card: ReturnType<typeof conclude>) => [card.headline, ...card.lines];
+    const inheriting: PageDiff['policyState'] = { before: 'explicit', after: 'inherited' };
+
+    // As much as the link gave: nothing changes for them.
+    for (const diff of [link('disabled', 'read', null), { ...link('disabled', 'read', null), policyState: inheriting }]) {
+      const kept = withEveryone(diff, 'read');
+      const counted = conclude({ diff: kept, counts: { usersGainingRead: 3 }, risk: { expands: true, contracts: true } });
+      expect(counted.rule).toBe('C-8');
+      expect(said(counted)).toContain(m['access_plan.link_kept']());
+      expect(said(counted)).not.toContain(cuts[0]);
+      expect(said(counted)).not.toContain(m['access_plan.also_contracts']());
+      const hidden = conclude({ diff: kept, impact: { countsVisibility: 'admin-only' }, risk: { expands: true, contracts: true } });
+      expect(hidden).toMatchObject({ rule: 'C-10', headline: m['access_plan.concl_direction_expands']() });
+      expect(conclude({ diff: kept })).toMatchObject({ rule: 'C-12', tone: 'warning', headline: m['access_plan.link_kept']() });
+      expect(sentence(kept)).toBe(m['access_plan.ack_sentence']({ phrases: m['access_plan.ack_link_changes']() }));
+    }
+
+    // Less than the link gave: they keep what everyone has.
+    const reduced = withEveryone(link('disabled', 'edit', null), 'read');
+    expect(conclude({ diff: reduced })).toMatchObject({ rule: 'C-12', headline: m['access_plan.link_lowered']({ level: word('read') }) });
+    expect(sentence(reduced)).toBe(m['access_plan.ack_sentence']({ phrases: m['access_plan.ack_link_lowered']({ level: word('read') }) }));
+    expect(conclude({ diff: withEveryone(link('lowered', 'edit', 'read'), 'edit') }).headline).toBe(m['access_plan.link_kept']());
+    expect(conclude({ diff: withEveryone(link('lowered', 'edit', 'comment'), 'read') }).headline).toBe(
+      m['access_plan.link_lowered']({ level: word('comment') }),
+    );
+
+    // A lower link under other permissions does not carry over who came in by it.
+    const forgotten: PageDiff = { ...link('lowered', 'edit', 'read'), policyState: inheriting };
+    expect(conclude({ diff: forgotten }).headline).toBe(m['access_plan.link_may_close']());
+    expect(sentence(forgotten)).toBe(m['access_plan.ack_sentence']({ phrases: m['access_plan.ack_link_may_close']() }));
+    expect(conclude({ diff: withEveryone(forgotten, 'read') }).headline).toBe(m['access_plan.link_lowered']({ level: word('read') }));
+
+    // Nor does a higher one.
+    const raised: PageDiff = { ...link('raised', 'read', 'edit'), policyState: inheriting };
+    expect(conclude({ diff: raised }).lines).toContain(m['access_plan.link_may_close']());
+    expect(acknowledgementSentence(['scope-expands'], { view: view({ diff: raised }), actorIsProposer: true })).toContain(
+      m['access_plan.ack_link_may_close'](),
+    );
+    expect(said(conclude({ diff: withEveryone(raised, 'read') }))).not.toContain(m['access_plan.link_may_close']());
+
+    // The same link under other permissions drops who came in by it, which cuts nobody off either.
+    const moved = withEveryone({ ...link('unchanged', 'read', 'read'), policyState: inheriting }, 'read');
+    for (const card of [conclude({ diff: moved }), conclude({ diff: moved, impact: { countsVisibility: 'admin-only' } })]) {
+      expect(said(card)).not.toContain(cuts[1]);
+    }
+    expect(acknowledgementSentence(['inheritance-changes'], { view: view({ diff: moved }), actorIsProposer: true })).not.toContain(
+      m['access_plan.ack_link_may_close'](),
+    );
   });
 
   it('names the link and its level in the confirmation', () => {

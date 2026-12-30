@@ -312,7 +312,13 @@ describe('AccessChangePlanReview link-claim warning', () => {
       },
     });
   const reviewAndApprove = async () => {
-    showing(approvable());
+    // Without the everyone role, those who joined by the link have nothing else to read by.
+    const diff = pageDiff({
+      bindings: { before: [], after: [{ principalType: 'user', principalId: USER, level: 'manage' }] },
+      linkShare: { before: 'read', after: null, change: 'disabled', explanation: null },
+    });
+    showing(approvable({ details: detailsOf({ diff }) }));
+    reviews({ diff, requiredAcknowledgements: ['scope-expands', 'inheritance-changes'] });
     mount();
     await tick();
     fireEvent.click(await enabled());
@@ -363,6 +369,25 @@ describe('AccessChangePlanReview link-claim warning', () => {
     dialog = await screen.findByRole('alertdialog');
     expect(dialog.textContent).toContain(m['edit.page_access.confirm_link_claims_unknown']());
     expect(dialog.textContent).toContain(m['edit.page_access.confirm_link_share_maybe_revoked']());
+  });
+
+  it('says that those people can still open the page when everyone can', async () => {
+    const details = detailsOf({
+      diff: pageDiff({
+        policyState: { before: 'explicit', after: 'explicit' },
+        bindings: { before: [], after: [{ principalType: 'role', principalId: detailsOf().everyoneRoleId, level: 'read' }] },
+        linkShare: { before: 'read', after: null, change: 'disabled', explanation: null },
+      }),
+    });
+    showing(planOf({ details }));
+    postReview.mockResolvedValue(wire(200, reviewOf(details)));
+    mount();
+    await tick();
+    postApprove.mockResolvedValueOnce(warning());
+    fireEvent.click(await enabled());
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain(m['access_plan.link_record_removed']({ count: 2 }));
+    expect(dialog.textContent).not.toContain(m['edit.page_access.confirm_link_claims_count']({ count: 2 }));
   });
 
   it('says in the evaluation details that link holders are checked at approval, only when the server counts them', async () => {
