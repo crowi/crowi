@@ -62,6 +62,7 @@ describe('request body limits', () => {
     ['PUT', '/api/pages'],
     ['POST', '/api/pages/preview'],
     ['POST', '/api/mcp'],
+    ['POST', '/api/me/picture'],
   ])('refuses a declared oversized body on %s %s without reading it', async (method, path) => {
     expect(await send(method, path, { contentLength: REQUEST_BODY_LIMIT_BYTES + 1 })).toEqual(tooLarge(REQUEST_BODY_LIMIT_BYTES));
   });
@@ -87,7 +88,6 @@ describe('request body limits', () => {
     ['POST', '/api/pages/0123456789abcdef01234567/attachments'],
     ['POST', '/api/attachments/upload'],
     ['PUT', '/api/attachment-uploads/some-token'],
-    ['POST', '/api/me/picture'],
   ])('leaves the size check of the upload route %s %s to the route', async (method, path) => {
     const res = await send(method, path, { contentLength: REQUEST_BODY_LIMIT_BYTES + 1 });
     expect(res.status).not.toBe(413);

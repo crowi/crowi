@@ -1,4 +1,4 @@
-import { addAttachmentRoute, putAttachmentUploadRoute, uploadAttachmentRoute, uploadPictureRoute } from '@crowi/api-contract';
+import { addAttachmentRoute, putAttachmentUploadRoute, uploadAttachmentRoute } from '@crowi/api-contract';
 import type { Context, MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { except } from 'hono/combine';
@@ -17,8 +17,8 @@ export const SIGN_IN_BODY_LIMIT_BYTES = 64 * 1024;
 
 const SIGN_IN_PATHS = ['/auth/*', '/oauth/*', '/installer/*', '/invite/*'];
 
-/** These apply `CROWI_UPLOAD_MAX_BYTES` or their own file size check. */
-const UPLOAD_PATHS = [addAttachmentRoute, uploadAttachmentRoute, putAttachmentUploadRoute, uploadPictureRoute].map((route) => route.getRoutingPath());
+/** These apply `CROWI_UPLOAD_MAX_BYTES`, which an operator may set above the limit here. */
+const UPLOAD_PATHS = [addAttachmentRoute, uploadAttachmentRoute, putAttachmentUploadRoute].map((route) => route.getRoutingPath());
 
 const limitTo = (maxSize: number): MiddlewareHandler =>
   bodyLimit({
