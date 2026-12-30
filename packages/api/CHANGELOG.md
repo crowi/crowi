@@ -1,5 +1,15 @@
 # @crowi/api
 
+## 2.0.7
+
+### Patch Changes
+
+- 65365c4: Update the mongoose dependency to 9.13.6, which fixes a reported vulnerability in how it copies query and aggregate options (GHSA-5cx5-32j5-vrmm). Crowi never passes request data as those options.
+- Updated dependencies [65365c4]
+  - @crowi/collab@0.1.1
+  - @crowi/api-contract@2.0.7
+  - @crowi/plugin-api@2.0.7
+
 ## 2.0.6
 
 ### Patch Changes
