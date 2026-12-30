@@ -37,7 +37,11 @@ function emit(walk: Walk, fragment: string, bytes = fragment.length): void {
   walk.out?.push(fragment);
 }
 
+/** Printable ASCII that JSON writes as it is: one byte per character and nothing to escape. */
+const PLAIN_TEXT = /^[ !#-[\]-~]*$/;
+
 function emitString(walk: Walk, text: string): void {
+  if (PLAIN_TEXT.test(text)) return emit(walk, walk.out ? `"${text}"` : '', walk.out ? text.length + 2 : 0);
   if (hasLoneSurrogate(text)) throw invalid();
   if (!walk.out) return;
   // Checked before escaping so an oversized string is never expanded.
