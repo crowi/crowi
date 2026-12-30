@@ -78,7 +78,7 @@ describe('access change plans (service)', () => {
   });
 
   describe('storage and digest (AC-04)', () => {
-    it('stores a proposed plan for 15 minutes with an HMAC digest, and a preview digest from a few seconds earlier still matches', async () => {
+    it('stores a proposed plan for 24 hours with an HMAC digest, and a preview digest from a few seconds earlier still matches', async () => {
       const alice = await makeUser(crowi);
       const bob = await makeUser(crowi);
       const { pageId } = await ownedPage([binding('user', alice._id, 'manage'), binding('user', bob._id, 'read')]);
@@ -94,7 +94,9 @@ describe('access change plans (service)', () => {
       expect(plan).toMatchObject({ state: 'proposed', replay: false, staleReason: null, restoreOfOperationId: null, execution: null });
       // A Web session that manages the target may review and reject its own proposal; nothing is approvable before a review.
       expect(plan.capabilities).toEqual({ canReview: true, canApprove: false, canResume: false, canReject: true });
-      expect(new Date(plan.expiresAt).getTime() - new Date(plan.createdAt).getTime()).toBe(15 * 60 * 1000);
+      expect(new Date(plan.expiresAt).getTime() - new Date(plan.createdAt).getTime()).toBe(24 * 60 * 60 * 1000);
+      // The status names the proposer beside the principals of the diff.
+      expect(plan.details?.userNames[hexOf(alice._id)]).toBeDefined();
       expect(plan.digest).toMatch(/^[0-9a-f]{64}$/);
       expect(plan.details?.impact.evaluatedAt).not.toBe(previewed.impact.evaluatedAt);
       expect(plan.details?.hasChanges).toBe(true);

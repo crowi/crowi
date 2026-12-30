@@ -236,10 +236,16 @@ export async function reviewAccessChange(
   }
 
   const command = readPlanCommand(plan);
-  const details = await projectEvaluation(crowi, principal, viewOfEvaluation(command, { evaluation, evidence: result.evidence }, plan.proposerId), {
-    impact: evaluation.impact,
-    risk,
-  });
+  const details = await projectEvaluation(
+    crowi,
+    principal,
+    viewOfEvaluation(command, { evaluation, evidence: result.evidence }, plan.proposerId),
+    {
+      impact: evaluation.impact,
+      risk,
+    },
+    { withProposerName: true },
+  );
   if (details instanceof AccessChangeRefusal) return details;
   const { command: _command, ...shown } = details;
   return {

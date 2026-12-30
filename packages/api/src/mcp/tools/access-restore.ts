@@ -30,7 +30,7 @@ export const accessRestoreTools: ToolDescriptor[] = [
   },
   {
     name: 'crowi_propose_policy_restore',
-    description: `Save a restore of a completed plan's page permission change as a new plan for a person to approve. Before calling, make your own 16-128 character URL-safe idempotencyKey and keep it. If the response is lost, call again with the same key and the same operationId to get the same plan. This tool cannot approve: a person approves at the reviewUrl. ${COMMON}`,
+    description: `Save a restore of a completed plan's page permission change as a new plan for a person to approve. Before calling, make your own 16-128 character URL-safe idempotencyKey and keep it. If the response is lost, call again with the same key and the same operationId to get the same plan. This tool cannot approve: a person approves at the reviewUrl. An unapproved plan expires after 24 hours, and at most 20 plans can wait for approval at once. ${COMMON}`,
     method: 'POST',
     path: '/access-change-plans/restore-policy',
     schema: z.object({ operationId, idempotencyKey: z.string().regex(IDEMPOTENCY_KEY_PATTERN) }).strict(),

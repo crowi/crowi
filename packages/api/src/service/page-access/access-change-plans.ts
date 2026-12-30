@@ -147,7 +147,7 @@ const scopeRefusal = (kind: AccessChangeCommand['kind'], principal: AccessChange
 
 export const CREATION_KEY_PATTERN = /^[A-Za-z0-9_-]{16,128}$/;
 
-const PLAN_TTL_MS = 15 * 60 * 1000;
+const PLAN_TTL_MS = 24 * 60 * 60 * 1000;
 const OPEN_PLAN_QUOTA = 20;
 const QUOTA_RETRY_MS = 60 * 1000;
 
@@ -345,8 +345,11 @@ export async function projectEvaluation(
   viewer: AccessChangePrincipal,
   view: EvaluationView,
   review: { impact: AccessChangeImpact; risk: AccessChangeRisk } | null,
+  options: { withProposerName?: boolean } = {},
 ): Promise<AccessChangePlanDetails | AccessChangeRefusal> {
-  const names = await readPrincipalNames(crowi, principalsOfDiff(view.diff));
+  // The stored plan and its review name the proposer in `userNames`; the reader is not told a new field.
+  const proposer = options.withProposerName ? [{ principalType: 'user', principalId: view.proposerId }] : [];
+  const names = await readPrincipalNames(crowi, [...principalsOfDiff(view.diff), ...proposer]);
   if (!names) return refuse('AUTHORIZATION_UNAVAILABLE');
   const source = review ?? { impact: view.impact, risk: view.risk };
   const seesProposerState = viewer.admin || view.proposerId === hex(viewer.userId);
@@ -438,7 +441,7 @@ export async function projectAccessChangePlan(
   const view = await authorizeAccessChangeView(crowi, principal, doc);
   let details: AccessChangePlanDetails | null = null;
   if (view.details) {
-    const projected = await projectEvaluation(crowi, principal, viewOfDocument(doc), reviewOf(doc, principal));
+    const projected = await projectEvaluation(crowi, principal, viewOfDocument(doc), reviewOf(doc, principal), { withProposerName: true });
     if (projected instanceof AccessChangeRefusal) return projected;
     details = projected;
   }
