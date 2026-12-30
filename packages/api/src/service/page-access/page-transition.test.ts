@@ -39,6 +39,8 @@ import {
   PageTransitionInputError,
   setPageAccessTransition,
   setPageAccessTransitionFromSource,
+  setPageAccessTransitionsBatch,
+  writePagesUnderAccessTransitionBatch,
   writePageUnderAccessTransition,
 } from './page-transition';
 import { createPageTransitionEvidenceInspector, createPageTransitionResumer, runCreatedPageTransition } from './page-transition-resumer';
@@ -627,6 +629,93 @@ describe('page transition', () => {
       for (const id of [createdPage, resumedPage])
         expect(await pages().findOne({ _id: id })).toMatchObject({ redirectTo: '/authz-elsewhere', accessGeneration: 1 });
       expect(await pages().countDocuments({ _id: { $in: [createdPage, resumedPage] }, accessPolicyTransition: { $exists: true } })).toBe(0);
+    });
+  });
+
+  describe('a batch of markers and writes', () => {
+    const renew = async () => 'ok' as const;
+    const install = (operationId: Types.ObjectId, pageIds: readonly Types.ObjectId[]) =>
+      setPageAccessTransitionsBatch(crowi, { operationId, kind: 'pointer', targetDigest: TARGET, pageIds, renew });
+    const markedBy = (operationId: Types.ObjectId) => pages().countDocuments({ 'accessPolicyTransition.operationId': operationId });
+    /** Change the grant of `pageId` after each of the first `times` batch reads of it, so the install misses it. */
+    const churnBatchReads = (pageId: Types.ObjectId, times: number) => {
+      const original = evaluator.loadRawPageVersionEvidenceMany;
+      let reads = 0;
+      return jest.spyOn(evaluator, 'loadRawPageVersionEvidenceMany').mockImplementation(async (c, ids) => {
+        const entries = await original(c, ids);
+        if (ids.some((id) => id.equals(pageId)) && reads++ < times) await pages().updateOne({ _id: pageId }, { $set: { grant: 1 + (reads % 2) } });
+        return entries;
+      });
+    };
+
+    afterEach(() => jest.restoreAllMocks());
+
+    it('derives a moved source again and marks every member, and stops as exhausted after nine misses', async () => {
+      const ids = await seedSorted(3);
+      const once = newId();
+      churnBatchReads(ids[1], 1);
+      expect(await install(once, ids)).toEqual({ kind: 'done', placed: 3 });
+      expect(await markedBy(once)).toBe(3);
+      jest.restoreAllMocks();
+
+      const more = await seedSorted(3);
+      const always = newId();
+      churnBatchReads(more[1], Number.POSITIVE_INFINITY);
+      expect(await install(always, more)).toEqual({ kind: 'source-mismatch-exhausted', pageId: more[1] });
+      expect(await markedBy(always)).toBe(2);
+    });
+
+    it('marks only the members before a busy one, and counts a replayed marker as not placed', async () => {
+      const ids = await seedSorted(4);
+      const operationId = newId();
+      await setPageAccessTransition(crowi, { operationId, kind: 'pointer', targetDigest: TARGET, pageId: ids[0] });
+      await setMarker(newId(), ids[2]);
+      expect(await install(operationId, ids)).toEqual({ kind: 'busy' });
+      expect(await markedBy(operationId)).toBe(2);
+    });
+
+    it('writes the members that match, answers a mismatch for a diverged one, and writes only what is left on a retry', async () => {
+      const ids = await seedSorted(3);
+      const operationId = newId();
+      await install(operationId, ids);
+      const final: PageTransitionFinal = { effectiveAccessPolicyId: newId(), authorizationPath: '/a' };
+      const marked = await Promise.all(ids.map(async (pageId) => ({ pageId, marker: await markerOf(pageId), final })));
+      await pages().updateOne({ _id: ids[1] }, { $set: { creator: newId() } });
+      const write = () => writePagesUnderAccessTransitionBatch(crowi, { kind: 'pointer', targetDigest: TARGET, pages: marked, renew });
+
+      expect(await write()).toEqual({ kind: 'mismatch', pageId: ids[1] });
+      const pointers = async () =>
+        (
+          await pages()
+            .find({ _id: { $in: ids } }, { sort: { _id: 1 } })
+            .toArray()
+        ).map((row) => String(row.effectiveAccessPolicyId) === String(final.effectiveAccessPolicyId));
+      expect(await pointers()).toEqual([true, false, true]);
+
+      await pages().updateOne(
+        { _id: ids[1] },
+        { $set: { creator: marked[1].marker.sourceDigestInputs.creator.present ? marked[1].marker.sourceDigestInputs.creator.value : null } },
+      );
+      expect(await write()).toEqual({ kind: 'written' });
+      expect(await pointers()).toEqual([true, true, true]);
+    });
+
+    it('waits instead of answering a mismatch when the resend after a partial match throws', async () => {
+      const ids = await seedSorted(2);
+      const operationId = newId();
+      await install(operationId, ids);
+      const final: PageTransitionFinal = { effectiveAccessPolicyId: newId(), authorizationPath: '/a' };
+      const marked = await Promise.all(ids.map(async (pageId) => ({ pageId, marker: await markerOf(pageId), final })));
+      // The first send answers a short match without applying; the resend fails without applying.
+      const proto = mongoose.mongo.Collection.prototype as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+      let sends = 0;
+      jest.spyOn(proto, 'bulkWrite').mockImplementation(async () => {
+        if (++sends === 1) return { matchedCount: 0 };
+        throw new Error('connection reset');
+      });
+
+      expect(await writePagesUnderAccessTransitionBatch(crowi, { kind: 'pointer', targetDigest: TARGET, pages: marked, renew })).toEqual({ kind: 'pending' });
+      expect(sends).toBe(2);
     });
   });
 
@@ -1339,8 +1428,8 @@ describe('page transition', () => {
         'service/page-access/page-transition.ts#setPageAccessTransition',
         'service/page-access/page-transition.ts#writePageUnderAccessTransition',
       ]);
-      // Nothing in the history runner can run a marker-pinned command in this release: its runtime surface names no fence or marker.
-      expect(Object.keys(pageEventCommand).filter((name) => /marker|fence|pinned/i.test(name))).toEqual([]);
+      // The one marker-named runner is the batch release, which pins each Page's own marker as the single command does.
+      expect(Object.keys(pageEventCommand).filter((name) => /marker|fence|pinned/i.test(name))).toEqual(['runMarkerReleaseEventBatch']);
 
       // One literal $set moves N + 1 to N + 2 and releases the marker; there is no second clear CAS.
       const updates: Record<string, unknown>[] = [];

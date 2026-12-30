@@ -557,6 +557,26 @@ async function region(tag: string, bindings: ReturnType<typeof binding>[]) {
   return { top, followerId, nested };
 }
 
+describe('retirement of many Pages at once (policy-changed)', () => {
+  it('removes every share record and claim, and names only the Pages a claim was left on', async () => {
+    const pageIds = [newId(), newId(), newId()];
+    const [first, second] = [await makeUser(crowi), await makeUser(crowi)];
+    for (const pageId of pageIds) await accessKeyFor(crowi, pageId);
+    await claimPageFor(crowi, first._id, pageIds[0]);
+    await claimPageFor(crowi, second._id, pageIds[0]);
+    await claimPageFor(crowi, first._id, pageIds[2]);
+    const retire = (budget?: number) => linkShareModule.retireLinkClaims(crowi, { pageIds, rule: 'policy-changed', actorId: first._id, budget });
+
+    // The budget is per Page: only the Page with more claimants than it is named.
+    expect(await retire(1)).toEqual({ kind: 'incomplete', remaining: [pageIds[0]] });
+    for (const pageId of pageIds) expect(await readPageLinkShare(crowi, pageId)).toBeNull();
+    expect(await holdsClaim(first._id, pageIds[2])).toBe(false);
+
+    expect(await retire()).toEqual({ kind: 'complete' });
+    expect([await holdsClaim(first._id, pageIds[0]), await holdsClaim(second._id, pageIds[0])]).toEqual([false, false]);
+  });
+});
+
 describe('pointer changes retire the claims of the Pages that move (AC-01)', () => {
   it('a removal onto a source that shares retires the anchor and its followers, keeps nested anchors and kills the old keys', async () => {
     const tag = randomTag();

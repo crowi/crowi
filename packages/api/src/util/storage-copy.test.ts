@@ -304,6 +304,10 @@ describe('util/storage-copy / extractUserPictureKey', () => {
     expect(extractUserPictureKey('/api/attachments/by-key/user%2Fabc.png')).toBe('user/abc.png');
   });
 
+  test('ignores the version query of a by-key proxy URL', () => {
+    expect(extractUserPictureKey('/api/attachments/by-key/user%2Fabc.png?v=1700000000000')).toBe('user/abc.png');
+  });
+
   test('handles legacy (pre-cutover) /api/v2/attachments/by-key/ proxy URLs', () => {
     expect(extractUserPictureKey('/api/v2/attachments/by-key/user%2Fabc.png')).toBe('user/abc.png');
   });

@@ -824,6 +824,38 @@ export async function findUserIdsWithPageClaimPrimary(
   });
 }
 
+/**
+ * {@link findUserIdsWithPageClaimPrimary} over many Pages in one bounded read: each actor comes with which of the
+ * given Pages it holds a claim or a reservation on.
+ */
+export async function findPageClaimHoldersPrimary(
+  crowi: Crowi,
+  pageIds: readonly Types.ObjectId[],
+  options: { after?: Types.ObjectId | null } = {},
+): Promise<Readonly<{ items: readonly { userId: Types.ObjectId; pageIds: readonly Types.ObjectId[] }[]; nextAfter: Types.ObjectId | null }>> {
+  return guarded(MODULE, async () => {
+    const filter: Record<string, unknown> = { $or: [{ 'claims.pageId': { $in: [...pageIds] } }, { 'claimReservations.pageId': { $in: [...pageIds] } }] };
+    if (options.after) filter.userId = { $gt: options.after };
+    const rows = (await compileUserAuthorizationState(crowi)
+      .collection.find(filter, {
+        projection: { userId: 1, 'claims.pageId': 1, 'claimReservations.pageId': 1 },
+        sort: { userId: 1 },
+        limit: CLAIMANT_PAGE_MAX + 1,
+        readPreference: 'primary',
+      })
+      .toArray()) as unknown as { userId: Types.ObjectId; claims?: { pageId: Types.ObjectId }[]; claimReservations?: { pageId: Types.ObjectId }[] }[];
+    const wanted = new Set(pageIds.map(String));
+    const items = rows.slice(0, CLAIMANT_PAGE_MAX).map((row) => {
+      const held = new Map<string, Types.ObjectId>();
+      for (const { pageId } of [...(row.claims ?? []), ...(row.claimReservations ?? [])]) {
+        if (wanted.has(String(pageId))) held.set(String(pageId), pageId);
+      }
+      return { userId: row.userId, pageIds: [...held.values()] };
+    });
+    return Object.freeze({ items: Object.freeze(items), nextAfter: rows.length > CLAIMANT_PAGE_MAX ? items[items.length - 1].userId : null });
+  });
+}
+
 const CLAIMED_PAGE_PAGE_MAX = 512;
 
 /**

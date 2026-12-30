@@ -99,7 +99,7 @@ async function stoppedInstall(owner: Types.ObjectId, memberCount = 1) {
   const state = await readPageAccessPolicyState(crowi, anchor);
   if (!state || state.kind !== 'inherited') throw new Error('setup: not inherited');
   const key = nextKey();
-  const write = jest.spyOn(transitionModule, 'writePageUnderAccessTransition').mockRejectedValueOnce(new Error('stopped'));
+  const write = jest.spyOn(transitionModule, 'writePagesUnderAccessTransitionBatch').mockRejectedValueOnce(new Error('stopped'));
   await expect(
     writePageAccessPolicyCommand(crowi, {
       pageId: anchor,

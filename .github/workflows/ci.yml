@@ -332,11 +332,14 @@ jobs:
       - name: Download shard artifacts
         uses: actions/download-artifact@v8
         with:
-          pattern: flake-report-${{ github.run_id }}-${{ github.run_attempt }}-shard-*
+          # Every attempt: re-running only the failed jobs leaves the artifact
+          # of a shard that passed under the attempt it ran in. The check
+          # below takes each shard's newest one.
+          pattern: flake-report-${{ github.run_id }}-*-shard-*
           path: /tmp/flake-report-shards
 
       - name: Check Redis smoke coverage
-        run: node scripts/check-redis-smoke-coverage.mjs 2 /tmp/flake-report-shards/*/crowi-redis-smoke-coverage.*.json
+        run: node scripts/check-redis-smoke-coverage.mjs 2 /tmp/flake-report-shards
 
   test-api-analysis:
     # The api tests that build a TypeScript program over the whole repo

@@ -232,7 +232,7 @@ describe('pointer operations (O)', () => {
       const operation = await operations().findOne({ idempotencyKey: key });
       expect((operation?.progress as { domainClosed?: boolean }).domainClosed).toBe(true);
 
-      const writes = jest.spyOn(transitionModule, 'writePageUnderAccessTransition');
+      const writes = jest.spyOn(transitionModule, 'writePagesUnderAccessTransitionBatch');
       await repairPageSearchWork(crowi, { context: openSearchMaintenanceContext({ isolation: 'drained' }) });
       await operations().updateOne({ idempotencyKey: key }, { $set: { 'lease.until': new Date(0) } });
       expect(await install(alice._id, anchor, key)).toMatchObject({ outcome: 'applied' });
@@ -344,6 +344,25 @@ describe('pointer operations (O)', () => {
   });
 
   describe('AC-14 / AC-23: the strict barrier and what a failure records', () => {
+    it('keeps a removal that widens who can read behind its markers until the reindex succeeds', async () => {
+      const anchor = await pageUnder(root, { path: '/o14w', creator: alice._id });
+      await pageUnder(root, { path: '/o14w/a' });
+      expect(await install(alice._id, anchor)).toMatchObject({ outcome: 'applied' });
+      const state = await readPageAccessPolicyState(crowi, anchor);
+      if (!state || state.kind !== 'explicit') throw new Error('not explicit');
+      const current = await rootHead();
+      const action: PageAccessPolicyAction = {
+        kind: 'delete',
+        expectedRevision: state.own.headRevision as string,
+        expectedInheritedSource: { policyId: hexOf(current._id), headRevision: current.headRevision as string },
+      };
+      const removed = await withDriver(failingDriver('s'), () =>
+        writePageAccessPolicyCommand(crowi, { pageId: anchor, actorId: alice._id, idempotencyKey: nextKey(), dispatcher: dispatcher(), source: 'web', action }),
+      );
+      expect(removed).toMatchObject({ outcome: 'pending' });
+      expect(await markerCount()).toBe(2);
+    });
+
     it('keeps every marker when a strict reindex fails, records only a fixed code, and finishes on the same key once the search work is repaired', async () => {
       const anchor = await pageUnder(root, { path: '/o14', creator: alice._id });
       await pageUnder(root, { path: '/o14/a' });
@@ -1049,6 +1068,30 @@ describe('R-10: the restore receipt a plan install records before it releases th
     await expireLease(operations(), stopped?._id);
     expect(await runPlan(anchor, action, accepted, context, key)).toMatchObject({ outcome: 'applied' });
     expect((await rowOf(key))?.result.restoreReceipt).toEqual(recorded);
+    expect(await markerCount()).toBe(0);
+  });
+
+  it('records the receipt of a region over one batch before the first release, and keeps it across a stop partway', async () => {
+    const anchor = await pageUnder(root, { path: '/r10big', creator: alice._id });
+    for (let i = 0; i < 100; i++) await pageUnder(root, { path: `/r10big/m${i}` });
+    const action = await installAction(anchor);
+    const accepted = await accept(anchor, action);
+    const context = planContext();
+    const key = `accessplan_${hexOf(newId())}`;
+    const real = transitionModule.clearPageAccessTransitionsBatch;
+    let calls = 0;
+    jest.spyOn(transitionModule, 'clearPageAccessTransitionsBatch').mockImplementation(async (c, input) => {
+      if (++calls === 2) throw new Error('stopped');
+      return real(c, input);
+    });
+    await expect(runPlan(anchor, action, accepted, context, key)).rejects.toThrow('stopped');
+    jest.restoreAllMocks();
+    const stopped = await rowOf(key);
+    expect(stopped?.progress.restoreReceipt.pages).toHaveLength(101);
+    expect(await markerCount()).toBe(1);
+    await expireLease(operations(), stopped?._id);
+    expect(await runPlan(anchor, action, accepted, context, key)).toMatchObject({ outcome: 'applied' });
+    expect((await rowOf(key))?.result.restoreReceipt).toEqual(stopped?.progress.restoreReceipt);
     expect(await markerCount()).toBe(0);
   });
 
