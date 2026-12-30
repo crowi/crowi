@@ -268,6 +268,7 @@ async function retirePolicyChangedClaimsOfPages(
       ...(pageId ? { pageId: objectIdHex(pageId) } : {}),
     });
   try {
+    if (input.renew && (await input.renew()) === 'lease-lost') return { kind: 'incomplete' };
     await deletePageLinkShares(crowi, input.pageIds);
     let after: Types.ObjectId | null = null;
     do {

@@ -381,14 +381,20 @@ describe('the batch path', () => {
 
   it('keeps every marker of a claimed Page until its claim is gone, in every batch', async () => {
     const { ids, confirmed, held } = await claimedRegion(102, [1, 101]);
+    const claimed = [hexOf(ids[1]), hexOf(ids[101])];
+    const released: string[] = [];
     const releasedEarly: string[] = [];
-    const real = transitionModule.clearPageAccessTransitionsBatch;
-    jest.spyOn(transitionModule, 'clearPageAccessTransitionsBatch').mockImplementation(async (c, input) => {
+    // Every Page of this region changes its pointer, so its release is the one that carries a history entry.
+    const real = eventModule.runMarkerReleaseEventBatch;
+    jest.spyOn(eventModule, 'runMarkerReleaseEventBatch').mockImplementation(async (c, input) => {
       const claims = await held();
-      releasedEarly.push(...input.pages.map((page) => String(page.pageId)).filter((id) => claims.includes(id)));
+      const sent = input.items.map((item) => String(item.pageId));
+      released.push(...sent.filter((id) => claimed.includes(id)));
+      releasedEarly.push(...sent.filter((id) => claims.includes(id)));
       return real(c, input);
     });
     expect(await run(owner._id, ids[0], confirmed)).toMatchObject({ outcome: 'applied' });
+    expect(released).toEqual(claimed);
     expect(releasedEarly).toEqual([]);
     expect(await held()).toEqual([]);
     expect(await markerCount()).toBe(0);
