@@ -94,10 +94,11 @@ const addCondition = async (item: string, label?: string) => {
     await act(async () => fireEvent.click(addButton(item, label)));
     return;
   }
+  const rows = removeButtons().length;
   fireEvent.keyDown(addButton(label, label), { key: 'Enter' });
   await act(async () => fireEvent.click(screen.getByRole('menuitem', { name: item })));
-  // The row is added once the menu has closed.
-  await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+  // The row is added a task after the menu has left the DOM, so the menu being gone is not enough.
+  await waitFor(() => expect(removeButtons()).toHaveLength(rows + 1));
 };
 const openAuthorPanel = (index = 0) => fireEvent.click(screen.getAllByRole('button', { name: m['feeds.builder.people_roles_add']() })[index]);
 const tick = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
