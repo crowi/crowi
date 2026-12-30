@@ -61,7 +61,7 @@ const MESSAGES: Record<AccessChangeRefusalCode, string> = {
   IMPACT_INCOMPLETE: 'The impact of the change could not be determined',
   NO_CHANGES: 'The change does not change anything',
   RESTORE_UNAVAILABLE: 'The change cannot be restored',
-  PLAN_LIMIT_EXCEEDED: 'Too many plans are waiting for an approval',
+  PLAN_LIMIT_EXCEEDED: 'Too many proposals are waiting for approval. Approve or reject older ones on the wiki; unapproved proposals expire after 24 hours.',
   RATE_LIMITED: 'Too many requests',
   IMPACT_BUSY: 'The impact evaluation is busy; try again shortly',
   AUTHORIZATION_UNAVAILABLE: 'Authorization is temporarily unavailable',

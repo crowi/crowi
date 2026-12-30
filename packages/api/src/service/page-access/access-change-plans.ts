@@ -1,4 +1,4 @@
-import { createHash, createHmac } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {
   type AccessChangeCommand,
   type AccessChangeDiff,
@@ -26,7 +26,6 @@ import {
 import { canonicalJson } from 'src/models/authorization-model-support';
 import { readPrimaryServerTime } from 'src/models/authorization-operation';
 import { objectIdHex } from 'src/models/page-access-canonical';
-import { resolveSignedTokenSecret } from 'src/util/signed-token-factory';
 import {
   type AccessChangeEvaluation,
   type AccessChangeEvidence,
@@ -38,7 +37,9 @@ import {
   stripPaths,
   type WitnessRule,
 } from './access-change-impact';
+import { hmacHex } from './access-change-digest';
 import { isTopPagePath } from './anchor-resolver';
+import { createProposalNotification } from './access-change-notification';
 import { computeAccessChangeCapabilities, projectAccessChangeExecution, readExecutionOperation, readPlanCommand } from './access-change-execution';
 import { loadLivePageEvidence, readInheritedFrom } from './inherited-from';
 import { readPrincipalNames } from './active-roles';
@@ -129,7 +130,7 @@ export interface AccessChangeProposeRequest {
   previewDigest?: string;
 }
 
-const isPageCommand = <T extends { kind: string }>(command: T): command is Extract<T, { kind: 'page-policy.replace' | 'page-policy.inherit' }> =>
+export const isPageCommand = <T extends { kind: string }>(command: T): command is Extract<T, { kind: 'page-policy.replace' | 'page-policy.inherit' }> =>
   command.kind === 'page-policy.replace' || command.kind === 'page-policy.inherit';
 
 const PAGE_SCOPES: readonly Scope[] = ['page-access:propose', 'pages:read'];
@@ -147,7 +148,7 @@ const scopeRefusal = (kind: AccessChangeCommand['kind'], principal: AccessChange
 
 export const CREATION_KEY_PATTERN = /^[A-Za-z0-9_-]{16,128}$/;
 
-const PLAN_TTL_MS = 15 * 60 * 1000;
+const PLAN_TTL_MS = 24 * 60 * 60 * 1000;
 const OPEN_PLAN_QUOTA = 20;
 const QUOTA_RETRY_MS = 60 * 1000;
 
@@ -156,11 +157,6 @@ export const hex = (id: Types.ObjectId): string => objectIdHex(id);
 // ---------------------------------------------------------------------------------------------
 // Digests
 // ---------------------------------------------------------------------------------------------
-
-/** The digest key is derived from the server's signing secret, so a plain hash of a guessed value never matches. */
-const digestKey = (): Buffer => createHmac('sha256', resolveSignedTokenSecret()).update('crowi-access-change-digest-v1').digest();
-
-export const hmacHex = (text: string): string => createHmac('sha256', digestKey()).update(text).digest('hex');
 
 export interface AccessChangeDigestInput {
   planId: string;
@@ -231,7 +227,7 @@ export function checkAccessChangeCommandShape(command: AccessChangeCommand): Acc
   return validationRefusal(Object.fromEntries(prepared.errors.map((e) => [`bindings.${e.index}`, [e.code]])));
 }
 
-const witnessRuleOf = (principal: AccessChangePrincipal): WitnessRule => (principal.admin ? 'any' : 'exact-user');
+export const witnessRuleOf = (principal: AccessChangePrincipal): WitnessRule => (principal.admin ? 'any' : 'exact-user');
 
 // ---------------------------------------------------------------------------------------------
 // Stored shape
@@ -339,14 +335,20 @@ function principalsOfDiff(diff: AccessChangeDiff): Array<{ principalType: string
   ];
 }
 
-/** The evaluation for one reader: counts only for an admin, paths and pages only where the reader may READ now. */
+/**
+ * The evaluation for one reader: counts only for an admin, paths and pages only where the reader may READ now. With a
+ * review, the listed Pages are the ones that review listed; their paths are always read from the current Page.
+ */
 export async function projectEvaluation(
   crowi: Crowi,
   viewer: AccessChangePrincipal,
   view: EvaluationView,
   review: { impact: AccessChangeImpact; risk: AccessChangeRisk } | null,
+  options: { withProposerName?: boolean } = {},
 ): Promise<AccessChangePlanDetails | AccessChangeRefusal> {
-  const names = await readPrincipalNames(crowi, principalsOfDiff(view.diff));
+  // The stored plan and its review name the proposer in `userNames`; the reader is not told a new field.
+  const proposer = options.withProposerName ? [{ principalType: 'user', principalId: view.proposerId }] : [];
+  const names = await readPrincipalNames(crowi, [...principalsOfDiff(view.diff), ...proposer]);
   if (!names) return refuse('AUTHORIZATION_UNAVAILABLE');
   const source = review ?? { impact: view.impact, risk: view.risk };
   const seesProposerState = viewer.admin || view.proposerId === hex(viewer.userId);
@@ -369,10 +371,12 @@ export async function projectEvaluation(
     };
   }
 
-  const candidates = [...view.evidence.pages]
-    .sort((a, b) => (a.pageId < b.pageId ? -1 : 1))
-    .filter((p) => p.policyId !== null)
-    .slice(0, IMPACT_DISPLAY_PAGES);
+  const candidates = review
+    ? review.impact.pages
+    : [...view.evidence.pages]
+        .sort((a, b) => (a.pageId < b.pageId ? -1 : 1))
+        .filter((p) => p.policyId !== null)
+        .slice(0, IMPACT_DISPLAY_PAGES);
   const visible: Array<{ pageId: string; path: string }> = [];
   for (const candidate of candidates) {
     const page = await loadLivePageEvidence(crowi, new Types.ObjectId(candidate.pageId));
@@ -413,7 +417,7 @@ const viewOfDocument = (doc: AccessChangePlanDocument): EvaluationView => {
   };
 };
 
-/** The review a reader who is the stored execution's approver sees instead of the proposal's own evaluation. */
+/** The review its own approver sees instead of the proposal's evaluation, both before and after approving it. */
 function reviewOf(doc: AccessChangePlanDocument, principal: AccessChangePrincipal): { impact: AccessChangeImpact; risk: AccessChangeRisk } | null {
   const review = doc.latestReview;
   if (!review || String(review.approverId) !== hex(principal.userId)) return null;
@@ -438,7 +442,7 @@ export async function projectAccessChangePlan(
   const view = await authorizeAccessChangeView(crowi, principal, doc);
   let details: AccessChangePlanDetails | null = null;
   if (view.details) {
-    const projected = await projectEvaluation(crowi, principal, viewOfDocument(doc), reviewOf(doc, principal));
+    const projected = await projectEvaluation(crowi, principal, viewOfDocument(doc), reviewOf(doc, principal), { withProposerName: true });
     if (projected instanceof AccessChangeRefusal) return projected;
     details = projected;
   }
@@ -662,6 +666,8 @@ export async function proposeAccessChange(
     const winner = await readAccessChangePlanByCreationKey(crowi, lookup);
     return winner ? replayOf(crowi, principal, winner, fingerprint) : refuse('AUTHORIZATION_UNAVAILABLE');
   }
+  // A proposal made on the Web is already in front of its proposer.
+  if (principal.credential.kind !== 'web') await createProposalNotification(crowi, doc);
   return projectAccessChangePlan(crowi, principal, doc, { now, replay: false });
 }
 

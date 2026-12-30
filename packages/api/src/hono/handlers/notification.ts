@@ -23,6 +23,9 @@
  *    exists, is serialized as the redacted `{ _id: '', path: '', status: null }`
  *    — an id alone would still let the caller probe for the page. The
  *    notification row itself (actors, action, time) is returned as is.
+ *  - A permission-change proposal's row is returned only to a caller that
+ *    sends `includeAccessChanges=true`. Its target has the redacted shape and
+ *    what it is about rides in `accessChange`, judged the same way.
  */
 import {
   getNotificationsTokenRoute,
@@ -31,6 +34,7 @@ import {
   markAllAsReadRoute,
   type Notification,
   openNotificationRoute,
+  type NotificationAccessChange,
   type PageRef,
   type UserPublic,
 } from '@crowi/api-contract';
@@ -40,6 +44,7 @@ import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import type { NotificationDocument } from 'src/models/notification';
 import type { PageDocument } from 'src/models/page';
+import { readProposalNotificationViews } from 'src/service/page-access/access-change-notification';
 import { authorizePagesRead } from 'src/service/page-authorization-read';
 import { createNotificationsTokenUtil } from 'src/util/notifications-token';
 import {
@@ -130,6 +135,14 @@ const readableTargetIds = async (crowi: Crowi, docs: readonly NotificationDocume
   }
 };
 
+/** The plan of each proposal row, described for this reader. */
+const accessChangeViews = (crowi: Crowi, docs: readonly NotificationDocument[], reader: { _id: Types.ObjectId; admin?: boolean }) =>
+  readProposalNotificationViews(
+    crowi,
+    { userId: reader._id, admin: reader.admin === true },
+    docs.filter((doc) => doc.targetModel === 'AccessChangePlan').map((doc) => doc.target),
+  );
+
 /**
  * Build the actionUsers array from a (possibly populated) notification.
  * Prefer the virtual `actionUsers` when populated, otherwise derive from
@@ -163,22 +176,29 @@ const buildActionUsers = (notification: NotificationLike): UserPublic[] => {
   return result;
 };
 
-const notificationToResponse = (doc: NotificationDocument, readableTargets: ReadonlySet<string>): Notification => {
+const notificationToResponse = (
+  doc: NotificationDocument,
+  readableTargets: ReadonlySet<string>,
+  proposals: ReadonlyMap<string, NotificationAccessChange>,
+): Notification => {
   const obj = doc.toObject({ virtuals: true }) as unknown as NotificationLike;
 
   const userId = isPopulatedUserLike(obj.user) ? toStringId(obj.user._id) : toStringId(obj.user as Types.ObjectId | string);
+
+  const accessChange = obj.targetModel === 'AccessChangePlan' ? proposals.get(toStringId(obj.target as Types.ObjectId)) : undefined;
 
   const target = isPopulatedPage(obj.target) && readableTargets.has(toStringId(obj.target._id)) ? toPageRef(obj.target) : REDACTED_PAGE_REF;
 
   return {
     _id: toStringId(obj._id),
     user: userId,
-    targetModel: obj.targetModel as 'Page',
+    targetModel: obj.targetModel as Notification['targetModel'],
     target,
-    action: obj.action as 'COMMENT' | 'LIKE' | 'MENTION',
+    action: obj.action as Notification['action'],
     status: obj.status as 'UNREAD' | 'UNOPENED' | 'OPENED',
     actionUsers: buildActionUsers(obj),
     createdAt: toISOStringOrNull(obj.createdAt) ?? new Date(0).toISOString(),
+    ...(accessChange ? { accessChange } : {}),
   };
 };
 
@@ -205,13 +225,15 @@ export const registerNotificationRoutes = (app: CrowiRouteApp, crowi: Crowi) => 
     app
       .openapi(listNotificationsRoute, async (c) => {
         const user = c.get('user');
-        const { limit, offset } = c.req.valid('query');
+        const { limit, offset, includeAccessChanges } = c.req.valid('query');
 
         debug('listNotifications called with:', { limit, offset, userId: user._id });
 
         try {
           const requestLimit = limit + 1;
-          const fetched = (await Notification.findLatestNotificationsByUser(user._id, requestLimit, offset)) as NotificationDocument[];
+          const fetched = (await Notification.findLatestNotificationsByUser(user._id, requestLimit, offset, {
+            includeAccessChanges: includeAccessChanges === 'true',
+          })) as NotificationDocument[];
 
           const sliced = fetched.slice(0, limit);
           const hasNext = fetched.length > limit;
@@ -219,10 +241,11 @@ export const registerNotificationRoutes = (app: CrowiRouteApp, crowi: Crowi) => 
           const prev = offset > 0 ? Math.max(0, offset - limit) : null;
 
           const readableTargets = await readableTargetIds(crowi, sliced, user._id);
+          const proposals = await accessChangeViews(crowi, sliced, user);
 
           return c.json(
             {
-              notifications: sliced.map((doc) => notificationToResponse(doc, readableTargets)),
+              notifications: sliced.map((doc) => notificationToResponse(doc, readableTargets, proposals)),
               pager: { prev, next, offset },
             },
             200,
@@ -277,8 +300,10 @@ export const registerNotificationRoutes = (app: CrowiRouteApp, crowi: Crowi) => 
 
         debug('getUnreadCount called by:', { userId: user._id });
 
+        const includeAccessChanges = c.req.valid('query').includeAccessChanges === 'true';
+
         try {
-          const count = (await Notification.getUnreadCountByUser(user._id)) ?? 0;
+          const count = (await Notification.getUnreadCountByUser(user._id, { includeAccessChanges })) ?? 0;
           return c.json({ count }, 200);
         } catch (err) {
           debug('Error counting unread notifications:', (err as Error).message);
@@ -302,7 +327,7 @@ export const registerNotificationRoutes = (app: CrowiRouteApp, crowi: Crowi) => 
           }
 
           const populated = await Notification.findById(updated._id)
-            .populate(['user', 'target'])
+            .populate('user')
             .populate({ path: 'activities', populate: { path: 'user' } })
             .exec();
 
@@ -310,9 +335,11 @@ export const registerNotificationRoutes = (app: CrowiRouteApp, crowi: Crowi) => 
             return c.json(NOTIFICATION_NOT_FOUND_BODY, 404);
           }
 
+          await Notification.populateTargetPages([populated]);
           const readableTargets = await readableTargetIds(crowi, [populated], user._id);
+          const proposals = await accessChangeViews(crowi, [populated], user);
 
-          return c.json({ notification: notificationToResponse(populated, readableTargets) }, 200);
+          return c.json({ notification: notificationToResponse(populated, readableTargets, proposals) }, 200);
         } catch (err) {
           debug('Error opening notification:', (err as Error).message);
           return c.json(INTERNAL_ERROR_BODY, 500);

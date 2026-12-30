@@ -50,6 +50,11 @@ export async function seedLegacyActivationRow(): Promise<void> {
   );
 }
 
+/** Mark a user as logically deleted (`User.STATUS_DELETED`): no route does that to an account that was ever active. */
+export async function markUserDeleted(userId: string): Promise<void> {
+  await withE2eDb((db) => db.collection('users').updateOne({ _id: new ObjectId(userId) }, { $set: { status: 4 } }));
+}
+
 /**
  * Count `PluginRenderCache` rows (Mongoose collection name
  * `pluginrendercaches`) for a given `pageId` + `pluginName`.

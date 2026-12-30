@@ -38610,6 +38610,7 @@ export interface paths {
                 query?: {
                     limit?: number | null;
                     offset?: number | null;
+                    includeAccessChanges?: "true" | "false";
                 };
                 header?: never;
                 path?: never;
@@ -38628,7 +38629,7 @@ export interface paths {
                                 _id: string;
                                 user: string;
                                 /** @enum {string} */
-                                targetModel: "Page";
+                                targetModel: "Page" | "AccessChangePlan";
                                 target: {
                                     _id: string;
                                     path: string;
@@ -38636,7 +38637,7 @@ export interface paths {
                                     status?: "wip" | "published" | "deleted" | "deprecated" | "draft" | null;
                                 };
                                 /** @enum {string} */
-                                action: "COMMENT" | "LIKE" | "MENTION" | "UPDATE";
+                                action: "COMMENT" | "LIKE" | "MENTION" | "UPDATE" | "ACCESS_CHANGE";
                                 /** @enum {string} */
                                 status: "UNREAD" | "UNOPENED" | "OPENED";
                                 actionUsers: {
@@ -38655,6 +38656,18 @@ export interface paths {
                                     deleted?: true;
                                 }[];
                                 createdAt: string;
+                                accessChange?: {
+                                    planId: string;
+                                    /** @enum {string} */
+                                    kind: "page-policy.replace" | "page-policy.inherit" | "role.create" | "role.update" | "role.delete" | "membership.add" | "membership.remove";
+                                    /** @enum {string} */
+                                    state: "proposed" | "stale" | "rejected" | "expired" | "executing" | "completed" | "failed";
+                                    expiresAt: string;
+                                    path: string | null;
+                                    roleName: string | null;
+                                    userName: string | null;
+                                    userDeleted: boolean;
+                                };
                             }[];
                             pager: {
                                 prev: number | null;
@@ -38862,7 +38875,9 @@ export interface paths {
         /** Get the unread notification count for the current user */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    includeAccessChanges?: "true" | "false";
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -38955,7 +38970,7 @@ export interface paths {
                                 _id: string;
                                 user: string;
                                 /** @enum {string} */
-                                targetModel: "Page";
+                                targetModel: "Page" | "AccessChangePlan";
                                 target: {
                                     _id: string;
                                     path: string;
@@ -38963,7 +38978,7 @@ export interface paths {
                                     status?: "wip" | "published" | "deleted" | "deprecated" | "draft" | null;
                                 };
                                 /** @enum {string} */
-                                action: "COMMENT" | "LIKE" | "MENTION" | "UPDATE";
+                                action: "COMMENT" | "LIKE" | "MENTION" | "UPDATE" | "ACCESS_CHANGE";
                                 /** @enum {string} */
                                 status: "UNREAD" | "UNOPENED" | "OPENED";
                                 actionUsers: {
@@ -38982,6 +38997,18 @@ export interface paths {
                                     deleted?: true;
                                 }[];
                                 createdAt: string;
+                                accessChange?: {
+                                    planId: string;
+                                    /** @enum {string} */
+                                    kind: "page-policy.replace" | "page-policy.inherit" | "role.create" | "role.update" | "role.delete" | "membership.add" | "membership.remove";
+                                    /** @enum {string} */
+                                    state: "proposed" | "stale" | "rejected" | "expired" | "executing" | "completed" | "failed";
+                                    expiresAt: string;
+                                    path: string | null;
+                                    roleName: string | null;
+                                    userName: string | null;
+                                    userDeleted: boolean;
+                                };
                             };
                         };
                     };

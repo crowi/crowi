@@ -12,6 +12,7 @@ import {
 } from '@crowi/api-contract';
 import { type QueryClient, type UseQueryResult, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { type AccessChangeOp, reviewFingerprint } from './access-change-plan-view';
 import { apiClient } from './api-client';
 import { adminAccessKeys, adminRoleKeys } from './use-admin-access';
 import { myRolesKeys } from './use-my-roles';
@@ -27,6 +28,8 @@ import { invalidateAfterPageAccessChange, PageAccessReadError } from './use-page
  * - Everything the runner holds (review, confirmation view, resend body, last refusal) is bound to the
  *   {actorId, planId} it was taken under; the account switch does not unmount the screen, so a value that no longer
  *   matches is dropped, and so is a response that comes back for another binding.
+ * - A plan the reader may review is reviewed once on arrival. An approval re-takes that review first and is sent only
+ *   when the new one says the same as what was on the screen, so nothing unseen is ever approved.
  */
 
 export const accessChangePlanKeys = {
@@ -129,10 +132,10 @@ export function useAccessChangePlan(input: { actorId: string | null; planId: str
 type Scope = { actorId: string; planId: string };
 const scopeKey = (scope: Scope): string => `${scope.actorId}\u0000${scope.planId}`;
 
-export type HeldReview = { reviewId: string; digest: string; requiredAcknowledgements: AccessChangeAcknowledgement[] };
-export type ReviewDisplay = Pick<AccessChangeReview, 'diff' | 'impact' | 'risk' | 'everyoneRoleId' | 'roleNames' | 'userNames'>;
+export type HeldReview = { reviewId: string; digest: string; requiredAcknowledgements: AccessChangeAcknowledgement[]; fingerprint: string };
+export type ReviewDisplay = Pick<AccessChangeReview, 'hasChanges' | 'approvable' | 'diff' | 'impact' | 'risk' | 'everyoneRoleId' | 'roleNames' | 'userNames'>;
 export type HeldSend = { op: 'approve' | 'resume'; body: unknown };
-export type AccessChangeOp = 'review' | 'approve' | 'resume' | 'reject';
+export type { AccessChangeOp };
 export type LastResult = {
   op: AccessChangeOp;
   outcome: AccessChangeRefused | AccessChangeUnknown;
@@ -141,6 +144,7 @@ export type LastResult = {
 };
 
 type Bound<T> = { key: string; value: T };
+type TakenReview = { review: HeldReview; display: ReviewDisplay };
 
 /** Refusals after which the review taken so far no longer applies. */
 const REVIEW_DROPPING_CODES = new Set(['REVIEW_STALE', 'PLAN_STALE', 'PLAN_EXPIRED', 'PLAN_REJECTED', 'NO_ACTIONABLE_MANAGER', 'NO_CHANGES']);
@@ -156,31 +160,37 @@ export function useAccessChangePlanRunner(input: { actorId: string | null; planI
     keyRef.current = key;
   }, [key]);
 
-  const [reviewState, setReviewState] = useState<Bound<HeldReview> | null>(null);
-  const [displayState, setDisplayState] = useState<Bound<ReviewDisplay> | null>(null);
+  const [reviewState, setReviewState] = useState<Bound<TakenReview> | null>(null);
   const [heldState, setHeldState] = useState<Bound<HeldSend> | null>(null);
   const [lastState, setLastState] = useState<Bound<LastResult> | null>(null);
+  const [reviewing, setReviewing] = useState<string | null>(null);
+  const [changedKey, setChangedKey] = useState<string | null>(null);
+  const [autoReviewed, setAutoReviewed] = useState<string | null>(null);
   const observed = useRef(new Set<string>());
+  const autoSent = useRef<string | null>(null);
+  const inFlight = useRef(new Set<string>());
 
   const planData = status.data?.kind === 'plan' ? status.data.plan : null;
   const denied = status.data?.kind === 'denied';
+  // A reader who lost the right to see the content gets a 200 without it: what was held is then as unreadable.
+  const hidden = denied || (planData !== null && planData.details === null);
+  const settled = planData !== null && planData.state !== 'proposed';
 
-  const review = key !== null && reviewState?.key === key && !denied ? reviewState.value : null;
-  const reviewDisplay = key !== null && displayState?.key === key && !denied ? displayState.value : null;
+  const taken = key !== null && reviewState?.key === key && !hidden && !settled ? reviewState.value : null;
+  const review = taken?.review ?? null;
+  const reviewDisplay = taken?.display ?? null;
   const heldSend =
-    key !== null && heldState?.key === key && planData && (planData.state === 'proposed' || planData.state === 'executing') ? heldState.value : null;
+    key !== null && heldState?.key === key && !hidden && planData && (planData.state === 'proposed' || planData.state === 'executing') ? heldState.value : null;
   const lastResult =
-    key !== null && lastState?.key === key && !(denied && lastState.value.outcome.kind === 'refused' && lastState.value.outcome.linkClaimConfirmation)
+    key !== null && lastState?.key === key && !(hidden && lastState.value.outcome.kind === 'refused' && lastState.value.outcome.linkClaimConfirmation)
       ? lastState.value
       : null;
+  const changed = key !== null && changedKey === key && review !== null;
 
   // Values are dropped for good, not just hidden, so they cannot reappear when the status becomes readable again.
-  if (denied && (reviewState || displayState || heldState)) {
-    setReviewState(null);
-    setDisplayState(null);
-    setHeldState(null);
-  }
-  if (denied && lastState?.value.outcome.kind === 'refused' && lastState.value.outcome.linkClaimConfirmation) setLastState(null);
+  if (reviewState && (hidden || settled || (key !== null && reviewState.key !== key))) setReviewState(null);
+  if (heldState && (hidden || (key !== null && heldState.key !== key))) setHeldState(null);
+  if (hidden && lastState?.value.outcome.kind === 'refused' && lastState.value.outcome.linkClaimConfirmation) setLastState(null);
   if (planData && planData.state !== 'proposed' && planData.state !== 'executing' && heldState) setHeldState(null);
 
   const executionOutcome = planData && isApplied(planData);
@@ -189,8 +199,6 @@ export function useAccessChangePlanRunner(input: { actorId: string | null; planI
     observed.current.add(key);
     invalidateAfterAccessChangeApplied(client);
   }, [client, key, executionOutcome]);
-
-  const statusKey = accessChangePlanKeys.detail(actorId, planId);
 
   // Re-read the status; the answer to a write is never written to the cache.
   const reread = useCallback(async () => {
@@ -203,10 +211,7 @@ export function useAccessChangePlanRunner(input: { actorId: string | null; planI
       setLastState({ key: sentKey, value: { op, outcome, ...(reviewId ? { reviewId } : {}) } });
       if (outcome.kind === 'refused') {
         setHeldState(null);
-        if (DENIED_STATUSES.includes(outcome.status) || REVIEW_DROPPING_CODES.has(outcome.code)) {
-          setReviewState(null);
-          setDisplayState(null);
-        }
+        if (DENIED_STATUSES.includes(outcome.status) || REVIEW_DROPPING_CODES.has(outcome.code)) setReviewState(null);
       } else if (send) {
         setHeldState({ key: sentKey, value: send });
       }
@@ -251,33 +256,75 @@ export function useAccessChangePlanRunner(input: { actorId: string | null; planI
     },
   });
 
+  /** Take a review and hold it; an answer for another actor or plan is returned but not held. */
+  const takeReview = useCallback(
+    async (scope: Scope): Promise<TakenReview | AccessChangeRefused | AccessChangeUnknown> => {
+      const sentKey = scopeKey(scope);
+      setLastState(null);
+      setChangedKey(null);
+      setReviewing(sentKey);
+      try {
+        const envelope = await reviewMutation.mutateAsync({ scope });
+        if (envelope.kind !== 'ok') {
+          await settle(sentKey, 'review', envelope, null);
+          return envelope;
+        }
+        const parsed = AccessChangeReviewSchema.safeParse(envelope.body);
+        if (!parsed.success) {
+          const unknown: AccessChangeUnknown = { kind: 'unknown', reason: 'schema' };
+          await settle(sentKey, 'review', unknown, null);
+          return unknown;
+        }
+        const { reviewId, digest, requiredAcknowledgements, hasChanges, approvable, diff, impact, risk, everyoneRoleId, roleNames, userNames } = parsed.data;
+        const result: TakenReview = {
+          review: { reviewId, digest, requiredAcknowledgements, fingerprint: reviewFingerprint(parsed.data) },
+          display: { hasChanges, approvable, diff, impact, risk, everyoneRoleId, roleNames, userNames },
+        };
+        if (keyRef.current === sentKey) {
+          setReviewState({ key: sentKey, value: result });
+          // The review can settle the plan or change what the reader may do, so the status is read again.
+          void client.invalidateQueries({ queryKey: accessChangePlanKeys.detail(scope.actorId, scope.planId) });
+        }
+        return result;
+      } finally {
+        setReviewing((current) => (current === sentKey ? null : current));
+      }
+    },
+    [client, reviewMutation, settle],
+  );
+
+  /** One review or approval at a time per actor and plan; a second call while one runs is `blocked`. */
+  const exclusively = useCallback(async <T>(sentKey: string, action: () => Promise<T>): Promise<T | AccessChangeBlocked> => {
+    if (inFlight.current.has(sentKey)) return { kind: 'blocked' };
+    inFlight.current.add(sentKey);
+    try {
+      return await action();
+    } finally {
+      inFlight.current.delete(sentKey);
+    }
+  }, []);
+
   const requestReview = useCallback(async (): Promise<{ kind: 'review' } | AccessChangeRefused | AccessChangeUnknown | AccessChangeBlocked> => {
     if (actorId === null || status.data?.kind !== 'plan') return { kind: 'blocked' };
     const scope = { actorId, planId };
-    const sentKey = scopeKey(scope);
-    setLastState(null);
-    const envelope = await reviewMutation.mutateAsync({ scope });
-    if (envelope.kind === 'ok') {
-      const parsed = AccessChangeReviewSchema.safeParse(envelope.body);
-      if (parsed.success) {
-        const { reviewId, digest, requiredAcknowledgements, diff, impact, risk, everyoneRoleId, roleNames, userNames } = parsed.data;
-        if (keyRef.current === sentKey) {
-          setReviewState({ key: sentKey, value: { reviewId, digest, requiredAcknowledgements } });
-          setDisplayState({ key: sentKey, value: { diff, impact, risk, everyoneRoleId, roleNames, userNames } });
-          // The confirmation view stands in only until the status that follows the review arrives.
-          void client.invalidateQueries({ queryKey: statusKey }).then(() => {
-            if (client.getQueryState(statusKey)?.status === 'success' && keyRef.current === sentKey) setDisplayState(null);
-          });
-        }
-        return { kind: 'review' };
-      }
-      const unknown: AccessChangeUnknown = { kind: 'unknown', reason: 'schema' };
-      await settle(sentKey, 'review', unknown, null);
-      return unknown;
+    return exclusively(scopeKey(scope), async () => {
+      const result = await takeReview(scope);
+      return 'review' in result ? { kind: 'review' as const } : result;
+    });
+  }, [actorId, planId, status.data?.kind, takeReview, exclusively]);
+
+  // One review on arrival. The ref holds only the last key, so switching away and back takes it again.
+  const reviewable = planData !== null && planData.state === 'proposed' && planData.capabilities.canReview && planData.details !== null;
+  useEffect(() => {
+    if (autoSent.current !== null && autoSent.current !== key) {
+      autoSent.current = null;
+      setAutoReviewed(null);
     }
-    await settle(sentKey, 'review', envelope, null);
-    return envelope;
-  }, [actorId, client, planId, reviewMutation, settle, status.data?.kind, statusKey]);
+    if (key === null || !reviewable || autoSent.current === key) return;
+    autoSent.current = key;
+    setAutoReviewed(key);
+    void requestReview();
+  }, [key, reviewable, requestReview]);
 
   const sendPlanOp = useCallback(
     async (op: 'approve' | 'resume', body: unknown, reviewId?: string): Promise<AccessChangePlanOutcome> => {
@@ -297,16 +344,44 @@ export function useAccessChangePlanRunner(input: { actorId: string | null; planI
     [actorId, planId, planMutation, reread, settle],
   );
 
-  const approve = useCallback(
-    async (acknowledgements: AccessChangeAcknowledgement[], linkClaimConfirmationDigest?: string): Promise<AccessChangePlanOutcome | AccessChangeBlocked> => {
+  const approvalBody = (held: HeldReview, linkClaimConfirmationDigest?: string) => ({
+    digest: held.digest,
+    reviewId: held.reviewId,
+    acknowledgements: held.requiredAcknowledgements,
+    ...(linkClaimConfirmationDigest ? { linkClaimConfirmationDigest } : {}),
+  });
+
+  /**
+   * Re-take the review, then approve it only if it still says what was shown; `changed` means it does not, and the new
+   * one is on the screen instead.
+   */
+  const approve = useCallback(async (): Promise<AccessChangePlanOutcome | AccessChangeRefused | AccessChangeBlocked | { kind: 'changed' }> => {
+    if (actorId === null || !planData || !review) return { kind: 'blocked' };
+    const scope = { actorId, planId };
+    const sentKey = scopeKey(scope);
+    return exclusively(sentKey, async () => {
+      const shown = review.fingerprint;
+      const result = await takeReview(scope);
+      if (!('review' in result)) return result;
+      if (keyRef.current !== sentKey) return { kind: 'blocked' as const };
+      if (result.review.fingerprint !== shown) {
+        setChangedKey(sentKey);
+        return { kind: 'changed' as const };
+      }
+      return sendPlanOp('approve', approvalBody(result.review), result.review.reviewId);
+    });
+  }, [actorId, planData, planId, review, takeReview, sendPlanOp, exclusively]);
+
+  /**
+   * The dialog's approval: the link-claim confirmation is bound to the held review's id and digest, so a fresh review
+   * would never match it.
+   */
+  const confirmLinkClaims = useCallback(
+    async (linkClaimConfirmationDigest: string): Promise<AccessChangePlanOutcome | AccessChangeBlocked> => {
       if (actorId === null || !planData || !review) return { kind: 'blocked' };
-      return sendPlanOp(
-        'approve',
-        { digest: review.digest, reviewId: review.reviewId, acknowledgements, ...(linkClaimConfirmationDigest ? { linkClaimConfirmationDigest } : {}) },
-        review.reviewId,
-      );
+      return exclusively(scopeKey({ actorId, planId }), () => sendPlanOp('approve', approvalBody(review, linkClaimConfirmationDigest), review.reviewId));
     },
-    [actorId, planData, review, sendPlanOp],
+    [actorId, planData, planId, review, sendPlanOp, exclusively],
   );
 
   // The warning an approval drew, while it still belongs to this actor, this plan and this review.
@@ -350,12 +425,16 @@ export function useAccessChangePlanRunner(input: { actorId: string | null; planI
     status,
     review,
     reviewDisplay,
+    reviewing: key !== null && reviewing === key,
+    autoReviewStarted: key !== null && autoReviewed === key,
+    changed,
     heldSend,
     lastResult,
     linkClaimConfirmation,
     dismissLinkClaimConfirmation,
     requestReview,
     approve,
+    confirmLinkClaims,
     resume,
     reject,
     resend,

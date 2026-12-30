@@ -33,8 +33,10 @@ import {
   projectAccessChangePlan,
   projectEvaluation,
   viewOfEvaluation,
-  hmacHex,
+  witnessRuleOf,
 } from './access-change-plans';
+import { hmacHex, peopleKeyOf } from './access-change-digest';
+import { touchProposalNotification } from './access-change-notification';
 import type { AccessChangePrincipal } from './access-change-plans';
 import { readExecutionOperation, readPlanCommand, readPlanIntent, reevaluateAccessChange, settlePlanFromOperation } from './access-change-execution';
 import { comparisonKey, isPageIntent } from './access-change-impact';
@@ -125,6 +127,10 @@ function reviewDigestOf(input: {
   );
 }
 
+/** HMAC of what `principal` is shown of an evaluation; an approval whose re-evaluation differs from its review is refused. */
+const comparisonOf = (evaluation: AccessChangeEvaluation, principal: AccessChangePrincipal): string =>
+  hmacHex(comparisonKey(evaluation, witnessRuleOf(principal)));
+
 const sameSet = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && new Set(a).size === a.length && b.every((x) => a.includes(x));
 
 // ---------------------------------------------------------------------------------------------
@@ -170,7 +176,7 @@ async function refusalForReevaluation(
       return refuse(command.kind === 'page-policy.replace' || command.kind === 'page-policy.inherit' ? 'PAGE_NOT_GRANTED' : 'ADMIN_REQUIRED');
     }
     case 'stale':
-      await staleAccessChangePlan(crowi, { planId: plan._id, digest: plan.digest, reason: result.reason, now });
+      if (await staleAccessChangePlan(crowi, { planId: plan._id, digest: plan.digest, reason: result.reason, now })) touchProposalNotification(crowi, plan);
       if (result.reason === 'no-actionable-manager') return refuse('NO_ACTIONABLE_MANAGER', { blockers: result.blockers ?? [] });
       return refuse('PLAN_STALE', { planId: hex(plan._id) });
   }
@@ -223,7 +229,13 @@ export async function reviewAccessChange(
       approverId: principal.userId,
       digest: plan.digest,
       reviewDigest,
-      evidence: { requiredAcknowledgements: acknowledgements },
+      // What the approver was shown: the comparison for their own reader class (not the proposer's), and, when they
+      // saw numbers of people, those numbers alone for the check before execution.
+      evidence: {
+        requiredAcknowledgements: acknowledgements,
+        comparison: comparisonOf(evaluation, principal),
+        people: principal.admin ? peopleKeyOf(evaluation.impact.counts) : null,
+      },
       impact: evaluation.impact as unknown as Record<string, unknown>,
       risk,
       evaluatedAt: new Date(evaluation.impact.evaluatedAt),
@@ -236,10 +248,16 @@ export async function reviewAccessChange(
   }
 
   const command = readPlanCommand(plan);
-  const details = await projectEvaluation(crowi, principal, viewOfEvaluation(command, { evaluation, evidence: result.evidence }, plan.proposerId), {
-    impact: evaluation.impact,
-    risk,
-  });
+  const details = await projectEvaluation(
+    crowi,
+    principal,
+    viewOfEvaluation(command, { evaluation, evidence: result.evidence }, plan.proposerId),
+    {
+      impact: evaluation.impact,
+      risk,
+    },
+    { withProposerName: true },
+  );
   if (details instanceof AccessChangeRefusal) return details;
   const { command: _command, ...shown } = details;
   return {
@@ -276,6 +294,7 @@ export async function rejectAccessChange(
     const current = await readAccessChangePlan(crowi, plan._id);
     return (current && (await refusalForState(crowi, current, now))) || refuse('PLAN_STALE', { planId: hex(plan._id) });
   }
+  touchProposalNotification(crowi, plan);
   return { planId: hex(plan._id), state: 'rejected' };
 }
 
@@ -674,6 +693,8 @@ export async function approveAccessChange(
   if (result.kind !== 'ok') return refusalForReevaluation(crowi, plan, result, now);
   const { evaluation, evidence } = result;
   if (!evaluation.hasChanges) return refuse('NO_CHANGES', { planId: hex(plan._id) });
+  // The stored proposal tolerates changed counts, so what this approver saw is checked against their own review.
+  if (asRecord(review.evidence)?.comparison !== comparisonOf(evaluation, principal)) return refuse('REVIEW_STALE', { planId: hex(plan._id) });
 
   // What the approver confirms is what the review they read required. Self-loss is not worked out again here: a path to
   // MANAGE that changed since is met by the command itself, which asks for the confirmation this approval did not give.
@@ -731,6 +752,8 @@ export async function approveAccessChange(
     if (current.execution) return statusOf(crowi, principal, plan._id);
     return (await refusalForState(crowi, current, await readPrimaryServerTime(crowi))) ?? refuse('REVIEW_STALE', { planId: hex(plan._id) });
   }
+
+  touchProposalNotification(crowi, plan);
 
   // (d)-(g)
   const fixed = await readAccessChangePlan(crowi, plan._id);

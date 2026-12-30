@@ -141,6 +141,10 @@ The three new scopes (`page-access:propose` / `roles:read` / `roles:propose`) ar
 
 A person approves a stored proposal at its `reviewUrl` on the Web. Before asking for approval, look at `hasChanges` / `approvable` / `blockers`; a proposal that cannot be approved (`blockers` is not empty) cannot be approved by a person either.
 
+A stored plan can still be approved after pages are added below the target or the number of affected people changes. The review screen shows the people and pages as they are when it is opened. If they change between opening the screen and approving, that approval is refused and you approve again after checking the new content. If the number of affected people changes after an approval is accepted and before it runs, nothing is applied and the run fails. A plan can no longer be used once the permission settings themselves, or the direction of the effect (more or less access), have changed.
+
+A proposal waiting for approval expires after 24 hours. One person can have 20 waiting at a time; storing another is refused with `PLAN_LIMIT_EXCEEDED`, and approving or rejecting one on the Web frees a place. Storing a proposal puts one "waiting for approval" entry in the in-wiki notifications of the owner of the token that proposed it ([Notifications](./notifications#permission-change-proposals)).
+
 `crowi_apply_access_change_plan` returns without `isError` only when the execution has completed (applied). Pending, failed, or no execution result all come back with `isError`, so they are never read as complete. The same values are in the state and outcome of `structuredContent`. This tool either returns an approval-required response or reads an existing result; it never stands in for approval.
 
 #### Restoring a completed permission change

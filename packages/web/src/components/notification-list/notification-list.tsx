@@ -56,7 +56,8 @@ export function NotificationList() {
     // `scroll: false` so Next.js doesn't jump-to-top while the target
     // heading is still being rendered; page-content's hash-watching
     // MutationObserver does the in-page scroll once the AST lands.
-    router.push(href, { scroll: false });
+    // The review screen is read from its top, so it does not keep the scroll position.
+    router.push(href, { scroll: opened.accessChange !== undefined });
     // Same caveat as notification-bell: hash-watch only re-runs on
     // an actual hashchange; drive the scroll manually for COMMENT
     // actions so same-pathname/same-hash clicks still land properly.
@@ -72,7 +73,7 @@ export function NotificationList() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <Bell className="h-6 w-6 text-primary" />
           <h1 className="text-2xl font-bold">{m['notifications.title']()}</h1>

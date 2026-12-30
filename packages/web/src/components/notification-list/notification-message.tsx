@@ -10,7 +10,9 @@ import { buildNotificationMessage, splitMessageSegments } from '@/lib/notificati
  * full notification list so both surfaces emphasise the same parts.
  */
 export function NotificationMessage({ notification }: { notification: Notification }) {
-  const segments = splitMessageSegments(buildNotificationMessage(notification));
+  const message = buildNotificationMessage(notification);
+  // A proposal's message has no markers, and a name in it may hold `**`.
+  const segments = notification.action === 'ACCESS_CHANGE' ? [{ text: message, bold: false }] : splitMessageSegments(message);
   return (
     <>
       {segments.map((segment, i) =>
