@@ -395,7 +395,8 @@ export const registerMeRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         // Persist the STABLE proxy URL, not a signed one: `user.image`
         // is stored in the DB and served verbatim, so a time-limited
         // S3 signed URL would 403 once its (5-minute) TTL elapsed.
-        const imageUrl = fileUploader.persistentUrl(filePath);
+        // A replaced picture keeps its storage key, so the version is what makes browsers load the new file.
+        const imageUrl = `${fileUploader.persistentUrl(filePath)}?v=${Date.now()}`;
 
         await new Promise<void>((resolve, reject) => {
           user.updateImage(imageUrl, (err: Error | null) => {

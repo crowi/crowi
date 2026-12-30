@@ -8,7 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // Mock `apiClient` so every mutation call hits our fake instead of the
 // network. Each mutation owns its own dedicated fn so a test only needs to
 // configure the endpoint(s) it exercises.
-const { putPage, putGrant, deletePage, revertPage, revertToRevision, renamePage, renameSubtree, movePreview } = vi.hoisted(() => ({
+const { getPage, putPage, putGrant, deletePage, revertPage, revertToRevision, renamePage, renameSubtree, movePreview } = vi.hoisted(() => ({
+  getPage: vi.fn(),
   putPage: vi.fn(),
   putGrant: vi.fn(),
   deletePage: vi.fn(),
@@ -21,6 +22,7 @@ const { putPage, putGrant, deletePage, revertPage, revertToRevision, renamePage,
 vi.mock('./api-client', () => ({
   apiClient: {
     pages: {
+      $get: getPage,
       $put: putPage,
       $delete: deletePage,
       grant: { $put: putGrant },
@@ -35,8 +37,10 @@ vi.mock('./api-client', () => ({
 
 import { PAGE_LIST_FAMILY_ROOT, pageAccessKeys, pageHistoryKeys, pageKeys, userPageKeys } from './page-query-keys';
 import { draftsKeys } from './use-drafts';
+import { usePage } from './use-page';
 import {
   invalidatePageContentQueries,
+  refreshPageQueriesAfterSave,
   PageRevisionConflictError,
   useDeletePage,
   useMovePreview,
@@ -49,6 +53,7 @@ import {
 } from './use-page-mutations';
 
 beforeEach(() => {
+  getPage.mockReset();
   putPage.mockReset();
   putGrant.mockReset();
   deletePage.mockReset();
@@ -106,6 +111,44 @@ describe('invalidatePageContentQueries', () => {
     expect(keys).toContainEqual(PAGE_LIST_FAMILY_ROOT);
     expect(keys).toContainEqual(pageHistoryKeys.all);
     expect(keys).toContainEqual(draftsKeys.all);
+  });
+});
+
+describe('refreshPageQueriesAfterSave', () => {
+  const answer = (status: number, body: unknown = {}) => ({ status, ok: status === 200, json: async () => body });
+
+  it('the page view opened right after the first save of a new page never reports it missing', async () => {
+    const { client, wrapper } = makeMutationContext();
+    getPage.mockResolvedValueOnce(answer(404));
+    // The editor's own lookup of the path stays mounted until the navigation commits.
+    const editor = renderHook(() => usePage({ path: '/new' }), { wrapper });
+    await waitFor(() => expect(editor.result.current.notFound).toBe(true));
+
+    getPage.mockResolvedValue(answer(200, { page: { _id: 'p1', path: '/new' } }));
+    act(() => refreshPageQueriesAfterSave(client, '/new'));
+    const seen: boolean[] = [];
+    const view = renderHook(
+      () => {
+        const state = usePage({ path: '/new', revision_id: undefined });
+        seen.push(state.notFound);
+        return state;
+      },
+      { wrapper },
+    );
+
+    await waitFor(() => expect(view.result.current.page?._id).toBe('p1'));
+    expect(seen).not.toContain(true);
+  });
+
+  it('keeps showing an existing page while its new content loads', async () => {
+    const { client } = makeMutationContext();
+    const data = { page: { _id: 'p1', path: '/old' }, notFound: false, notGranted: false };
+    client.setQueryData(pageKeys.detail({ path: '/old' }), data);
+
+    refreshPageQueriesAfterSave(client, '/old');
+
+    expect(client.getQueryData(pageKeys.detail({ path: '/old' }))).toEqual(data);
+    expect(client.getQueryState(pageKeys.detail({ path: '/old' }))?.isInvalidated).toBe(true);
   });
 });
 

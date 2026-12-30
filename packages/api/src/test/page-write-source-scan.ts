@@ -194,6 +194,8 @@ const PAGE_MODEL_WRITES = new Set([
   'findByIdAndDelete',
   'bulkWrite',
   'bulkSave',
+  // The site writer's batch: listed here so that its calls are recorded like its other writes.
+  'bulkUpdateOne',
 ]);
 const NATIVE_WRITES = new Set([
   'insertOne',
@@ -342,7 +344,7 @@ export class Scanner {
       }
     });
     const writer = this.findDeclared('packages/api/src/models/page-write-site.ts', 'SanctionedPageWriter');
-    for (const name of ['updateOne', 'findOneAndUpdate', 'deleteOne']) {
+    for (const name of ['updateOne', 'findOneAndUpdate', 'bulkUpdateOne', 'deleteOne']) {
       const member = writer?.members?.get(name as ts.__String);
       if (member) this.sanctionedWriterMethods.add(member);
     }

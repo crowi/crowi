@@ -2,7 +2,13 @@ import { type QueryFilter, Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import type { PageAccessTransition, RawFieldEvidence } from 'src/models/access-components';
 import { AuthorizationModelError, guarded, SnapshotIntegrityError } from 'src/models/authorization-model-support';
-import { type PageDocument, type PageHistoryTransition, readRawPageRowForAuthorization } from 'src/models/page';
+import {
+  type PageDocument,
+  type PageHistoryTransition,
+  readRawPageRowForAuthorization,
+  readRawPageRowsByAccessTransition,
+  readRawPageRowsForAuthorization,
+} from 'src/models/page';
 import { type CanonicalPageAccessBinding, objectIdHex as hex, principalKeyOf } from 'src/models/page-access-canonical';
 import { readCurrentPolicyGrants, readCurrentPolicyGrantsForHeads } from 'src/models/page-access-grant';
 import { type PolicySnapshotHead, readCurrentPolicy, readPolicyHeadsByPrincipals } from 'src/models/page-access-policy';
@@ -135,6 +141,43 @@ export async function loadRawPageVersionEvidence(crowi: Crowi, pageId: Types.Obj
   const row = await readRawPageRowForAuthorization(crowi, pageId);
   if (!row) return null;
   return normalizeRawPageVersionEvidence(row as Record<string, unknown>);
+}
+
+/** What one Page of a batch read answers: its evidence, no such row, or a row whose evidence cannot be understood. */
+export type RawPageEvidenceEntry = { kind: 'evidence'; evidence: PageVersionEvidence } | { kind: 'missing' } | { kind: 'malformed' };
+
+const normalizeEntry = (row: Record<string, unknown>): RawPageEvidenceEntry => {
+  try {
+    return { kind: 'evidence', evidence: normalizeRawPageVersionEvidence(row) };
+  } catch (err) {
+    if (err instanceof PageEvidenceMalformedError) return { kind: 'malformed' };
+    throw err;
+  }
+};
+
+/** {@link loadRawPageVersionEvidence} for many Pages in one read, by lowercase hex id. A malformed row fails only itself. */
+export async function loadRawPageVersionEvidenceMany(crowi: Crowi, ids: readonly Types.ObjectId[]): Promise<ReadonlyMap<string, RawPageEvidenceEntry>> {
+  const rows = new Map((await readRawPageRowsForAuthorization(crowi, ids)).map((row) => [String(row._id), row as Record<string, unknown>]));
+  return new Map(
+    ids.map((id) => {
+      const row = rows.get(String(id));
+      return [String(id), row ? normalizeEntry(row) : ({ kind: 'missing' } as const)];
+    }),
+  );
+}
+
+/** The `_id`-ordered evidence of one batch of the Pages marked by `operationId`; a malformed row is left out. */
+export async function loadRawPageVersionEvidenceByAccessTransition(
+  crowi: Crowi,
+  input: { operationId: Types.ObjectId; after: Types.ObjectId | null; limit: number },
+): Promise<{ pages: { pageId: Types.ObjectId; evidence: PageVersionEvidence }[]; next: Types.ObjectId | null }> {
+  const rows = await readRawPageRowsByAccessTransition(crowi, input);
+  const pages: { pageId: Types.ObjectId; evidence: PageVersionEvidence }[] = [];
+  for (const row of rows) {
+    const entry = normalizeEntry(row as Record<string, unknown>);
+    if (entry.kind === 'evidence') pages.push({ pageId: row._id as Types.ObjectId, evidence: entry.evidence });
+  }
+  return { pages, next: rows.length < input.limit ? null : (rows[rows.length - 1]._id as Types.ObjectId) };
 }
 
 /** The fields of a raw Page row a committed write's response may echo, copied out of the row the write began from. */
