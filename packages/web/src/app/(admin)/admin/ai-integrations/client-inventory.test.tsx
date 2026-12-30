@@ -113,7 +113,9 @@ describe('AiIntegrationClientInventory', () => {
     expect(hostile.summary).toHaveTextContent(HOSTILE_NAME);
     expect(hostile.summary).toHaveTextContent('chatgpt.com');
     expect(hostile.summary).toHaveTextContent(m['admin.ai_integrations.users_count']({ count: 3 }));
-    expect(hostile.summary).toHaveTextContent(m['admin.ai_integrations.last_used']({ date: new Date(DATE).toLocaleString('ja-JP') }));
+    expect(hostile.summary).toHaveTextContent(
+      m['admin.ai_integrations.last_used']({ date: new Date(DATE).toLocaleString('ja-JP', { dateStyle: 'medium', timeStyle: 'short' }) }),
+    );
     expect(hostile.summary).toHaveTextContent(m['admin.ai_integrations.details']());
     expect(hostile.details.open).toBe(false);
     expect(hostile.inside.getByText(m['admin.ai_integrations.field_client_id']())).not.toBeVisible();
@@ -239,7 +241,7 @@ describe('AiIntegrationClientInventory', () => {
     expect(await live.inside.findByRole('alert')).toHaveTextContent(m['admin.ai_integrations.refused_wrong_state']());
   });
 
-  it('shows the connections of a client in a table', () => {
+  it('lists who is connected through a client, in words, without the resource URL or scope names', () => {
     showClients(client({ connectionCount: 1, connectedUserCount: 1 }));
     hooks.connections.mockReturnValue({
       data: {
@@ -262,12 +264,11 @@ describe('AiIntegrationClientInventory', () => {
 
     fireEvent.click(open('ChatGPT').inside.getByRole('button', button(m['admin.ai_integrations.show_connections']())));
     const dialog = within(screen.getByRole('dialog'));
-    const table = within(dialog.getByRole('table', { name: m['admin.ai_integrations.connections_caption']() }));
-    expect(table.getAllByRole('columnheader')).toHaveLength(6);
-    expect(table.getByText('Member (@member)')).toBeInTheDocument();
-    expect(table.getByText('https://wiki.example.com/api/mcp')).toBeInTheDocument();
-    expect(table.getByText('pages:read pages:write')).toBeInTheDocument();
-    expect(dialog.getByRole('region', { name: m['admin.ai_integrations.connections_caption']() })).toHaveAttribute('tabindex', '0');
+    const row = within(dialog.getByRole('listitem'));
+    expect(row.getByText('Member (@member)')).toBeInTheDocument();
+    expect(row.getByText('ページの読み書き')).toBeInTheDocument();
+    expect(row.getByText(/^最後の利用 2026\/01\/02 .* · 2026\/01\/01 .*に接続$/)).toBeInTheDocument();
+    expect(dialog.queryByText(/api\/mcp|pages:read/)).not.toBeInTheDocument();
     expect(dialog.getByText(m['admin.ai_integrations.connections_truncated']())).toBeInTheDocument();
   });
 });

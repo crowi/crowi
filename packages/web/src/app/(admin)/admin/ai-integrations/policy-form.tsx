@@ -86,9 +86,9 @@ export function AiIntegrationPolicyForm({ policy }: { policy: AiIntegrationPolic
   };
 
   /** Error state of one field; the message is referenced only while it is shown. */
-  const errorProps = (field: Field, helpId: string) => ({
+  const errorProps = (field: Field, helpId?: string) => ({
     'aria-invalid': invalidField === field ? true : undefined,
-    'aria-describedby': invalidField === field ? `${helpId} ai-integrations-${field}-error` : helpId,
+    'aria-describedby': [helpId, invalidField === field && `ai-integrations-${field}-error`].filter(Boolean).join(' ') || undefined,
   });
   const errorMessage = (field: Field) =>
     invalidField === field && (
@@ -112,25 +112,22 @@ export function AiIntegrationPolicyForm({ policy }: { policy: AiIntegrationPolic
         </Alert>
       )}
 
-      <div className="flex items-start gap-3">
-        <Switch
-          ref={refs.enabled}
-          id="ai-integrations-enabled"
-          checked={enabled}
-          disabled={isPending}
-          onCheckedChange={(checked) => {
-            setEnabled(checked);
-            clearFeedback();
-          }}
-          {...errorProps('enabled', 'ai-integrations-enabled-help')}
-        />
-        <div className="space-y-1">
+      <div className="space-y-2">
+        <div className="flex items-center gap-3">
+          <Switch
+            ref={refs.enabled}
+            id="ai-integrations-enabled"
+            checked={enabled}
+            disabled={isPending}
+            onCheckedChange={(checked) => {
+              setEnabled(checked);
+              clearFeedback();
+            }}
+            {...errorProps('enabled')}
+          />
           <Label htmlFor="ai-integrations-enabled">{m['admin.ai_integrations.enabled_label']()}</Label>
-          <p id="ai-integrations-enabled-help" className="text-muted-foreground text-xs">
-            {m['admin.ai_integrations.enabled_help']()}
-          </p>
-          {errorMessage('enabled')}
         </div>
+        {errorMessage('enabled')}
       </div>
 
       <div className="space-y-2">

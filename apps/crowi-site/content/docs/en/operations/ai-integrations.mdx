@@ -15,14 +15,14 @@ Under **AI integrations** in the admin panel, turn on "Allow external MCP OAuth 
 | Setting | Default |
 | --- | --- |
 | Allow external MCP OAuth clients | Off |
-| Allowed metadata hosts | Empty |
+| Host names of allowed services | Empty |
 | Maximum access for external connections | Read and write |
 
 While it is off, authorization, token exchange and refresh, and MCP calls of external clients are all stopped. Personal access tokens, the CLI, the iOS app and OAuth connections of local tools (see [Connections of local tools](#connections-of-local-tools)) are not affected.
 
 ## Allowed hosts
 
-An external client uses, as its `client_id`, the URL of a document describing itself (a Client ID Metadata Document). Write the host name of that URL in "Allowed metadata hosts", one per line. Host names are matched exactly: subdomains, ports, paths and wildcards cannot be written.
+An external client uses, as its `client_id`, the URL of a document describing itself (a Client ID Metadata Document). Write the host name of that URL in "Host names of allowed services", one per line. Host names are matched exactly: subdomains, ports, paths and wildcards cannot be written.
 
 | Service | Host |
 | --- | --- |

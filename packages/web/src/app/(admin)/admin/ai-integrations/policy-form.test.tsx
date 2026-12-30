@@ -97,11 +97,11 @@ describe('AiIntegrationPolicyForm', () => {
     expect(mutateAsync).toHaveBeenCalledWith({ enabled: false, allowedHosts: ['muse.ai'], scopeCap: 'read_write' });
   });
 
-  it('explains that an allowed host is the only admission and which hosts not to allow', () => {
+  it('explains what the host list is for and to add only trusted services', () => {
     render(<AiIntegrationPolicyForm policy={POLICY} />);
     const help = document.getElementById('ai-integrations-hosts-help');
     expect(help).toHaveTextContent(
-      'ここにある host のサービスは、利用者が同意すれば接続できます。host 名は完全一致で照合し、下位ドメインは含みません。誰でもファイルを公開できる host は許可しないでください。',
+      '利用者が接続できるサービスの一覧です。上のボタンを押すか、chatgpt.com のようなホスト名を書いて追加します。信頼できるサービスだけを追加してください。',
     );
     expect(hosts().getAttribute('aria-describedby')?.split(' ')).toContain('ai-integrations-hosts-help');
   });
