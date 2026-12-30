@@ -1492,6 +1492,7 @@
   "me.mcp.read_only_local": "An administrator limits connections to read only, so this connection can only read. Use an access token to write.",
   "me.mcp.external_title": "Connect from an AI service",
   "me.mcp.external_lead": "An administrator allows connections from the following services on this wiki.",
+  "me.mcp.external_client_id": "If it asks for a client ID, enter this value.",
   "me.mcp.external_steps": "Paste the MCP URL above into the service's screen for adding a custom connector, then approve in the Crowi screen that opens.",
   "me.mcp.read_only_external": "An administrator limits connections to read only, so connections from these services can only read.",
   "me.mcp.pat_summary": "Connect with an access token",
