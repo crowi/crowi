@@ -56,7 +56,7 @@ import {
 } from '@/lib/use-drafts';
 import { usePage } from '@/lib/use-page';
 import { type PageGrantController, usePageGrantControl } from '@/lib/use-page-grant-control';
-import { invalidatePageContentQueries, PageRevisionConflictError, useUpdatePage } from '@/lib/use-page-mutations';
+import { PageRevisionConflictError, refreshPageQueriesAfterSave, useUpdatePage } from '@/lib/use-page-mutations';
 import { usePageLevelGate } from '@/lib/use-page-level-gate';
 import { usePageTitle } from '@/lib/use-page-title';
 import { usePresence } from '@/lib/use-presence';
@@ -1292,11 +1292,11 @@ function MarkdownPageEditor({ page, autoFocusOnReady, pageQueryStatus, onModifie
   // the page view. The realtime save path (`crowi:save`) does not touch
   // react-query, so the destination view can still hold a stale entry: a
   // prior 404 for a freshly-created page's path, or the pre-edit revision.
-  // Invalidate the full page-content query set so BOTH the normal page
+  // Refresh the full page-content query set so BOTH the normal page
   // view (`['page']`) and the portal/list view (`['pages']`) refetch —
   // returning to a just-edited portal otherwise kept its stale body.
   const handleAfterSave = () => {
-    invalidatePageContentQueries(queryClient);
+    refreshPageQueriesAfterSave(queryClient, page.path);
     router.push(pagePathToHref(page.path));
   };
 
