@@ -95,8 +95,6 @@ describe('access change plans (service)', () => {
       // A Web session that manages the target may review and reject its own proposal; nothing is approvable before a review.
       expect(plan.capabilities).toEqual({ canReview: true, canApprove: false, canResume: false, canReject: true });
       expect(new Date(plan.expiresAt).getTime() - new Date(plan.createdAt).getTime()).toBe(24 * 60 * 60 * 1000);
-      // The status names the proposer beside the principals of the diff.
-      expect(plan.details?.userNames[hexOf(alice._id)]).toBeDefined();
       expect(plan.digest).toMatch(/^[0-9a-f]{64}$/);
       expect(plan.details?.impact.evaluatedAt).not.toBe(previewed.impact.evaluatedAt);
       expect(plan.details?.hasChanges).toBe(true);
@@ -138,6 +136,9 @@ describe('access change plans (service)', () => {
       >;
       const plan = planOf(await proposeAccessChange(crowi, principal(admin._id, { admin: true }), { command, previewDigest: preview.previewDigest }, key()));
       expect(plan.details?.diff).toMatchObject({ kind: 'role' });
+      // No one is named in the diff of a Role, so this entry is there only because the status names the proposer.
+      expect(preview.userNames).toEqual({});
+      expect(plan.details?.userNames).toEqual({ [hexOf(admin._id)]: expect.objectContaining({ username: expect.any(String) }) });
       const previewRole = preview.diff.kind === 'role' ? preview.diff.roleId : '';
       const planRole = plan.details?.diff.kind === 'role' ? plan.details.diff.roleId : '';
       expect(planRole).toMatch(/^[0-9a-f]{24}$/);

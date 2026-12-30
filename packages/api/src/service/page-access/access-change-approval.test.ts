@@ -403,6 +403,8 @@ describe('access change approval (service)', () => {
       const roleId = await makeRole(crowi);
       const plan = await propose(who, { kind: 'role.update', roleId: hexOf(roleId), values: { order: 9 } });
       const reviewed = await review(who, plan);
+      // The diff of a Role names no one; the review adds the proposer.
+      expect(reviewed.userNames).toEqual({ [hexOf(admin._id)]: expect.objectContaining({ username: expect.any(String) }) });
       const answer = okOf(await approve(who, plan, approvalBody(plan, reviewed)));
       expect(answer).toMatchObject({ state: 'completed', execution: { outcome: 'applied' } });
       expect(await collectionOf('roles').findOne({ _id: roleId })).toMatchObject({ order: 9 });
