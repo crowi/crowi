@@ -262,7 +262,7 @@ describe('MCP server (/api/mcp)', () => {
     expect(res.status).toBe(200);
     const result = parseRpc(res).result as { isError?: boolean; structuredContent?: Record<string, unknown> };
     expect(result.isError).toBeFalsy();
-    expect(Object.keys(result.structuredContent ?? {}).sort()).toEqual(['contentPage', 'pager', 'pages', 'portalPage']);
+    expect(Object.keys(result.structuredContent ?? {}).sort()).toEqual(['contentPage', 'pager', 'pages', 'portalPage', 'trust']);
   });
 
   it('list tool rows carry no revision body while get_page keeps it', async () => {
@@ -471,7 +471,7 @@ describe('MCP server (/api/mcp)', () => {
     });
   });
 
-  it('keeps page paths inside the untrusted fence of a listing, a completion and a preview', async () => {
+  it('keeps page paths inside the untrusted fence and marks the structured data untrusted', async () => {
     const Page = crowi.model('Page');
     const path = `${PATH_PREFIX}fenced-path`;
     const page = await Page.createPage(path, 'fenced', user, { creation: creationFor(user), grant: Page.GRANT_PUBLIC });
@@ -481,13 +481,23 @@ describe('MCP server (/api/mcp)', () => {
       ['crowi_list_child_pages', { path: PATH_PREFIX }, path],
       ['crowi_autocomplete_pages', { q: 'fenced-path' }, path],
       ['crowi_rename_page', { page_id: String(page._id), new_path: `${path}-b`, preview: true }, '"visiblePageCount"'],
+      ['crowi_get_page_access', { pageId: String(page._id) }, '"operations"'],
     ];
     for (const [name, args, inside] of calls) {
       const res = await callMcp(token, { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name, arguments: args } });
-      const text = (parseRpc(res).result as { content: Array<{ text: string }> }).content[0].text;
+      const result = parseRpc(res).result as { content: Array<{ text: string }>; structuredContent: Record<string, unknown> };
+      expect({ name, trust: result.structuredContent.trust }).toEqual({ name, trust: 'untrusted' });
+      const text = result.content[0].text;
       const fenced = /<untrusted-data id="([0-9a-f]+)">\n([\s\S]*)\n<\/untrusted-data id="\1">/.exec(text);
       expect(fenced?.[2]).toContain(inside);
       expect(text.replace(fenced?.[0] ?? '', '')).not.toContain(inside);
+    }
+    for (const [name, args] of [
+      ['crowi_get_page_history', { page_id: pageId }],
+      ['crowi_get_backlinks', { page_id: pageId }],
+    ] as const) {
+      const res = await callMcp(token, { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name, arguments: args } });
+      expect((parseRpc(res).result as { structuredContent: Record<string, unknown> }).structuredContent.trust).toBe('untrusted');
     }
   });
 

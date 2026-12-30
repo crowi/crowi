@@ -89,6 +89,15 @@ export const okResult = (text: string, structuredContent?: Structured): McpToolR
 });
 
 /**
+ * Build a success result that carries values users chose (paths, names,
+ * excerpts): `data` goes inside the fence after the server's own `lead`, and
+ * the structured copy, which stays raw, is flagged `trust: 'untrusted'`. The
+ * two always go together, so a fenced result cannot miss the flag.
+ */
+export const okUntrustedResult = (lead: string, data: string, structuredContent: Structured): McpToolResult =>
+  okResult(`${lead}${wrapUntrusted(data, generateNonce())}`, { ...structuredContent, trust: 'untrusted' });
+
+/**
  * The metadata that may stand outside the fence: values the server makes, never
  * a string a user chose. A path or a title is user-chosen and belongs inside.
  */
@@ -113,7 +122,7 @@ const SERVER_MADE_META = ['page_id', 'revision_id', 'content_type', 'access'] as
  *    on notice (documented residual risk).
  *
  * The small duplication is acceptable: read tools are single, non-streamed
- * calls. List/search mappers use `okResult` with their lines in one fence.
+ * calls. List/search mappers use `okUntrustedResult`.
  */
 export const okResultWithBody = (body: string, meta: Structured): McpToolResult => {
   const nonce = generateNonce();

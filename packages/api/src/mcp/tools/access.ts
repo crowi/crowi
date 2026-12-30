@@ -5,7 +5,7 @@
  */
 import { z } from 'zod';
 
-import { generateNonce, okResult, wrapUntrusted } from '../result';
+import { okUntrustedResult } from '../result';
 import type { ToolDescriptor } from '../server';
 
 const IdField = (what: string) =>
@@ -22,11 +22,11 @@ const limit = z.number().int().min(1).max(200).optional().describe('Page size, 1
 
 /**
  * The text carries display names, usernames and paths, so it is fenced as untrusted once per response; the
- * structured content is the route's response object as is.
+ * structured content is the route's response object, flagged untrusted.
  */
 const jsonResult = (body: unknown) => {
   const structured = (body ?? {}) as Record<string, unknown>;
-  return okResult(wrapUntrusted(JSON.stringify(structured, null, 2), generateNonce()), structured);
+  return okUntrustedResult('', JSON.stringify(structured, null, 2), structured);
 };
 
 const readTool = (name: string, description: string, path: string, scope: string, shape: z.ZodRawShape): ToolDescriptor => ({

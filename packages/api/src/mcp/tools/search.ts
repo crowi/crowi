@@ -6,7 +6,7 @@
  * `structuredContent` (RFC-0011 §9).
  */
 import { SearchPagesRequestSchema } from '@crowi/api-contract';
-import { generateNonce, okResult, wrapUntrusted } from '../result';
+import { okResult, okUntrustedResult } from '../result';
 import type { ToolDescriptor } from '../server';
 
 type Json = Record<string, unknown>;
@@ -14,7 +14,7 @@ type Json = Record<string, unknown>;
 /**
  * RFC-0011 §10.7 — a hit's snippet is a body excerpt and its path is a
  * user-chosen name, so both carry the same injection risk as a page body. The
- * hit lines are fenced together under one `wrapUntrusted` notice; only the
+ * hit lines are fenced together under one notice; only the
  * count stays outside. The `structuredContent.data` array is left raw but
  * flagged `trust: 'untrusted'` (parallel to `okResultWithBody`'s raw +
  * flagged `structuredContent.body`).
@@ -28,8 +28,8 @@ export const mapSearchResult = (body: unknown) => {
     return snippet ? `${line} — ${snippet}` : line;
   });
   const total = (env.meta as { total?: number } | undefined)?.total ?? data.length;
-  const text = data.length ? `${total} match(es) (showing ${data.length}):\n${wrapUntrusted(lines.join('\n'), generateNonce())}` : 'No matching pages.';
-  return okResult(text, { data, trust: 'untrusted', meta: env.meta });
+  if (data.length === 0) return okResult('No matching pages.', { data, trust: 'untrusted', meta: env.meta });
+  return okUntrustedResult(`${total} match(es) (showing ${data.length}):\n`, lines.join('\n'), { data, meta: env.meta });
 };
 
 export const searchTools: ToolDescriptor[] = [

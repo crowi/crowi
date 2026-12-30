@@ -42,7 +42,7 @@ import {
 import { z } from 'zod';
 
 import { ApiToolError } from '../dispatch';
-import { generateNonce, okResult, okResultWithBody, wrapUntrusted } from '../result';
+import { okResult, okResultWithBody, okUntrustedResult } from '../result';
 import type { ToolDescriptor } from '../server';
 import { PLAN_TOOL_SENTENCE } from './access-plans';
 
@@ -201,7 +201,7 @@ const routeRevertPreview: NonNullable<ToolDescriptor['routeFrom']> = (args) =>
  */
 const mapHierarchyResult = (body: unknown, args: Record<string, unknown>) => {
   const record = (body ?? {}) as Json;
-  if (args.preview === true) return okResult(wrapUntrusted(JSON.stringify(record, null, 2), generateNonce()), { preview: record });
+  if (args.preview === true) return okUntrustedResult('', JSON.stringify(record, null, 2), { preview: record });
   if (record.outcome === 'pending' && typeof record.operationId === 'string') {
     const key = typeof args.idempotencyKey === 'string' ? args.idempotencyKey : '';
     return okResult(
@@ -297,8 +297,10 @@ const listMapper =
     const env = (body as Json) ?? {};
     const items = (env[opts.field] as Array<Json> | undefined) ?? [];
     const lines = items.map(opts.formatLine);
-    const text = items.length ? `${items.length} ${opts.noun}(s):\n${wrapUntrusted(lines.join('\n'), generateNonce())}` : opts.empty;
-    return okResult(text, { [opts.field]: items, ...(opts.extra?.(env) ?? {}) });
+    const structured = { [opts.field]: items, ...(opts.extra?.(env) ?? {}) };
+    // An empty listing may still name its portal page, so its structured data carries the flag too.
+    if (items.length === 0) return okResult(opts.empty, { ...structured, trust: 'untrusted' });
+    return okUntrustedResult(`${items.length} ${opts.noun}(s):\n`, lines.join('\n'), structured);
   };
 
 /** Compact `path` list + full array for `{ pages }` listings. */
