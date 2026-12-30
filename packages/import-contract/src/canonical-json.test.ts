@@ -1,4 +1,4 @@
-import { canonicalJson, guardBoundedJson, type JsonValue, parseBoundedJson, parseCanonicalJson, sha256Hex } from './canonical-json';
+import { canonicalJson, guardBoundedJson, type JsonValue, measureJson, parseBoundedJson, parseCanonicalJson, sha256Hex } from './canonical-json';
 import { IMPORT_LIMITS } from './limits';
 
 const MAX = IMPORT_LIMITS.lineBytes;
@@ -19,6 +19,19 @@ describe('canonical JSON', () => {
   it('escapes control characters and writes safe integers', () => {
     expect(text('\b\t\n\f\r"\\\u0001é')).toBe('"\\b\\t\\n\\f\\r\\"\\\\\\u0001é"');
     expect(text([-0, -1, Number.MAX_SAFE_INTEGER, true, false, null])).toBe('[0,-1,9007199254740991,true,false,null]');
+  });
+
+  it('writes and measures every character as JSON.stringify does, whatever surrounds it', () => {
+    const characters = [...Array.from({ length: 0x180 }, (_, n) => String.fromCharCode(n)), '\u2028', '\u20ac', '\ud83d\ude00'];
+    for (const character of characters) {
+      for (const value of [character, `a${character}`, `${character}z`]) {
+        const quoted = JSON.stringify(value);
+        const bytes = Buffer.byteLength(quoted);
+        expect(text(value)).toBe(quoted);
+        expect(measureJson(value, bytes, 1)).toEqual({ bytes, nodes: 1 });
+        expect(() => measureJson(value, bytes - 1, 1)).toThrow(code('import.bound.exceeded'));
+      }
+    }
   });
 
   it('keeps __proto__ as an ordinary own key', () => {

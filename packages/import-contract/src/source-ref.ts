@@ -39,9 +39,14 @@ function fieldBytes(value: string): Buffer {
   return bytes;
 }
 
+/** Characters a reference carries unescaped. */
+const UNRESERVED = /^[A-Za-z0-9\-._~]+$/;
+
 function percentEncode(value: string): string {
+  const bytes = fieldBytes(value);
+  if (UNRESERVED.test(value)) return value;
   let out = '';
-  for (const byte of fieldBytes(value)) {
+  for (const byte of bytes) {
     const char = String.fromCharCode(byte);
     out += /[A-Za-z0-9\-._~]/.test(char) ? char : `%${byte.toString(16).toUpperCase().padStart(2, '0')}`;
   }
@@ -54,6 +59,8 @@ const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 function percentDecode(encoded: string): string {
   if (encoded.length > MAX_ENCODED_FIELD) throw new ImportBundleError('import.bound.exceeded', { limit: MAX_ENCODED_FIELD });
   if (!/^(?:[A-Za-z0-9\-._~]|%[0-9A-F]{2})+$/.test(encoded)) throw invalidRef();
+  // Nothing escaped: the encoded text is the value, once its size is checked.
+  if (!encoded.includes('%')) return percentEncode(encoded);
   const bytes: number[] = [];
   for (let i = 0; i < encoded.length; i++) {
     if (encoded[i] === '%') {
