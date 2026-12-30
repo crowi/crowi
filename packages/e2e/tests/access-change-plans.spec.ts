@@ -110,8 +110,9 @@ async function openReview(page: Page, reviewPath: string): Promise<void> {
 /** Wait for the review the screen takes on arrival, tick the confirmation when there is one, and press "Approve and run". */
 async function reviewAndApprove(page: Page): Promise<void> {
   const approve = page.getByRole('button', { name: APPROVE });
-  await expect(approve).toBeVisible();
   const box = page.getByRole('checkbox');
+  // The button holds its place, disabled, while the review runs; the review has arrived once there is a confirmation to tick or the button can be pressed.
+  await expect(box.or(approve.and(page.locator('button:enabled')))).toBeVisible();
   if ((await box.count()) > 0) await box.check();
   await expect(approve).toBeEnabled();
   await approve.click();
