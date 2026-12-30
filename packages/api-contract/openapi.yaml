@@ -102177,6 +102177,14 @@ paths:
           required: false
           name: offset
           in: query
+        - schema:
+            type: string
+            enum:
+              - 'true'
+              - 'false'
+          required: false
+          name: includeAccessChanges
+          in: query
       responses:
         '200':
           description: Paginated notification list (newest first)
@@ -102198,6 +102206,7 @@ paths:
                           type: string
                           enum:
                             - Page
+                            - AccessChangePlan
                         target:
                           type: object
                           properties:
@@ -102226,6 +102235,7 @@ paths:
                             - LIKE
                             - MENTION
                             - UPDATE
+                            - ACCESS_CHANGE
                         status:
                           type: string
                           enum:
@@ -102282,6 +102292,56 @@ paths:
                               - createdAt
                         createdAt:
                           type: string
+                        accessChange:
+                          type: object
+                          properties:
+                            planId:
+                              type: string
+                            kind:
+                              type: string
+                              enum:
+                                - page-policy.replace
+                                - page-policy.inherit
+                                - role.create
+                                - role.update
+                                - role.delete
+                                - membership.add
+                                - membership.remove
+                            state:
+                              type: string
+                              enum:
+                                - proposed
+                                - stale
+                                - rejected
+                                - expired
+                                - executing
+                                - completed
+                                - failed
+                            expiresAt:
+                              type: string
+                            path:
+                              type:
+                                - string
+                                - 'null'
+                            roleName:
+                              type:
+                                - string
+                                - 'null'
+                            userName:
+                              type:
+                                - string
+                                - 'null'
+                            userDeleted:
+                              type: boolean
+                          required:
+                            - planId
+                            - kind
+                            - state
+                            - expiresAt
+                            - path
+                            - roleName
+                            - userName
+                            - userDeleted
                       required:
                         - _id
                         - user
@@ -102510,6 +102570,15 @@ paths:
       security:
         - bearerAuth: []
       summary: Get the unread notification count for the current user
+      parameters:
+        - schema:
+            type: string
+            enum:
+              - 'true'
+              - 'false'
+          required: false
+          name: includeAccessChanges
+          in: query
       responses:
         '200':
           description: Unread notification count
@@ -102602,6 +102671,7 @@ paths:
                         type: string
                         enum:
                           - Page
+                          - AccessChangePlan
                       target:
                         type: object
                         properties:
@@ -102630,6 +102700,7 @@ paths:
                           - LIKE
                           - MENTION
                           - UPDATE
+                          - ACCESS_CHANGE
                       status:
                         type: string
                         enum:
@@ -102686,6 +102757,56 @@ paths:
                             - createdAt
                       createdAt:
                         type: string
+                      accessChange:
+                        type: object
+                        properties:
+                          planId:
+                            type: string
+                          kind:
+                            type: string
+                            enum:
+                              - page-policy.replace
+                              - page-policy.inherit
+                              - role.create
+                              - role.update
+                              - role.delete
+                              - membership.add
+                              - membership.remove
+                          state:
+                            type: string
+                            enum:
+                              - proposed
+                              - stale
+                              - rejected
+                              - expired
+                              - executing
+                              - completed
+                              - failed
+                          expiresAt:
+                            type: string
+                          path:
+                            type:
+                              - string
+                              - 'null'
+                          roleName:
+                            type:
+                              - string
+                              - 'null'
+                          userName:
+                            type:
+                              - string
+                              - 'null'
+                          userDeleted:
+                            type: boolean
+                        required:
+                          - planId
+                          - kind
+                          - state
+                          - expiresAt
+                          - path
+                          - roleName
+                          - userName
+                          - userDeleted
                     required:
                       - _id
                       - user

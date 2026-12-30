@@ -48,6 +48,7 @@ import {
   withImpactEvaluationSlot,
 } from './access-change-impact';
 import { type CaptureBudget, captureUserState, newCaptureBudget } from './access-change-capture';
+import { peopleKeyOf } from './access-change-digest';
 import type { DurableIntentEvidenceInspector } from './authorization-operation-types';
 import {
   advanceOperationProgress,
@@ -539,7 +540,10 @@ type Validation =
   | { kind: 'fail'; code: PlanFailureCode }
   | { kind: 'unavailable'; reason: 'incomplete' | 'busy' };
 
-/** The post-acceptance validation, once: the stored plan's identity, both parties' rights, the restore source and the evidence. */
+/**
+ * The post-acceptance validation, once: the stored plan's identity, both parties' rights, the restore source, the
+ * evidence and the numbers of people the approver saw (`null` when the approver was shown none).
+ */
 export async function validateAccessChangeExecution(crowi: Crowi, operation: AuthorizationOperationDocument): Promise<Validation> {
   const context = await readAccessChangeExecutionContext(crowi, operation);
   if (!context) return { kind: 'fail', code: 'plan-stale' };
@@ -557,6 +561,8 @@ export async function validateAccessChangeExecution(crowi: Crowi, operation: Aut
     case 'ok':
       break;
   }
+  const people = asRecord(context.plan.latestReview?.evidence)?.people;
+  if (people !== null && people !== peopleKeyOf(result.evaluation.impact.counts)) return { kind: 'fail', code: 'plan-stale' };
   if (context.command.kind === 'membership.add' || context.command.kind === 'membership.remove') {
     const expected = asRecord(context.plan.expected.target)?.roleIds;
     const actor = await readUserAuthorizationState(crowi, new Types.ObjectId(context.command.userId));

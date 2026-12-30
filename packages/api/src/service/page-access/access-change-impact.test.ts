@@ -505,9 +505,17 @@ describe('re-evaluation match (R-7)', () => {
     expect(compareAccessChangeEvidence({ witnessRule: 'exact-user', evaluation: stored }, changed)).toBe('different');
   });
 
-  it('AC-06: an admin plan differs when the aggregated counts change', () => {
+  it('AC-06: an admin plan stays the same when only the counts change, and differs when the direction does', () => {
     const stored = evaluateWith([person(ALICE), person(BOB, { roleIds: [ROLE] })], [user(ALICE, 'manage'), link('read'), role(ROLE, 'read')], 'any');
+    const fewer = evaluateWith(
+      [person(ALICE), person(BOB, { roleIds: [ROLE] }), person(CAROL, { roleIds: [ROLE] })],
+      [user(ALICE, 'manage'), link('read'), role(ROLE, 'read')],
+      'any',
+    );
+    expect(fewer.impact.counts).not.toEqual(stored.impact.counts);
+    expect(compareAccessChangeEvidence({ witnessRule: 'any', evaluation: stored }, fewer)).toBe('same');
     const moved = evaluateWith([person(ALICE), person(BOB)], [user(ALICE, 'manage'), link('read'), role(ROLE, 'read')], 'any');
+    expect(moved.risk.expands).not.toBe(stored.risk.expands);
     expect(compareAccessChangeEvidence({ witnessRule: 'any', evaluation: stored }, moved)).toBe('different');
   });
 

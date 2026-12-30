@@ -193,6 +193,29 @@ export async function countOpenAccessChangePlans(crowi: Crowi, proposerId: Types
   );
 }
 
+/** The rows of `planIds`, in no particular order; an id with no row is left out. */
+export async function readAccessChangePlans(crowi: Crowi, planIds: readonly Types.ObjectId[]): Promise<AccessChangePlanDocument[]> {
+  planIds.forEach((planId) => requireObjectId(planId, 'planIds'));
+  return guarded(MODULE, async () =>
+    compileAccessChangePlan(crowi)
+      .find({ _id: { $in: [...planIds] } })
+      .read('primary')
+      .lean<AccessChangePlanDocument[]>()
+      .exec(),
+  );
+}
+
+/** How many of `planIds` still wait for approval: `proposed` and unexpired. */
+export async function countPendingAccessChangePlans(crowi: Crowi, planIds: readonly Types.ObjectId[], now: Date): Promise<number> {
+  planIds.forEach((planId) => requireObjectId(planId, 'planIds'));
+  requireDate(now, 'now');
+  return guarded(MODULE, async () =>
+    compileAccessChangePlan(crowi)
+      .countDocuments({ _id: { $in: [...planIds] }, state: 'proposed', expiresAt: { $gt: now } })
+      .read('primary'),
+  );
+}
+
 type Cas = { planId: Types.ObjectId };
 
 async function compareAndSet(crowi: Crowi, filter: Record<string, unknown>, set: Record<string, unknown>): Promise<boolean> {

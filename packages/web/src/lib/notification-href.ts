@@ -21,11 +21,15 @@ export function isRedactedNotificationTarget(target: Pick<Notification['target']
  * page-content's hash-watching MutationObserver picks it up once the
  * AST has rendered.
  *
+ * A permission-change proposal (`accessChange`) leads to its review screen.
+ * Its target has the redacted shape, so it is looked at first.
+ *
  * Returns `null` for a redacted target (`_id === ''`, see `isRedactedNotificationTarget`):
  * the page is not one the reader may open, and an empty path must not be
  * turned into a link to the root page.
  */
-export function resolveNotificationHref(notification: Pick<Notification, 'action' | 'target'>): string | null {
+export function resolveNotificationHref(notification: Pick<Notification, 'action' | 'target' | 'accessChange'>): string | null {
+  if (notification.accessChange) return `/_access-change-plans/${notification.accessChange.planId}`;
   if (isRedactedNotificationTarget(notification.target)) return null;
   const href = pagePathToHref(notification.target.path);
   if (notification.action === NotificationActionEnum.COMMENT) {

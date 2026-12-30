@@ -9,7 +9,7 @@ the subjects of notifications.
 
 ## How notifications are generated
 
-Three things create a notification.
+Three things that happen on a page create a notification (there is also one for [permission change proposals](#permission-change-proposals)).
 
 | What happened | Who is notified |
 | ------------- | --------------- |
@@ -19,6 +19,14 @@ Three things create a notification.
 - Notifications for the same page and the same action are merged into a
   single notification within the last week, and when several people perform
   the same action they are aggregated as "action users".
+
+## Permission change proposals
+
+When an AI or the CLI [proposes a permission change](./mcp#proposing-permission-changes) with your access token, you get one "waiting for approval" notification. Nothing you do on the Web creates one. It is not sent to notifier plugins such as email or Slack, and nobody else receives it.
+
+- Opening it takes you to the review screen of the change.
+- It counts as unread only while it waits for approval. After approval, rejection, expiry (24 hours) and so on, it shows the state instead of "waiting for approval" and carries no unread mark.
+- If you can no longer read the page, or for a Role or membership change you are no longer an administrator, only the kind of change is shown, without names.
 
 ## Notification states
 

@@ -1,8 +1,11 @@
 'use client';
 
-import type { AccessChangeAcknowledgement, AccessChangeBlocker, AccessChangePlan, AccessChangePlanDetails, PrincipalNames } from '@crowi/api-contract';
+import type { AccessChangePlan } from '@crowi/api-contract';
 import * as m from '@paraglide/messages.js';
-import { type ReactNode, useState } from 'react';
+import { getLocale } from '@paraglide/runtime.js';
+import { CircleAlert, CircleCheck, Info, TriangleAlert } from 'lucide-react';
+import Link from 'next/link';
+import { type ReactNode, type Ref, useEffect, useRef, useState } from 'react';
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -13,369 +16,374 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
+import {
+  acknowledgementSentence,
+  claimsRetire,
+  type Conclusion,
+  formatExpiry,
+  formatPlanTime,
+  mergeBindingRows,
+  opLabel,
+  type PagesSection,
+  type PlanKind,
+  type PlanView,
+  pagesCount,
+  pagesSection,
+  planConclusion,
+  planSubject,
+  planTitle,
+  proposerLabel,
+  refusalText,
+  roleLabelOf,
+  type Tone,
+  userWithHandle,
+} from '@/lib/access-change-plan-view';
 import { linkClaimRetirementCopy } from '@/lib/link-claim-retirement-copy';
-import { levelLabel, principalTypeLabel } from '@/lib/page-access-labels';
-import { displayUserName, isDeletedDisplayUser } from '@/lib/page-display-user';
-import { type LastResult, type ReviewDisplay, useAccessChangePlanRunner } from '@/lib/use-access-change-plans';
+import { pagePathToHref } from '@/lib/page-path';
+import { type LastResult, useAccessChangePlanRunner } from '@/lib/use-access-change-plans';
 import { useAuth } from '@/lib/use-auth';
 
 /**
  * The review screen of a permission-change plan. Every button is shown from the plan's `capabilities`; the only
- * thing kept on this side is the review the user asked for and the confirmations ticked for it, and both are
- * dropped whenever the actor, the plan or the review changes.
+ * thing kept on this side is the review on the screen and the confirmation ticked for what it says, and both are
+ * dropped whenever the actor, the plan or the content changes.
  */
 
-type Names = PrincipalNames;
-type View = Pick<AccessChangePlanDetails, 'diff' | 'impact' | 'risk' | 'everyoneRoleId' | 'roleNames' | 'userNames'>;
-type Diff = View['diff'];
-type Impact = View['impact'];
-type Risk = View['risk'];
+type Diff = PlanView['diff'];
+type PageDiff = Extract<Diff, { kind: 'page-policy' }>;
 
-const ACK_LABELS: Record<AccessChangeAcknowledgement, () => string> = {
-  'scope-expands': () => m['access_plan.ack_scope_expands'](),
-  'scope-contracts': () => m['access_plan.ack_scope_contracts'](),
-  'approver-loses-manage': () => m['access_plan.ack_approver_loses_manage'](),
-  'proposer-loses-manage': () => m['access_plan.ack_proposer_loses_manage'](),
-  'inheritance-changes': () => m['access_plan.ack_inheritance_changes'](),
-};
+const BUTTON_CLASS = 'h-11 w-full @[560px]:w-auto';
 
-const KIND_LABELS: Record<string, () => string> = {
-  'page-policy.replace': () => m['access_plan.kind_page_policy_replace'](),
-  'page-policy.inherit': () => m['access_plan.kind_page_policy_inherit'](),
-  'role.create': () => m['access_plan.kind_role_create'](),
-  'role.update': () => m['access_plan.kind_role_update'](),
-  'role.delete': () => m['access_plan.kind_role_delete'](),
-  'membership.add': () => m['access_plan.kind_membership_add'](),
-  'membership.remove': () => m['access_plan.kind_membership_remove'](),
-};
-const kindLabel = (kind: string): string => KIND_LABELS[kind]?.() ?? kind;
-
-const STATE_LABELS: Record<AccessChangePlan['state'], () => string> = {
-  proposed: () => m['access_plan.state_proposed'](),
-  executing: () => m['access_plan.state_executing'](),
-  completed: () => m['access_plan.state_completed'](),
-  failed: () => m['access_plan.state_failed'](),
-  stale: () => m['access_plan.state_stale'](),
-  expired: () => m['access_plan.state_expired'](),
-  rejected: () => m['access_plan.state_rejected'](),
-};
-
-const COUNT_LABELS: Record<keyof Impact['counts'], (n: number) => string> = {
-  usersLosingRead: (n) => m['access_plan.count_users_losing_read']({ n }),
-  usersGainingRead: (n) => m['access_plan.count_users_gaining_read']({ n }),
-  usersLosingManage: (n) => m['access_plan.count_users_losing_manage']({ n }),
-  policyUserPairsLosingRead: (n) => m['access_plan.count_policy_user_pairs_losing_read']({ n }),
-  policyUserPairsGainingRead: (n) => m['access_plan.count_policy_user_pairs_gaining_read']({ n }),
-  pageUserPairsLosingRead: (n) => m['access_plan.count_page_user_pairs_losing_read']({ n }),
-  pageUserPairsGainingRead: (n) => m['access_plan.count_page_user_pairs_gaining_read']({ n }),
-  governedPageCount: (n) => m['access_plan.count_governed_page_count']({ n }),
-  descendantPageCount: (n) => m['access_plan.count_descendant_page_count']({ n }),
-  trashPageCount: (n) => m['access_plan.count_trash_page_count']({ n }),
-  draftPageCount: (n) => m['access_plan.count_draft_page_count']({ n }),
-  retainedChildAnchorCount: (n) => m['access_plan.count_retained_child_anchor_count']({ n }),
-  affectedPolicyCount: (n) => m['access_plan.count_affected_policy_count']({ n }),
-};
-
-const OP_LABELS: Record<LastResult['op'], () => string> = {
-  review: () => m['access_plan.op_review'](),
-  approve: () => m['access_plan.op_approve'](),
-  resume: () => m['access_plan.op_resume'](),
-  reject: () => m['access_plan.op_reject'](),
-};
-
-const roleLabel = (id: string, names: Names): string => {
-  if (id === names.everyoneRoleId) return m['access_plan.everyone']();
-  const name = names.roleNames[id];
-  return name === undefined ? m['access_plan.no_name']({ id }) : name;
-};
-
-const userLabel = (id: string, names: Names): string => {
-  const user = names.userNames[id];
-  if (user && isDeletedDisplayUser(user)) return displayUserName(user);
-  return user ? `${displayUserName(user)} (@${user.username})` : m['access_plan.no_name']({ id });
-};
-
-const principalText = (binding: { principalType: string; principalId: string }, names: Names): string => {
-  if (binding.principalType === 'user') return `${principalTypeLabel('user')} ${userLabel(binding.principalId, names)}`;
-  if (binding.principalType === 'linkClaimant') return principalTypeLabel('linkClaimant');
-  return `${principalTypeLabel('role')} ${roleLabel(binding.principalId, names)}`;
-};
-
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function Box({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="space-y-1">
-      <h3 className="text-sm font-semibold">{title}</h3>
+    <section className="min-w-0 space-y-2 rounded-lg border p-4">
+      <h2 className="text-sm font-semibold">{title}</h2>
       {children}
     </section>
   );
 }
 
-function BindingList({ title, bindings, names }: { title: string; bindings: Extract<Diff, { kind: 'page-policy' }>['bindings']['before']; names: Names }) {
+function Terms({ items }: { items: Array<[string, ReactNode]> }) {
   return (
-    <Section title={title}>
-      {bindings.length === 0 ? (
-        <p className="text-muted-foreground text-sm">{m['access_plan.bindings_none']()}</p>
-      ) : (
-        <ul className="list-disc pl-5 text-sm">
-          {bindings.map((binding) => (
-            <li key={`${binding.principalType}:${binding.principalId}`}>
-              {m['access_plan.binding_line']({ principal: principalText(binding, names), level: levelLabel(binding.level) })}
-            </li>
-          ))}
-        </ul>
-      )}
-    </Section>
-  );
-}
-
-const sourceText = (source: { kind: 'root' | 'page'; path: string | null } | null): string => {
-  if (source === null) return m['access_plan.inherited_none']();
-  if (source.kind === 'root') return m['access_plan.inherited_root']();
-  return source.path ?? m['access_plan.private']();
-};
-
-export function AccessChangeDiffView({ diff, names }: { diff: Diff; names: Names }) {
-  if (diff.kind === 'page-policy') {
-    const stateText = (state: 'inherited' | 'explicit') => (state === 'inherited' ? m['access_plan.policy_inherited']() : m['access_plan.policy_explicit']());
-    return (
-      <div className="space-y-3">
-        <p className="text-sm">{m['access_plan.policy_state']({ before: stateText(diff.policyState.before), after: stateText(diff.policyState.after) })}</p>
-        <BindingList title={m['access_plan.bindings_before']()} bindings={diff.bindings.before} names={names} />
-        <BindingList title={m['access_plan.bindings_after']()} bindings={diff.bindings.after} names={names} />
-        <p className="text-sm">{m['access_plan.inherited_source_before']({ source: sourceText(diff.inheritedSource.before) })}</p>
-        <p className="text-sm">{m['access_plan.inherited_source_after']({ source: sourceText(diff.inheritedSource.after) })}</p>
-        {diff.linkShare.change !== 'unchanged' && diff.linkShare.explanation !== null && (
-          <p className="text-sm">{m['access_plan.link_share']({ explanation: diff.linkShare.explanation })}</p>
-        )}
-        {diff.policyState.after === 'inherited' && <p className="text-muted-foreground text-sm">{m['access_plan.inherit_note']()}</p>}
-      </div>
-    );
-  }
-  if (diff.kind === 'role') {
-    const attributes = (value: Extract<Diff, { kind: 'role' }>['attributes']['before']) =>
-      value === null
-        ? m['access_plan.bindings_none']()
-        : m['access_plan.role_attributes']({
-            name: value.displayName,
-            description: value.description ?? '',
-            color: value.color ?? '',
-            order: value.order,
-            status: value.status === 'active' ? m['access_plan.role_status_active']() : m['access_plan.role_status_inactive'](),
-          });
-    return (
-      <div className="space-y-3">
-        <Section title={m['access_plan.role_attributes_before']()}>
-          <p className="text-sm">{attributes(diff.attributes.before)}</p>
-        </Section>
-        <Section title={m['access_plan.role_attributes_after']()}>
-          <p className="text-sm">{attributes(diff.attributes.after)}</p>
-        </Section>
-      </div>
-    );
-  }
-  const roles = (ids: string[]) => (ids.length === 0 ? m['access_plan.bindings_none']() : ids.map((id) => roleLabel(id, names)).join(', '));
-  return (
-    <div className="space-y-3">
-      <Section title={m['access_plan.membership_roles_before']()}>
-        <p className="text-sm">{roles(diff.roleIds.before)}</p>
-      </Section>
-      <Section title={m['access_plan.membership_roles_after']()}>
-        <p className="text-sm">{roles(diff.roleIds.after)}</p>
-      </Section>
-    </div>
-  );
-}
-
-const lossText = (value: boolean | null): string => {
-  if (value === null) return m['access_plan.private']();
-  return value ? m['access_plan.yes']() : m['access_plan.no']();
-};
-
-function RiskView({ risk }: { risk: Risk }) {
-  return (
-    <Section title={m['access_plan.risk_heading']()}>
-      <ul className="list-disc pl-5 text-sm">
-        {risk.expands && <li>{m['access_plan.risk_expands']()}</li>}
-        {risk.contracts && <li>{m['access_plan.risk_contracts']()}</li>}
-        {risk.changesInheritance && <li>{m['access_plan.risk_inheritance']()}</li>}
-        <li>{m['access_plan.risk_proposer_loses_manage']({ value: lossText(risk.proposerLosesManage) })}</li>
-        <li>{m['access_plan.risk_approver_loses_manage']({ value: lossText(risk.approverLosesManage) })}</li>
-      </ul>
-    </Section>
-  );
-}
-
-/**
- * `linkClaimRetirementExcluded` marks a change of what a Page follows: the evaluation counts the same readers before and
- * after, so it does not tell that people who joined through a shared link are removed when the Pages move.
- */
-export function AccessChangeImpactSummary({ impact, linkClaimRetirementExcluded = false }: { impact: Impact; linkClaimRetirementExcluded?: boolean }) {
-  const counts = (Object.keys(COUNT_LABELS) as (keyof Impact['counts'])[]).flatMap((name) => {
-    const value = impact.counts[name];
-    return value === null ? [] : [COUNT_LABELS[name](value)];
-  });
-  return (
-    <Section title={m['access_plan.impact_heading']()}>
-      <p className="text-sm">{m['access_plan.impact_evaluated_at']({ at: impact.evaluatedAt })}</p>
-      <p className="text-sm">{impact.complete ? m['access_plan.impact_complete']() : m['access_plan.impact_incomplete']()}</p>
-      {impact.truncated && <p className="text-sm">{m['access_plan.impact_truncated']()}</p>}
-      {impact.unstable && <p className="text-sm">{m['access_plan.impact_unstable']()}</p>}
-      {linkClaimRetirementExcluded && <p className="text-sm">{m['access_plan.impact_excludes_link_claim_retirement']()}</p>}
-      {impact.countsVisibility === 'admin-only' && impact.counts.usersLosingRead === null ? (
-        <p className="text-muted-foreground text-sm">{m['access_plan.counts_hidden']()}</p>
-      ) : (
-        counts.length > 0 && (
-          <ul className="list-disc pl-5 text-sm">
-            {counts.map((line) => (
-              <li key={line}>{line}</li>
-            ))}
-          </ul>
-        )
-      )}
-      {(impact.pages.length > 0 || impact.hiddenCount > 0 || impact.displayTruncated) && (
-        <div className="space-y-1">
-          <h4 className="text-sm font-medium">{m['access_plan.pages_heading']()}</h4>
-          <ul className="list-disc pl-5 text-sm">
-            {impact.pages.map((page) => (
-              <li key={page.pageId}>{page.path}</li>
-            ))}
-          </ul>
-          {impact.displayTruncated && <p className="text-sm">{m['access_plan.pages_display_truncated']()}</p>}
-          {impact.hiddenCount > 0 && <p className="text-sm">{m['access_plan.pages_hidden']({ n: impact.hiddenCount })}</p>}
+    <dl className="grid min-w-0 grid-cols-1 gap-x-4 gap-y-1 text-sm @[560px]:grid-cols-[9rem_minmax(0,1fr)]">
+      {items.map(([term, value]) => (
+        <div key={term} className="contents">
+          <dt className="text-muted-foreground">{term}</dt>
+          <dd className="mb-1 min-w-0 @[560px]:mb-0">{value}</dd>
         </div>
-      )}
-    </Section>
-  );
-}
-
-function blockerText(blocker: AccessChangeBlocker): string {
-  if ('code' in blocker) {
-    if (blocker.code === 'NO_ACTIONABLE_MANAGER') return m['access_plan.blocker_no_actionable_manager']({ reason: blocker.reason });
-    if (blocker.code === 'IMPACT_INCOMPLETE') return m['access_plan.blocker_impact_incomplete']({ limit: blocker.limit });
-    return m['access_plan.blocker_no_changes']();
-  }
-  return m['access_plan.blocker_restore']({ reason: blocker.reason });
-}
-
-export function AccessChangeAcknowledgements({
-  required,
-  selected,
-  onToggle,
-}: {
-  required: AccessChangeAcknowledgement[];
-  selected: ReadonlySet<AccessChangeAcknowledgement>;
-  onToggle: (id: AccessChangeAcknowledgement) => void;
-}) {
-  if (required.length === 0) return null;
-  return (
-    <fieldset className="space-y-1">
-      <legend className="text-sm font-semibold">{m['access_plan.ack_heading']()}</legend>
-      {required.map((id) => (
-        <label key={id} className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={selected.has(id)} onChange={() => onToggle(id)} />
-          {ACK_LABELS[id]()}
-        </label>
       ))}
-    </fieldset>
+    </dl>
   );
 }
 
-const repropose = (details: AccessChangePlanDetails | null): ReactNode => (
-  <>
-    <p>{m['access_plan.guide_repropose']()}</p>
-    {details && <p>{m['access_plan.guide_repropose_command']({ kind: kindLabel(details.command.kind) })}</p>}
-  </>
-);
-
-function failedGuide(plan: AccessChangePlan): ReactNode {
-  const execution = plan.execution;
-  const code = execution?.failureCode ?? null;
-  const reason = code === null ? m['access_plan.failed_unknown']() : FAILED_REASONS[code]();
-  return (
-    <>
-      <p>
-        {m['access_plan.failed_reason']({ reason })}
-        {execution?.operationFailureCode ? ` ${m['access_plan.failed_operation_code']({ code: execution.operationFailureCode })}` : ''}
-      </p>
-      {code === 'command-rejected' && <p>{m['access_plan.guide_command_rejected']()}</p>}
-      {code === 'no-actionable-manager' && <p>{m['access_plan.guide_no_actionable_manager']()}</p>}
-      {code === 'approver-loses-manage' && <p>{m['access_plan.guide_approver_loses_manage']()}</p>}
-      {code === 'recovery-closed' && <p>{m['access_plan.guide_recovery_closed']()}</p>}
-      {code === null && <p>{m['access_plan.guide_failure_unknown']()}</p>}
-      {(code === 'plan-stale' || code === 'authorization-lost' || code === 'evaluation-unavailable') && repropose(plan.details)}
-    </>
-  );
-}
-
-const FAILED_REASONS: Record<NonNullable<NonNullable<AccessChangePlan['execution']>['failureCode']>, () => string> = {
-  'plan-stale': () => m['access_plan.failed_plan_stale'](),
-  'authorization-lost': () => m['access_plan.failed_authorization_lost'](),
-  'no-actionable-manager': () => m['access_plan.failed_no_actionable_manager'](),
-  'approver-loses-manage': () => m['access_plan.failed_approver_loses_manage'](),
-  'evaluation-unavailable': () => m['access_plan.failed_evaluation_unavailable'](),
-  'command-rejected': () => m['access_plan.failed_command_rejected'](),
-  'recovery-closed': () => m['access_plan.failed_recovery_closed'](),
+const TONES: Record<Tone, { box: string; text: string; Icon: typeof Info }> = {
+  success: { box: 'border-green-200 bg-green-50 dark:border-green-900 dark:bg-green-950', text: 'text-green-800 dark:text-green-300', Icon: CircleCheck },
+  warning: { box: 'border-amber-200 bg-amber-50 dark:border-amber-900 dark:bg-amber-950', text: 'text-amber-800 dark:text-amber-300', Icon: TriangleAlert },
+  danger: { box: 'border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-950', text: 'text-red-800 dark:text-red-300', Icon: CircleAlert },
+  neutral: { box: 'border-border bg-muted', text: 'text-foreground', Icon: Info },
 };
 
-export function AccessChangeStatusPanel({ plan, truncated }: { plan: AccessChangePlan; truncated: boolean }) {
-  const execution = plan.execution;
-  let body: ReactNode = null;
-  if (plan.state === 'executing') {
-    const retryAt = execution?.retryAt ?? '';
-    if (execution?.pendingReason === 'recovery-required') body = <p>{m['access_plan.executing_recovery_required']()}</p>;
-    else if (execution?.pendingReason === 'evaluation-unavailable') body = <p>{m['access_plan.executing_evaluation_unavailable']({ retryAt })}</p>;
-    else body = <p>{m['access_plan.executing_in_progress']({ retryAt })}</p>;
-  } else if (plan.state === 'completed') {
-    body = <p>{execution?.outcome === 'applied-then-superseded' ? m['access_plan.completed_superseded']() : m['access_plan.completed_applied']()}</p>;
-  } else if (plan.state === 'failed') {
-    body = failedGuide(plan);
-  } else if (plan.state === 'stale') {
-    const reason = plan.staleReason;
-    body = (
-      <>
-        <p>{reason === null ? m['access_plan.stale_unknown']() : STALE_TEXT[reason]()}</p>
-        {reason === 'evidence-changed' && repropose(plan.details)}
-      </>
+function ConclusionCard({ conclusion, ref }: { conclusion: Conclusion; ref: Ref<HTMLElement> }) {
+  const { box, text, Icon } = TONES[conclusion.tone];
+  return (
+    <section
+      ref={ref}
+      tabIndex={-1}
+      className={`flex min-w-0 gap-3 rounded-lg border p-4 ${box}`}
+      data-testid="access-plan-status"
+      data-rule={conclusion.rule}
+      aria-live="polite"
+    >
+      <Icon className={`mt-0.5 size-5 shrink-0 ${text}`} aria-hidden="true" />
+      <div className="min-w-0 space-y-1">
+        <p className={`text-base font-semibold ${text}`}>{conclusion.headline}</p>
+        {conclusion.lines.map((line) => (
+          <p key={line} className="text-sm">
+            {line}
+          </p>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/** `null` for the wiki-wide settings, which have their own sentence. */
+const sourceText = (source: PageDiff['inheritedSource']['before']): string | null => {
+  if (source === null || source.kind === 'root') return null;
+  return source.path ?? m['access_plan.unreadable_page']();
+};
+
+function inheritanceSentence(diff: PageDiff, done: boolean): string {
+  if (done) {
+    const explicit = diff.policyState.after === 'explicit';
+    const source = sourceText(explicit ? diff.inheritedSource.before : diff.inheritedSource.after);
+    if (explicit) return source === null ? m['access_plan.done_leaving_inherit_root']() : m['access_plan.done_leaving_inherit']({ source });
+    return source === null ? m['access_plan.done_joining_inherit_root']() : m['access_plan.done_joining_inherit']({ source });
+  }
+  if (diff.policyState.after === 'explicit') {
+    const source = sourceText(diff.inheritedSource.before);
+    return source === null ? m['access_plan.leaving_inherit_root']() : m['access_plan.leaving_inherit']({ source });
+  }
+  const source = sourceText(diff.inheritedSource.after);
+  return source === null ? m['access_plan.joining_inherit_root']() : m['access_plan.joining_inherit']({ source });
+}
+
+const LEVEL_CHANGE_CLASS = {
+  up: 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200',
+  down: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200',
+  same: '',
+  changed: '',
+};
+// Only a coloured level is padded, so an uncoloured one ends where the other rows do.
+const BADGE_CLASS = 'rounded px-2 py-0.5';
+
+function PageChange({ diff, view, done }: { diff: PageDiff; view: PlanView; done: boolean }) {
+  const rows = mergeBindingRows(diff.bindings, view);
+  const { before, after } = diff.policyState;
+  return (
+    <Box title={m['access_plan.who_heading']()}>
+      <ul className="divide-y text-sm">
+        {rows.map((row) => (
+          <li key={row.key} className="grid min-w-0 grid-cols-1 gap-x-4 gap-y-1 py-2 @[560px]:grid-cols-[minmax(0,1fr)_auto] @[560px]:items-center">
+            <span className="min-w-0">{row.name}</span>
+            {row.direction === 'same' ? (
+              <span className="text-muted-foreground">{m['access_plan.unchanged']({ level: row.afterText })}</span>
+            ) : (
+              <span>
+                <span aria-hidden="true">
+                  <span className="text-muted-foreground">{row.beforeText}</span> →{' '}
+                  <span className={`font-semibold ${row.direction === 'changed' ? '' : BADGE_CLASS} ${LEVEL_CHANGE_CLASS[row.direction]}`}>
+                    {row.afterText}
+                  </span>
+                </span>
+                <span className="sr-only">{m['access_plan.changed_from_to']({ before: row.beforeText, after: row.afterText })}</span>
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+      {before !== after && <p className="text-muted-foreground text-sm">{inheritanceSentence(diff, done)}</p>}
+    </Box>
+  );
+}
+
+type RoleAttributes = NonNullable<Extract<Diff, { kind: 'role' }>['attributes']['before']>;
+
+const attributeText = (value: string | number | null): string => (value === null || value === '' ? m['access_plan.none']() : String(value));
+const statusText = (status: RoleAttributes['status']): string => (status === 'active' ? m['access_plan.status_active']() : m['access_plan.status_inactive']());
+
+function RoleChange({ diff, kind }: { diff: Extract<Diff, { kind: 'role' }>; kind: PlanKind }) {
+  const { before, after } = diff.attributes;
+  const named = (value: RoleAttributes): Array<[string, ReactNode]> => [
+    [m['access_plan.attr_name'](), value.displayName],
+    ...(value.description ? [[m['access_plan.attr_description'](), value.description] as [string, ReactNode]] : []),
+  ];
+  if (kind === 'role.create') {
+    return <Box title={m['access_plan.role_create_heading']()}>{after && <Terms items={named(after)} />}</Box>;
+  }
+  if (kind === 'role.delete') {
+    return (
+      <Box title={m['access_plan.role_delete_heading']()}>
+        {before && <Terms items={named(before)} />}
+        <p className="text-muted-foreground text-sm">{m['access_plan.role_delete_note']()}</p>
+      </Box>
     );
-  } else if (plan.state === 'expired') {
-    body = (
-      <>
-        <p>{m['access_plan.expired_note']()}</p>
-        {repropose(plan.details)}
-      </>
-    );
-  } else if (plan.state === 'rejected') {
-    body = <p>{m['access_plan.rejected_note']()}</p>;
+  }
+  const changes: Array<[string, ReactNode]> = [];
+  if (before && after) {
+    const compare = (label: string, from: string, to: string) => {
+      if (from !== to) changes.push([label, `${from} → ${to}`]);
+    };
+    compare(m['access_plan.attr_name'](), before.displayName, after.displayName);
+    compare(m['access_plan.attr_description'](), attributeText(before.description), attributeText(after.description));
+    compare(m['access_plan.attr_color'](), attributeText(before.color), attributeText(after.color));
+    compare(m['access_plan.attr_order'](), attributeText(before.order), attributeText(after.order));
+    compare(m['access_plan.attr_status'](), statusText(before.status), statusText(after.status));
   }
   return (
-    <div className="space-y-1 text-sm" data-testid="access-plan-status">
-      <p className="font-semibold">{STATE_LABELS[plan.state]()}</p>
-      {body}
-      {truncated && <p>{m['access_plan.truncated_guidance']()}</p>}
-    </div>
+    <Box title={m['access_plan.role_update_heading']()}>
+      <Terms items={changes} />
+    </Box>
   );
 }
 
-const STALE_TEXT: Record<NonNullable<AccessChangePlan['staleReason']>, () => string> = {
-  'no-actionable-manager': () => m['access_plan.stale_no_actionable_manager'](),
-  'evidence-changed': () => m['access_plan.stale_evidence_changed'](),
-  'restore-source-conflict': () => m['access_plan.stale_restore_source_conflict'](),
+function MembershipChange({ diff, view }: { diff: Extract<Diff, { kind: 'membership' }>; view: PlanView }) {
+  const { before, after } = diff.roleIds;
+  const changed = new Set([...before.filter((id) => !after.includes(id)), ...after.filter((id) => !before.includes(id))]);
+  const separator = getLocale() === 'ja' ? '、' : ', ';
+  const list = (ids: string[]): ReactNode =>
+    ids.length === 0
+      ? m['access_plan.none']()
+      : ids.map((id, index) => (
+          <span key={id}>
+            {index > 0 && separator}
+            {changed.has(id) ? <strong>{roleLabelOf(id, view)}</strong> : roleLabelOf(id, view)}
+          </span>
+        ));
+  return (
+    <Box title={m['access_plan.membership_heading']({ user: userWithHandle(diff.userId, view) })}>
+      <Terms
+        items={[
+          [m['access_plan.membership_now'](), list(before)],
+          [m['access_plan.membership_after'](), list(after)],
+        ]}
+      />
+    </Box>
+  );
+}
+
+function Change({ view, kind, done }: { view: PlanView; kind: PlanKind; done: boolean }) {
+  const { diff } = view;
+  if (diff.kind === 'page-policy') return <PageChange diff={diff} view={view} done={done} />;
+  if (diff.kind === 'role') return <RoleChange diff={diff} kind={kind} />;
+  return <MembershipChange diff={diff} view={view} />;
+}
+
+function Pages({ section }: { section: PagesSection }) {
+  return (
+    <Box title={section.heading}>
+      {section.folders.map((folder) => {
+        const count = pagesCount(folder.pages.length);
+        return (
+          <details key={folder.folder} open={folder.open} className="min-w-0 border-t first-of-type:border-t-0">
+            <summary className="cursor-pointer py-3 text-sm font-medium">
+              {folder.folder}
+              <span className="text-muted-foreground ml-2 font-normal">{section.partial ? m['access_plan.pages_shown']({ pages: count }) : count}</span>
+            </summary>
+            <ul className="list-disc space-y-1 pb-2 pl-5 text-sm">
+              {folder.pages.map((page) => (
+                <li key={page.pageId}>
+                  <Link href={pagePathToHref(page.path)} className="underline underline-offset-2">
+                    {page.label}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </details>
+        );
+      })}
+      {section.partial && <p className="text-muted-foreground text-sm">{m['access_plan.pages_cut']()}</p>}
+      {section.hiddenCount > 0 && <p className="text-muted-foreground text-sm">{m['access_plan.pages_hidden']({ n: section.hiddenCount })}</p>}
+      {section.retainedChildAnchorCount > 0 && (
+        <p className="text-muted-foreground text-sm">
+          {section.retainedChildAnchorCount === 1 ? m['access_plan.retained_one']() : m['access_plan.retained']({ n: section.retainedChildAnchorCount })}
+        </p>
+      )}
+    </Box>
+  );
+}
+
+const COUNT_LABELS: Record<keyof PlanView['impact']['counts'], () => string> = {
+  usersLosingRead: () => m['access_plan.count_users_losing_read'](),
+  usersGainingRead: () => m['access_plan.count_users_gaining_read'](),
+  usersLosingManage: () => m['access_plan.count_users_losing_manage'](),
+  policyUserPairsLosingRead: () => m['access_plan.count_policy_user_pairs_losing_read'](),
+  policyUserPairsGainingRead: () => m['access_plan.count_policy_user_pairs_gaining_read'](),
+  pageUserPairsLosingRead: () => m['access_plan.count_page_user_pairs_losing_read'](),
+  pageUserPairsGainingRead: () => m['access_plan.count_page_user_pairs_gaining_read'](),
+  governedPageCount: () => m['access_plan.count_governed_page_count'](),
+  descendantPageCount: () => m['access_plan.count_descendant_page_count'](),
+  trashPageCount: () => m['access_plan.count_trash_page_count'](),
+  draftPageCount: () => m['access_plan.count_draft_page_count'](),
+  retainedChildAnchorCount: () => m['access_plan.count_retained_child_anchor_count'](),
+  affectedPolicyCount: () => m['access_plan.count_affected_policy_count'](),
 };
+
+function EvaluationDetails({
+  plan,
+  view,
+  kind,
+  actorIsProposer,
+}: {
+  plan: AccessChangePlan;
+  view: PlanView | null;
+  kind: PlanKind | null;
+  actorIsProposer: boolean;
+}) {
+  const items: Array<[string, ReactNode]> = [];
+  const notes: string[] = [];
+  if (view) {
+    const { impact, diff, risk } = view;
+    for (const name of Object.keys(COUNT_LABELS) as (keyof typeof COUNT_LABELS)[]) {
+      const value = impact.counts[name];
+      if (value !== null && value !== 0) items.push([COUNT_LABELS[name](), value]);
+    }
+    if (kind === 'role.create' && diff.kind === 'role' && diff.attributes.after) {
+      const { color, order } = diff.attributes.after;
+      if (color) items.push([m['access_plan.attr_color'](), color]);
+      items.push([m['access_plan.attr_order'](), order]);
+    }
+    items.push([m['access_plan.detail_evaluated_at'](), formatPlanTime(impact.evaluatedAt)]);
+    if (impact.truncated) notes.push(m['access_plan.detail_truncated']());
+    if (impact.unstable) notes.push(m['access_plan.detail_unstable']());
+    // The evaluation counts the same readers before and after, so it does not tell who joined through a shared link.
+    if (plan.state === 'proposed' && diff.kind === 'page-policy' && claimsRetire(diff))
+      items.push([m['access_plan.detail_link_claims'](), m['access_plan.detail_link_claims_value']()]);
+    if (diff.kind === 'page-policy' && risk.proposerLosesManage === null && !actorIsProposer)
+      items.push([m['access_plan.detail_proposer_loses'](), m['access_plan.detail_private']()]);
+  }
+  items.push([m['access_plan.detail_proposal_id'](), plan.planId]);
+  if (plan.restoreOfOperationId !== null) items.push([m['access_plan.detail_restore_id'](), plan.restoreOfOperationId]);
+  const codes = [plan.execution?.failureCode, plan.execution?.operationFailureCode].filter(Boolean);
+  if (codes.length > 0) items.push([m['access_plan.detail_failure_code'](), codes.join(' / ')]);
+  return (
+    <details className="text-muted-foreground min-w-0 border-t pt-2 text-sm">
+      <summary className="cursor-pointer py-3">{m['access_plan.details_heading']()}</summary>
+      {notes.map((note) => (
+        <p key={note} className="mb-1">
+          {note}
+        </p>
+      ))}
+      <Terms items={items} />
+    </details>
+  );
+}
+
+/** A refusal whose words the conclusion card already says once the status is read again. */
+const SAID_BY_CARD: Partial<Record<AccessChangePlan['state'], string>> = { stale: 'PLAN_STALE', expired: 'PLAN_EXPIRED', rejected: 'PLAN_REJECTED' };
 
 function LastResultNotice({ result }: { result: LastResult }) {
-  const op = OP_LABELS[result.op]();
+  const op = opLabel(result.op);
   const outcome = result.outcome;
   if (outcome.kind === 'unknown') {
     return <p role="alert">{outcome.reason === 'transport' ? m['access_plan.unknown_transport']({ op }) : m['access_plan.unknown_schema']({ op })}</p>;
   }
   return (
     <div role="alert" className="space-y-1">
-      <p>{m['access_plan.refused_heading']({ op, code: outcome.code })}</p>
-      {outcome.retryAt && <p>{m['access_plan.retry_at']({ at: outcome.retryAt })}</p>}
-      {outcome.code === 'IMPACT_INCOMPLETE' && <p>{m['access_plan.guide_impact_incomplete']()}</p>}
-      {(outcome.code === 'REVIEW_STALE' || outcome.code === 'PLAN_STALE') && <p>{m['access_plan.guide_review_again']()}</p>}
+      <p>{m['access_plan.refused_heading']({ op })}</p>
+      <p>{refusalText(outcome.code)}</p>
+      {outcome.retryAt && <p>{m['access_plan.retry_at']({ at: formatPlanTime(outcome.retryAt) })}</p>}
     </div>
   );
+}
+
+/** The wall clock for the remaining time, and one status read when the deadline passes while the screen is open. */
+function useExpiryClock(input: { binding: string; expiresAt: string | null; onExpire: () => void }): Date {
+  const { binding, expiresAt } = input;
+  const [now, setNow] = useState(() => new Date());
+  const onExpire = useRef(input.onExpire);
+  useEffect(() => {
+    onExpire.current = input.onExpire;
+  });
+  useEffect(() => {
+    if (expiresAt === null) return;
+    const tick = () => setNow(new Date());
+    tick();
+    const interval = setInterval(tick, 60_000);
+    const left = Date.parse(expiresAt) - Date.now();
+    const timeout =
+      left > 0
+        ? setTimeout(() => {
+            tick();
+            onExpire.current();
+          }, left)
+        : null;
+    return () => {
+      clearInterval(interval);
+      if (timeout !== null) clearTimeout(timeout);
+    };
+  }, [binding, expiresAt]);
+  return now;
 }
 
 export function AccessChangePlanReview({ planId }: { planId: string }) {
@@ -388,20 +396,57 @@ export function AccessChangePlanReview({ planId }: { planId: string }) {
   if (linkClaimConfirmation && linkClaimConfirmation !== lastWarning) setLastWarning(linkClaimConfirmation);
   const warningCopy = lastWarning ? linkClaimRetirementCopy({ count: lastWarning.linkClaimantCount, linkShareRevoked: lastWarning.linkShareRevoked }) : null;
   const [busy, setBusy] = useState(false);
-  const [ticked, setTicked] = useState<{ key: string; ids: AccessChangeAcknowledgement[] }>({ key: '', ids: [] });
+  const [ticked, setTicked] = useState<{ key: string; checked: boolean }>({ key: '', checked: false });
 
-  const run = async (action: () => Promise<unknown>) => {
+  // What an action answered can be off screen on a phone, and the button that had the focus may be gone.
+  const noticeRef = useRef<HTMLDivElement>(null);
+  const cardRef = useRef<HTMLElement>(null);
+  const approveRef = useRef<HTMLButtonElement>(null);
+  /** The actor and plan whose action is waiting to be shown. */
+  const announce = useRef<string | null>(null);
+  const confirmed = useRef(false);
+  const binding = `${actorId ?? ''}/${planId}`;
+
+  const run = async (action: () => Promise<{ kind: string }>) => {
     setBusy(true);
     try {
-      await action();
+      const outcome = await action();
+      if (outcome.kind !== 'blocked') announce.current = binding;
     } finally {
       setBusy(false);
     }
   };
 
+  useEffect(() => {
+    if (announce.current === null || busy) return;
+    const started = announce.current;
+    announce.current = null;
+    // After a switch of actor or plan the answer is not on this screen.
+    if (started !== binding || linkClaimConfirmation) return;
+    const settledCard = status.data?.kind === 'plan' && status.data.plan.state !== 'proposed' ? cardRef.current : null;
+    // The pressed button may be gone, as after a successful check.
+    const lostFocus = document.activeElement === null || document.activeElement === document.body;
+    const target = noticeRef.current?.firstElementChild ? noticeRef.current : (settledCard ?? (lostFocus ? cardRef.current : null));
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView?.({ block: 'center' });
+  });
+
   const data = status.data;
+  const plan = data?.kind === 'plan' ? data.plan : null;
+  const now = useExpiryClock({
+    binding,
+    expiresAt: plan?.state === 'proposed' ? plan.expiresAt : null,
+    onExpire: () => void status.refetch(),
+  });
+
+  // The tick belongs to what is on the screen: a re-taken review that says the same keeps it, any other clears it.
+  const ackKey = review ? `${actorId}\u0000${planId}\u0000${review.fingerprint}` : '';
+  // Content that may no longer be read takes the tick with it, even if the same review is taken again later.
+  const contentHidden = data !== undefined && (plan === null || plan.details === null);
+  if (ticked.key !== '' && (contentHidden || (ackKey !== '' && ticked.key !== ackKey))) setTicked({ key: '', checked: false });
+
   const reload = (
-    <Button type="button" variant="outline" size="sm" onClick={() => void status.refetch()}>
+    <Button type="button" variant="outline" className={BUTTON_CLASS} onClick={() => void status.refetch()}>
       {m['access_plan.reload']()}
     </Button>
   );
@@ -409,7 +454,7 @@ export function AccessChangePlanReview({ planId }: { planId: string }) {
   if (actorId === null || data === undefined) {
     if (status.isError) {
       return (
-        <main className="space-y-3 p-4" aria-label={m['access_plan.title']()}>
+        <main className="@container w-full space-y-3 p-4" aria-label={m['access_plan.title']()}>
           <p role="alert">{m['access_plan.read_failed']()}</p>
           {reload}
         </main>
@@ -418,138 +463,156 @@ export function AccessChangePlanReview({ planId }: { planId: string }) {
     return <p className="p-4">{m['access_plan.loading']()}</p>;
   }
 
-  if (data.kind === 'denied') {
+  if (data.kind === 'denied' || plan === null) {
     return (
-      <main className="space-y-3 p-4" aria-label={m['access_plan.title']()}>
+      <main className="@container w-full space-y-3 p-4" aria-label={m['access_plan.title']()}>
         <p role="alert">{m['access_plan.denied']()}</p>
         {reload}
       </main>
     );
   }
 
-  const plan = data.plan;
   const details = plan.details;
   const caps = plan.capabilities;
-  const view: View | ReviewDisplay | null = reviewDisplay ?? details;
-  const names: Names | null = view ? { everyoneRoleId: view.everyoneRoleId, roleNames: view.roleNames, userNames: view.userNames } : null;
+  const proposed = plan.state === 'proposed';
+  const kind = details?.command.kind ?? null;
+  const view: PlanView | null = details === null ? null : ((proposed ? reviewDisplay : null) ?? details);
+  const actorIsProposer = plan.proposerId === actorId;
+  const subject = view && kind ? planSubject(kind, view) : null;
+  const conclusion = planConclusion({ plan, kind, view, actorIsProposer, now });
+  const section = view && kind ? pagesSection(view, kind) : null;
 
-  const ackKey = review ? `${actorId}\u0000${planId}\u0000${review.reviewId}` : '';
-  const selected = new Set(ticked.key === ackKey ? ticked.ids : []);
-  const toggle = (id: AccessChangeAcknowledgement) => {
-    const next = new Set(selected);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    setTicked({ key: ackKey, ids: [...next] });
-  };
+  const checked = ackKey !== '' && ticked.key === ackKey && ticked.checked;
+  const sentence = review && view ? acknowledgementSentence(review.requiredAcknowledgements, { view, actorIsProposer }) : null;
 
-  const showApprove = plan.state === 'proposed' && caps.canApprove && review !== null;
-  const allTicked = review !== null && review.requiredAcknowledgements.every((id) => selected.has(id));
-  const approvable = showApprove && allTicked && details?.approvable === true && details.hasChanges === true;
-  const showReview = plan.state === 'proposed' && caps.canReview && !showApprove;
-  const showReject = plan.state === 'proposed' && caps.canReject;
+  const showApprove = proposed && caps.canReview && review !== null && reviewDisplay !== null;
+  const approvable = showApprove && reviewDisplay.approvable && reviewDisplay.hasChanges && (sentence === null || checked);
+  const showRecheck = proposed && caps.canReview && details !== null && review === null && !runner.reviewing && runner.autoReviewStarted;
+  const showReject = proposed && caps.canReject;
   const showResume = plan.state === 'executing' && caps.canResume;
   const showResend = heldSend !== null;
+  const repeatsCard = lastResult?.outcome.kind === 'refused' && SAID_BY_CARD[plan.state] === lastResult.outcome.code;
+  const noticeResult = !linkClaimConfirmation && !repeatsCard ? lastResult : null;
 
-  const target = (() => {
-    if (!view) return null;
-    const diff = view.diff;
-    if (diff.kind === 'page-policy')
-      return diff.path !== null ? m['access_plan.target_page']({ path: diff.path }) : m['access_plan.target_page_private']({ id: diff.pageId });
-    if (diff.kind === 'role') return m['access_plan.target_role']({ name: names ? roleLabel(diff.roleId, names) : diff.roleId, id: diff.roleId });
-    return [
-      m['access_plan.target_user']({ name: names ? userLabel(diff.userId, names) : diff.userId, id: diff.userId }),
-      m['access_plan.target_role']({ name: names ? roleLabel(diff.roleId, names) : diff.roleId, id: diff.roleId }),
-    ].join(' / ');
-  })();
+  const approve = async () => {
+    const outcome = await runner.approve();
+    if (outcome.kind === 'changed') setTicked({ key: '', checked: false });
+    return outcome;
+  };
 
   return (
-    <main className="mx-auto max-w-3xl space-y-4 p-4" aria-label={m['access_plan.title']()}>
-      <h1 className="text-xl font-semibold">{m['access_plan.title']()}</h1>
-      <div className="space-y-0.5 text-sm">
-        <p>{m['access_plan.plan_id']({ id: plan.planId })}</p>
-        <p>{plan.proposerId === actorId ? m['access_plan.proposer_you']({ id: plan.proposerId }) : m['access_plan.proposer']({ id: plan.proposerId })}</p>
-        <p>{m['access_plan.created_at']({ at: plan.createdAt })}</p>
-        <p>{m['access_plan.expires_at']({ at: plan.expiresAt })}</p>
-        {plan.restoreOfOperationId !== null && <p>{m['access_plan.restore_of']({ id: plan.restoreOfOperationId })}</p>}
-      </div>
+    <main className="@container mx-auto w-full min-w-0 max-w-3xl space-y-4 p-4 [overflow-wrap:anywhere]" aria-label={m['access_plan.title']()}>
+      <header className="min-w-0 space-y-1">
+        <p className="text-muted-foreground text-sm">{m['access_plan.title']()}</p>
+        <h1 className="text-2xl font-semibold">{planTitle(subject)}</h1>
+        {plan.restoreOfOperationId !== null && <p className="text-sm">{m['access_plan.restores_earlier']()}</p>}
+        <p className="text-muted-foreground flex flex-wrap gap-x-4 text-sm">
+          <span>{proposerLabel(plan.proposerId, actorId, view?.userNames)}</span>
+          <span>{formatPlanTime(plan.createdAt, now)}</span>
+          {proposed && <span className="font-medium text-amber-800 dark:text-amber-300">{formatExpiry(plan.expiresAt, now)}</span>}
+        </p>
+      </header>
 
       {status.isError && <p role="alert">{m['access_plan.transient_read_failed']()}</p>}
-      {lastResult && !linkClaimConfirmation && <LastResultNotice result={lastResult} />}
+      <div ref={noticeRef} tabIndex={-1} className="space-y-4 empty:hidden">
+        {noticeResult && <LastResultNotice result={noticeResult} />}
+        {runner.changed && <p role="alert">{m['access_plan.changed_notice']()}</p>}
+      </div>
 
-      <AccessChangeStatusPanel plan={plan} truncated={(view?.impact.truncated ?? false) && plan.state !== 'completed'} />
-
-      {view === null || names === null ? (
-        <p className="text-muted-foreground text-sm">{m['access_plan.minimal_status']()}</p>
-      ) : (
-        <div className="space-y-4">
-          {details && <p className="text-sm">{m['access_plan.command_kind']({ kind: kindLabel(details.command.kind) })}</p>}
-          {target && <p className="text-sm">{target}</p>}
-          <AccessChangeDiffView diff={view.diff} names={names} />
-          <RiskView risk={view.risk} />
-          <AccessChangeImpactSummary
-            impact={view.impact}
-            linkClaimRetirementExcluded={view.diff.kind === 'page-policy' && view.diff.policyState.before !== view.diff.policyState.after}
-          />
-          {plan.state === 'proposed' && details && !details.hasChanges && <p className="text-sm font-medium">{m['access_plan.no_changes']()}</p>}
-          {plan.state === 'proposed' && details && !details.approvable && details.hasChanges && (
-            <div className="space-y-1 text-sm">
-              <p>{m['access_plan.not_approvable']()}</p>
-              <ul className="list-disc pl-5">
-                {details.impact.blockers.map((blocker, index) => (
-                  <li key={index}>{blockerText(blocker)}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </div>
+      <ConclusionCard ref={cardRef} conclusion={conclusion} />
+      {runner.reviewing && (
+        <p className="text-muted-foreground text-sm" aria-live="polite">
+          {m['access_plan.checking']()}
+        </p>
       )}
 
-      {showReview && <p className="text-muted-foreground text-sm">{m['access_plan.review_hint']()}</p>}
-      {showApprove && review && <AccessChangeAcknowledgements required={review.requiredAcknowledgements} selected={selected} onToggle={toggle} />}
+      {view === null || kind === null ? (
+        <p className="text-muted-foreground text-sm">{m['access_plan.minimal_status']()}</p>
+      ) : (
+        <>
+          <Change view={view} kind={kind} done={plan.state === 'completed'} />
+          {section && <Pages section={section} />}
+        </>
+      )}
+
+      {showApprove && sentence !== null && (
+        <label className="flex min-h-11 items-start gap-3 text-base font-medium">
+          <input
+            type="checkbox"
+            className="mt-1 size-5 shrink-0"
+            checked={checked}
+            disabled={busy}
+            onChange={() => setTicked({ key: ackKey, checked: !checked })}
+          />
+          <span className="min-w-0">{sentence}</span>
+        </label>
+      )}
 
       <div className="flex flex-wrap gap-2">
-        {showReview && (
-          <Button type="button" disabled={busy} onClick={() => void run(runner.requestReview)}>
-            {m['access_plan.review_button']()}
+        {/* The first place is taken from the start, so nothing moves under a finger aimed at Reject when the check ends. */}
+        {showRecheck ? (
+          <Button key="recheck" type="button" className={BUTTON_CLASS} disabled={busy} onClick={() => void run(runner.requestReview)}>
+            {m['access_plan.recheck_button']()}
           </Button>
-        )}
-        {showApprove && (
-          <Button type="button" disabled={busy || !approvable} onClick={() => void run(() => runner.approve([...selected]))}>
-            {m['access_plan.approve_button']()}
-          </Button>
+        ) : (
+          proposed &&
+          caps.canReview &&
+          details !== null && (
+            <Button key="approve" ref={approveRef} type="button" className={BUTTON_CLASS} disabled={busy || !approvable} onClick={() => void run(approve)}>
+              {m['access_plan.approve_button']()}
+            </Button>
+          )
         )}
         {showReject && (
-          <Button type="button" variant="outline" disabled={busy} onClick={() => void run(runner.reject)}>
+          <Button type="button" variant="outline" className={BUTTON_CLASS} disabled={busy} onClick={() => void run(runner.reject)}>
             {m['access_plan.reject_button']()}
           </Button>
         )}
         {showResume && (
-          <Button type="button" disabled={busy} onClick={() => void run(runner.resume)}>
+          <Button type="button" className={BUTTON_CLASS} disabled={busy} onClick={() => void run(runner.resume)}>
             {m['access_plan.resume_button']()}
           </Button>
         )}
         {showResend && (
-          <Button type="button" variant="outline" disabled={busy} onClick={() => void run(runner.resend)}>
+          <Button type="button" variant="outline" className={BUTTON_CLASS} disabled={busy} onClick={() => void run(runner.resend)}>
             {m['access_plan.resend_button']()}
           </Button>
         )}
         {plan.state === 'executing' && reload}
       </div>
-      {busy && <p className="text-muted-foreground text-sm">{m['access_plan.busy']()}</p>}
+      {busy && (
+        <p className="text-muted-foreground text-sm" aria-live="polite">
+          {m['access_plan.busy']()}
+        </p>
+      )}
+
+      <EvaluationDetails plan={plan} view={view} kind={kind} actorIsProposer={actorIsProposer} />
 
       <AlertDialog open={linkClaimConfirmation !== null} onOpenChange={(next) => !next && runner.dismissLinkClaimConfirmation()}>
-        <AlertDialogContent>
+        <AlertDialogContent
+          onCloseAutoFocus={(event) => {
+            // The button that opened this lost the focus while it was busy, so there is nothing to give it back to.
+            event.preventDefault();
+            if (!confirmed.current) (approveRef.current && !approveRef.current.disabled ? approveRef.current : cardRef.current)?.focus();
+            confirmed.current = false;
+          }}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>{warningCopy?.title}</AlertDialogTitle>
             <AlertDialogDescription className="whitespace-pre-line">{warningCopy?.body}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>{m['common.cancel']()}</AlertDialogCancel>
+            <AlertDialogCancel className="h-11">{m['common.cancel']()}</AlertDialogCancel>
             <Button
               type="button"
               variant="destructive"
+              className="h-11"
               disabled={busy || !linkClaimConfirmation}
-              onClick={() => linkClaimConfirmation && void run(() => runner.approve([...selected], linkClaimConfirmation.digest))}
+              onClick={() => {
+                if (!linkClaimConfirmation) return;
+                confirmed.current = true;
+                void run(() => runner.confirmLinkClaims(linkClaimConfirmation.digest));
+              }}
             >
               {m['access_plan.approve_button']()}
             </Button>
