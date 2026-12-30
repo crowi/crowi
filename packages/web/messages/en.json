@@ -109,7 +109,7 @@
   "admin.artifact.field_max_bytes_label": "Maximum artifact size",
   "admin.artifact.field_same_origin_help": "Only takes effect when CLIENT_URL is set and the api is reachable under that same origin (e.g. behind a reverse proxy).",
   "admin.artifact.field_same_origin_label": "Enable same-origin delivery",
-  "admin.artifact.field_web_fonts_help": "Lets artifact documents load Google Fonts stylesheets and font files. Leave off to keep artifact delivery fully offline.",
+  "admin.artifact.field_web_fonts_help": "Lets artifact documents load Google Fonts stylesheets and font files. When off, artifacts load no external fonts.",
   "admin.artifact.field_web_fonts_label": "Allow Google Fonts",
   "admin.artifact.heading": "Artifact delivery",
   "admin.artifact.lead": "Choose how HTML artifact pages are delivered, and review the current delivery status.",
