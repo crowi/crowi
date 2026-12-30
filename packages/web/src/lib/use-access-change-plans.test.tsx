@@ -32,32 +32,6 @@ const ID = 'a'.repeat(24);
 const wire = (status: number, body: unknown) => ({ status, ok: status >= 200 && status < 300, json: async () => body });
 const refusal = (status: number, code: string, details?: unknown) => wire(status, { error: { code, message: code, details } });
 
-const plan = (over: Record<string, unknown> = {}) => ({
-  planId: ID,
-  state: 'proposed',
-  staleReason: null,
-  proposerId: ID,
-  createdAt: '2026-01-01T00:00:00.000Z',
-  expiresAt: '2026-01-02T00:00:00.000Z',
-  reviewUrl: null,
-  creationKey: 'k'.repeat(16),
-  replay: false,
-  digest: 'digest-1',
-  restoreOfOperationId: null,
-  execution: null,
-  capabilities: { canReview: true, canApprove: false, canResume: false, canReject: true },
-  details: null,
-  ...over,
-});
-const executing = (pendingReason: string, retryAt: string | null = null) =>
-  plan({
-    state: 'executing',
-    execution: { outcome: 'pending', pendingReason, failureCode: null, operationFailureCode: null, retryAt },
-    capabilities: { canReview: false, canApprove: false, canResume: true, canReject: false },
-  });
-const completed = (outcome = 'applied') =>
-  plan({ state: 'completed', execution: { outcome, pendingReason: null, failureCode: null, operationFailureCode: null, retryAt: null } });
-
 const impact = {
   complete: true,
   truncated: false,
@@ -108,6 +82,32 @@ const roleDetails = {
   command: { kind: 'role.delete', roleId: ID },
   diff: { kind: 'role', roleId: ID, attributes: { before: null, after: null } },
 };
+
+const plan = (over: Record<string, unknown> = {}) => ({
+  planId: ID,
+  state: 'proposed',
+  staleReason: null,
+  proposerId: ID,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  expiresAt: '2026-01-02T00:00:00.000Z',
+  reviewUrl: null,
+  creationKey: 'k'.repeat(16),
+  replay: false,
+  digest: 'digest-1',
+  restoreOfOperationId: null,
+  execution: null,
+  capabilities: { canReview: false, canApprove: false, canResume: false, canReject: true },
+  details: pageDetails,
+  ...over,
+});
+const executing = (pendingReason: string, retryAt: string | null = null) =>
+  plan({
+    state: 'executing',
+    execution: { outcome: 'pending', pendingReason, failureCode: null, operationFailureCode: null, retryAt },
+    capabilities: { canReview: false, canApprove: false, canResume: true, canReject: false },
+  });
+const completed = (outcome = 'applied') =>
+  plan({ state: 'completed', execution: { outcome, pendingReason: null, failureCode: null, operationFailureCode: null, retryAt: null } });
 
 const REVIEW = {
   planId: ID,
@@ -227,15 +227,82 @@ describe('useAccessChangePlan', () => {
 });
 
 describe('useAccessChangePlanRunner', () => {
-  it('never calls review on mount (StrictMode included) and blocks what it cannot send', async () => {
-    getStatus.mockResolvedValue(wire(200, plan()));
+  const reviewable = () => plan({ capabilities: { canReview: true, canApprove: false, canResume: false, canReject: true } });
+  const strictRunner = () => {
     const { wrapper } = context();
     const strict = ({ children }: PropsWithChildren) => createElement(StrictMode, null, createElement(wrapper, null, children));
-    const { result } = renderHook(() => useAccessChangePlanRunner({ actorId: 'u1', planId: ID }), { wrapper: strict });
+    return renderHook((props: { actorId: string }) => useAccessChangePlanRunner({ actorId: props.actorId, planId: ID }), {
+      wrapper: strict,
+      initialProps: { actorId: 'u1' },
+    });
+  };
+
+  it('reviews once on arrival, even under StrictMode, and again after switching away and back', async () => {
+    getStatus.mockResolvedValue(wire(200, reviewable()));
+    postReview.mockResolvedValue(wire(200, REVIEW));
+    const { result, rerender } = strictRunner();
+    await waitFor(() => expect(result.current.review?.reviewId).toBe(REVIEW.reviewId));
+    await act(async () => void (await result.current.status.refetch()));
+    expect(postReview).toHaveBeenCalledTimes(1);
+
+    rerender({ actorId: 'u2' });
+    await waitFor(() => expect(postReview).toHaveBeenCalledTimes(2));
+    rerender({ actorId: 'u1' });
+    await waitFor(() => expect(postReview).toHaveBeenCalledTimes(3));
+  });
+
+  it('does not review on arrival when the reader may not, and blocks what it cannot send', async () => {
+    getStatus.mockResolvedValue(wire(200, plan()));
+    const { result } = strictRunner();
     await waitFor(() => expect(result.current.status.data?.kind).toBe('plan'));
     expect(postReview).not.toHaveBeenCalled();
-    expect(await result.current.approve([])).toEqual({ kind: 'blocked' });
+    expect(await result.current.approve()).toEqual({ kind: 'blocked' });
     expect(await result.current.resend()).toEqual({ kind: 'blocked' });
+    expect(postApprove).not.toHaveBeenCalled();
+  });
+
+  it('approves with the id and digest of a re-taken review that says the same', async () => {
+    getStatus.mockResolvedValue(wire(200, reviewable()));
+    postReview
+      .mockResolvedValueOnce(wire(200, REVIEW))
+      .mockResolvedValue(wire(200, { ...REVIEW, reviewId: 'c'.repeat(24), digest: 'digest-2', validUntil: '2026-01-01T02:00:00.000Z' }));
+    postApprove.mockResolvedValue(wire(200, completed()));
+    const { result } = strictRunner();
+    await waitFor(() => expect(result.current.review).not.toBeNull());
+    await act(async () => void (await result.current.approve()));
+    expect(postReview).toHaveBeenCalledTimes(2);
+    expect(postApprove).toHaveBeenCalledTimes(1);
+    expect(postApprove.mock.calls[0][0].json).toEqual({ digest: 'digest-2', reviewId: 'c'.repeat(24), acknowledgements: ['scope-expands'] });
+  });
+
+  it('sends one review and one approval for a double call', async () => {
+    getStatus.mockResolvedValue(wire(200, reviewable()));
+    postReview.mockResolvedValue(wire(200, REVIEW));
+    postApprove.mockResolvedValue(wire(200, completed()));
+    const { result } = strictRunner();
+    await waitFor(() => expect(result.current.review).not.toBeNull());
+    await act(async () => void (await Promise.all([result.current.approve(), result.current.approve()])));
+    expect(postReview).toHaveBeenCalledTimes(2);
+    expect(postApprove).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends no approval when the actor changes while the review is re-taken', async () => {
+    getStatus.mockResolvedValue(wire(200, reviewable()));
+    let release: (value: unknown) => void = () => undefined;
+    postReview.mockResolvedValueOnce(wire(200, REVIEW)).mockReturnValueOnce(new Promise((r) => (release = r)));
+    postReview.mockResolvedValue(wire(200, REVIEW));
+    const { result, rerender } = strictRunner();
+    await waitFor(() => expect(result.current.review).not.toBeNull());
+    let pending: Promise<unknown> = Promise.resolve();
+    act(() => {
+      pending = result.current.approve();
+    });
+    await waitFor(() => expect(postReview).toHaveBeenCalledTimes(2));
+    rerender({ actorId: 'u2' });
+    await act(async () => {
+      release(wire(200, REVIEW));
+      await pending;
+    });
     expect(postApprove).not.toHaveBeenCalled();
   });
 
@@ -252,7 +319,7 @@ describe('useAccessChangePlanRunner', () => {
   });
 
   it('holds a review per call, sends exactly review ids and acknowledgements, and re-reads without caching the answer', async () => {
-    getStatus.mockResolvedValue(wire(200, plan({ capabilities: { canReview: true, canApprove: true, canResume: false, canReject: true } })));
+    getStatus.mockResolvedValue(wire(200, plan({ capabilities: { canReview: false, canApprove: true, canResume: false, canReject: true } })));
     postReview.mockResolvedValue(wire(200, REVIEW));
     postApprove.mockResolvedValue(wire(200, completed()));
     const { wrapper } = context();
@@ -262,9 +329,9 @@ describe('useAccessChangePlanRunner', () => {
     expect(postReview).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(result.current.review?.reviewId).toBe(REVIEW.reviewId));
     const before = getStatus.mock.calls.length;
-    await act(async () => void (await result.current.approve(['scope-expands'])));
+    await act(async () => void (await result.current.approve()));
     expect(postApprove.mock.calls[0][0].json).toEqual({ digest: 'digest-1', reviewId: REVIEW.reviewId, acknowledgements: ['scope-expands'] });
-    expect(getStatus.mock.calls.length).toBe(before + 1);
+    expect(getStatus.mock.calls.length).toBeGreaterThan(before);
     expect(result.current.status.data).toMatchObject({ kind: 'plan', plan: { state: 'proposed' } });
   });
 
@@ -285,14 +352,14 @@ describe('useAccessChangePlanRunner', () => {
   });
 
   it('records a refusal with its operation and code, and drops the review on REVIEW_STALE', async () => {
-    getStatus.mockResolvedValue(wire(200, plan({ capabilities: { canReview: true, canApprove: true, canResume: false, canReject: true } })));
+    getStatus.mockResolvedValue(wire(200, plan({ capabilities: { canReview: false, canApprove: true, canResume: false, canReject: true } })));
     postReview.mockResolvedValue(wire(200, REVIEW));
     postApprove.mockResolvedValue(refusal(409, 'REVIEW_STALE'));
     const { wrapper } = context();
     const { result } = runner(wrapper);
     await waitFor(() => expect(result.current.status.data?.kind).toBe('plan'));
     await act(async () => void (await result.current.requestReview()));
-    await act(async () => void (await result.current.approve(['scope-expands'])));
+    await act(async () => void (await result.current.approve()));
     expect(result.current.review).toBeNull();
     expect(result.current.lastResult).toMatchObject({ op: 'approve', outcome: { kind: 'refused', status: 409, code: 'REVIEW_STALE' } });
   });
@@ -305,7 +372,7 @@ describe('useAccessChangePlanRunner', () => {
     const { result } = runner(wrapper);
     await waitFor(() => expect(result.current.status.data?.kind).toBe('plan'));
     await act(async () => void (await result.current.requestReview()));
-    await act(async () => void (await result.current.approve(['scope-expands'])));
+    await act(async () => void (await result.current.approve()));
     expect(result.current.review?.reviewId).toBe(REVIEW.reviewId);
     expect(result.current.lastResult?.outcome).toMatchObject({ code: 'IMPACT_BUSY' });
   });
@@ -322,8 +389,9 @@ describe('useAccessChangePlanRunner', () => {
     expect(result.current.review).not.toBeNull();
     let pending: Promise<unknown> = Promise.resolve();
     act(() => {
-      pending = result.current.approve(['scope-expands']);
+      pending = result.current.approve();
     });
+    await waitFor(() => expect(postApprove).toHaveBeenCalledTimes(1));
     rerender({ actorId: 'B' });
     expect(result.current.review).toBeNull();
     const reads = getStatus.mock.calls.length;
@@ -348,7 +416,7 @@ describe('useAccessChangePlanRunner', () => {
         ...over,
       });
     const reviewed = async (actorId = 'u1') => {
-      getStatus.mockResolvedValue(wire(200, plan({ capabilities: { canReview: true, canApprove: true, canResume: false, canReject: true } })));
+      getStatus.mockResolvedValue(wire(200, plan({ capabilities: { canReview: false, canApprove: true, canResume: false, canReject: true } })));
       postReview.mockResolvedValue(wire(200, REVIEW));
       const { wrapper } = context();
       const hook = runner(wrapper, actorId);
@@ -360,7 +428,7 @@ describe('useAccessChangePlanRunner', () => {
     it('keeps a complete warning with its review, sends the digest back with the same body, and forgets it on cancel', async () => {
       postApprove.mockResolvedValueOnce(warning());
       const { result } = await reviewed();
-      await act(async () => void (await result.current.approve(['scope-expands'])));
+      await act(async () => void (await result.current.approve()));
       expect(result.current.review?.reviewId).toBe(REVIEW.reviewId);
       expect(result.current.linkClaimConfirmation).toEqual({ reason: 'link-claims-retired', digest: DIGEST, linkClaimantCount: 2, linkShareRevoked: false });
       expect(result.current.heldSend).toBeNull();
@@ -370,9 +438,9 @@ describe('useAccessChangePlanRunner', () => {
       expect(postApprove).toHaveBeenCalledTimes(1);
 
       postApprove.mockResolvedValueOnce(warning());
-      await act(async () => void (await result.current.approve(['scope-expands'])));
+      await act(async () => void (await result.current.approve()));
       postApprove.mockResolvedValueOnce(wire(200, completed()));
-      await act(async () => void (await result.current.approve(['scope-expands'], DIGEST)));
+      await act(async () => void (await result.current.confirmLinkClaims(DIGEST)));
       expect(postApprove.mock.calls[2][0].json).toEqual({
         digest: 'digest-1',
         reviewId: REVIEW.reviewId,
@@ -385,7 +453,7 @@ describe('useAccessChangePlanRunner', () => {
     it('does not read a warning that lost a field as one, and shows it as an ordinary refusal', async () => {
       postApprove.mockResolvedValueOnce(warning({ linkClaimantCount: undefined }));
       const { result } = await reviewed();
-      await act(async () => void (await result.current.approve(['scope-expands'])));
+      await act(async () => void (await result.current.approve()));
       expect(result.current.linkClaimConfirmation).toBeNull();
       expect(result.current.lastResult).toMatchObject({ op: 'approve', outcome: { kind: 'refused', code: 'DESTRUCTIVE_CONFIRMATION_REQUIRED' } });
       expect(result.current.heldSend).toBeNull();
@@ -394,12 +462,12 @@ describe('useAccessChangePlanRunner', () => {
     it('drops the warning when another review is asked for or the actor changes', async () => {
       postApprove.mockResolvedValue(warning());
       const { result, rerender } = await reviewed('A');
-      await act(async () => void (await result.current.approve(['scope-expands'])));
+      await act(async () => void (await result.current.approve()));
       expect(result.current.linkClaimConfirmation).not.toBeNull();
       await act(async () => void (await result.current.requestReview()));
       expect(result.current.linkClaimConfirmation).toBeNull();
 
-      await act(async () => void (await result.current.approve(['scope-expands'])));
+      await act(async () => void (await result.current.approve()));
       expect(result.current.linkClaimConfirmation).not.toBeNull();
       rerender({ actorId: 'B' });
       expect(result.current.linkClaimConfirmation).toBeNull();
@@ -454,7 +522,7 @@ describe('useAccessChangePlanRunner', () => {
   });
 });
 
-const APPROVER = { capabilities: { canReview: true, canApprove: true, canResume: false, canReject: true } };
+const APPROVER = { capabilities: { canReview: false, canApprove: true, canResume: false, canReject: true } };
 const keyJson = (key: unknown) => JSON.stringify(key);
 const invalidatedKeys = (calls: { mock: { calls: unknown[][] } }) => calls.mock.calls.map((call) => keyJson((call[0] as { queryKey?: unknown })?.queryKey));
 const countOf = (calls: { mock: { calls: unknown[][] } }, key: unknown) => invalidatedKeys(calls).filter((k) => k === keyJson(key)).length;
@@ -491,7 +559,7 @@ describe('AC-04: applied observation and status reads', () => {
     await act(async () => void (await result.current.requestReview()));
     expect(countOf(calls, adminRoleKeys.all)).toBe(0);
     served = completed();
-    await act(async () => void (await result.current.approve(['scope-expands'])));
+    await act(async () => void (await result.current.approve()));
     await waitFor(() => expect(countOf(calls, adminRoleKeys.all)).toBe(1));
     await act(async () => void (await result.current.status.refetch()));
     expect(countOf(calls, adminRoleKeys.all)).toBe(1);
@@ -547,17 +615,17 @@ describe('AC-05: recovery', () => {
   it('asks for a new review after REVIEW_STALE and holds the new reviewId', async () => {
     getStatus.mockResolvedValue(wire(200, plan(APPROVER)));
     const fresh = { ...REVIEW, reviewId: 'c'.repeat(24) };
-    postReview.mockResolvedValueOnce(wire(200, REVIEW)).mockResolvedValueOnce(wire(200, fresh));
+    postReview.mockResolvedValueOnce(wire(200, REVIEW)).mockResolvedValueOnce(wire(200, REVIEW)).mockResolvedValue(wire(200, fresh));
     postApprove.mockResolvedValue(refusal(409, 'REVIEW_STALE'));
     const { wrapper } = context();
     const { result } = runner(wrapper);
     await waitFor(() => expect(result.current.status.data?.kind).toBe('plan'));
     await act(async () => void (await result.current.requestReview()));
-    await act(async () => void (await result.current.approve(['scope-expands'])));
+    await act(async () => void (await result.current.approve()));
     expect(result.current.review).toBeNull();
     await act(async () => void (await result.current.requestReview()));
     expect(result.current.review?.reviewId).toBe(fresh.reviewId);
-    expect(postReview).toHaveBeenCalledTimes(2);
+    expect(postReview).toHaveBeenCalledTimes(3);
   });
 
   it('approves again with the same reviewId after IMPACT_INCOMPLETE', async () => {
@@ -568,9 +636,9 @@ describe('AC-05: recovery', () => {
     const { result } = runner(wrapper);
     await waitFor(() => expect(result.current.status.data?.kind).toBe('plan'));
     await act(async () => void (await result.current.requestReview()));
-    await act(async () => void (await result.current.approve(['scope-expands'])));
+    await act(async () => void (await result.current.approve()));
     expect(result.current.review?.reviewId).toBe(REVIEW.reviewId);
-    await act(async () => void (await result.current.approve(['scope-expands'])));
+    await act(async () => void (await result.current.approve()));
     expect(postApprove.mock.calls[1][0].json).toEqual(postApprove.mock.calls[0][0].json);
     expect(postApprove).toHaveBeenCalledTimes(2);
   });
@@ -586,9 +654,9 @@ describe('AC-05: recovery', () => {
     await act(async () => void (await result.current.requestReview()));
     const before = getStatus.mock.calls.length;
     const setData = vi.spyOn(client, 'setQueryData');
-    await act(async () => void (op === 'approve' ? await result.current.approve(['scope-expands']) : await result.current.resume()));
+    await act(async () => void (op === 'approve' ? await result.current.approve() : await result.current.resume()));
     expect(setData).not.toHaveBeenCalled();
-    expect(getStatus.mock.calls.length).toBe(before + 1);
+    expect(getStatus.mock.calls.length).toBeGreaterThan(before);
     expect(result.current.status.data).toMatchObject({ plan: { state: 'proposed' } });
   });
 

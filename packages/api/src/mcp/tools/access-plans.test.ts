@@ -1,7 +1,8 @@
 import { AccessChangePlanSchema, AccessChangePreviewSchema } from '@crowi/api-contract';
 
 import { ApiToolError } from '../dispatch';
-import { mapAccessChangeError, mapAccessChangeResult } from './access-plans';
+import { accessPlanTools, mapAccessChangeError, mapAccessChangeResult } from './access-plans';
+import { accessRestoreTools } from './access-restore';
 
 const id = (n: number) => n.toString(16).padStart(24, '0');
 const PAGE = id(1);
@@ -208,5 +209,26 @@ describe('mapAccessChangeError', () => {
 
     const invalidDetails = { error: { code: 'PLAN_STALE', message: 'stale', details: { planId: 'not-an-id' } } };
     expect((mapAccessChangeError(new ApiToolError(409, invalidDetails), {}).structuredContent?.error as { details?: unknown }).details).toBeUndefined();
+  });
+});
+
+describe('the approval window in MCP', () => {
+  const LIMIT_MESSAGE = 'Too many proposals are waiting for approval. Approve or reject older ones on the wiki; unapproved proposals expire after 24 hours.';
+
+  it('passes the quota refusal message through to the tool result', () => {
+    const body = { error: { code: 'PLAN_LIMIT_EXCEEDED', message: LIMIT_MESSAGE, details: { retryAt: NOW } } };
+    const result = mapAccessChangeError(new ApiToolError(429, body), {});
+    expect(text(result)).toContain(LIMIT_MESSAGE);
+  });
+
+  it('tells both saving tools how long a plan waits and how many may wait', () => {
+    const saving = [...accessPlanTools, ...accessRestoreTools].filter((tool) =>
+      ['crowi_propose_access_change', 'crowi_propose_policy_restore'].includes(tool.name),
+    );
+    expect(saving).toHaveLength(2);
+    for (const tool of saving) {
+      expect(tool.description).toContain('expires after 24 hours');
+      expect(tool.description).toContain('at most 20 plans can wait');
+    }
   });
 });
