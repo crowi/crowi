@@ -38,6 +38,7 @@ Buttons above the field add the hosts of the services in the table. They take ef
 A service on an allowed host can connect right away, for administrators and ordinary users alike, without waiting for any other step by an administrator. Users see only Crowi's sign-in and consent screens. Allowing the host is the one and only permission given to an external service.
 
 - The `client_id` of ChatGPT is either a fixed URL (`https://chatgpt.com/oauth/client.json`) or a URL whose path differs per callback. The host is `chatgpt.com` in both forms, so allowing the host is enough for both.
+- Muse asks the user for a client ID when connecting. Enter `crowi-muse`, which Crowi provides. This ID, too, works only while `muse.ai` is allowed.
 - A service that is not in the table can be allowed by writing its host, if it supports Client ID Metadata Documents. Only `https` redirect URLs on the same host as the document are used, so an app that returns to the user's own computer (such as VS Code) cannot connect this way.
 - When a service changes its name or redirect URIs, the new values apply from the first connection after Crowi fetches its document again. Crowi caches the document for as long as the service says, and the previous values stay in use until then.
 - To stop a single client, revoke it in the "OAuth clients" list below. To stop a whole service, remove its host from the list.
@@ -147,6 +148,13 @@ If you like, turn external connections off first and turn them back on after the
 3. Crowi's sign-in and consent screens open. The user checks the account and the host (`claude.ai`) and allows the connection.
 
 If connecting fails, first check that external connections are allowed and check the allowed hosts.
+
+## Connecting from Muse
+
+1. The administrator allows external connections and adds `muse.ai` to the allowed hosts.
+2. The user enters the MCP URL shown in "MCP setup" in their personal settings when adding a custom connector in Muse.
+3. When Muse asks for a client ID, the user enters `crowi-muse`. It can be copied from the Muse row in "MCP setup".
+4. Crowi's sign-in and consent screens open. The user checks the account and the host (`muse.ai`) and allows the connection.
 
 ## Connections of local tools
 

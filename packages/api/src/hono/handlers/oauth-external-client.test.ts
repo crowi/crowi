@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 
+import { MUSE_CLIENT_ID } from '@crowi/api-contract';
 import { Types } from 'mongoose';
 import type { UserDocument } from 'src/models/user';
 import { EXTERNAL_OAUTH_POLICY_KEY, type ExternalOAuthPolicy, saveExternalOAuthPolicy } from 'src/service/external-oauth-policy';
@@ -78,7 +79,7 @@ describe('External OAuth clients (/api/oauth)', () => {
     await Code().deleteMany({ userId: user._id });
     await Refresh().deleteMany({ userId: user._id });
     await Device().deleteMany({ clientId: { $in: ['crowi-cli', EXTERNAL] } });
-    await Client().deleteMany({ clientId: EXTERNAL });
+    await Client().deleteMany({ clientId: { $in: [EXTERNAL, MUSE_CLIENT_ID] } });
   };
 
   beforeAll(async () => {
@@ -152,6 +153,63 @@ describe('External OAuth clients (/api/oauth)', () => {
     await setStatus('active');
     await savePolicy();
   };
+
+  describe('Muse, which connects with a client ID the user types', () => {
+    const CALLBACKS = ['https://agent.meta.ai/api/hatch/oauth/callback', 'https://muse.ai/api/hatch/oauth/callback'];
+    const museBody = (extra: Record<string, unknown> = {}) =>
+      authorizeBody(pkce().challenge, { client_id: MUSE_CLIENT_ID, redirect_uri: CALLBACKS[0], ...extra });
+    const context = (extra: Record<string, unknown> = {}) => web('/api/oauth/authorize/context').send(museBody(extra));
+
+    it('asks for consent, then issues MCP-bound tokens, on either callback and without fetching a document', async () => {
+      await savePolicy({ allowedHosts: ['muse.ai'] });
+      for (const callback of CALLBACKS) {
+        const consent = await context({ redirect_uri: callback });
+        expect(consent.status).toBe(200);
+        expect(consent.body).toMatchObject({
+          client: { name: 'Muse', metadataHost: 'muse.ai', external: true, trusted: false },
+          redirectTarget: new URL(callback).origin,
+          resource: MCP,
+          scopeChoice: { options: ['read', 'read_write'], preselect: 'read_write' },
+        });
+        const res = await token(await authorizeCode(MUSE_CLIENT_ID, callback, { resource: undefined }));
+        expect(res.status).toBe(200);
+        const refreshed = await token(refreshBody(res.body.refresh_token, MUSE_CLIENT_ID));
+        expect(refreshed.status).toBe(200);
+      }
+      expect((await Refresh().findOne({ clientId: MUSE_CLIENT_ID }))?.resource).toBe(MCP);
+      expect(cimdFetch.fetchClientMetadataDocument).not.toHaveBeenCalled();
+    });
+
+    it('is refused while its host is not allowed or the switch is off, and after a revocation', async () => {
+      for (const patch of [{ allowedHosts: ['agent.meta.ai'] }, { allowedHosts: ['muse.ai'], enabled: false }]) {
+        await savePolicy(patch);
+        const res = await context();
+        expect([res.status, res.body]).toEqual([400, UNKNOWN]);
+      }
+      expect(await Client().findByClientId(MUSE_CLIENT_ID)).toBeNull();
+
+      await savePolicy({ allowedHosts: ['muse.ai'] });
+      const issued = await token(await authorizeCode(MUSE_CLIENT_ID, CALLBACKS[0]));
+      await savePolicy({ allowedHosts: [] });
+      expect((await token(refreshBody(issued.body.refresh_token, MUSE_CLIENT_ID))).body).toEqual(INELIGIBLE);
+
+      await savePolicy({ allowedHosts: ['muse.ai'] });
+      expect((await Client().revokeCimdClient(MUSE_CLIENT_ID, admin)).ok).toBe(true);
+      expect((await context()).body).toEqual(UNKNOWN);
+      expect((await token(refreshBody(issued.body.refresh_token, MUSE_CLIENT_ID))).body).toEqual(INELIGIBLE);
+    });
+
+    it('returns only to its two callbacks, whatever its row says', async () => {
+      await savePolicy({ allowedHosts: ['muse.ai'] });
+      expect((await context()).status).toBe(200);
+      await Client().updateOne({ clientId: MUSE_CLIENT_ID }, { $set: { approvedRedirectUris: ['https://evil.example/cb'] } });
+      for (const redirect_uri of ['https://evil.example/cb', 'https://agent.meta.ai/other', `${CALLBACKS[0]}?x=1`, 'http://127.0.0.1:5000/cb']) {
+        const res = await context({ redirect_uri });
+        expect([redirect_uri, res.status, res.body.error]).toEqual([redirect_uri, 400, 'invalid_request']);
+      }
+      expect((await context()).status).toBe(200);
+    });
+  });
 
   it('authorize admits only an active external client under the policy', async () => {
     const { challenge } = pkce();

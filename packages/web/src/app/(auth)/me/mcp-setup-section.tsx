@@ -1,6 +1,6 @@
 'use client';
 
-import { CROWI_MCP_CLIENT_ID } from '@crowi/api-contract';
+import { CROWI_MCP_CLIENT_ID, MUSE_CLIENT_HOST, MUSE_CLIENT_ID } from '@crowi/api-contract';
 import * as m from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
 import { AlertCircle, Check, Copy, ExternalLink } from 'lucide-react';
@@ -107,14 +107,22 @@ function ExternalServices({ hosts, readOnly }: { hosts: readonly string[]; readO
         {hosts.map((host) => {
           const name = aiServiceName(host);
           return (
-            <li key={host} className="flex items-center gap-2 px-3 py-2 [overflow-wrap:anywhere]">
-              <ConnectedAppIcon host={host} />
-              {name === null ? (
-                <span className="font-mono">{host}</span>
-              ) : (
-                <span>
-                  <span className="font-medium">{name}</span> <span className="font-mono text-muted-foreground">{host}</span>
-                </span>
+            <li key={host} className="space-y-2 px-3 py-2 [overflow-wrap:anywhere]">
+              <div className="flex items-center gap-2">
+                <ConnectedAppIcon host={host} />
+                {name === null ? (
+                  <span className="font-mono">{host}</span>
+                ) : (
+                  <span>
+                    <span className="font-medium">{name}</span> <span className="font-mono text-muted-foreground">{host}</span>
+                  </span>
+                )}
+              </div>
+              {host === MUSE_CLIENT_HOST && (
+                <>
+                  <Note>{m['me.mcp.external_client_id']()}</Note>
+                  <CodeBlock code={MUSE_CLIENT_ID} />
+                </>
               )}
             </li>
           );

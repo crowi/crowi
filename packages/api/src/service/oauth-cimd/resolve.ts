@@ -9,8 +9,9 @@ import type Crowi from 'src/crowi';
 import { isDuplicateKeyError } from 'src/util/map-duplicate-key-error';
 
 import { readExternalOAuthPolicy } from '../external-oauth-policy';
+import { findFixedExternalClient } from '../fixed-external-client';
 import { type OAuthClientResolution, readOAuthClientRecord, toOAuthClientResolution } from '../oauth-client-record';
-import { CIMD_CLIENT_ID_MAX_BYTES, type CimdClientId, parseCimdClientId } from './client-id';
+import { CIMD_CLIENT_ID_MAX_BYTES, parseCimdClientId } from './client-id';
 import { getValidatedClientMetadata } from './metadata-cache';
 import type { ValidatedClientMetadata } from './validate';
 
@@ -24,15 +25,9 @@ export type CimdResolveOutcome = { kind: 'resolved'; client: OAuthClientResoluti
  * conditional write, so a concurrent revocation is never undone and an older
  * fetch never replaces a newer one.
  */
-const recordMetadata = async (
-  crowi: Crowi,
-  target: CimdClientId,
-  metadata: ValidatedClientMetadata,
-  fetchedAt: Date,
-  requestedBy: Types.ObjectId,
-): Promise<void> => {
+const recordMetadata = async (crowi: Crowi, metadata: ValidatedClientMetadata, fetchedAt: Date, requestedBy: Types.ObjectId): Promise<void> => {
   const OAuthClient = crowi.model('OAuthClient');
-  const { clientId, host } = target;
+  const { clientId, host } = metadata;
   const current = {
     lastMetadata: { clientName: metadata.name, redirectUris: metadata.redirectUris, fetchedAt },
     allowedScopes: metadata.allowedScopes,
@@ -87,20 +82,25 @@ export async function resolveCimdClientWithMetadata(crowi: Crowi, clientId: stri
   if (Buffer.byteLength(clientId, 'utf8') > CIMD_CLIENT_ID_MAX_BYTES) return { kind: 'invalid-client-id' };
   const record = await readOAuthClientRecord(crowi, clientId);
   if (record?.source === 'seeded') return { kind: 'seeded' };
-  const target = parseCimdClientId(clientId);
-  if (!target) return { kind: 'invalid-client-id' };
+  const fixed = findFixedExternalClient(clientId);
+  const target = fixed ? null : parseCimdClientId(clientId);
+  const host = fixed?.host ?? target?.host;
+  if (host === undefined) return { kind: 'invalid-client-id' };
 
   // Decided before fetching: nothing is requested for a closed feature, host or client.
   const policy = await readExternalOAuthPolicy(crowi);
   if (!policy.enabled) return { kind: 'disabled' };
-  if (!policy.allowedHosts.includes(target.host)) return { kind: 'host-not-allowed' };
+  if (!policy.allowedHosts.includes(host)) return { kind: 'host-not-allowed' };
   if (record?.status === 'revoked') return { kind: 'revoked' };
 
-  const fetched = await getValidatedClientMetadata(target);
-  if (fetched.kind === 'invalid') return { kind: 'invalid-document' };
-  if (fetched.kind === 'unavailable') return { kind: 'unavailable' };
-
-  await recordMetadata(crowi, target, fetched.metadata, fetched.fetchedAt, requestedBy);
+  if (fixed) {
+    await recordMetadata(crowi, fixed, new Date(), requestedBy);
+  } else if (target) {
+    const fetched = await getValidatedClientMetadata(target);
+    if (fetched.kind === 'invalid') return { kind: 'invalid-document' };
+    if (fetched.kind === 'unavailable') return { kind: 'unavailable' };
+    await recordMetadata(crowi, fetched.metadata, fetched.fetchedAt, requestedBy);
+  }
 
   // Read again: a revocation during the fetch shows here and the caller refuses it.
   const row = await crowi.model('OAuthClient').findByClientId(clientId);
