@@ -1092,10 +1092,11 @@ async function releaseHierarchyPage(
     if (isRecord(intent.policy) && h.rootPageId?.equals(page.pageId)) {
       const policy = intent.policy;
       // An intent accepted before the source was recorded has no `before`: its entry says only what happened.
+      const replaces = policy.replacesOwn === true;
       policyEvent = await accessPolicyChangedEvent(crowi, {
-        action: 'install',
+        action: replaces ? 'replace' : 'install',
         operationId: objectIdHex(operation._id),
-        before: { policyId: idOf(policy.sourcePolicyId), policyRevision: hexOf(policy.sourceHeadRevision), own: false },
+        before: { policyId: idOf(policy.sourcePolicyId), policyRevision: hexOf(policy.sourceHeadRevision), own: replaces },
         after: { policyId: idOf(policy.policyId), policyRevision: hexOf(policy.policyRevision), own: true },
       });
     } else if (flattened) {
@@ -1386,6 +1387,7 @@ function buildIntent(
       expectedHeadRevision: plan.publish.expectedHeadRevision,
       sourcePolicyId: objectIdHex(plan.publish.source.policyId),
       sourceHeadRevision: plan.publish.source.headRevision,
+      ...(plan.publish.replacesOwn ? { replacesOwn: true } : {}),
     };
     intent.bindings = plan.publish.bindings;
     if (!plan.rule.movedTarget && !plan.publish.rewritesOwn) {

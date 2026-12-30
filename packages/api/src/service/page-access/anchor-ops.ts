@@ -578,8 +578,8 @@ export async function writePageAccessPolicyCommand(crowi: Crowi, input: PageAcce
   let validated: Awaited<ReturnType<typeof validatePageAccessBindings>> | null = null;
   let owner = action.kind === 'put' ? await resolveUserHomeOwner(crowi, evidence.path) : null;
   if (owner) {
-    const governing = evidence.effectiveAccessPolicyId ? await readCurrentPolicy(crowi, evidence.effectiveAccessPolicyId) : null;
-    if (await isPreviousOwnersPage(crowi, { creator: evidence.creator, head: governing, ownerId: owner })) owner = null;
+    const ownHead = await readOwnAnchorPolicy(crowi, { _id: evidence.pageId, effectiveAccessPolicyId: evidence.effectiveAccessPolicyId });
+    if (await isPreviousOwnersPage(crowi, { pageId: evidence.pageId, path: evidence.path, ownHead, ownerId: owner })) owner = null;
   }
   const ownerHex = owner ? objectIdHex(owner) : undefined;
   if (action.kind === 'put') {

@@ -47,14 +47,14 @@ export function userHomeNameOf(path: string): string | null {
 /** Whether `path` is the user page itself, not merely within its range. */
 export const isUserHomePagePath = (path: string): boolean => /^\/user\/[^/]+$/.test(path);
 
-async function readUserRow(crowi: Crowi, filter: Record<string, unknown>): Promise<{ _id: Types.ObjectId; status?: number } | null> {
+async function readUserRow(crowi: Crowi, filter: Record<string, unknown>): Promise<{ _id: Types.ObjectId; status?: number; createdAt?: unknown } | null> {
   return guarded('user', () =>
     crowi
       .model('User')
       .findOne(filter as never)
-      .select('_id status')
+      .select('_id status createdAt')
       .read('primary')
-      .lean<{ _id: Types.ObjectId; status?: number } | null>()
+      .lean<{ _id: Types.ObjectId; status?: number; createdAt?: unknown } | null>()
       .exec(),
   );
 }
@@ -96,30 +96,47 @@ export async function resolveUserHomeOwner(crowi: Crowi, path: string): Promise<
 }
 
 /**
- * Whether a Page under individual permissions is a previous owner's: a deleted user's username is free again, so without
- * a user page to tell, the Page itself says whether the current owner may be given it. `head` is the policy that governs
- * the Page, its own or an inherited one. A Page on the default (the root, or "follows the default", which names its owner
- * by user id) is not individual and is never held back.
+ * Whether a Page about to hold individual permissions is a previous owner's: a deleted user's username is free again, so
+ * without a user page to tell, what cannot change later says whether the current owner may be given it: who created the
+ * Page, when, and what the nearest individual permissions above it in the range already decided. `path` is where the Page
+ * is (or is being moved to), `ownHead` the individual policy it holds now.
  */
 export async function isPreviousOwnersPage(
   crowi: Crowi,
-  input: { creator: Types.ObjectId | null; head: PolicySnapshotHead | null; ownerId: Types.ObjectId },
+  input: { pageId: Types.ObjectId; path: string; ownHead: PolicySnapshotHead | null; ownerId: Types.ObjectId },
 ): Promise<boolean> {
-  const { creator, head, ownerId } = input;
-  if (head && (!head.anchorPageId || isFollowsDefaultHead(head))) return false;
-  if (creator?.equals(ownerId)) return false;
-  if (!creator) return true;
-  const stored = head ? await readCurrentPolicyGrants(crowi, head) : [];
-  const others = stored.filter((b) => b.principalType === 'user' && b.principalId !== objectIdHex(ownerId)).map((b) => b.principalId);
-  const ids = [...new Set([objectIdHex(creator), ...others])];
-  const remaining = await guarded('user', () =>
-    crowi
-      .model('User')
-      .countDocuments({ _id: { $in: ids }, status: { $ne: STATUS_USER_DELETED } } as never)
-      .read('primary')
-      .exec(),
-  );
-  return remaining < ids.length;
+  const { pageId, path, ownHead, ownerId } = input;
+  if (ownHead && isFollowsDefaultHead(ownHead)) return false;
+  const page = (await guarded('page', () =>
+    crowi.model('Page').collection.findOne({ _id: pageId }, { projection: { creator: 1, createdAt: 1 }, readPreference: 'primary' }),
+  )) as { creator?: unknown; createdAt?: unknown } | null;
+  if (!page || !isObjectId(page.creator)) return true;
+  if (page.creator.equals(ownerId)) return false;
+
+  const creator = await readUserRow(crowi, { _id: page.creator });
+  if (!creator || creator.status === STATUS_USER_DELETED) return true;
+  const owner = await readUserRow(crowi, { _id: ownerId });
+  if (page.createdAt instanceof Date && owner?.createdAt instanceof Date && page.createdAt < owner.createdAt) return true;
+
+  const ownerHex = objectIdHex(ownerId);
+  if (ownHead) {
+    const stored = await readCurrentPolicyGrants(crowi, ownHead);
+    const others = [...new Set(stored.filter((b) => b.principalType === 'user' && b.principalId !== ownerHex).map((b) => b.principalId))];
+    const remaining = await guarded('user', () =>
+      crowi
+        .model('User')
+        .countDocuments({ _id: { $in: others }, status: { $ne: STATUS_USER_DELETED } } as never)
+        .read('primary')
+        .exec(),
+    );
+    if (remaining < others.length) return true;
+  }
+
+  const resolved = await resolveNearestAnchor(crowi, path, { ignoreAnchorPageIds: [objectIdHex(pageId)] });
+  if (resolved.kind !== 'ok') return true;
+  const above = resolved.anchor;
+  if (above.kind === 'root' || userHomeNameOf(above.anchorPath ?? '') !== userHomeNameOf(path) || isFollowsDefaultHead(above.policy)) return false;
+  return !hasOwnerManage(await readCurrentPolicyGrants(crowi, above.policy), ownerHex);
 }
 
 /** `bindings` with the owner bound to `manage`: a lower entry of theirs is replaced, a missing one appended. */
@@ -260,7 +277,7 @@ async function addOwnerToAnchor(
   const ownerHex = objectIdHex(ownerId);
   if (hasOwnerManage(stored, ownerHex)) return DONE;
   const page = await loadRawPageVersionEvidence(crowi, anchor._id);
-  if (!page || (await isPreviousOwnersPage(crowi, { creator: page.creator, head: anchor.head, ownerId }))) return DONE;
+  if (!page || (await isPreviousOwnersPage(crowi, { pageId: anchor._id, path: page.path, ownHead: anchor.head, ownerId }))) return DONE;
   const applied = await runUserHomePolicyEdit(crowi, {
     pageId: anchor._id,
     ownerId,
@@ -305,7 +322,9 @@ export async function ensureUserHomeAccess(crowi: Crowi, username: string): Prom
   const home = own ? await addOwnerToAnchor(crowi, { _id: page.pageId, head: own }, ownerId) : await installHomePolicy(crowi, page, ownerId);
   if (home.state !== 'done') return home;
 
-  for (const anchor of await nestedAnchors(crowi, path, page.pageId)) {
+  // Shallowest first: what an anchor was given decides for the ones below it.
+  const below = (await nestedAnchors(crowi, path, page.pageId)).sort((a, b) => a.path.length - b.path.length);
+  for (const anchor of below) {
     const evidence = await loadRawPageVersionEvidence(crowi, anchor._id);
     const head = evidence ? await readOwnAnchorPolicy(crowi, { _id: evidence.pageId, effectiveAccessPolicyId: evidence.effectiveAccessPolicyId }) : null;
     if (!head) continue;

@@ -1699,6 +1699,15 @@ describe('a user page range', () => {
     expect(row).toHaveTextContent(m['edit.page_access.owner_locked']());
   });
 
+  it.each(['read', 'edit'] as const)('leaves a %s row of the range user changeable and removable', async (level) => {
+    api.policy.mockImplementation(() => respond(200, { ...owned(), bindings: [owned().bindings[0], { principalType: 'user', principalId: id('2'), level }] }));
+    renderPanel({ pagePath: '/user/ken/notes' });
+    await ready();
+    act(() => button(m['edit.page_access.create_own']()).click());
+    expect(screen.queryByTestId('page-access-owner-row')).toBeNull();
+    expect(screen.queryByText(m['edit.page_access.owner_locked']())).toBeNull();
+  });
+
   it("locks nothing outside that user's range", async () => {
     renderPanel({ pagePath: '/user/kenx/notes' });
     await ready();

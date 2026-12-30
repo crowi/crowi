@@ -1313,7 +1313,7 @@ async function capturePageStages(
   if (
     homeOwner &&
     intent.kind === 'page-policy.replace' &&
-    (await isPreviousOwnersPage(crowi, { creator: page.creator, head: governing, ownerId: homeOwner }))
+    (await isPreviousOwnersPage(crowi, { pageId, path: page.path, ownHead: own ? governing : null, ownerId: homeOwner }))
   ) {
     homeOwner = null;
   }

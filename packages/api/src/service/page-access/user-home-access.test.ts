@@ -341,6 +341,14 @@ describe('a user always manages their user page and below', () => {
     return { id, head };
   }
 
+  /** A page with a revision (it can be moved or trashed) holding an individual policy of its own. */
+  async function readyAnchor(path: string, creator: User, bindings: ReturnType<typeof binding>[]) {
+    const published = await publishPolicy(crowi, bindings, { kind: 'page', anchorPageId: newId() });
+    const id = (await readyPage(path, creator, { head: published }))._id as Types.ObjectId;
+    await collectionOf('pageaccesspolicies').updateOne({ _id: published._id }, { $set: { anchorPageId: id, scopeKey: `page:${hexOf(id)}` } });
+    return { id, head: await headOf(id) };
+  }
+
   const storedOn = async (pageId: Types.ObjectId) => readCurrentPolicyGrants(crowi, await headOf(pageId));
 
   it.each([
@@ -368,6 +376,29 @@ describe('a user always manages their user page and below', () => {
 
     expect(await ensureUserHomeAccess(crowi, alice.username)).toEqual({ state: 'done' });
     expect(await levelOf(alice, own.id)).toBe('manage');
+  });
+
+  it('keeps the new owner out after the previous one is no longer named anywhere on the page or above a later one', async () => {
+    const secret = await readyAnchor(`/user/${alice.username}/secret`, bob, [binding('user', bob._id, 'manage'), binding('user', alice._id, 'edit')]);
+    const successor = await succeedAlice();
+    await homeFor(successor);
+    const save = async (pageId: Types.ObjectId) =>
+      command(bob, pageId, {
+        kind: 'put',
+        bindings: [binding('user', bob._id, 'manage')],
+        expectedRevision: (await headOf(pageId)).headRevision as string,
+      } as PageAccessPolicyAction);
+
+    for (let i = 0; i < 2; i++) {
+      expect(await save(secret.id)).toMatchObject({ outcome: 'applied' });
+      expect(await levelOf(successor, secret.id)).toBe('none');
+    }
+
+    const later = await pageUnder(await headOf(secret.id), { path: `/user/${successor.username}/secret/later`, creator: bob._id, createdAt: new Date() });
+    expect(await individualize(bob, later, [binding('user', bob._id, 'manage')])).toMatchObject({ outcome: 'applied' });
+    expect(await save(later)).toMatchObject({ outcome: 'applied' });
+    expect(await ensureUserHomeAccess(crowi, successor.username)).toEqual({ state: 'done' });
+    expect(await levelOf(successor, later)).toBe('none');
   });
 
   it('has no owner for a range whose only user page is a stub the deleted user created', async () => {
@@ -844,6 +875,57 @@ describe('a user always manages their user page and below', () => {
       expect(await move('rename', bob, child, from, `/user/${successor.username}/moved`)).toMatchObject({ kind: 'completed' });
       expect((await headOf(child)).anchorPageId?.equals(child)).toBe(true);
       expect(await levelOf(successor, child)).toBe('none');
+    });
+
+    it("keeps the new owner out of a previous owner's own permissions moved within the range or restored", async () => {
+      const secret = await readyAnchor(`/user/${alice.username}/secret`, bob, [binding('user', bob._id, 'manage'), binding('user', alice._id, 'edit')]);
+      const successor = await succeedAlice();
+      await homeFor(successor);
+      const from = `/user/${successor.username}/secret`;
+      const to = `/user/${successor.username}/kept`;
+
+      expect(await move('rename', bob, secret.id, from, to)).toMatchObject({ kind: 'completed' });
+      expect(await levelOf(successor, secret.id)).toBe('none');
+
+      for (const input of [{ command: 'trash' as const }, { command: 'restore' as const }]) {
+        const request = { ...input, pageId: secret.id, createRedirect: input.command === 'trash' };
+        const plan = await planFor({ ...request, actor: bob, oldPath: null, newPath: null, includeDescendants: false, strategy: null });
+        expect(await runHierarchyCommand({ ...request, actor: bob, ...confirmationOf(plan) })).toMatchObject({ kind: 'completed' });
+      }
+      expect((await rowOf(secret.id)).path).toBe(to);
+      expect(await levelOf(successor, secret.id)).toBe('none');
+    });
+
+    it("keeps the new owner out of the copy of a previous owner's permissions a later page inherited", async () => {
+      const dir = await readyAnchor(`/user/${alice.username}/dir`, alice, [binding('user', bob._id, 'manage'), binding('user', alice._id, 'edit')]);
+      const successor = await succeedAlice();
+      await homeFor(successor);
+      const from = `/user/${successor.username}/dir/later`;
+      const later = (await readyPage(from, bob, { head: dir.head }))._id as Types.ObjectId;
+
+      expect(await move('rename', bob, later, from, `/user/${successor.username}/other`)).toMatchObject({ kind: 'completed' });
+      expect((await headOf(later)).anchorPageId?.equals(later)).toBe(true);
+      expect(await levelOf(successor, later)).toBe('none');
+    });
+
+    it('gives the owner manage on a page keeping its own permissions into the range, whoever created it', async () => {
+      await homeFor(alice);
+      const gone = await user();
+      const from = `/elsewhere-${hexOf(newId())}`;
+      const own = await readyAnchor(from, gone, [binding('user', bob._id, 'manage')]);
+      await collectionOf('users' as never).updateOne({ _id: gone._id }, { $set: { status: 4 } });
+      const to = `/user/${alice.username}/in`;
+
+      const plan = await planFor({ ...moveRequest('rename', own.id, from, to), actor: bob });
+      expect(plan.publish?.bindings).toContainEqual({ principalType: 'user', principalId: hexOf(alice._id), level: 'manage' });
+      expect(await runHierarchyCommand({ ...moveRequest('rename', own.id, from, to), actor: bob, ...confirmationOf(plan) })).toMatchObject({
+        kind: 'completed',
+      });
+      expect([await levelOf(alice, own.id), await levelOf(bob, own.id)]).toEqual(['manage', 'manage']);
+      const events = await collectionOf('pagehistoryevents' as never)
+        .find({ page: own.id, kind: 'access_policy_changed' })
+        .toArray();
+      expect(events.map((event) => (event.payload as { action: string }).action)).toEqual(['replace']);
     });
 
     it('copies a suspended user and an inactive Role on the default when a page is moved out keeping its permissions', async () => {

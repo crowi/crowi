@@ -109,6 +109,8 @@ export interface MovePlanPublish {
   source: { policyId: Types.ObjectId; headRevision: string | null };
   /** The root's own policy is rewritten where it is: it moves no Page's pointer. */
   rewritesOwn?: true;
+  /** The rewrite changes individual permissions the Page already had, which history records as an update. */
+  replacesOwn?: true;
 }
 
 export interface MovePlan {
@@ -1060,7 +1062,7 @@ async function buildModelPlan(
         // nobody chose to give it, so a previous owner's Page stays as it was.
         let landingOwner = await resolveUserHomeOwner(crowi, rootTo);
         const within = userHomeNameOf(root.page.path) === userHomeNameOf(rootTo);
-        if (landingOwner && within && (await isPreviousOwnersPage(crowi, { creator: root.evidence.creator, head: effective, ownerId: landingOwner }))) {
+        if (landingOwner && within && (await isPreviousOwnersPage(crowi, { pageId: root.page._id, path: rootTo, ownHead: effective, ownerId: landingOwner }))) {
           landingOwner = null;
         }
         const copied = bindings.map((b) => ({ principalType: b.principalType, principalId: b.principalId, level: b.level }));
@@ -1092,6 +1094,31 @@ async function buildModelPlan(
       source: { policyId: rootAnchor._id, headRevision: rootAnchor.headRevision },
       rewritesOwn: true,
     };
+  }
+
+  // A Page moved while keeping its own permissions gives the owner of the range it lands in `manage` too. From outside
+  // the range the mover chose that; within it the answer is the one `ensureUserHomeAccess` would reach afterwards.
+  if (root && rootAnchor && isMove && strategy !== 'adopt-destination' && !isFollowsDefaultHead(rootAnchor) && userHomeNameOf(rootTo) !== null) {
+    const landingOwner = await resolveUserHomeOwner(crowi, rootTo);
+    const within = userHomeNameOf(root.page.path) === userHomeNameOf(rootTo);
+    if (landingOwner && !(within && (await isPreviousOwnersPage(crowi, { pageId: root.page._id, path: rootTo, ownHead: rootAnchor, ownerId: landingOwner })))) {
+      const bindings = await readVerifiedBindings(crowi, rootAnchor);
+      if (!bindings) return refuse({ status: 409, code: 'POLICY_UNUSABLE' });
+      const ownerHex = objectIdHex(landingOwner);
+      if (!bindings.some((b) => b.principalType === 'user' && b.principalId === ownerHex && b.level === 'manage')) {
+        publish = {
+          retainedPolicyId: rootAnchor._id,
+          expectedHeadRevision: rootAnchor.headRevision,
+          bindings: withOwnerBinding(
+            bindings.map((b) => ({ principalType: b.principalType, principalId: b.principalId, level: b.level })),
+            ownerHex,
+          ),
+          source: { policyId: rootAnchor._id, headRevision: rootAnchor.headRevision },
+          rewritesOwn: true,
+          replacesOwn: true,
+        };
+      }
+    }
   }
 
   // ---- the Pages a pointer change reaches outside the moved set ----

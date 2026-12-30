@@ -671,10 +671,15 @@ function NoticeLine({ notice, onReview }: { notice: Notice; onReview: () => void
   );
 }
 
-/** The user row of the page range's own user, by the name the policy read gives it. */
+/**
+ * The user row of the page range's own user, by the name the policy read gives it. Only a `manage` row is theirs to keep:
+ * a lower one is on a Page the server did not give them, where it may be changed and removed like any other.
+ */
 function ownerRowId(policy: PageAccessPolicy, homeName: string | null): string | null {
   if (homeName === null) return null;
-  const owner = policy.bindings.find((binding) => binding.principalType === 'user' && policy.userNames[binding.principalId]?.username === homeName);
+  const owner = policy.bindings.find(
+    (binding) => binding.principalType === 'user' && binding.level === 'manage' && policy.userNames[binding.principalId]?.username === homeName,
+  );
   return owner?.principalId ?? null;
 }
 
