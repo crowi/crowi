@@ -1,5 +1,7 @@
 import type { PhrasingContent } from 'mdast';
 
+export { type PhrasingParent, walkPhrasingTree } from '@crowi/import-contract';
+
 /**
  * Shared walker types + helpers for the Phase 4 dispatch transforms
  * (`embed-tags.ts` and `url-inline-expand.ts`). Both visit phrasing
@@ -8,33 +10,8 @@ import type { PhrasingContent } from 'mdast';
  * the same children array in one pass.
  */
 
-export interface PhrasingParent {
-  type?: string;
-  children?: PhrasingContent[];
-}
-
 export interface ParentChildren {
   children: PhrasingContent[];
-}
-
-/**
- * Pre-order walk that mirrors the phrasing-parent shape. Skips into
- * `code` / `inlineCode` (they have no phrasing children to collect
- * from), and tracks whether we are currently inside a `link` so callers
- * can avoid double-linking.
- */
-export function walkPhrasingTree(root: PhrasingParent, visit: (node: PhrasingParent, insideLink: boolean) => void): void {
-  go(root, false);
-
-  function go(node: PhrasingParent, insideLink: boolean): void {
-    if (node.type === 'code' || node.type === 'inlineCode') return;
-    if (!Array.isArray(node.children)) return;
-    visit(node, insideLink);
-    const childInsideLink = insideLink || node.type === 'link';
-    for (const child of node.children) {
-      go(child as PhrasingParent, childInsideLink);
-    }
-  }
 }
 
 /**

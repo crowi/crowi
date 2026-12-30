@@ -15,11 +15,21 @@ description: Subcommands, options and exit codes of crowi-admin
 | `migrate status` | Show recent applications and the pending count | [Migrating from v1](../operations/upgrading-from-v1) |
 | `rebuild rendered-ast` | Re-render what current revisions have stored, using the running renderer | [Admin panel](../operations/admin) |
 | `rebuild search` | Rebuild the index from scratch with the active search driver | [Search backend setup](../operations/search-setup) |
+| `rebuild backlink` | Rebuild the backlink index across all pages | [Admin panel](../operations/admin) |
 | `rebuild storage copy` | Copy every stored object to another storage driver | [Storage](../operations/storage) |
 | `rebuild attachment-display-derivatives` | Generate, repair and reclaim display copies of attached images | [Storage](../operations/storage) |
 | `replace url` | Replace a URL / host string across every page body | [Migrating from v1](../operations/upgrading-from-v1) |
 | `watcher backfill` | Backfill watch rows for pages created before auto-watch (idempotent) | [Notifications](../guide/notifications) |
 | `page-history repair` | Repair the internal state of page metadata history | [Admin panel](../operations/admin) |
+| `import sources` | (2.2 and later) List the data import sources that the configured plugins offer | — |
+| `import prepare` | (2.2 and later) Read a source into a sealed bundle directory at `--out`. The target wiki can stay up | — |
+| `import check` | (2.2 and later) Check a sealed bundle without changing it | — |
+| `import plan` | (2.2 and later) Plan the import of a sealed bundle. The target wiki is only read and can stay up | — |
+| `import status` | (2.2 and later) Show the recorded import runs. Reads only, and the target wiki can stay up | — |
+| `import recover` | (2.2 and later) Release the claim left by an import process that has ended | — |
+| `import discard` | (2.2 and later) Remove the record of an import that has not started writing | — |
+| `import apply` | (2.2 and later) Apply an accepted plan and finish the import. Stop the wiki first | [Importing data](#importing-data) |
+| `import verify` | (2.2 and later) Check a finished import again. Stop the wiki first | [Importing data](#importing-data) |
 
 ## Options
 
@@ -36,6 +46,7 @@ description: Subcommands, options and exit codes of crowi-admin
 | `rebuild rendered-ast` | `--dry-run` | off | Count eligible revisions without writing |
 | `rebuild rendered-ast` | `--concurrency <n>` | `4` | Parallel workers for the re-render fan-out |
 | `rebuild search` | `--dry-run` | off | Report the targets without writing |
+| `rebuild backlink` | `--dry-run` | off | Report the targets without writing |
 | `rebuild storage copy` | `--from <name>` | (required) | Source driver name |
 | `rebuild storage copy` | `--to <name>` | (required) | Destination driver name |
 | `rebuild storage copy` | `--dry-run` | off | List candidate keys without copying |
@@ -65,8 +76,109 @@ description: Subcommands, options and exit codes of crowi-admin
 | `page-history repair` | `--batch-size <n>` | `200` | Cap on how many pages are loaded per round-trip |
 | `page-history repair` | `--resume-after <pageId>` | — | Per-page resume point |
 | `page-history repair` | `--resume-after-operation <operationId>` | — | Per-operation resume point for `--transitions` |
+| `import` | `--json` | off | Make standard output one JSON value (progress goes to standard error) |
+| `import` | `--lang <en\|ja>` | `en` | Language of the text for people |
+| `import prepare` | `--out <dir>` | (required) | The bundle directory. A new extraction creates it, so it must not exist yet; `--resume` and `--recover-seal` take the existing one, readable only by you (mode 0700). Keep it outside the target storage and the input |
+| `import prepare` | `--input-kind <api\|archive\|directory>` | (required) | Kind of the source. Not given with `--recover-seal` |
+| `import prepare` | `--input <locator>` | (required) | Where the source is. Put no secret in it. Not given with `--recover-seal` |
+| `import prepare` | `--selection <file>` | — | JSON that selects what to import. The Markdown source requires it (`instance` and `dataset`) |
+| `import prepare` | `--credentials <file\|->` | — | A JSON object of credentials, in a file only you can read (`chmod 600`), or `-` for standard input |
+| `import prepare` | `--decisions <file>` | — | A JSON array of decisions that accept losses of the extraction |
+| `import prepare` | `--resume` | off | Continue an interrupted extraction from its last checkpoint (only sources that save checkpoints) |
+| `import prepare` | `--recover-seal` | off | Publish a bundle that stopped while sealing. The only other options are `--out`, `--report-out`, `--json` and `--lang` |
+| `import prepare` | `--report-out <file>` | — | Write a diagnostic file without content, however the extraction ends ([Diagnostic file](#diagnostic-file)) |
+| `import plan` | `--mapping <file>` | — | The mapping file that holds your decisions |
+| `import plan` | `--out <file>` | — | The plan file to create, at a path that does not exist yet and outside the bundle. Given with `--mapping` |
+| `import plan` | `--write-mapping <file>` | — | Create a mapping file whose every needed field is `"?"`; with `--mapping`, keeps the values already written. Cannot be used with `--out` |
+| `import status` | `--run <id>` | — | Show only this run; without it, every run |
+| `import recover` / `import discard` | `--run <id>` | (required) | The run to work on |
+| `import recover` | `--token <token>` | (required) | The token of the claim to release: `claim.oldToken` of `import status --json` |
+| `import recover` / `import discard` | `--yes` | off | Skip the confirmation question (the record is still shown). Required with `--json` or when standard input is not a terminal |
+| `import apply` / `import verify` | `--plan <file>` | (required) | The plan file `import plan` wrote. The `<dir>` argument is the bundle directory |
+| `import apply` | `--accept <sha256>` | (required) | SHA-256 of the plan you accepted (64 lower case hex digits, as `import plan` printed it). If the file differs, nothing changes |
+| `import apply` | `--yes` | off | Skip the confirmation question (the target is still shown). Required with `--json` or when standard input is not a terminal |
 
-The only global options are `--help` and `--version`. The connection is resolved from environment variables (`MONGO_URI` / `CROWI_ENCRYPTION_KEY`). Every command boots the api internally, so `SECRET_TOKEN` is required too — unset, empty, whitespace-only, or a known placeholder value prints a formatted initialization-failure message and exits with code `1`.
+The only global options are `--help` and `--version`. The connection is resolved from environment variables (`MONGO_URI` / `CROWI_ENCRYPTION_KEY`). Every command except `import sources`, `import prepare` and `import check` reads the environment the api boots with, so `SECRET_TOKEN` is required too — unset, empty, whitespace-only, or a known placeholder value prints a formatted initialization-failure message and exits with code `1`. `import sources`, `import prepare` and `import check` connect to no MongoDB, Redis or storage and need no `SECRET_TOKEN`.
+
+`import plan` only reads MongoDB; it creates and changes nothing in the database, storage or search. Run it in the runner project directory: it reads that `.env` (a variable already set wins). Without a `.env` it runs as long as the variables are set. You can try it while the wiki is up, but before applying, stop the wiki, run `plan` again and use that plan. `everyone` in the mapping file includes accounts you activate later. A large bundle needs much memory, so run it with `NODE_OPTIONS=--max-old-space-size=6144`.
+
+See [Importing data](#importing-data) for `import apply` and `import verify`.
+
+`import status`, `import recover` and `import discard` work on the run records alone and load no plugin. Run them in the runner project directory, where they read its `.env`. `status` writes nothing. `recover` and `discard` show the record on standard error and ask for confirmation before they change that record. Run `recover` only after you have confirmed that the process shown has ended and that none of its database or storage I/O is still running.
+
+```bash
+crowi-admin import status --run <id> --json   # read claim.oldToken
+crowi-admin import recover --run <id> --token <token>
+crowi-admin import discard --run <id>         # only a record that has not started writing
+```
+
+## Diagnostic file
+
+With `--report-out <file>`, `import prepare` writes a diagnostic file (indented JSON) whether the extraction succeeds, fails or is interrupted. It is what you send, instead of the bundle or your data, to report a problem with an import. It can be used with `--resume` and `--recover-seal`.
+
+- The file is created new and readable only by you (`0600`). An existing file is not overwritten, and it cannot be `--out` or inside it (nor `-`). If it cannot be written, one line says so on standard error, and the result and exit code of the import do not change.
+- Nothing is sent automatically. Open the file, check it, and decide whether and how to send it.
+- It holds: the Crowi and Node.js versions, the OS, the name and version of a `@crowi/` source plugin, the outcome and code, the time of each stage and phase, the counts of records and files, the capabilities of the source (how completely permissions and history can be read, snapshot consistency and checkpoint support), the counts of diagnostic codes, the counts of the codes of the problems found when checking the bundle (and whether that list was cut off), the requests by kind with their HTTP status, retries and times, response shapes that did not match, conversion counts, and, for an unexpected exception of a plugin, its kind and the line numbers inside Crowi's packages.
+- It does not hold: page bodies, titles, person names, email addresses, URLs, tokens, IDs, file names, paths, locators, selections, digests, times of day or dates, or error messages.
+- Every string is a fixed word of Crowi, a word the plugin declared, or the name or version of a `@crowi/` package. A word nobody declared is counted as `other`. The names and declarations of a plugin outside `@crowi/` are not used.
+- The counts and times show roughly how large the source is. If you tried only a few pages, the counts show what those pages are made of.
+- Names of blocks and macros the plugin did not declare, and the name of a plugin outside `@crowi/`, are left out of the file and printed only to standard error. Tell only those that are fine to share.
+
+```bash
+crowi-admin import prepare <source> --out ./bundle --input-kind api --input <locator> --credentials ./credentials.json --report-out ./report.json
+```
+
+## Rebuilding backlinks
+
+`rebuild backlink` recomputes backlinks one page at a time from each page's current revision and replaces only the records whose source is that page; nothing is cleared up front. It ends by removing records whose source page no longer exists. It never changes page bodies and can be run any number of times.
+
+```bash
+crowi-admin rebuild backlink --dry-run   # count only, without writing
+crowi-admin rebuild backlink
+```
+
+- Progress is printed to standard error as the number of pages finished. While records without a source page are being checked it prints `backlink orphan rows`.
+- In the summary, `pagesScanned` is the number of pages visited, `backlinksExpected` the number of backlinks found in the bodies, `backlinksWritten` the number of records of the pages whose replacement finished (`0` with `--dry-run`), and `orphanRows` the number of records without a source page.
+- Ctrl-C stops the run after the page in progress and exits with code `130`. Run it again; it starts from the beginning.
+- On failure it prints `backlink-read-failed`, `backlink-write-failed`, `backlink-limit` or `backlink-source-changed` with the page id and stops; later pages are left unchanged. Fix the cause and run it again. `backlink-read-failed` also means the revision a page points to is missing, belongs to another page, or has a body that is not a string. `backlink-limit` means that, for one page, the existing records and the recomputed links together exceed the limit (100,000).
+- It can run while the wiki is in use. A page saved during the run is retried once; if it changes again the run stops with `backlink-source-changed`, so run it again. Overlapping with a save of the same page can leave old or duplicate records; stop editing and run it again to repair them. To be certain of the result, stop operations that write pages before running it.
+- If you also run `rebuild rendered-ast`, let it finish before running `rebuild backlink`.
+
+## Importing data
+
+This is the procedure for bringing data from another wiki or a folder. The target wiki stays up until the first `import plan`. After you stop it and take the backup, run `import plan` again and apply that plan with `import apply`.
+
+1. Follow this order.
+   1. Make the bundle with `import prepare`
+   2. Check it with `import check`
+   3. Review the plan with `import plan`
+   4. Update the target wiki to the same build and close sign-up
+   5. Stop every API replica, cron / worker, external Role sync and any other writer
+   6. Take a consistent backup of the database and the attachments
+   7. Run `import plan` again (give `--out` a new file name)
+   8. `import apply`
+   9. `rebuild rendered-ast`
+   10. `rebuild backlink`
+   11. Start the wiki
+   12. Activate the imported users in user administration
+
+2. Keep the wiki stopped until both rebuilds are done. Use `import verify` to check again an import that `apply` finished (state `complete`), and only before `rebuild rendered-ast`. After `rebuild rendered-ast` every page shows a difference (the run stays complete). `verify` does not complete an import that is not finished, and can stop on backlink or search differences, so continue such an import with `apply`. `apply` of a plan that is already finished writes nothing and only says that it is complete. Have one person run `apply` and `verify` within the maintenance window.
+3. The report of the plan is the record of what you accept. Save the screen of the last `plan`, or its `--json` output. Before accepting, review the targets and kinds of the losses you approve in the full list of `--json`.
+4. Run `apply`, `verify` and `plan` with a connection that reads from the primary. Check `readPreference` and `directConnection` in the database URI.
+5. Planning the downtime: for 2,000 pages, 100 people and 10,000 revisions, applying takes about 7.5 minutes and reading back to check about 1.5 minutes. Finishing and the two rebuilds are not included, and the numbers vary with the machine and the length of the bodies. There is no measurement for 20,000 pages, 100,000 revisions and 300 people, which can take several hours.
+6. The page list check for each user, part of the final checks, takes up to "(number of distinct sets of readable pages among active users + 1) × about 13 seconds" (for 20,000 pages). If every user reads a different set, 300 users take about 65 minutes.
+7. `plan`, `apply` and `verify` use much memory for a large bundle (for 20,000 pages and 100,000 revisions, about 3.6 GiB to hold the plan and about 1 GiB to prepare the bodies). Set `NODE_OPTIONS=--max-old-space-size=6144`. With the official Docker image, pass it as `docker compose run --rm -e NODE_OPTIONS=--max-old-space-size=6144 api crowi-admin import …`, and give the directory of the bundle and the plan as a volume.
+8. The official full image includes `@crowi/plugin-import-markdown`. The slim image does not: add the source plugin to the dependencies of your runner project and to `plugins` in `crowi.config.json` ([installing plugins](../operations/plugins)). To import a folder of Markdown files, see [Import a Markdown folder](../operations/import-markdown-folder).
+9. Accounts the import creates can, once activated, also read the pages of this wiki that are for everyone.
+10. If an import stops partway, check the state with `import status`. If a claim is left, confirm that the process shown has ended and run `import recover` with `claim.oldToken` of `status --json`. After that, if the state is `unstarted`, `writing` or `written`, run `apply` with the same inputs. A claim on a `complete` run is left by a `verify` that stopped partway; after `recover`, run `verify` again if you need it. In the `unstarted` state you can also `import discard` it and make a new plan. To use a different plan after writing has started, restore the backup.
+11. If `recover` refuses because a process "holds the claim" (the claim line of `status` says `running`), check with `ps` whether the process with that PID is an import command. If it is some other process, restart the machine and run `recover` again (a claim from before a restart is judged as ended). If the hostname of a container changed, confirm that the original process has ended and answer the confirmation of `recover`.
+12. When the process dies for lack of memory, the claim is left. Release it as in 10 and run the same command again with `NODE_OPTIONS`.
+13. Pass credentials with `--credentials <file|->` (the file is `0600`), never in an argument or in the bundle. Keep the bundle, the mapping file, the plan and the reports in a directory only the operator can read, outside the storage of the target.
+
+```bash
+crowi-admin import apply <dir> --plan <file> --accept <sha256>
+crowi-admin import verify <dir> --plan <file>
+```
 
 ## Exit codes
 
@@ -75,7 +187,12 @@ The only global options are `--help` and `--version`. The connection is resolved
 | `0` | Success, including a completed dry run | all |
 | `1` | Fatal error (init failure, an invalid option value, an exception before work started) | all |
 | `2` | Partial — the run completed but at least one item failed (re-run recommended) | `rebuild storage copy` / `rebuild attachment-display-derivatives` / `replace url` / `page-history repair` |
-| `130` | Interrupted (Ctrl-C), after cleaning up and printing the progress summary | `rebuild attachment-display-derivatives` |
+| `130` | Interrupted (Ctrl-C), after cleaning up and printing the progress summary | `rebuild attachment-display-derivatives` / `rebuild backlink` |
+| `1` | The source, the files or the configuration failed, a run record could not be read, a release or removal was refused, or applying, finishing or checking stopped | `import` |
+| `2` | The arguments, an input file or the content of the source are not valid, there is no such run record, it was not confirmed, the plan's SHA-256 differs from `--accept`, or `import verify` found no run record for the plan | `import` |
+| `0` | `import apply` / `import verify` exit `0` only when the import is finished and checked | `import apply` / `import verify` |
+| `3` | Decisions are still missing from the mapping file | `import plan` |
+| `130` | Interrupted (Ctrl-C). Where `import prepare` can continue, run it with `--resume` | `import` |
 
 ## Related pages
 

@@ -1399,6 +1399,12 @@
                   "createdAt": {
                     "type": "string"
                   },
+                  "dateKnown": {
+                    "type": "boolean",
+                    "enum": [
+                      false
+                    ]
+                  },
                   "meta": {
                     "type": "object",
                     "properties": {
@@ -2069,6 +2075,12 @@
               "createdAt": {
                 "type": "string"
               },
+              "dateKnown": {
+                "type": "boolean",
+                "enum": [
+                  false
+                ]
+              },
               "meta": {
                 "type": "object",
                 "properties": {
@@ -2681,6 +2693,12 @@
           "createdAt": {
             "type": "string"
           },
+          "dateKnown": {
+            "type": "boolean",
+            "enum": [
+              false
+            ]
+          },
           "meta": {
             "type": "object",
             "properties": {
@@ -3250,6 +3268,12 @@
                         },
                         "createdAt": {
                           "type": "string"
+                        },
+                        "dateKnown": {
+                          "type": "boolean",
+                          "enum": [
+                            false
+                          ]
                         },
                         "rendererVersion": {
                           "type": "string"
@@ -3824,6 +3848,12 @@
                       },
                       "createdAt": {
                         "type": "string"
+                      },
+                      "dateKnown": {
+                        "type": "boolean",
+                        "enum": [
+                          false
+                        ]
                       },
                       "meta": {
                         "type": "object",
@@ -4469,6 +4499,12 @@
                       },
                       "createdAt": {
                         "type": "string"
+                      },
+                      "dateKnown": {
+                        "type": "boolean",
+                        "enum": [
+                          false
+                        ]
                       },
                       "meta": {
                         "type": "object",
@@ -5127,6 +5163,12 @@
                   },
                   "createdAt": {
                     "type": "string"
+                  },
+                  "dateKnown": {
+                    "type": "boolean",
+                    "enum": [
+                      false
+                    ]
                   },
                   "meta": {
                     "type": "object",
@@ -5963,6 +6005,12 @@
                         },
                         "createdAt": {
                           "type": "string"
+                        },
+                        "dateKnown": {
+                          "type": "boolean",
+                          "enum": [
+                            false
+                          ]
                         },
                         "rendererVersion": {
                           "type": "string"
@@ -6930,6 +6978,12 @@
                 "createdAt": {
                   "type": "string"
                 },
+                "dateKnown": {
+                  "type": "boolean",
+                  "enum": [
+                    false
+                  ]
+                },
                 "author": {
                   "type": "object",
                   "properties": {
@@ -7279,6 +7333,12 @@
                       },
                       "createdAt": {
                         "type": "string"
+                      },
+                      "dateKnown": {
+                        "type": "boolean",
+                        "enum": [
+                          false
+                        ]
                       },
                       "author": {
                         "type": "object",
@@ -7971,6 +8031,18 @@
                   "required": [
                     "state",
                     "code"
+                  ]
+                },
+                "imported": {
+                  "type": "boolean",
+                  "enum": [
+                    true
+                  ]
+                },
+                "hasPlaceholderEmail": {
+                  "type": "boolean",
+                  "enum": [
+                    true
                   ]
                 }
               },
@@ -10186,7 +10258,10 @@
             "type": "string"
           },
           "actorId": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "pattern": "^[0-9a-f]{24}$"
           },
           "kind": {
@@ -10207,7 +10282,9 @@
               "page-creation.cancel",
               "link-claim.add",
               "link-claim.remove",
-              "link-share.regenerate"
+              "link-share.regenerate",
+              "user.import",
+              "page.import"
             ]
           },
           "target": {
@@ -18311,6 +18388,12 @@
           "revisionId": {
             "type": "string"
           },
+          "dateKnown": {
+            "type": "boolean",
+            "enum": [
+              false
+            ]
+          },
           "savedBy": {
             "type": [
               "object",
@@ -23843,6 +23926,12 @@
                                   "createdAt": {
                                     "type": "string"
                                   },
+                                  "dateKnown": {
+                                    "type": "boolean",
+                                    "enum": [
+                                      false
+                                    ]
+                                  },
                                   "rendererVersion": {
                                     "type": "string"
                                   },
@@ -27543,6 +27632,12 @@
                                   "createdAt": {
                                     "type": "string"
                                   },
+                                  "dateKnown": {
+                                    "type": "boolean",
+                                    "enum": [
+                                      false
+                                    ]
+                                  },
                                   "rendererVersion": {
                                     "type": "string"
                                   },
@@ -28092,6 +28187,12 @@
                                       },
                                       "createdAt": {
                                         "type": "string"
+                                      },
+                                      "dateKnown": {
+                                        "type": "boolean",
+                                        "enum": [
+                                          false
+                                        ]
                                       },
                                       "rendererVersion": {
                                         "type": "string"
@@ -28952,6 +29053,12 @@
                                       },
                                       "createdAt": {
                                         "type": "string"
+                                      },
+                                      "dateKnown": {
+                                        "type": "boolean",
+                                        "enum": [
+                                          false
+                                        ]
                                       },
                                       "rendererVersion": {
                                         "type": "string"
@@ -29833,6 +29940,12 @@
                                   "createdAt": {
                                     "type": "string"
                                   },
+                                  "dateKnown": {
+                                    "type": "boolean",
+                                    "enum": [
+                                      false
+                                    ]
+                                  },
                                   "rendererVersion": {
                                     "type": "string"
                                   },
@@ -30625,6 +30738,12 @@
                                   },
                                   "createdAt": {
                                     "type": "string"
+                                  },
+                                  "dateKnown": {
+                                    "type": "boolean",
+                                    "enum": [
+                                      false
+                                    ]
                                   },
                                   "rendererVersion": {
                                     "type": "string"
@@ -31911,6 +32030,12 @@
                                     "createdAt": {
                                       "type": "string"
                                     },
+                                    "dateKnown": {
+                                      "type": "boolean",
+                                      "enum": [
+                                        false
+                                      ]
+                                    },
                                     "rendererVersion": {
                                       "type": "string"
                                     },
@@ -32869,6 +32994,12 @@
                                       },
                                       "createdAt": {
                                         "type": "string"
+                                      },
+                                      "dateKnown": {
+                                        "type": "boolean",
+                                        "enum": [
+                                          false
+                                        ]
                                       },
                                       "rendererVersion": {
                                         "type": "string"
@@ -34952,6 +35083,12 @@
                           "createdAt": {
                             "type": "string"
                           },
+                          "dateKnown": {
+                            "type": "boolean",
+                            "enum": [
+                              false
+                            ]
+                          },
                           "contentType": {
                             "type": "string",
                             "enum": [
@@ -35219,6 +35356,12 @@
                           },
                           "createdAt": {
                             "type": "string"
+                          },
+                          "dateKnown": {
+                            "type": "boolean",
+                            "enum": [
+                              false
+                            ]
                           },
                           "meta": {
                             "type": "object",
@@ -35708,6 +35851,12 @@
                         },
                         "createdAt": {
                           "type": "string"
+                        },
+                        "dateKnown": {
+                          "type": "boolean",
+                          "enum": [
+                            false
+                          ]
                         },
                         "meta": {
                           "type": "object",
@@ -36460,6 +36609,12 @@
                             },
                             "createdAt": {
                               "type": "string"
+                            },
+                            "dateKnown": {
+                              "type": "boolean",
+                              "enum": [
+                                false
+                              ]
                             },
                             "meta": {
                               "type": "object",
@@ -37299,6 +37454,12 @@
                                     },
                                     "createdAt": {
                                       "type": "string"
+                                    },
+                                    "dateKnown": {
+                                      "type": "boolean",
+                                      "enum": [
+                                        false
+                                      ]
                                     },
                                     "meta": {
                                       "type": "object",
@@ -38389,6 +38550,12 @@
                                 },
                                 "createdAt": {
                                   "type": "string"
+                                },
+                                "dateKnown": {
+                                  "type": "boolean",
+                                  "enum": [
+                                    false
+                                  ]
                                 },
                                 "meta": {
                                   "type": "object",
@@ -39726,6 +39893,12 @@
                                 },
                                 "createdAt": {
                                   "type": "string"
+                                },
+                                "dateKnown": {
+                                  "type": "boolean",
+                                  "enum": [
+                                    false
+                                  ]
                                 },
                                 "meta": {
                                   "type": "object",
@@ -41742,6 +41915,12 @@
                                   "createdAt": {
                                     "type": "string"
                                   },
+                                  "dateKnown": {
+                                    "type": "boolean",
+                                    "enum": [
+                                      false
+                                    ]
+                                  },
                                   "rendererVersion": {
                                     "type": "string"
                                   },
@@ -42315,6 +42494,12 @@
                                 },
                                 "createdAt": {
                                   "type": "string"
+                                },
+                                "dateKnown": {
+                                  "type": "boolean",
+                                  "enum": [
+                                    false
+                                  ]
                                 },
                                 "meta": {
                                   "type": "object",
@@ -42960,6 +43145,12 @@
                                 },
                                 "createdAt": {
                                   "type": "string"
+                                },
+                                "dateKnown": {
+                                  "type": "boolean",
+                                  "enum": [
+                                    false
+                                  ]
                                 },
                                 "meta": {
                                   "type": "object",
@@ -44593,6 +44784,12 @@
                                 "createdAt": {
                                   "type": "string"
                                 },
+                                "dateKnown": {
+                                  "type": "boolean",
+                                  "enum": [
+                                    false
+                                  ]
+                                },
                                 "meta": {
                                   "type": "object",
                                   "properties": {
@@ -45860,6 +46057,12 @@
                                 "createdAt": {
                                   "type": "string"
                                 },
+                                "dateKnown": {
+                                  "type": "boolean",
+                                  "enum": [
+                                    false
+                                  ]
+                                },
                                 "meta": {
                                   "type": "object",
                                   "properties": {
@@ -46655,6 +46858,12 @@
                                 },
                                 "createdAt": {
                                   "type": "string"
+                                },
+                                "dateKnown": {
+                                  "type": "boolean",
+                                  "enum": [
+                                    false
+                                  ]
                                 },
                                 "meta": {
                                   "type": "object",
@@ -47452,6 +47661,12 @@
                             },
                             "createdAt": {
                               "type": "string"
+                            },
+                            "dateKnown": {
+                              "type": "boolean",
+                              "enum": [
+                                false
+                              ]
                             },
                             "meta": {
                               "type": "object",
@@ -48751,6 +48966,12 @@
                                 "createdAt": {
                                   "type": "string"
                                 },
+                                "dateKnown": {
+                                  "type": "boolean",
+                                  "enum": [
+                                    false
+                                  ]
+                                },
                                 "meta": {
                                   "type": "object",
                                   "properties": {
@@ -50038,6 +50259,12 @@
                                 },
                                 "createdAt": {
                                   "type": "string"
+                                },
+                                "dateKnown": {
+                                  "type": "boolean",
+                                  "enum": [
+                                    false
+                                  ]
                                 },
                                 "meta": {
                                   "type": "object",
@@ -52784,6 +53011,12 @@
                                 },
                                 "createdAt": {
                                   "type": "string"
+                                },
+                                "dateKnown": {
+                                  "type": "boolean",
+                                  "enum": [
+                                    false
+                                  ]
                                 },
                                 "meta": {
                                   "type": "object",
@@ -125921,6 +126154,12 @@
                                 "createdAt": {
                                   "type": "string"
                                 },
+                                "dateKnown": {
+                                  "type": "boolean",
+                                  "enum": [
+                                    false
+                                  ]
+                                },
                                 "author": {
                                   "type": "object",
                                   "properties": {
@@ -129975,6 +130214,12 @@
                                       },
                                       "createdAt": {
                                         "type": "string"
+                                      },
+                                      "dateKnown": {
+                                        "type": "boolean",
+                                        "enum": [
+                                          false
+                                        ]
                                       },
                                       "rendererVersion": {
                                         "type": "string"
@@ -137294,6 +137539,18 @@
                               "state",
                               "code"
                             ]
+                          },
+                          "imported": {
+                            "type": "boolean",
+                            "enum": [
+                              true
+                            ]
+                          },
+                          "hasPlaceholderEmail": {
+                            "type": "boolean",
+                            "enum": [
+                              true
+                            ]
                           }
                         },
                         "required": [
@@ -139854,6 +140111,39 @@
               }
             }
           },
+          "409": {
+            "description": "An imported user still has the placeholder address; set a real email address first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CONFLICT"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal server error",
             "content": {
@@ -140482,7 +140772,7 @@
             }
           },
           "409": {
-            "description": "Refused: the target is the operating admin themself (CANNOT_RESET_SELF), mail is not configured (MAIL_NOT_CONFIGURED), CLIENT_URL is not set (CLIENT_URL_NOT_CONFIGURED), or the user is not active (CONFLICT)",
+            "description": "Refused: the target is the operating admin themself (CANNOT_RESET_SELF), mail is not configured (MAIL_NOT_CONFIGURED), CLIENT_URL is not set (CLIENT_URL_NOT_CONFIGURED), or the user is not active or still has a reserved address (CONFLICT)",
             "content": {
               "application/json": {
                 "schema": {
@@ -141337,7 +141627,7 @@
             }
           },
           "409": {
-            "description": "Email already in use by another user, or locked by a linked federated identity",
+            "description": "Email already in use by another user, a reserved address, or locked by a linked federated identity",
             "content": {
               "application/json": {
                 "schema": {
@@ -154915,7 +155205,10 @@
                             "type": "string"
                           },
                           "actorId": {
-                            "type": "string",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
                             "pattern": "^[0-9a-f]{24}$"
                           },
                           "kind": {
@@ -154936,7 +155229,9 @@
                               "page-creation.cancel",
                               "link-claim.add",
                               "link-claim.remove",
-                              "link-share.regenerate"
+                              "link-share.regenerate",
+                              "user.import",
+                              "page.import"
                             ]
                           },
                           "target": {

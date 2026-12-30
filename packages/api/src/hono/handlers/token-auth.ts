@@ -74,7 +74,7 @@ export const registerTokenAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   return app
     .openapi(tokenLoginRoute, async (c) => {
       const { email, password } = c.req.valid('json');
-      debug('Login attempt for email:', email);
+      debug('Login attempt');
 
       try {
         if (!(await isAppInstalled(Config))) {
@@ -192,7 +192,7 @@ export const registerTokenAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
                   lang: admin.lang,
                   vars: { ...brand, createdUserName: newUser.name, createdUserEmail: email, adminUsersUrl: `${baseUrl}/admin/users` },
                 })
-                .catch((err) => debug('failed to send admin approval-pending notice:', err)),
+                .catch(() => debug('failed to send admin approval-pending notice: userId=%s', admin._id)),
             ),
           ).catch(() => undefined);
 
@@ -204,7 +204,7 @@ export const registerTokenAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         const activationUrl = `${baseUrl}/activate?token=${token}`;
         void mailer
           .send({ to: email, htmlTemplate: 'activation', lang: newUser.lang, vars: { ...brand, activationUrl } })
-          .catch((err) => debug('failed to send activation email:', err));
+          .catch(() => debug('failed to send activation email: userId=%s', newUser._id));
 
         return c.json({ status: 'confirmation_required' as const }, 200);
       } catch (error) {

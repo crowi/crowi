@@ -45,7 +45,7 @@ import {
 import { z } from 'zod';
 
 import { ApiToolError } from '../dispatch';
-import { errorResult, okResult, okResultWithBody } from '../result';
+import { errorResult, type McpToolResult, okResult, okResultWithBody } from '../result';
 import type { ToolDescriptor } from '../server';
 import { PLAN_TOOL_SENTENCE } from './access-plans';
 import { ARTIFACT_HTML_RULES_NOTE } from './artifact-note';
@@ -220,6 +220,13 @@ const mapHierarchyResult = (body: unknown, args: Record<string, unknown>) => {
 
 type Json = Record<string, unknown>;
 
+/** Shown in place of a save date that is a substitute, not the real one. */
+const DATE_UNKNOWN_LABEL = 'Date unknown';
+
+/** Says so in a text block of its own, leaving the fenced body block as it is. */
+const withDateUnknown = (result: McpToolResult, revision: Json): McpToolResult =>
+  revision.dateKnown === false ? { ...result, content: [...result.content, { type: 'text', text: DATE_UNKNOWN_LABEL }] } : result;
+
 /**
  * Pull the revision body + structured meta from a `{ page }` envelope. The
  * body is the primary payload, so it is carried in both `content[0].text`
@@ -256,16 +263,20 @@ const mapPageResult = (body: unknown) => {
   // fallback for the delete/revert/rename resultMappers, whose dispatched
   // routes return a page with no populated `revision` at all.
   const contentType = typeof revision.contentType === 'string' ? revision.contentType : page.contentType;
-  return okResultWithBody(text, {
-    path: page.path,
-    page_id: page._id,
-    revision_id: revision._id,
-    grant: page.grant,
-    updatedAt: page.updatedAt,
-    content_type: contentType,
-    // The read states the caller's access (null when unknown); a write's page carries none, so it stays absent.
-    ...(page.access !== undefined ? { access: page.access } : {}),
-  });
+  return withDateUnknown(
+    okResultWithBody(text, {
+      path: page.path,
+      page_id: page._id,
+      revision_id: revision._id,
+      grant: page.grant,
+      updatedAt: page.updatedAt,
+      content_type: contentType,
+      // The read states the caller's access (null when unknown); a write's page carries none, so it stays absent.
+      ...(page.access !== undefined ? { access: page.access } : {}),
+      ...(revision.dateKnown === false ? { dateKnown: false, createdAt: revision.createdAt } : {}),
+    }),
+    revision,
+  );
 };
 
 /**
@@ -313,7 +324,16 @@ const mapRevisionResult = (body: unknown) => {
   const text = typeof revision.body === 'string' ? revision.body : JSON.stringify(revision, null, 2);
   // RFC-0020 §R-1b — this IS the revision (no page-level hint to fall back
   // to), so its own `contentType` is the whole answer.
-  return okResultWithBody(text, { revision_id: revision._id, path: revision.path, createdAt: revision.createdAt, content_type: revision.contentType });
+  return withDateUnknown(
+    okResultWithBody(text, {
+      revision_id: revision._id,
+      path: revision.path,
+      createdAt: revision.createdAt,
+      content_type: revision.contentType,
+      ...(revision.dateKnown === false ? { dateKnown: false } : {}),
+    }),
+    revision,
+  );
 };
 
 /**
@@ -369,7 +389,7 @@ const mapRevisionListResult = listMapper({
   field: 'revisions',
   noun: 'revision',
   empty: 'No revisions.',
-  formatLine: (r) => `- ${String(r._id)} @ ${String(r.createdAt)}`,
+  formatLine: (r) => `- ${String(r._id)} @ ${r.dateKnown === false ? DATE_UNKNOWN_LABEL : String(r.createdAt)}`,
   extra: (env) => ({ pager: env.pager }),
 });
 

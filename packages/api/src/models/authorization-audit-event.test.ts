@@ -1,3 +1,4 @@
+import { AuthorizationAuditEventSchema } from '@crowi/api-contract';
 import mongoose, { Types } from 'mongoose';
 import { captureQueries, collectionOf, expectRedactedOperationalError, newDriverFailure, newId, readPreferenceMode } from 'src/test/authorization-fixtures';
 import { crowi } from 'src/test/setup';
@@ -164,5 +165,21 @@ describe('AuthorizationAuditEvent', () => {
     const injected = newDriverFailure();
     jest.spyOn(mongoose.Query.prototype, 'exec').mockRejectedValue(injected);
     expectRedactedOperationalError(await readAuthorizationAuditEvents(crowi).catch((e: unknown) => e), injected);
+  });
+});
+
+describe('authorization audit event: page.import', () => {
+  it('lists the kind and refuses a row for it from an actor or from a null actor', async () => {
+    const entry = {
+      operationId: new Types.ObjectId().toHexString(),
+      at: new Date(),
+      kind: 'page.import' as const,
+      target: { pageId: new Types.ObjectId() },
+      outcome: 'succeeded' as const,
+    };
+    await expect(appendAuthorizationAuditEvent(crowi, { ...entry, actorId: new Types.ObjectId() })).rejects.toThrow();
+    await expect(appendAuthorizationAuditEvent(crowi, { ...entry, actorId: null, detail: 'system-import' })).rejects.toThrow();
+    expect(AuthorizationAuditEventSchema.shape.kind.options).toContain('page.import');
+    expect(await mongoose.connection.collection('authorizationauditevents').countDocuments({ operationId: entry.operationId })).toBe(0);
   });
 });

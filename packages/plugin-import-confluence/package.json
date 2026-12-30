@@ -1,0 +1,51 @@
+{
+  "name": "@crowi/plugin-import-confluence",
+  "version": "0.1.0-rc.0",
+  "private": true,
+  "description": "Data import source for Crowi 2.x: reads the current content of Confluence Cloud spaces and pages, with their attachments, into an import bundle.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/crowi/crowi.git",
+    "directory": "packages/plugin-import-confluence"
+  },
+  "main": "dist/index.js",
+  "module": "dist/index.mjs",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch --no-clean",
+    "type-check": "tsc --noEmit",
+    "test": "jest --passWithNoTests"
+  },
+  "dependencies": {
+    "@crowi/import-contract": "workspace:^",
+    "@crowi/plugin-api": "workspace:^",
+    "saxes": "^6.0.0"
+  },
+  "devDependencies": {
+    "@crowi/import-contract": "workspace:*",
+    "@crowi/plugin-api": "workspace:*",
+    "@crowi/tsconfig": "workspace:*",
+    "@types/jest": "catalog:",
+    "@types/node": "catalog:",
+    "jest": "catalog:",
+    "parse5": "8.1.1",
+    "ts-jest": "catalog:",
+    "tsup": "catalog:",
+    "typescript": "catalog:"
+  }
+}

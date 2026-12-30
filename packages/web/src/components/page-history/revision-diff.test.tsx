@@ -1,4 +1,5 @@
 import type { Revision } from '@crowi/api-contract';
+import * as m from '@paraglide/messages.js';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -190,5 +191,44 @@ describe('RevisionDiff on a narrow viewport', () => {
     expect(screen.queryByRole('button', { name: '並列表示' })).toBeNull();
     // The fold toggle is unaffected — it is useful at every width.
     expect(screen.getByRole('button', { name: '変更のない行も全て表示' })).toBeDefined();
+  });
+});
+
+describe('RevisionDiff unknown dates', () => {
+  const label = () => m['page_history.date_unknown']();
+  const unknown = (id: string) => baseRevision({ _id: id, dateKnown: false, createdAt: '2026-01-02T00:00:00.000Z' });
+
+  it.each([
+    ['from', [unknown('rev-A'), baseRevision({ _id: 'rev-B' })], 1],
+    ['to', [baseRevision({ _id: 'rev-A' }), unknown('rev-B')], 1],
+    ['both', [unknown('rev-A'), unknown('rev-B')], 2],
+    ['neither', [baseRevision({ _id: 'rev-A' }), baseRevision({ _id: 'rev-B' })], 0],
+  ])('labels the unknown side (%s) and shows no date', (_side, revisions, count) => {
+    mockRevisions(revisions);
+    const { container } = render(createElement(RevisionDiff, { fromId: 'rev-A', toId: 'rev-B' }));
+    expect(screen.queryAllByText(label())).toHaveLength(count);
+    for (const node of screen.queryAllByText(label())) expect(node.getAttribute('title')).toBe(label());
+    expect(container.textContent).not.toContain('2026');
+  });
+
+  it('adds no label to the empty initial side', () => {
+    mockRevisions([unknown('rev-B')]);
+    render(createElement(RevisionDiff, { fromId: null, toId: 'rev-B' }));
+    expect(screen.getAllByText(label())).toHaveLength(1);
+  });
+
+  it('labels the pair on screen, not the one still loading', () => {
+    useRevisionPairMock.mockReturnValue({
+      revisions: [baseRevision({ _id: 'rev-A' }), unknown('rev-B')],
+      displayedFromId: 'rev-A',
+      displayedToId: 'rev-B',
+      isLoading: false,
+      isFetching: true,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+    render(createElement(RevisionDiff, { fromId: 'rev-A', toId: 'rev-C' }));
+    expect(screen.getByText(label()).parentElement?.textContent).toContain('rev-B');
   });
 });

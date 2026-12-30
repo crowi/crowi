@@ -74,6 +74,7 @@ export const PastAttachmentUsageSchema = z.object({
     z.object({
       revisionId: z.string(),
       createdAt: z.string(),
+      dateKnown: z.literal(false).optional(),
       author: UserPublicSchema,
     }),
   ),

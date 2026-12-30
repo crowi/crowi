@@ -10,6 +10,8 @@ import { describe, it } from 'node:test';
 
 import {
   CLOBBERING_NAMES,
+  renderMdastToHast,
+  type SanitizeObserver,
   safeDecodeFragment,
   sanitizeDisplayUrl,
   sanitizeIframeSrc,
@@ -1107,5 +1109,162 @@ describe('relaxed HTML policy', () => {
       assert.equal(sanitizeIframeSrc(YT, undefined), undefined);
       assert.equal(sanitizeIframeSrc(1, ORIGINS), undefined);
     });
+  });
+});
+
+describe('position observer', () => {
+  const ORIGINS = { webOrigin: 'https://web.invalid', apiOrigin: 'https://api.invalid', artifactOrigin: null };
+  const POLICIES = ['strict', 'relaxed'] as const;
+
+  const inputs: Node[] = [
+    root(rawHtml('<a href="/a">x</a> <img src="/i.png"> <a href="javascript:alert(1)">j</a> <img src="x:y" alt="a">')),
+    root(rawHtml('<exampletag>\n<a href="/wrong">X</a>\n</exampletag>')),
+    root(rawHtml('<div><textarea><a href="/other">x</a></div>')),
+    root(rawHtml('<a href="/w">'), el('pre', {}, [text('c')]), rawHtml('</a>'), rawHtml('<script>x'), rawHtml('</script><a href="/s">s</a>')),
+    root(rawHtml('<iframe src="https://ok.example/e"></iframe><iframe src="report.html"></iframe>'), gen('<b>g</b>')),
+    root(rawHtml('<select><option>one</option><option>two</option></select>after')),
+    root(rawHtml('<template><p>in template</p></template>')),
+    root(rawHtml('a<img src="x:y" alt="rejected">b<font>c</font>d')),
+    root(el('p', {}, [text('a'), gen('<div>g</div>'), text('b')])),
+    root(rawHtml('<p><img src="/f.png" data-crowi-image-align="center"></p>')),
+    root(rawHtml('<a href="/x"><p>one</a>two</p><table><tr><td>y</td></tr></table>')),
+    root(el('p', {}, [rawHtml('<a href="/r">'), text('one')]), el('p', {}, [text('two')])),
+  ];
+
+  /** The output without any observer, as it was before the observer gained `positioned` / `emitted` / `merged`. */
+  const SHARED = [
+    '<a href="/a">x</a> <img src="/i.png"> <a>j</a> a',
+    '<exampletag>\n<a href="/wrong">X</a>\n</exampletag>',
+    '<div><textarea><a href="/other">x</a></div>',
+    '<a href="/w"><pre>c</pre></a><script>x<a href="/s">s</a>',
+  ];
+  /** The figure the sanitizer makes around a standalone aligned image. */
+  const FIGURE = '<figure className="crowi-figure" dataCrowiImageAlign="center"><img src="/f.png"></figure>';
+  const TAIL = [
+    '<p>a</p><div>g</div><p>b</p>',
+    FIGURE,
+    '<a href="/x"></a><p><a href="/x">one</a>two</p><table><tbody><tr><td>y</td></tr></tbody></table>',
+    '<p><a href="/r">one</a></p><a href="/r"><p>two</p></a>',
+  ];
+  const IFRAME =
+    '<iframe allowFullScreen loading="lazy" referrerPolicy="strict-origin-when-cross-origin" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-presentation" src="https://ok.example/e"></iframe>';
+  const EXPECTED = {
+    strict: [...SHARED, '<b>g</b>', 'onetwoafter', '<p>in template</p>', 'arejectedbcd', ...TAIL],
+    relaxed: [...SHARED, `${IFRAME}<b>g</b>`, 'onetwoafter', '<p>in template</p>', 'arejectedb<font>c</font>d', ...TAIL],
+  };
+
+  /** Every callback the observer has, each only recording. */
+  const recording = () => {
+    const calls = { positioned: [] as number[], emitted: new Set<object>(), cloned: new Set<object>(), merged: [] as object[] };
+    const observer: SanitizeObserver = {
+      cloned: (_source, clone) => calls.cloned.add(clone),
+      rawSegment: () => {},
+      rawPart: (_node, offset) => calls.positioned.push(offset),
+      urlCheck: () => {},
+      element: () => {},
+      positioned: (_node, offset) => calls.positioned.push(offset),
+      emitted: (output) => calls.emitted.add(output),
+      merged: (_into, absorbed) => calls.merged.push(absorbed),
+    };
+    return { calls, observer };
+  };
+
+  const observed = (tree: Node, policy: (typeof POLICIES)[number]) => {
+    const rejected: string[] = [];
+    const accepted: string[] = [];
+    const observer: SanitizeObserver = {
+      urlCheck: (_offset, attribute, value, ok) => {
+        if (!ok) rejected.push(`${attribute}=${value}`);
+      },
+      element: (_element, _offset, attribute, value) => {
+        accepted.push(`${attribute}=${value}`);
+      },
+    };
+    const result = sanitizeWebHast(tree as never, { policy, slotNonce: NONCE, iframeOrigins: ORIGINS, observer });
+    return { result, rejected, accepted };
+  };
+
+  it('emits without an observer exactly what it emitted before', () => {
+    for (const policy of POLICIES) {
+      const actual = inputs.map((tree) => ser(sanitizeWebHast(tree as never, { policy, slotNonce: NONCE, iframeOrigins: ORIGINS }).tree as never));
+      assert.deepEqual(actual, EXPECTED[policy]);
+    }
+  });
+
+  it('does not change what the sanitizer emits', () => {
+    for (const tree of inputs) {
+      for (const policy of POLICIES) {
+        const plain = sanitizeWebHast(tree as never, { policy, slotNonce: NONCE, iframeOrigins: ORIGINS });
+        assert.deepEqual(observed(tree, policy).result, plain);
+        const { observer } = recording();
+        assert.deepEqual(sanitizeWebHast(tree as never, { policy, slotNonce: NONCE, iframeOrigins: ORIGINS, observer }), plain);
+      }
+    }
+  });
+
+  it('reports every text and element made from the parse input', () => {
+    for (const tree of inputs) {
+      for (const policy of POLICIES) {
+        const { calls, observer } = recording();
+        const result = sanitizeWebHast(tree as never, { policy, slotNonce: NONCE, iframeOrigins: ORIGINS, observer });
+        const unreported: string[] = [];
+        const visit = (node: Node): void => {
+          if (node.type !== 'root' && !calls.emitted.has(node) && !calls.cloned.has(node)) unreported.push(ser(node));
+          for (const child of (node.children as Node[] | undefined) ?? []) visit(child);
+        };
+        visit(result.tree as never);
+        // Only generated fragments (`<b>g</b>`, `<div>g</div>`) and the figure made around an image are unreported.
+        for (const serialized of unreported) assert.ok(['<b>g</b>', '<div>g</div>', 'g', FIGURE].includes(serialized), serialized);
+        assert.deepEqual(
+          calls.positioned,
+          [...calls.positioned].sort((a, b) => a - b),
+        );
+      }
+    }
+    const merged = recording();
+    sanitizeWebHast(inputs[7] as never, { policy: 'strict', slotNonce: NONCE, observer: merged.observer });
+    assert.ok(merged.calls.merged.length > 0);
+  });
+
+  it('reports the URL attributes it accepted and the ones the URL gate refused', () => {
+    const { accepted, rejected } = observed(inputs[0], 'strict');
+    assert.deepEqual(accepted, ['href=/a', 'src=/i.png']);
+    assert.deepEqual(rejected, ['href=javascript:alert(1)', 'src=x:y']);
+    const frames = observed(inputs[4], 'relaxed');
+    assert.deepEqual(frames.accepted, ['src=https://ok.example/e']);
+    assert.deepEqual(frames.rejected, ['src=report.html']);
+    assert.deepEqual(observed(inputs[4], 'strict').accepted, []);
+  });
+
+  it('keeps URL attributes to a[href], img[src] and iframe[src]', () => {
+    const body = rawHtml(
+      '<a href="/a" ping="/p">x</a><img src="/i" srcset="/s 2x" longdesc="/l"><video src="/v" poster="/p"></video><source src="/s"><link href="/c"><form action="/f"><button formaction="/g"></button></form><q cite="/q">q</q><blockquote cite="/b">b</blockquote><table background="/bg"></table><area href="/ar"><object data="/o"></object><iframe src="https://ok.example/"></iframe>',
+    );
+    for (const policy of POLICIES) {
+      const found: string[] = [];
+      const visit = (node: Node): void => {
+        for (const name of ['href', 'src', 'srcSet', 'poster', 'action', 'formAction', 'cite', 'background', 'data', 'ping', 'longDesc']) {
+          if ((node.properties as Record<string, unknown> | undefined)?.[name] !== undefined) found.push(`${String(node.tagName)}.${name}`);
+        }
+        for (const child of (node.children as Node[] | undefined) ?? []) visit(child);
+      };
+      const result = sanitizeWebHast(root(body) as never, { policy, slotNonce: NONCE, iframeOrigins: ORIGINS });
+      visit(result.tree as never);
+      assert.deepEqual(found.sort(), policy === 'strict' ? ['a.href', 'img.src'] : ['a.href', 'iframe.src', 'img.src']);
+    }
+  });
+
+  it('converts mdast as the Web does, with raw nodes keeping their source node', () => {
+    const tree = {
+      type: 'root',
+      children: [
+        { type: 'heading', depth: 1, children: [{ type: 'text', value: 'h' }] },
+        { type: 'html', value: '<a href="/x">y</a>' },
+      ],
+    };
+    const sources: object[] = [];
+    const hast = renderMdastToHast(tree, { sectionWrap: true, observer: { rawNode: (source) => sources.push(source) } });
+    assert.deepEqual(sources, [tree.children[1]]);
+    assert.equal((hast as unknown as Node & { children: Node[] }).children[0]?.tagName, 'section');
   });
 });

@@ -6,13 +6,13 @@ process.env.LOG_LEVEL = 'warn';
 
 import { Types } from 'mongoose';
 import { STATUS_PUBLISHED } from 'src/models/page';
+import { creationFor, pushRevisionForTest, updatePageForTest } from 'src/test/page-write-helpers';
 import { crowi, Fixture } from 'src/test/setup';
 import type { LogRecord } from 'src/util/logger';
 import * as sink from 'src/util/logger-sink';
 import { runReplaceUrl } from 'src/util/replace-url';
 import { allocateContentSequence, isPromotableTrackingShape, PROMOTABLE_TRACKING_FILTER, readHistoryTrackingState } from './content-sequence';
 import * as materializeModule from './materialize';
-import { creationFor, pushRevisionForTest, updatePageForTest } from 'src/test/page-write-helpers';
 
 afterAll(() => {
   if (ORIGINAL_LOG_LEVEL === undefined) {
@@ -110,6 +110,162 @@ describe('service/page-history/content-sequence — allocateContentSequence (RFC
       },
     );
   };
+
+  describe('promotion with a reserved entry', () => {
+    const reservationOf = () => ({
+      entryId: new Types.ObjectId(),
+      operationId: `reserved-${new Types.ObjectId()}`,
+      occurredAt: new Date('2018-03-04T05:06:07.000Z'),
+    });
+
+    test('puts the reserved ids and time on the outbox entry and on the Revision', async () => {
+      const { pageId, revisionId } = await createUntrackedPageWithRevision('/content-sequence/reserved');
+      const importReservation = reservationOf();
+      const spy = jest.spyOn(materializeModule, 'materializePendingEntry').mockRejectedValueOnce(new Error('stopped'));
+
+      const outcome = await allocateContentSequence(crowi, pageId, revisionId, { importReservation });
+      spy.mockRestore();
+
+      expect(outcome).toEqual({ allocated: true, sequence: 1, materialized: false, alreadySequenced: false });
+      const raw = await Page.collection.findOne({ _id: pageId });
+      expect(raw?.pendingHistoryEntry).toMatchObject({ ...importReservation, revisionId, sequence: 1 });
+      expect(raw?.historyTracking?.trackingStartedAt).toEqual(importReservation.occurredAt);
+
+      await materializeModule.materializePendingEntry(crowi, pageId);
+      const revision = await Revision.findById(revisionId).lean();
+      expect(revision).toMatchObject({ historySequence: 1, historyOperationId: importReservation.operationId });
+      expect(await allocateContentSequence(crowi, pageId, revisionId, { importReservation })).toMatchObject({ alreadySequenced: true, sequence: 1 });
+    });
+
+    test('Q-1 to Q-3: a sequence saved without its drain is answered without draining, and only materializing drains it', async () => {
+      const { pageId, revisionId } = await createUntrackedPageWithRevision('/content-sequence/reserved-stopped');
+      const importReservation = reservationOf();
+      const spy = jest.spyOn(materializeModule, 'materializePendingEntry').mockRejectedValueOnce(new Error('stopped'));
+      await allocateContentSequence(crowi, pageId, revisionId, { importReservation });
+      spy.mockRestore();
+      // Q-2 with the Revision's sequence already saved: the drain was the step that stopped.
+      await Revision.collection.updateOne({ _id: revisionId }, { $set: { historySequence: 1, historyOperationId: importReservation.operationId } });
+
+      const outcome = await allocateContentSequence(crowi, pageId, revisionId, { importReservation });
+      expect(outcome).toMatchObject({ alreadySequenced: true, sequence: 1 });
+      expect((await Page.collection.findOne({ _id: pageId }))?.pendingHistoryEntry).toMatchObject({ entryId: importReservation.entryId });
+
+      await materializeModule.materializePendingEntry(crowi, pageId);
+      const settled = await Page.collection.findOne({ _id: pageId });
+      expect(settled?.pendingHistoryEntry ?? null).toBeNull();
+      expect(settled?.historySequence).toBe(1);
+      expect(await allocateContentSequence(crowi, pageId, revisionId, { importReservation })).toMatchObject({ alreadySequenced: true });
+      expect((await Page.collection.findOne({ _id: pageId }))?.pendingHistoryEntry ?? null).toBeNull();
+    });
+
+    test('only ever promotes: a ready Page or an occupied outbox is left as it is, whatever promotionOnly says', async () => {
+      const readyPageId = await createReadyPage('/content-sequence/reserved-ready', 1);
+      const next = await createRevision(readyPageId, 'next');
+      const { pageId, revisionId } = await createUntrackedPageWithRevision('/content-sequence/reserved-occupied');
+      await Page.updateOne(
+        { _id: pageId },
+        {
+          $set: {
+            pendingHistoryEntry: {
+              entryId: new Types.ObjectId(),
+              type: 'content_revision',
+              revisionId: new Types.ObjectId(),
+              sequence: 1,
+              occurredAt: new Date(),
+              operationId: 'someone-else',
+            },
+          },
+        },
+      );
+
+      for (const [target, revision] of [
+        [readyPageId, next._id],
+        [pageId, revisionId],
+      ]) {
+        const before = await Page.collection.findOne({ _id: target });
+        const outcome = await allocateContentSequence(crowi, target, revision, { promotionOnly: false, importReservation: reservationOf() });
+        expect(outcome).toEqual({ allocated: false, reason: 'not-eligible' });
+        expect(await Page.collection.findOne({ _id: target })).toEqual(before);
+      }
+    });
+  });
+
+  describe('a data import later version takes exactly its reserved number', () => {
+    const reservationOf = (expectedSequence: number) => ({
+      entryId: new Types.ObjectId(),
+      operationId: `reserved-${new Types.ObjectId()}`,
+      occurredAt: new Date('2018-03-04T05:06:07.000Z'),
+      expectedSequence,
+    });
+    /** A ready Page at counter `n` whose pointer is a fresh, unnumbered Revision. */
+    const pointedAt = async (path: string, n: number) => {
+      const pageId = await createReadyPage(path, n);
+      const revision = await createRevision(pageId, 'later');
+      await Page.updateOne({ _id: pageId }, { $set: { revision: revision._id } });
+      return { pageId, revisionId: revision._id };
+    };
+
+    test('writes the number and the entry in one claim and numbers the Revision', async () => {
+      const { pageId, revisionId } = await pointedAt('/content-sequence/append', 3);
+      const importReservation = reservationOf(4);
+
+      const outcome = await allocateContentSequence(crowi, pageId, revisionId, { importReservation });
+
+      expect(outcome).toEqual({ allocated: true, sequence: 4, materialized: true, alreadySequenced: false });
+      const raw = await Page.collection.findOne({ _id: pageId });
+      expect(raw?.historySequence).toBe(4);
+      expect(raw?.pendingHistoryEntry ?? null).toBeNull();
+      expect(await Revision.findById(revisionId).lean()).toMatchObject({ historySequence: 4, historyOperationId: importReservation.operationId });
+    });
+
+    test.each<[string, (ids: { pageId: Types.ObjectId; revisionId: Types.ObjectId }) => Promise<unknown>]>([
+      ['the pointer moved', ({ pageId }) => Page.updateOne({ _id: pageId }, { $set: { revision: new Types.ObjectId() } })],
+      ['the counter moved', ({ pageId }) => Page.updateOne({ _id: pageId }, { $set: { historySequence: 7 } })],
+      ["another writer's entry holds the outbox", ({ pageId }) => stageOutboxEntry(pageId, new Types.ObjectId(), 3, 'someone-else')],
+      ['the Page is not ready', ({ pageId }) => Page.collection.updateOne({ _id: pageId }, { $unset: { historyTracking: '' } })],
+      ['the Revision is already numbered', ({ revisionId }) => Revision.collection.updateOne({ _id: revisionId }, { $set: { historySequence: 9 } })],
+    ])('writes nothing, drains nothing and skips no number when %s', async (name, disturb) => {
+      const ids = await pointedAt(`/content-sequence/append-${name}`, 3);
+      await disturb(ids);
+      const pageBefore = await Page.collection.findOne({ _id: ids.pageId });
+      const revisionBefore = await Revision.collection.findOne({ _id: ids.revisionId });
+      const materialize = jest.spyOn(materializeModule, 'materializePendingEntry');
+
+      const outcome = await allocateContentSequence(crowi, ids.pageId, ids.revisionId, { importReservation: reservationOf(4) });
+
+      expect(outcome).toEqual({ allocated: false, reason: 'not-eligible' });
+      expect(materialize).not.toHaveBeenCalled();
+      materialize.mockRestore();
+      expect(await Page.collection.findOne({ _id: ids.pageId })).toEqual(pageBefore);
+      expect(await Revision.collection.findOne({ _id: ids.revisionId })).toEqual(revisionBefore);
+    });
+
+    test('keeps the entry in the outbox when it cannot be materialized', async () => {
+      const { pageId, revisionId } = await pointedAt('/content-sequence/append-stopped', 1);
+      const importReservation = reservationOf(2);
+      const spy = jest.spyOn(materializeModule, 'materializePendingEntry').mockRejectedValueOnce(new Error('stopped'));
+
+      const outcome = await allocateContentSequence(crowi, pageId, revisionId, { importReservation });
+      spy.mockRestore();
+
+      expect(outcome).toEqual({ allocated: true, sequence: 2, materialized: false, alreadySequenced: false });
+      expect((await Page.collection.findOne({ _id: pageId }))?.pendingHistoryEntry).toMatchObject({
+        entryId: importReservation.entryId,
+        operationId: importReservation.operationId,
+        revisionId,
+        sequence: 2,
+      });
+    });
+
+    test('refuses a reserved number below 2', async () => {
+      const { pageId, revisionId } = await pointedAt('/content-sequence/append-first', 0);
+      expect(await allocateContentSequence(crowi, pageId, revisionId, { importReservation: reservationOf(1) })).toEqual({
+        allocated: false,
+        reason: 'not-eligible',
+      });
+      expect((await Page.collection.findOne({ _id: pageId }))?.historySequence).toBe(0);
+    });
+  });
 
   describe('promotion: untracked -> ready (§D-4a)', () => {
     test('promotes the Page to ready and assigns sequence 1 to the Revision the pointer already points at', async () => {

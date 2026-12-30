@@ -234,3 +234,31 @@ describe('UsersTable — without a configured mail sender', () => {
     expect(onAction).not.toHaveBeenCalled();
   });
 });
+
+describe('UsersTable — imported people', () => {
+  const item = (label: string) => screen.getByRole('menuitem', { name: label });
+  const imported = { imported: true as const, status: UserStatusEnum.SUSPENDED, email: 'imported-u1@import.invalid' };
+
+  it('shows the badge, hides the placeholder and refuses activation and a reset until a real address is set', () => {
+    render(<UsersTable users={[makeUser({ ...imported, hasPlaceholderEmail: true })]} pager={PAGER} onPageChange={vi.fn()} onAction={vi.fn()} />);
+
+    expect(screen.getByText(m['admin.users.imported']())).toBeInTheDocument();
+    expect(screen.getByText(m['admin.users.imported_email_placeholder']())).toBeInTheDocument();
+    expect(screen.getByText(m['admin.users.imported_activation_hint']())).toBeInTheDocument();
+    expect(screen.queryByText(imported.email)).not.toBeInTheDocument();
+    openRowMenu();
+    expect(item(m['admin.users.action.activate']())).toHaveAttribute('data-disabled');
+    expect(item(m['admin.users.action.reset_password']())).toHaveAttribute('data-disabled');
+  });
+
+  it('allows activation once the address is real, and a reset only once active', () => {
+    const onAction = vi.fn();
+    render(<UsersTable users={[makeUser({ ...imported, email: 'dave@example.com' })]} pager={PAGER} onPageChange={vi.fn()} onAction={onAction} />);
+
+    expect(screen.getByText(m['admin.users.imported_reset_hint']())).toBeInTheDocument();
+    openRowMenu();
+    expect(item(m['admin.users.action.reset_password']())).toHaveAttribute('data-disabled');
+    fireEvent.click(item(m['admin.users.action.activate']()));
+    expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ kind: 'activate' }));
+  });
+});

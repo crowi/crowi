@@ -4,16 +4,19 @@ import type Crowi from 'src/crowi';
 import type { CompletePolicySnapshotRef } from 'src/service/page-access/policy-bindings';
 import { isDuplicateKeyError } from 'src/util/map-duplicate-key-error';
 import {
+  AuthorizationModelValidationError,
   type AuthorizationReadBudget,
   applyReadBudget,
   assertRuntimeBrand,
   ensureCollectionAndIndexes,
   guarded,
+  isObjectId,
   RUNTIME_BRANDS,
   sameObjectId,
   sameStringList,
 } from './authorization-model-support';
-import type { CanonicalBindingDigest, LowercaseObjectIdHex, PrincipalKey } from './page-access-canonical';
+import { type CanonicalBindingDigest, type LowercaseObjectIdHex, objectIdHex, type PrincipalKey } from './page-access-canonical';
+import { chunked } from './page-list-read-filter';
 
 const MODULE = 'page-access-snapshot-manifest';
 
@@ -52,7 +55,7 @@ function compilePageAccessSnapshotManifest(_crowi: Crowi) {
   return compiled;
 }
 
-export type SnapshotManifestConflictReason = 'different-owner' | 'different-digest' | 'not-writing' | 'null-owner-no-resume';
+export type SnapshotManifestConflictReason = 'different-owner' | 'different-digest' | 'different-id' | 'not-writing' | 'null-owner-no-resume';
 
 /** What a manifest claim binds: the grant writer and the completer act only for this exact snapshot identity. */
 export interface SnapshotManifestClaimInput {
@@ -63,12 +66,15 @@ export interface SnapshotManifestClaimInput {
   digest: CanonicalBindingDigest;
   principalKeys: readonly PrincipalKey[];
   bindingCount: number;
+  /** The physical `_id` the manifest must have; the server assigns one when absent. */
+  manifestId?: Types.ObjectId;
 }
 
 declare const snapshotManifestClaimBrand: unique symbol;
 export type SnapshotManifestClaim = Readonly<SnapshotManifestClaimInput & { state: 'writing' | 'complete'; readonly [snapshotManifestClaimBrand]: true }>;
 
 export type SnapshotManifestView = Readonly<{
+  manifestId: Types.ObjectId;
   policyId: Types.ObjectId;
   policyRevision: LowercaseObjectIdHex;
   ownerOperationId: Types.ObjectId | null;
@@ -88,6 +94,7 @@ export type CompleteSnapshotManifestResult =
 
 function toView(row: ManifestFields & { _id: Types.ObjectId }): SnapshotManifestView {
   return Object.freeze({
+    manifestId: row._id,
     policyId: row.policyId,
     policyRevision: row.policyRevision as LowercaseObjectIdHex,
     ownerOperationId: row.ownerOperationId ?? null,
@@ -146,6 +153,27 @@ export async function readSnapshotManifests(
   });
 }
 
+const IMPORT_ID_CHUNK = 200;
+
+/** Which of `ids` already name a manifest, from the primary. */
+export async function readOccupiedImportManifestIds(crowi: Crowi, ids: readonly Types.ObjectId[]): Promise<string[]> {
+  if (!Array.isArray(ids) || !ids.every(isObjectId)) throw new AuthorizationModelValidationError(MODULE, 'ids must be ObjectIds');
+  const unique = [...new Map(ids.map((id) => [objectIdHex(id), id])).values()];
+  return guarded(MODULE, async () => {
+    const occupied: string[] = [];
+    for (const chunk of chunked(unique, IMPORT_ID_CHUNK)) {
+      const rows = await compilePageAccessSnapshotManifest(crowi)
+        .find({ _id: { $in: chunk } })
+        .select('_id')
+        .read('primary')
+        .lean<{ _id: Types.ObjectId }[]>()
+        .exec();
+      for (const row of rows) occupied.push(objectIdHex(row._id));
+    }
+    return occupied.sort();
+  });
+}
+
 const mintClaim = (input: SnapshotManifestClaimInput, state: 'writing' | 'complete'): SnapshotManifestClaim =>
   Object.freeze({
     ...input,
@@ -165,6 +193,7 @@ function classifyMismatch(view: SnapshotManifestView, input: SnapshotManifestCla
   ) {
     return 'different-digest';
   }
+  if (input.manifestId && !view.manifestId.equals(input.manifestId)) return 'different-id';
   return null;
 }
 
@@ -179,11 +208,13 @@ export async function claimSnapshotManifest(crowi: Crowi, input: SnapshotManifes
   return guarded(MODULE, async () => {
     const Manifest = compilePageAccessSnapshotManifest(crowi);
     const identity = { policyId: input.policyId, policyRevision: input.policyRevision };
+    let duplicate = false;
     try {
       const result = await Manifest.collection.updateOne(
         identity,
         {
           $setOnInsert: {
+            ...(input.manifestId ? { _id: input.manifestId } : {}),
             ownerOperationId: input.ownerOperationId,
             expectedHeadRevision: input.expectedHeadRevision,
             digest: input.digest,
@@ -198,10 +229,12 @@ export async function claimSnapshotManifest(crowi: Crowi, input: SnapshotManifes
       if (result.upsertedCount === 1) return { kind: 'claimed' as const, claim: mintClaim(input, 'writing') };
     } catch (err) {
       if (!isDuplicateKeyError(err)) throw err;
+      duplicate = true;
     }
 
     const existing = await readSnapshotManifest(crowi, identity);
-    if (!existing) return { kind: 'conflict' as const, reason: 'not-writing' as const };
+    // A duplicate with no manifest of this identity means another snapshot holds the requested `_id`.
+    if (!existing) return { kind: 'conflict' as const, reason: duplicate && input.manifestId ? ('different-id' as const) : ('not-writing' as const) };
     const mismatch = classifyMismatch(existing, input);
     if (mismatch) return { kind: 'conflict' as const, reason: mismatch };
     if (existing.ownerOperationId === null) return { kind: 'conflict' as const, reason: 'null-owner-no-resume' as const };

@@ -2,6 +2,7 @@ import { Command } from 'commander';
 import { version as ADMIN_CLI_VERSION } from '../package.json';
 import { registerAccess } from './commands/access';
 import { registerAccessRepair } from './commands/access-repair';
+import { registerImport } from './commands/import';
 import { registerMigrate } from './commands/migrate';
 import { registerPageHistoryRepair } from './commands/page-history-repair';
 import { registerRebuild } from './commands/rebuild';
@@ -57,6 +58,8 @@ export function createProgram(): Command {
   registerAccessRepair(program);
   // RFC-0026 §14: the stopped-maintenance entries of the authority cutover.
   registerAccess(program);
+  // RFC-0030: the data import commands that leave the target wiki alone.
+  registerImport(program);
 
   return program;
 }

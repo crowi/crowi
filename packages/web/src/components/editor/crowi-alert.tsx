@@ -1,5 +1,6 @@
 'use client';
 
+import { type CrowiAlertVariant, isCrowiAlertVariant } from '@crowi/api-contract/html-sanitizer';
 import { CircleAlert, Info, Lightbulb, type LucideIcon, OctagonAlert, TriangleAlert } from 'lucide-react';
 import type { ComponentPropsWithoutRef } from 'react';
 
@@ -36,13 +37,9 @@ const ALERT_PRESENTATIONS = {
   important: { label: 'Important', Icon: CircleAlert },
   warning: { label: 'Warning', Icon: TriangleAlert },
   caution: { label: 'Caution', Icon: OctagonAlert },
-} as const satisfies Record<string, AlertPresentation>;
+} as const satisfies Record<CrowiAlertVariant, AlertPresentation>;
 
-export type CrowiAlertVariant = keyof typeof ALERT_PRESENTATIONS;
-
-export function isCrowiAlertVariant(value: unknown): value is CrowiAlertVariant {
-  return typeof value === 'string' && Object.hasOwn(ALERT_PRESENTATIONS, value);
-}
+export { type CrowiAlertVariant, isCrowiAlertVariant };
 
 type CrowiAlertProps = ComponentPropsWithoutRef<'aside'> & {
   'data-crowi-alert-variant'?: string;

@@ -722,6 +722,31 @@ describe('AdminAccessPage', () => {
       expect(screen.getByTestId('root-policy-unreadable')).not.toHaveTextContent('null-head');
     });
 
+    it('names a data import as the system, with no user to look up', async () => {
+      api.auditGet.mockImplementation(() =>
+        respond(200, {
+          items: [
+            {
+              id: '2'.repeat(24),
+              at: '2026-10-01T00:00:00.000Z',
+              actorId: null,
+              kind: 'user.import',
+              target: { userId: 'b'.repeat(24) },
+              operationId: 'p'.repeat(24),
+              outcome: 'succeeded',
+              detail: 'system-import',
+            },
+          ],
+          next: null,
+          userNames: {},
+        }),
+      );
+      renderPage();
+      const [event] = await screen.findAllByTestId('audit-event');
+      expect(event).toHaveTextContent(m['admin.access.audit_kind_user_import']());
+      expect(event).toHaveTextContent(m['admin.access.audit_actor']({ name: m['admin.access.audit_actor_import']() }));
+    });
+
     it('names each history entry by what was done and the Role it concerns, and says when there is none', async () => {
       api.auditGet.mockImplementation(() =>
         respond(200, {
@@ -793,6 +818,54 @@ describe('AdminAccessPage', () => {
       expect(cancel).toHaveTextContent(m['admin.access.audit_kind_page_creation_cancel']());
       expect(reset).not.toHaveTextContent(m['admin.access.audit_detail_password_reset']());
       expect(cancel).not.toHaveTextContent('another-detail');
+    });
+
+    it('shows the import instruction for what an import left behind, never the metadata restore, and names its audit kind', async () => {
+      const rows = (items: Record<string, unknown>[]) => category(items, []);
+      api.recoveryGet.mockImplementation(() =>
+        respond(200, {
+          categories: Object.fromEntries([
+            ...['dangling-pointer', 'head-without-rows', 'manager-less', 'stale-marker', 'marker-value-diverged', 'held-search-work', 'pointer-gate'].map(
+              (key) => [key, category()],
+            ),
+            ['pending-creation', rows([{ pageId: '1'.repeat(24), code: 'creation-import-unpublished' }])],
+            ['expired-operation', rows([{ operationId: '2'.repeat(24), kind: 'policy-edit', code: 'import-lease-expired' }])],
+            ['recovery-required-operation', rows([{ operationId: '3'.repeat(24), kind: 'role-write', code: 'corrupt-evidence' }])],
+            ['malformed-marker-evidence', category()],
+          ]),
+          healthIssues: category(),
+        }),
+      );
+      api.auditGet.mockImplementation(() =>
+        respond(200, {
+          items: [
+            {
+              id: '4'.repeat(24),
+              at: '2026-10-01T00:00:00.000Z',
+              actorId: null,
+              kind: 'page.import',
+              target: { pageId: 'c'.repeat(24) },
+              operationId: '4'.repeat(24),
+              outcome: 'succeeded',
+              detail: 'system-import',
+            },
+          ],
+          next: null,
+          userNames: {},
+        }),
+      );
+      renderPage();
+
+      for (const name of [m['admin.access.category_pending_creation'](), m['admin.access.category_expired_operation']()]) {
+        const region = await screen.findByRole('region', { name });
+        expect(region).toHaveTextContent(m['admin.access.repair_import_resume']());
+        expect(region).not.toHaveTextContent(m['admin.access.repair_restore_metadata']());
+      }
+      // A row with no action that no import left keeps the restore instruction.
+      expect(screen.getByRole('region', { name: m['admin.access.category_recovery_required']() })).toHaveTextContent(
+        m['admin.access.repair_restore_metadata'](),
+      );
+      expect(await screen.findByTestId('audit-event')).toHaveTextContent(m['admin.access.audit_kind_page_import']());
     });
 
     it('the root default offers an owned Role with its provider and a conflicted one as such', async () => {

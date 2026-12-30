@@ -42,6 +42,9 @@ catalogs:
     eslint-plugin-react-hooks:
       specifier: 7.1.1
       version: 7.1.1
+    github-slugger:
+      specifier: 2.0.0
+      version: 2.0.0
     globals:
       specifier: 17.15.1
       version: 17.15.1
@@ -57,6 +60,30 @@ catalogs:
     lucide-react:
       specifier: ^1.35.0
       version: 1.35.0
+    mdast-util-to-hast:
+      specifier: 13.2.1
+      version: 13.2.1
+    mdast-util-to-string:
+      specifier: 4.0.0
+      version: 4.0.0
+    remark-breaks:
+      specifier: 4.0.0
+      version: 4.0.0
+    remark-emoji:
+      specifier: 5.0.2
+      version: 5.0.2
+    remark-frontmatter:
+      specifier: 5.0.0
+      version: 5.0.0
+    remark-gfm:
+      specifier: 4.0.1
+      version: 4.0.1
+    remark-math:
+      specifier: 6.0.0
+      version: 6.0.0
+    remark-parse:
+      specifier: 11.0.0
+      version: 11.0.0
     ts-jest:
       specifier: ^29.4.12
       version: 29.4.12
@@ -69,6 +96,9 @@ catalogs:
     typescript-eslint:
       specifier: 8.71.1
       version: 8.71.1
+    unified:
+      specifier: 11.0.5
+      version: 11.0.5
     zod:
       specifier: ^4.6.7
       version: 4.6.7
@@ -129,6 +159,15 @@ importers:
       '@crowi/plugin-google':
         specifier: workspace:^
         version: link:../../packages/plugin-google
+      '@crowi/plugin-import-confluence':
+        specifier: workspace:^
+        version: link:../../packages/plugin-import-confluence
+      '@crowi/plugin-import-markdown':
+        specifier: workspace:^
+        version: link:../../packages/plugin-import-markdown
+      '@crowi/plugin-import-notion':
+        specifier: workspace:^
+        version: link:../../packages/plugin-import-notion
       '@crowi/plugin-mail-aws-ses':
         specifier: workspace:^
         version: link:../../packages/plugin-mail-aws-ses
@@ -314,6 +353,9 @@ importers:
       '@crowi/collab':
         specifier: workspace:^
         version: link:../collab
+      '@crowi/import-contract':
+        specifier: workspace:^
+        version: link:../import-contract
       '@crowi/plugin-api':
         specifier: workspace:^
         version: link:../plugin-api
@@ -354,7 +396,7 @@ importers:
         specifier: ^2.1.0
         version: 2.1.0
       github-slugger:
-        specifier: ^2.0.0
+        specifier: 'catalog:'
         version: 2.0.0
       hono:
         specifier: ^4.13.28
@@ -372,7 +414,7 @@ importers:
         specifier: ^9.0.2
         version: 9.0.2
       mdast-util-to-string:
-        specifier: ^4.0.0
+        specifier: 'catalog:'
         version: 4.0.0
       mongoose:
         specifier: ^9.13.6
@@ -396,19 +438,19 @@ importers:
         specifier: ^6.2.1
         version: 6.2.1(@opentelemetry/api@1.9.1)
       remark-breaks:
-        specifier: ^4.0.0
+        specifier: 'catalog:'
         version: 4.0.0
       remark-emoji:
-        specifier: ^5.0.1
+        specifier: 'catalog:'
         version: 5.0.2
       remark-frontmatter:
-        specifier: ^5.0.0
+        specifier: 'catalog:'
         version: 5.0.0
       remark-gfm:
-        specifier: ^4.0.1
+        specifier: 'catalog:'
         version: 4.0.1
       remark-parse:
-        specifier: ^11.0.0
+        specifier: 'catalog:'
         version: 11.0.0
       sharp:
         specifier: ^0.35.5
@@ -417,7 +459,7 @@ importers:
         specifier: ^4.0.2
         version: 4.2.0
       unified:
-        specifier: ^11.0.5
+        specifier: 'catalog:'
         version: 11.0.5
       ws:
         specifier: ^8.23.1
@@ -496,7 +538,7 @@ importers:
         specifier: 'catalog:'
         version: 30.5.0
       mdast-util-to-hast:
-        specifier: ^13.2.1
+        specifier: 'catalog:'
         version: 13.2.1
       mongodb-memory-server:
         specifier: ^11.2.0
@@ -531,6 +573,9 @@ importers:
       '@hono/zod-openapi':
         specifier: ^1.4.0
         version: 1.4.0(hono@4.13.28)(zod@4.6.7)
+      '@types/mdast':
+        specifier: ^4.0.4
+        version: 4.0.4
       css-tree:
         specifier: ^3.2.1
         version: 3.2.1
@@ -543,6 +588,9 @@ importers:
       hono:
         specifier: ^4.13.28
         version: 4.13.28
+      mdast-util-to-hast:
+        specifier: 'catalog:'
+        version: 13.2.1
       style-to-js:
         specifier: 1.1.21
         version: 1.1.21
@@ -730,8 +778,90 @@ importers:
         specifier: 'catalog:'
         version: 6.0.3
 
+  packages/import-contract:
+    dependencies:
+      '@crowi/api-contract':
+        specifier: workspace:^
+        version: link:../api-contract
+      '@types/hast':
+        specifier: ^3.0.4
+        version: 3.0.4
+      '@types/mdast':
+        specifier: ^4.0.4
+        version: 4.0.4
+      '@types/unist':
+        specifier: ^3.0.3
+        version: 3.0.3
+      github-slugger:
+        specifier: 'catalog:'
+        version: 2.0.0
+      jiti:
+        specifier: ^2.7.0
+        version: 2.7.0
+      mdast-util-to-string:
+        specifier: 'catalog:'
+        version: 4.0.0
+      micromark:
+        specifier: 4.0.2
+        version: 4.0.2
+      micromark-util-decode-string:
+        specifier: 2.0.1
+        version: 2.0.1
+      parse5:
+        specifier: 8.1.1
+        version: 8.1.1
+      remark-breaks:
+        specifier: 'catalog:'
+        version: 4.0.0
+      remark-emoji:
+        specifier: 'catalog:'
+        version: 5.0.2
+      remark-frontmatter:
+        specifier: 'catalog:'
+        version: 5.0.0
+      remark-gfm:
+        specifier: 'catalog:'
+        version: 4.0.1
+      remark-math:
+        specifier: 'catalog:'
+        version: 6.0.0
+      remark-parse:
+        specifier: 'catalog:'
+        version: 11.0.0
+      unified:
+        specifier: 'catalog:'
+        version: 11.0.5
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
+    devDependencies:
+      '@crowi/tsconfig':
+        specifier: workspace:*
+        version: link:../tsconfig
+      '@types/jest':
+        specifier: 'catalog:'
+        version: 30.0.0
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.12.4
+      jest:
+        specifier: 'catalog:'
+        version: 30.5.0(@types/node@24.12.4)(babel-plugin-macros@3.1.0)(ts-node@10.9.2(@types/node@24.12.4)(typescript@6.0.3))
+      ts-jest:
+        specifier: 'catalog:'
+        version: 29.4.12(@babel/core@7.29.7)(@jest/transform@30.5.0)(@jest/types@30.5.0)(babel-jest@30.5.0(@babel/core@7.29.7))(esbuild@0.28.2)(jest-util@30.5.0)(jest@30.5.0(@types/node@24.12.4)(babel-plugin-macros@3.1.0)(ts-node@10.9.2(@types/node@24.12.4)(typescript@6.0.3)))(typescript@6.0.3)
+      tsup:
+        specifier: 'catalog:'
+        version: 9.0.0(jiti@2.7.0)(postcss@8.5.35)(tsx@4.22.3)(typescript@6.0.3)(yaml@2.9.0)
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+
   packages/plugin-api:
     dependencies:
+      '@crowi/import-contract':
+        specifier: workspace:^
+        version: link:../import-contract
       '@xmldom/xmldom':
         specifier: ^0.9.12
         version: 0.9.12
@@ -851,6 +981,105 @@ importers:
         specifier: 'catalog:'
         version: 4.6.7
 
+  packages/plugin-import-confluence:
+    dependencies:
+      '@crowi/import-contract':
+        specifier: workspace:^
+        version: link:../import-contract
+      '@crowi/plugin-api':
+        specifier: workspace:^
+        version: link:../plugin-api
+      saxes:
+        specifier: ^6.0.0
+        version: 6.0.0
+    devDependencies:
+      '@crowi/tsconfig':
+        specifier: workspace:*
+        version: link:../tsconfig
+      '@types/jest':
+        specifier: 'catalog:'
+        version: 30.0.0
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.12.4
+      jest:
+        specifier: 'catalog:'
+        version: 30.5.0(@types/node@24.12.4)(babel-plugin-macros@3.1.0)(ts-node@10.9.2(@types/node@24.12.4)(typescript@6.0.3))
+      parse5:
+        specifier: 8.1.1
+        version: 8.1.1
+      ts-jest:
+        specifier: 'catalog:'
+        version: 29.4.12(@babel/core@7.29.7)(@jest/transform@30.5.0)(@jest/types@30.5.0)(babel-jest@30.5.0(@babel/core@7.29.7))(esbuild@0.28.2)(jest-util@30.5.0)(jest@30.5.0(@types/node@24.12.4)(babel-plugin-macros@3.1.0)(ts-node@10.9.2(@types/node@24.12.4)(typescript@6.0.3)))(typescript@6.0.3)
+      tsup:
+        specifier: 'catalog:'
+        version: 9.0.0(jiti@2.7.0)(postcss@8.5.35)(tsx@4.22.3)(typescript@6.0.3)(yaml@2.9.0)
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+
+  packages/plugin-import-markdown:
+    dependencies:
+      '@crowi/import-contract':
+        specifier: workspace:^
+        version: link:../import-contract
+      '@crowi/plugin-api':
+        specifier: workspace:^
+        version: link:../plugin-api
+    devDependencies:
+      '@crowi/tsconfig':
+        specifier: workspace:*
+        version: link:../tsconfig
+      '@types/jest':
+        specifier: 'catalog:'
+        version: 30.0.0
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.12.4
+      jest:
+        specifier: 'catalog:'
+        version: 30.5.0(@types/node@24.12.4)(babel-plugin-macros@3.1.0)(ts-node@10.9.2(@types/node@24.12.4)(typescript@6.0.3))
+      ts-jest:
+        specifier: 'catalog:'
+        version: 29.4.12(@babel/core@7.29.7)(@jest/transform@30.5.0)(@jest/types@30.5.0)(babel-jest@30.5.0(@babel/core@7.29.7))(esbuild@0.28.2)(jest-util@30.5.0)(jest@30.5.0(@types/node@24.12.4)(babel-plugin-macros@3.1.0)(ts-node@10.9.2(@types/node@24.12.4)(typescript@6.0.3)))(typescript@6.0.3)
+      tsup:
+        specifier: 'catalog:'
+        version: 9.0.0(jiti@2.7.0)(postcss@8.5.35)(tsx@4.22.3)(typescript@6.0.3)(yaml@2.9.0)
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+
+  packages/plugin-import-notion:
+    dependencies:
+      '@crowi/import-contract':
+        specifier: workspace:^
+        version: link:../import-contract
+      '@crowi/plugin-api':
+        specifier: workspace:^
+        version: link:../plugin-api
+    devDependencies:
+      '@crowi/tsconfig':
+        specifier: workspace:*
+        version: link:../tsconfig
+      '@types/jest':
+        specifier: 'catalog:'
+        version: 30.0.0
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.12.4
+      jest:
+        specifier: 'catalog:'
+        version: 30.5.0(@types/node@24.12.4)(babel-plugin-macros@3.1.0)(ts-node@10.9.2(@types/node@24.12.4)(typescript@6.0.3))
+      ts-jest:
+        specifier: 'catalog:'
+        version: 29.4.12(@babel/core@7.29.7)(@jest/transform@30.5.0)(@jest/types@30.5.0)(babel-jest@30.5.0(@babel/core@7.29.7))(esbuild@0.28.2)(jest-util@30.5.0)(jest@30.5.0(@types/node@24.12.4)(babel-plugin-macros@3.1.0)(ts-node@10.9.2(@types/node@24.12.4)(typescript@6.0.3)))(typescript@6.0.3)
+      tsup:
+        specifier: 'catalog:'
+        version: 9.0.0(jiti@2.7.0)(postcss@8.5.35)(tsx@4.22.3)(typescript@6.0.3)(yaml@2.9.0)
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+
   packages/plugin-mail-aws-ses:
     dependencies:
       '@aws-sdk/client-sesv2':
@@ -934,10 +1163,16 @@ importers:
 
   packages/plugin-renderer-crowi-legacy:
     dependencies:
+      '@crowi/import-contract':
+        specifier: workspace:^
+        version: link:../import-contract
       '@crowi/plugin-api':
         specifier: workspace:^
         version: link:../plugin-api
     devDependencies:
+      '@crowi/api-contract':
+        specifier: workspace:*
+        version: link:../api-contract
       '@crowi/tsconfig':
         specifier: workspace:*
         version: link:../tsconfig
@@ -975,9 +1210,15 @@ importers:
         specifier: ^0.18.11
         version: 0.18.11
       remark-math:
-        specifier: ^6.0.0
+        specifier: 'catalog:'
         version: 6.0.0
     devDependencies:
+      '@crowi/api-contract':
+        specifier: workspace:*
+        version: link:../api-contract
+      '@crowi/import-contract':
+        specifier: workspace:*
+        version: link:../import-contract
       '@crowi/tsconfig':
         specifier: workspace:*
         version: link:../tsconfig
@@ -1000,7 +1241,7 @@ importers:
         specifier: 'catalog:'
         version: 30.5.0(@types/node@24.12.4)(babel-plugin-macros@3.1.0)(ts-node@10.9.2(@types/node@24.12.4)(typescript@6.0.3))
       remark-parse:
-        specifier: ^11.0.0
+        specifier: 'catalog:'
         version: 11.0.0
       ts-jest:
         specifier: 'catalog:'
@@ -1012,7 +1253,7 @@ importers:
         specifier: 'catalog:'
         version: 6.0.3
       unified:
-        specifier: ^11.0.5
+        specifier: 'catalog:'
         version: 11.0.5
 
   packages/plugin-renderer-mermaid:
@@ -1451,7 +1692,7 @@ importers:
         specifier: 'catalog:'
         version: 1.35.0(react@19.2.3)
       mdast-util-to-hast:
-        specifier: ^13.2.1
+        specifier: 'catalog:'
         version: 13.2.1
       next:
         specifier: 16.5.2

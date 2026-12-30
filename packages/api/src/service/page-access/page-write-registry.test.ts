@@ -332,7 +332,11 @@ describe('Page write and Revision read registry gate', () => {
       if (!entry) continue;
       expect(typeof entry.writesPinnedFields).toBe('boolean');
       expect(['user', 'maintenance']).toContain(entry.reachability);
-      expect(entry.ownerLeaf).toMatch(/^feature-rbac-/);
+      // The one writer a data import adds is owned by the import's own leaf.
+      if (entry.key === 'packages/api/src/models/page.ts#prepareImportedPageCreation:create') expect(entry.ownerLeaf).toBe('feature-import-page-publication');
+      else if (entry.key === 'repository/mongoose/import-ordered-history-repository.ts#moveImportedRevisionPointer') {
+        expect(entry).toMatchObject({ ownerLeaf: 'feature-import-ordered-history', reachability: 'maintenance', interlocked: true, writesPinnedFields: false });
+      } else expect(entry.ownerLeaf).toMatch(/^feature-rbac-/);
       expect(entry.closure.length).toBeGreaterThan(10);
       expect(typeof entry.landed).toBe('boolean');
       expect(['expected-present', 'expected-absent']).toContain(entry.expected);
@@ -1725,5 +1729,39 @@ describe('recovery repair page write sites (RFC-0026 §9)', () => {
       expect(writer.acquirePageWriteSite(KEYS.diverged).key).toBe(KEYS.diverged);
       expect(() => writer.acquirePageWriteSite('service/page-access/recovery-repair-page.ts#somethingElse' as never)).toThrow(writer.PageWriteBoundaryError);
     });
+  });
+});
+
+describe("a data import's creation in the registry", () => {
+  const INSERT = 'packages/api/src/models/page.ts#prepareImportedPageCreation:create';
+
+  it('registers its insert as an interlocked maintenance writer and its command with no public static', () => {
+    expect(PAGE_WRITE_SITES.find((site) => site.key === INSERT)).toMatchObject({
+      reachability: 'maintenance',
+      landed: true,
+      expected: 'expected-present',
+      writesPinnedFields: true,
+      interlocked: true,
+    });
+    expect(PAGE_WRITE_COMMANDS.find((command) => command.id === 'import-page-create')).toMatchObject({
+      staticName: null,
+      sites: [INSERT, 'service/page-access/hierarchy-creation.ts#publishHierarchyCreation'],
+      effects: ['sequence-allocation'],
+      liveness: 'live',
+    });
+    expect(Object.keys(deriveLiveCommandStatics())).not.toContain('prepareImportedPageCreation');
+  });
+
+  it('registers the one pointer move and the one Revision builder of a data import later version', () => {
+    const SITE = 'repository/mongoose/import-ordered-history-repository.ts#moveImportedRevisionPointer';
+    const BUILDER = 'packages/api/src/repository/mongoose/import-ordered-history-repository.ts#makeAppendedRevisionDocument:model-access';
+    expect(PAGE_WRITE_SITES.find((site) => site.key === SITE)).toMatchObject({ landed: true, expected: 'expected-present' });
+    expect(PAGE_WRITE_COMMANDS.find((command) => command.id === 'import-revision-append')).toMatchObject({
+      staticName: null,
+      sites: [SITE],
+      effects: ['sequence-allocation'],
+      liveness: 'live',
+    });
+    expect(REVISION_READ_SITES.find((site) => site.key === BUILDER)).toMatchObject({ class: 'D', ownerLeaf: 'feature-import-ordered-history' });
   });
 });

@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import { PastAttachmentUsageSchema } from './attachment';
 import { BookmarkListRowSchema } from './bookmark';
 import { RecentlyViewedPagesResponseSchema } from './me';
 import {
@@ -27,6 +28,8 @@ import {
   RevisionListRowSchema,
   RevisionSchema,
 } from './page';
+import { PageHistoryContentRowSchema } from './page-history';
+import { RevisionMetaSchema } from './revision';
 import { PageCallerAccessSchema, PageOperationsSchema } from './page-caller-access';
 import { SearchHitSchema } from './search';
 import { UserBookmarksResponseSchema, UserPagesResponseSchema } from './user';
@@ -276,5 +279,32 @@ describe('PageWriteNotGrantedErrorSchema', () => {
     assert.equal(PageNotGrantedErrorSchema.safeParse({ error: base }).success, true);
     const parsed = PageNotGrantedErrorSchema.parse({ error: { ...base, details: { requiredLevel: 'edit' } } });
     assert.equal('details' in parsed.error, false);
+  });
+});
+
+describe('dateKnown', () => {
+  const revision = { _id: '000000000000000000000002', path: '/foo', createdAt: '2026-01-01T00:00:00.000Z', contentType: 'markdown' };
+  const author = { _id: 'u', username: 'u', name: 'U', email: 'u@example.com', createdAt: '2026-01-01T00:00:00.000Z' };
+  const schemas = [
+    ['RevisionSchema', RevisionSchema, { ...revision, body: 'b' }],
+    ['RevisionMetaSchema', RevisionMetaSchema, revision],
+    [
+      'PageHistoryContentRowSchema',
+      PageHistoryContentRowSchema,
+      { type: 'content_revision', id: 'r', revisionId: 'r', sequence: 1, occurredAt: '2026-01-01T00:00:00.000Z', actor: null },
+    ],
+    [
+      'PastAttachmentUsageSchema',
+      PastAttachmentUsageSchema.shape.referencingRevisions.element,
+      { revisionId: 'r', createdAt: '2026-01-01T00:00:00.000Z', author },
+    ],
+  ] as const;
+
+  it('accepts false or nothing, and rejects true, null and a string', () => {
+    for (const [name, schema, row] of schemas) {
+      assert.equal(schema.safeParse(row).success, true, name);
+      assert.equal(schema.safeParse({ ...row, dateKnown: false }).success, true, name);
+      for (const dateKnown of [true, null, 'false']) assert.equal(schema.safeParse({ ...row, dateKnown }).success, false, `${name} ${dateKnown}`);
+    }
   });
 });

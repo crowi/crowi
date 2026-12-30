@@ -17,6 +17,7 @@ export type RevisionListRow = Readonly<{
   contributors?: readonly RevisionUser[];
   editVia?: string | null;
   createdAt?: Date | string | null;
+  dateKnown?: false;
   contentType?: string | null;
 }>;
 
@@ -44,6 +45,7 @@ export type RevisionDetailRow = Readonly<{
   author: RevisionUser | null;
   editVia?: string | null;
   createdAt?: Date | string | null;
+  dateKnown?: false;
   contentType?: string | null;
   meta?: RevisionRenderMeta;
   renderedAst?: unknown;
@@ -55,6 +57,6 @@ export type RevisionRepository = Readonly<{
   /** The one Page every id names, or null when an id is missing, owners differ, or `ids` is empty. */
   findOwnerPageId: (ids: readonly string[]) => Promise<string | null>;
   findReachable: (scope: RevisionReadScope, id: string) => Promise<RevisionDetailRow | null>;
-  /** Every unique id newest first, or null when any is missing or unreachable. */
+  /** Every unique id newest first in record order (`REVISION_HISTORY_SORT`), or null when any is missing or unreachable. */
   findManyReachable: (scope: RevisionReadScope, ids: readonly string[]) => Promise<readonly RevisionDetailRow[] | null>;
 }>;
