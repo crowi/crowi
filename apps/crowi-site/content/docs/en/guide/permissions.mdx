@@ -67,7 +67,7 @@ You can always manage your own user page (`/user/<username>`) and every page bel
 - "Inherit again" on a user page returns it to "follows the default permissions, and its owner can manage it". If you create individual permissions instead, apart from your own manage permission they behave like any page's own settings and no longer follow the default.
 - If you have no user page yet, you can create it whatever the permissions above say.
 - A page moved into a user page's area gains the owner's manage permission. Moving a page out with "Keep the permissions this page has now" keeps what applied at that moment (the owner's manage permission plus the default) as the page's own settings, which no longer follow the default. With "Follow the destination's permissions" it takes the destination's settings.
-- An account later created with the same username as a deleted user does not become the owner of the old user page.
+- An account later created with the same username as a deleted user does not become the owner of the old user page. Pages below it that have their own permissions and were left by that deleted user are not given to the new account automatically either; someone who can manage them can grant it access.
 
 On old data where `/user` itself has its own permissions, a user page keeps a copy of them as its own settings, so narrowing `/user` later does not reach it (pages can no longer be created at `/user` or `/user/`).
 

@@ -1386,7 +1386,6 @@ function buildIntent(
       expectedHeadRevision: plan.publish.expectedHeadRevision,
       sourcePolicyId: objectIdHex(plan.publish.source.policyId),
       sourceHeadRevision: plan.publish.source.headRevision,
-      ...(plan.publish.ownerId ? { ownerId: plan.publish.ownerId } : {}),
     };
     intent.bindings = plan.publish.bindings;
     if (!plan.rule.movedTarget && !plan.publish.rewritesOwn) {

@@ -80,7 +80,7 @@ import {
 } from './pointer-operation';
 import { createSnapshot, type PageDestructiveReason, type UnvalidatedBinding, validatePageAccessBindings, validateUserHomeBindings } from './policy-bindings';
 import { accessPolicyChangedEvent } from './policy-history-sides';
-import { isUserHomePagePath, resolveUserHomeOwner, withOwnerBinding } from './user-home-access';
+import { isPreviousOwnersPage, isUserHomePagePath, resolveUserHomeOwner, withOwnerBinding } from './user-home-access';
 
 export { readPreparedPolicySnapshotRef as readPreparedPagePolicySnapshot } from './pointer-operation';
 
@@ -576,7 +576,11 @@ export async function writePageAccessPolicyCommand(crowi: Crowi, input: PageAcce
 
   // PUT validates its bindings before anything else is compared.
   let validated: Awaited<ReturnType<typeof validatePageAccessBindings>> | null = null;
-  const owner = action.kind === 'put' ? await resolveUserHomeOwner(crowi, evidence.path) : null;
+  let owner = action.kind === 'put' ? await resolveUserHomeOwner(crowi, evidence.path) : null;
+  if (owner) {
+    const governing = evidence.effectiveAccessPolicyId ? await readCurrentPolicy(crowi, evidence.effectiveAccessPolicyId) : null;
+    if (await isPreviousOwnersPage(crowi, { creator: evidence.creator, head: governing, ownerId: owner })) owner = null;
+  }
   const ownerHex = owner ? objectIdHex(owner) : undefined;
   if (action.kind === 'put') {
     validated = await validatePageAccessBindings(crowi, ownerHex ? withOwnerBinding(action.bindings, ownerHex) : action.bindings, { ownerId: ownerHex });

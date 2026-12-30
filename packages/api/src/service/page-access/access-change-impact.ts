@@ -56,7 +56,7 @@ import { anchorCandidatePaths, anchorCovers, isTopPagePath } from './anchor-reso
 import { composeWithDefault, followsDefaultOwnerOf, isFollowsDefaultHead } from './default-overlay';
 import { type BindingActor, evaluateBindingLevel } from './effective-binding-level';
 import { type BindingValidationErrorCode, checkPageAccessBindingShapes, MAX_BINDINGS_PER_POLICY, type UnvalidatedBinding } from './policy-bindings';
-import { isUserHomePagePath, resolveUserHomeOwner, withOwnerBinding } from './user-home-access';
+import { isPreviousOwnersPage, isUserHomePagePath, resolveUserHomeOwner, withOwnerBinding } from './user-home-access';
 
 /**
  * The evaluation of one permission-change command: what it would change (diff), who and what that reaches (impact),
@@ -1309,7 +1309,14 @@ async function capturePageStages(
   if (!governing) return { kind: 'target-unavailable' };
   const own = !!governing.anchorPageId?.equals(pageId);
   const marked = isFollowsDefaultHead(governing);
-  const homeOwner = await resolveUserHomeOwner(crowi, page.path);
+  let homeOwner = await resolveUserHomeOwner(crowi, page.path);
+  if (
+    homeOwner &&
+    intent.kind === 'page-policy.replace' &&
+    (await isPreviousOwnersPage(crowi, { creator: page.creator, head: governing, ownerId: homeOwner }))
+  ) {
+    homeOwner = null;
+  }
   let mode: EvidenceTarget['mode'];
   if (intent.kind === 'page-policy.replace') mode = !own ? 'install' : marked ? 'individualize' : 'replace';
   else if (!own || marked) mode = 'noop';

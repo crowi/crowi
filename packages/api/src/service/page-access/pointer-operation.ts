@@ -108,6 +108,7 @@ import {
   type PolicyPublisher,
   type UnvalidatedBinding,
   validatePageAccessBindings,
+  validateCopiedBindings,
   validateUserHomeBindings,
 } from './policy-bindings';
 import {
@@ -809,8 +810,10 @@ async function prepareSnapshot(exec: Execution): Promise<Step> {
   const { handle, intent } = exec;
   const publish = intent.publish;
   if (!publish || !intent.anchorPageId) return CONTINUE;
-  const validation =
-    intent.authorization === USER_HOME_AUTHORIZATION && publish.ownerId
+  // A move publishes a copy of what is stored; an install publishes what was asked for.
+  const validation = intent.extension
+    ? await validateCopiedBindings(handle.crowi, publish.bindings)
+    : intent.authorization === USER_HOME_AUTHORIZATION && publish.ownerId
       ? await validateUserHomeBindings(handle.crowi, publish.bindings, publish.ownerId)
       : await validatePageAccessBindings(handle.crowi, publish.bindings, { ownerId: publish.ownerId });
   if (validation.kind !== 'ok') return failBeforeMarkers(exec, 'validation-error');

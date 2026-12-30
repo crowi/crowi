@@ -77,7 +77,7 @@ export async function resolveUserHomeOwner(crowi: Crowi, path: string): Promise<
   const user = await readUserRow(crowi, { username: name, status: { $ne: STATUS_USER_DELETED } });
   if (!user) return null;
   const home = await readHomeRow(crowi, name);
-  if (!home || (home.redirectTo ?? null) !== null) return user._id;
+  if (!home) return user._id;
 
   let head: PolicySnapshotHead | null = null;
   if (isObjectId(home.effectiveAccessPolicyId)) {
@@ -93,6 +93,33 @@ export async function resolveUserHomeOwner(crowi: Crowi, path: string): Promise<
     if (!creator || creator.status === STATUS_USER_DELETED) return null;
   }
   return user._id;
+}
+
+/**
+ * Whether a Page under individual permissions is a previous owner's: a deleted user's username is free again, so without
+ * a user page to tell, the Page itself says whether the current owner may be given it. `head` is the policy that governs
+ * the Page, its own or an inherited one. A Page on the default (the root, or "follows the default", which names its owner
+ * by user id) is not individual and is never held back.
+ */
+export async function isPreviousOwnersPage(
+  crowi: Crowi,
+  input: { creator: Types.ObjectId | null; head: PolicySnapshotHead | null; ownerId: Types.ObjectId },
+): Promise<boolean> {
+  const { creator, head, ownerId } = input;
+  if (head && (!head.anchorPageId || isFollowsDefaultHead(head))) return false;
+  if (creator?.equals(ownerId)) return false;
+  if (!creator) return true;
+  const stored = head ? await readCurrentPolicyGrants(crowi, head) : [];
+  const others = stored.filter((b) => b.principalType === 'user' && b.principalId !== objectIdHex(ownerId)).map((b) => b.principalId);
+  const ids = [...new Set([objectIdHex(creator), ...others])];
+  const remaining = await guarded('user', () =>
+    crowi
+      .model('User')
+      .countDocuments({ _id: { $in: ids }, status: { $ne: STATUS_USER_DELETED } } as never)
+      .read('primary')
+      .exec(),
+  );
+  return remaining < ids.length;
 }
 
 /** `bindings` with the owner bound to `manage`: a lower entry of theirs is replaced, a missing one appended. */
@@ -233,7 +260,7 @@ async function addOwnerToAnchor(
   const ownerHex = objectIdHex(ownerId);
   if (hasOwnerManage(stored, ownerHex)) return DONE;
   const page = await loadRawPageVersionEvidence(crowi, anchor._id);
-  if (!page) return DONE;
+  if (!page || (await isPreviousOwnersPage(crowi, { creator: page.creator, head: anchor.head, ownerId }))) return DONE;
   const applied = await runUserHomePolicyEdit(crowi, {
     pageId: anchor._id,
     ownerId,

@@ -31,14 +31,8 @@ import {
 } from './anchor-resolver';
 import { followsDefaultOwnerOf, isFollowsDefaultHead } from './default-overlay';
 import { findOverlappingPendingTopology } from './pointer-operation';
-import {
-  type DestructiveReason,
-  destructiveConfirmationFor,
-  isLegacyPublicGrant,
-  type UnvalidatedBinding,
-  validatePageAccessBindings,
-} from './policy-bindings';
-import { resolveUserHomeOwner, userHomeNameOf, withOwnerBinding } from './user-home-access';
+import { type DestructiveReason, destructiveConfirmationFor, isLegacyPublicGrant, type UnvalidatedBinding, validateCopiedBindings } from './policy-bindings';
+import { isPreviousOwnersPage, resolveUserHomeOwner, userHomeNameOf, withOwnerBinding } from './user-home-access';
 
 /**
  * M: what a path operation would do, decided the same way for its preview and for its execute. A plan names the
@@ -113,8 +107,6 @@ export interface MovePlanPublish {
   bindings: UnvalidatedBinding[];
   /** The policy the root inherited the bindings from, at the revision they were copied from: the history entry's `before`. */
   source: { policyId: Types.ObjectId; headRevision: string | null };
-  /** The user whose `manage` the server keeps or adds, not held to the active-user check. */
-  ownerId?: string;
   /** The root's own policy is rewritten where it is: it moves no Page's pointer. */
   rewritesOwn?: true;
 }
@@ -972,18 +964,6 @@ async function authorizeModelMove(
   return { ok: true, gate: { destination } };
 }
 
-/**
- * The user page owner whose `manage` the copy holds on the server's account, so the active-user check skips them: the
- * range it lands in or the one it leaves, preferring the one that check would refuse.
- */
-async function serverKeptOwner(crowi: Crowi, candidates: Array<Types.ObjectId | null>): Promise<string | undefined> {
-  const owners = candidates.filter((owner): owner is Types.ObjectId => owner !== null);
-  if (owners.length === 0) return undefined;
-  const active = new Set((await findActiveUserIdsPrimary(crowi, { ids: owners, limit: owners.length })).map((id) => String(id)));
-  const kept = owners.find((owner) => !active.has(String(owner))) ?? owners[0];
-  return objectIdHex(kept);
-}
-
 async function buildModelPlan(
   crowi: Crowi,
   input: {
@@ -1076,16 +1056,19 @@ async function buildModelPlan(
         const bindings = effective ? await readVerifiedBindings(crowi, effective) : null;
         if (!effective || !bindings) return refuse({ status: 409, code: 'POLICY_UNUSABLE' });
         const retained = await readPolicyByScope(crowi, { kind: 'page', anchorPageId: root.page._id });
-        // Into a user page's range: the copy the Page keeps gives that range's owner `manage` too.
-        const landingOwner = await resolveUserHomeOwner(crowi, rootTo);
+        // Into a user page's range: the copy the Page keeps gives that range's owner `manage` too. Within one range
+        // nobody chose to give it, so a previous owner's Page stays as it was.
+        let landingOwner = await resolveUserHomeOwner(crowi, rootTo);
+        const within = userHomeNameOf(root.page.path) === userHomeNameOf(rootTo);
+        if (landingOwner && within && (await isPreviousOwnersPage(crowi, { creator: root.evidence.creator, head: effective, ownerId: landingOwner }))) {
+          landingOwner = null;
+        }
         const copied = bindings.map((b) => ({ principalType: b.principalType, principalId: b.principalId, level: b.level }));
-        const ownerId = await serverKeptOwner(crowi, [landingOwner, await resolveUserHomeOwner(crowi, root.page.path)]);
         publish = {
           retainedPolicyId: retained?._id ?? null,
           expectedHeadRevision: retained?.headRevision ?? null,
           bindings: landingOwner ? withOwnerBinding(copied, objectIdHex(landingOwner)) : copied,
           source: { policyId: effective._id, headRevision: effective.headRevision },
-          ...(ownerId ? { ownerId } : {}),
         };
         rootFinal = retained ? objectIdHex(retained._id) : null;
       }
@@ -1102,14 +1085,12 @@ async function buildModelPlan(
   if (rootAnchor && root && isFollowsDefaultHead(rootAnchor) && leaves) {
     const bindings = await readVerifiedBindings(crowi, rootAnchor);
     if (!bindings) return refuse({ status: 409, code: 'POLICY_UNUSABLE' });
-    const ownerId = followsDefaultOwnerOf(rootAnchor) ?? undefined;
     publish = {
       retainedPolicyId: rootAnchor._id,
       expectedHeadRevision: rootAnchor.headRevision,
       bindings: bindings.map((b) => ({ principalType: b.principalType, principalId: b.principalId, level: b.level })),
       source: { policyId: rootAnchor._id, headRevision: rootAnchor.headRevision },
       rewritesOwn: true,
-      ...(ownerId ? { ownerId } : {}),
     };
   }
 
@@ -1300,7 +1281,7 @@ async function buildModelPlan(
   if (pointerChanges) confirmation.scopeEffect = { digest: previewToken };
   if (publish && root) {
     // The same decision the execute's snapshot makes, over the same validated bindings and identity.
-    const validated = await validatePageAccessBindings(crowi, publish.bindings, { ownerId: publish.ownerId });
+    const validated = await validateCopiedBindings(crowi, publish.bindings);
     if (validated.kind === 'ok') {
       const destructive = await destructiveConfirmationFor(crowi, {
         policyId: publish.retainedPolicyId ?? new Types.ObjectId(),

@@ -4,12 +4,11 @@ import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
 import { type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope, swapHead } from 'src/models/page-access-policy';
 import { readEveryoneRole } from 'src/models/role';
 import { isPageReadableByEveryone } from 'src/plugin/plugin-context';
-import { getPageAuthorizationService, snapshotOfEvidence } from 'src/service/page-authorization';
+import { getPageAuthorizationService } from 'src/service/page-authorization';
 import {
   collectModelAuthorizationSets,
   decideByModel,
   describeModelPage,
-  loadRawPageVersionEvidence,
   resolveModelAccessContext,
   revalidateModelQueryHandle,
   setRequestAuthorityForTests,
@@ -35,7 +34,7 @@ import {
   withPointerGateHeld,
 } from 'src/test/authorization-fixtures';
 import { expireLease } from 'src/test/authorization-operation-fixtures';
-import { confirmationOf, planFor, readyPage, runHierarchyCommand } from 'src/test/hierarchy-fixtures';
+import { confirmationOf, planFor, rawStub, readyPage, runHierarchyCommand } from 'src/test/hierarchy-fixtures';
 import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
 import { crowi } from 'src/test/setup';
 import { newCaptureBudget } from './access-change-capture';
@@ -47,6 +46,7 @@ import { type PageAccessPolicyAction, readPageAccessPolicyState, readRemovalLand
 import { retireDisabledLinkClaimsUnder, retireRootLinkClaimsBefore } from './link-share';
 import { buildMovePreview, buildTrashPreview } from './move-preview';
 import { validatePageAccessBindings } from './policy-bindings';
+import { beginProtectedPageWrite, revalidateProtectedPageWrite } from './protected-page-write';
 import { buildRecoveryReport } from './recovery-inventory';
 import { ensureUserHomeAccess, resolveUserHomeOwner } from './user-home-access';
 
@@ -324,6 +324,100 @@ describe('a user always manages their user page and below', () => {
     expect(await ensureUserHomeAccess(crowi, username)).toEqual({ state: 'done' });
   });
 
+  /** Alice is deleted and a new account takes her username. */
+  async function succeedAlice(): Promise<User> {
+    const { username } = alice;
+    await collectionOf('users' as never).updateOne({ _id: alice._id }, { $set: { username: `gone-${username}`, status: 4 } });
+    const successor = await user();
+    await collectionOf('users' as never).updateOne({ _id: successor._id }, { $set: { username } });
+    return { _id: successor._id, username };
+  }
+
+  /** An individual policy anchored on a page of its own at `path`. */
+  async function anchorAt(path: string, bindings: ReturnType<typeof binding>[], creator?: Types.ObjectId) {
+    const head = await publishPolicy(crowi, bindings, { kind: 'page', anchorPageId: newId() });
+    const id = head.anchorPageId as Types.ObjectId;
+    await pageUnder(head, { _id: id, path, ...(creator ? { creator } : {}) });
+    return { id, head };
+  }
+
+  const storedOn = async (pageId: Types.ObjectId) => readCurrentPolicyGrants(crowi, await headOf(pageId));
+
+  it.each([
+    ['the deleted user created it and no user page is left', 'alice', false],
+    ['it has no creator', 'none', false],
+    ['someone else created it and the deleted user is bound on it', 'bob', true],
+  ] as const)("adds nothing to a previous owner's page: %s", async (_label, creator, deletedBound) => {
+    const bindings = [binding('user', bob._id, 'manage'), ...(deletedBound ? [binding('user', alice._id, 'edit')] : [])];
+    const path = `/user/${alice.username}/secret`;
+    const secret = await anchorAt(path, bindings, creator === 'alice' ? alice._id : creator === 'bob' ? bob._id : undefined);
+    const before = await storedOn(secret.id);
+    const successor = await succeedAlice();
+    const { home } = await homeFor(successor);
+
+    expect(await levelOf(successor, home)).toBe('manage');
+    expect(await levelOf(successor, secret.id)).toBe('none');
+    expect(await storedOn(secret.id)).toEqual(before);
+  });
+
+  it('still adds the owner to a page they created themselves, whoever else is bound on it', async () => {
+    const gone = await user();
+    await homeFor(alice);
+    const own = await anchorAt(`/user/${alice.username}/mine`, [binding('user', bob._id, 'manage'), binding('user', gone._id, 'read')], alice._id);
+    await collectionOf('users' as never).updateOne({ _id: gone._id }, { $set: { status: 4 } });
+
+    expect(await ensureUserHomeAccess(crowi, alice.username)).toEqual({ state: 'done' });
+    expect(await levelOf(alice, own.id)).toBe('manage');
+  });
+
+  it('has no owner for a range whose only user page is a stub the deleted user created', async () => {
+    await rawStub(`/user/${alice.username}`, '/elsewhere', { head: await rootHead(), creator: alice._id });
+    const successor = await succeedAlice();
+    expect(await resolveUserHomeOwner(crowi, `/user/${successor.username}/secret`)).toBeNull();
+  });
+
+  it("keeps the new owner out of a previous owner's page through a request, at the level a request names", async () => {
+    const secret = await anchorAt(`/user/${alice.username}/secret`, [binding('user', bob._id, 'manage')], alice._id);
+    const successor = await succeedAlice();
+    const put = async (bindings: ReturnType<typeof binding>[]) =>
+      command(bob, secret.id, {
+        kind: 'put',
+        bindings,
+        expectedRevision: (await headOf(secret.id)).headRevision as string,
+      } as PageAccessPolicyAction);
+
+    expect(await put([binding('user', bob._id, 'manage')])).toMatchObject({ outcome: 'applied' });
+    expect(await levelOf(successor, secret.id)).toBe('none');
+    expect(await put([binding('user', bob._id, 'manage'), binding('user', successor._id, 'read')])).toMatchObject({ outcome: 'applied' });
+    expect(await levelOf(successor, secret.id)).toBe('read');
+  });
+
+  it("keeps the new owner out of a previous owner's page through a proposal", async () => {
+    const secret = await anchorAt(`/user/${alice.username}/secret`, [binding('user', bob._id, 'manage')], alice._id);
+    const successor = await succeedAlice();
+    bypassPlanValidationGateForTests(true);
+    try {
+      const plan = await propose(principal(bob._id), replace(secret.id, [binding('user', bob._id, 'manage'), binding('role', await everyoneId(), 'read')]));
+      const reviewed = await review(principal(bob._id), plan);
+      await approve(principal(bob._id), plan, approvalBody(plan, reviewed), dispatcher());
+    } finally {
+      bypassPlanValidationGateForTests(false);
+      await clearCollections('accesschangeplans' as never);
+    }
+    expect(await storedOn(secret.id)).toHaveLength(2);
+    expect(await levelOf(successor, secret.id)).toBe('read');
+  });
+
+  it("keeps the new owner out when a page inheriting a previous owner's permissions gets its own", async () => {
+    const dir = await anchorAt(`/user/${alice.username}/dir`, [binding('user', bob._id, 'manage'), binding('user', alice._id, 'manage')], alice._id);
+    const secret = await pageUnder(dir.head, { path: `/user/${alice.username}/dir/secret`, creator: bob._id });
+    const successor = await succeedAlice();
+    await homeFor(successor);
+
+    expect(await individualize(bob, secret, [binding('user', bob._id, 'manage')])).toMatchObject({ outcome: 'applied' });
+    expect(await levelOf(successor, secret)).toBe('none');
+  });
+
   it('keeps the owner in an individual policy whatever the request says, and returns to following the default', async () => {
     const { home, child } = await homeFor(alice);
     const policy = await pointerOf(home);
@@ -388,7 +482,7 @@ describe('a user always manages their user page and below', () => {
       anchorPageId: newId(),
     });
     const anchorId = inner.anchorPageId as Types.ObjectId;
-    await pageUnder(inner, { _id: anchorId, path: `/user/${alice.username}/secret` });
+    await pageUnder(inner, { _id: anchorId, path: `/user/${alice.username}/secret`, creator: alice._id });
     expect(await ensureUserHomeAccess(crowi, alice.username)).toEqual({ state: 'done' });
     expect(await levelOf(alice, anchorId)).toBe('manage');
     expect(await levelOf(bob, anchorId)).toBe('manage');
@@ -570,15 +664,25 @@ describe('a user always manages their user page and below', () => {
 
   it('refuses a write accepted before the default was narrowed', async () => {
     const { child } = await homeFor(alice);
+    const begun = await beginProtectedPageWrite(crowi, { pageId: child, actorId: bob._id, requiredLevel: 'edit' });
+    if (begun.kind !== 'ok') throw new Error(begun.kind);
     const service = getPageAuthorizationService(crowi);
-    const evidence = (await loadRawPageVersionEvidence(crowi, child))!;
     const probe = service.createCollabAuthorizationProbe();
-    const before = await probe(snapshotOfEvidence(evidence), bob._id);
-    await setRoot([await everyoneAt('read')]);
-    const after = await probe(snapshotOfEvidence(evidence), bob._id);
-    expect(before.kind).toBe('versioned');
-    expect(before.kind === 'versioned' && after.kind === 'versioned' && JSON.stringify(before.vector) !== JSON.stringify(after.vector)).toBe(true);
-    expect(await levelOf(bob, child)).toBe('read');
+    // The default is narrowed after the decision was built and before the owners it rested on are read again.
+    const spy = jest.spyOn(service, 'createCollabAuthorizationProbe').mockImplementationOnce(() => async (page, actorId) => {
+      const probed = await probe(page, actorId);
+      await setRoot([await everyoneAt('read')]);
+      return probed;
+    });
+    const validated = await revalidateProtectedPageWrite(crowi, {
+      pageId: child,
+      actorId: bob._id,
+      requiredLevel: 'edit',
+      expectedVector: begun.expectedVector,
+      base: begun.base,
+    });
+    spy.mockRestore();
+    expect(validated).toMatchObject({ kind: 'denied' });
   });
 
   it('resolves 300 user pages with one head discovery, and reads no grant a second time', async () => {
@@ -723,6 +827,39 @@ describe('a user always manages their user page and below', () => {
       });
     });
 
+    it("keeps the new owner out of the copy a previous owner's page takes within the range", async () => {
+      const dirPath = `/user/${alice.username}/dir`;
+      const dirId = newId();
+      const inner = await publishPolicy(crowi, [binding('user', bob._id, 'manage'), binding('user', alice._id, 'manage')], {
+        kind: 'page',
+        anchorPageId: dirId,
+      });
+      const dir = (await readyPage(dirPath, alice, { head: inner }))._id as Types.ObjectId;
+      await collectionOf('pageaccesspolicies').updateOne({ _id: inner._id }, { $set: { anchorPageId: dir, scopeKey: `page:${hexOf(dir)}` } });
+      const from = `${dirPath}/notes`;
+      const child = (await readyPage(from, alice, { head: inner }))._id as Types.ObjectId;
+      const successor = await succeedAlice();
+      await homeFor(successor);
+
+      expect(await move('rename', bob, child, from, `/user/${successor.username}/moved`)).toMatchObject({ kind: 'completed' });
+      expect((await headOf(child)).anchorPageId?.equals(child)).toBe(true);
+      expect(await levelOf(successor, child)).toBe('none');
+    });
+
+    it('copies a suspended user and an inactive Role on the default when a page is moved out keeping its permissions', async () => {
+      const carol = await user();
+      const role = await makeRole(crowi);
+      const { child, from } = await readyHome();
+      await setRoot([await everyoneAt('edit'), binding('user', carol._id, 'manage'), binding('role', role, 'edit')]);
+      await collectionOf('users' as never).updateOne({ _id: carol._id }, { $set: { status: 3 } });
+      await collectionOf('roles' as never).updateOne({ _id: role }, { $set: { status: 'inactive' } });
+
+      expect(await move('rename', alice, child, from, `/taken-out-${hexOf(newId())}`)).toMatchObject({ kind: 'completed' });
+      expect(await readCurrentPolicyGrants(crowi, await headOf(child))).toHaveLength(4);
+      await collectionOf('users' as never).updateOne({ _id: carol._id }, { $set: { status: 2 } });
+      expect(await levelOf(carol, child)).toBe('manage');
+    });
+
     it('adds the owner to an inner anchor a move within the user page kept', async () => {
       const home = (await readyPage(`/user/${alice.username}`, alice, { head: await rootHead() }))._id as Types.ObjectId;
       expect(await ensureUserHomeAccess(crowi, alice.username)).toEqual({ state: 'done' });
@@ -742,18 +879,22 @@ describe('a user always manages their user page and below', () => {
   });
 
   it("trashes a deleted user's page as an individual policy holding what it decided", async () => {
-    const { home } = await homeFor(alice);
-    const username = alice.username;
-    await collectionOf('users' as never).updateOne({ _id: alice._id }, { $set: { username: `gone-${username}`, status: 4 } });
+    const home = (await readyPage(`/user/${alice.username}`, alice, { head: await rootHead() }))._id as Types.ObjectId;
+    expect(await ensureUserHomeAccess(crowi, alice.username)).toEqual({ state: 'done' });
+    const policy = await pointerOf(home);
+    await collectionOf('users' as never).updateOne({ _id: alice._id }, { $set: { username: `gone-${alice.username}`, status: 4 } });
     await collectionOf('users' as never).updateOne({ _id: bob._id }, { $set: { admin: true } });
     const account = (await crowi.model('User').findById(bob._id).exec())!;
-
     const built = await buildTrashPreview(crowi, { actor: account as never, pageId: home });
     if (!built.ok) throw new Error(JSON.stringify(built.refusal));
-    expect(built.plan.publish).toMatchObject({ rewritesOwn: true, ownerId: hexOf(alice._id) });
-    expect(built.plan.publish?.bindings).toContainEqual({ principalType: 'user', principalId: hexOf(alice._id), level: 'manage' });
-    expect(built.plan.publish?.bindings).toHaveLength(2);
+    expect(built.plan.publish).toMatchObject({ rewritesOwn: true });
     expect(built.plan.rule.movedTarget).toBeNull();
+
+    const request = { command: 'trash' as const, pageId: home, createRedirect: true, actor: bob, ...confirmationOf(built.plan) };
+    expect(await runHierarchyCommand(request)).toMatchObject({ kind: 'completed' });
+    expect(await pointerOf(home)).toBe(policy);
+    expect((await headOf(home)).headPrincipals).not.toContain('followsDefault');
+    expect(await readCurrentPolicyGrants(crowi, await headOf(home))).toHaveLength(2);
   });
 
   describe('permission change plans', () => {

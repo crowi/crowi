@@ -268,9 +268,15 @@ export async function validatePageAccessBindings(
 }
 
 /**
- * The producer for the server's own user-page writes: every binding already stored is kept as it is (a suspended user or
- * an inactive Role included), and only the shape is checked. The owner's `manage` must already be in `input`.
+ * The producer for a copy of bindings already stored: every one is kept as it is (a suspended user or an inactive Role
+ * included), and only the shape is checked.
  */
+export async function validateCopiedBindings(crowi: Crowi, input: readonly UnvalidatedBinding[]): Promise<ValidateBindingsResult> {
+  const shapes = checkPageAccessBindingShapes(input);
+  return shapes.kind === 'ok' ? acceptedBindings(crowi, shapes.candidates) : shapes;
+}
+
+/** The producer for the server's own user-page writes: a copy in which the owner's `manage` must already be. */
 export async function validateUserHomeBindings(crowi: Crowi, input: readonly UnvalidatedBinding[], ownerId: string): Promise<ValidateBindingsResult> {
   const shapes = checkPageAccessBindingShapes(input);
   if (shapes.kind !== 'ok') return shapes;
