@@ -1,5 +1,6 @@
 'use client';
 
+import type { ReactNode } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { isExplicitPermissionScope } from '@crowi/api-contract';
 import * as m from '@paraglide/messages.js';
@@ -27,6 +28,8 @@ interface ConsentCardProps {
   isApproving: boolean;
   onApprove: () => void;
   onDeny: () => void;
+  /** What to check before authorizing, shown right above the buttons. */
+  children?: ReactNode;
 }
 
 /**
@@ -34,7 +37,7 @@ interface ConsentCardProps {
  * all-or-nothing (PHASE3-Q8): the requested scopes are displayed for
  * transparency and the user either authorizes the whole set or cancels.
  */
-export function ConsentCard({ clientName, scopes, error, isApproving, onApprove, onDeny }: ConsentCardProps) {
+export function ConsentCard({ clientName, scopes, error, isApproving, onApprove, onDeny, children }: ConsentCardProps) {
   return (
     <Card className="w-full max-w-md">
       <CardHeader>
@@ -62,6 +65,8 @@ export function ConsentCard({ clientName, scopes, error, isApproving, onApprove,
             ))}
           </ul>
         </div>
+
+        {children}
 
         <div className="flex justify-end gap-2 pt-2">
           <Button type="button" variant="outline" onClick={onDeny} disabled={isApproving}>
