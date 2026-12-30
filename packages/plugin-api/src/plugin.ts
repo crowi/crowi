@@ -1,3 +1,4 @@
+import type { ImportCapability } from '@crowi/import-contract';
 import type { z } from 'zod/v3';
 import type { PluginContext } from './context';
 import type { PluginConfigVerificationOptions, PluginConfigVerificationResult, PluginConfigVerificationSnapshot } from './config-verification';
@@ -227,6 +228,14 @@ export interface CrowiPlugin {
    * admin readiness check, same as before this field existed.
    */
   readiness?: PluginReadinessDeclaration;
+
+  /**
+   * Makes this plugin a source for data import. Reading this property needs no
+   * boot: only the package is loaded, and `check` / `read` are called by the
+   * import preparation, never by the server. They must not depend on anything
+   * the `register*` hooks or `onInstall` set up.
+   */
+  importer?: ImportCapability;
 
   /** Storage driver registration. Called once at boot. */
   registerStorage?: (registry: StorageRegistry, ctx: PluginContext) => void;

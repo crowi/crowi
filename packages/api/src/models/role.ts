@@ -3,9 +3,9 @@ import { model, Schema, Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { isDuplicateKeyError } from 'src/util/map-duplicate-key-error';
 import {
-  type AuthorizationReadBudget,
   AuthorizationModelError,
   AuthorizationModelValidationError,
+  type AuthorizationReadBudget,
   applyReadBudget,
   assertRuntimeBrand,
   ensureCollectionAndIndexes,
@@ -16,16 +16,17 @@ import {
   resolveLimit,
 } from './authorization-model-support';
 import { readAuthorizationOperationPrimary } from './authorization-operation';
-import { objectIdHex, principalKeyOf } from './page-access-canonical';
+import { isLowercaseObjectIdHex, objectIdHex, principalKeyOf } from './page-access-canonical';
 import { readCurrentPolicyGrants } from './page-access-grant';
 import { readPolicyHeadsByPrincipals } from './page-access-policy';
+import { chunked } from './page-list-read-filter';
 import type { PagePermissionLevel } from './page-permission-level';
 import { hasRoleMembersPrimary } from './user-authorization-state';
 
 const MODULE = 'role';
 
 /** Active Roles are capped so the admin list and the evaluator's per-request Role reads stay bounded. */
-const MAX_ACTIVE_ROLES = 1024;
+export const MAX_ACTIVE_ROLES = 1024;
 const ROLE_PAGE_LIMIT = 256;
 
 /**
@@ -563,7 +564,8 @@ export async function readRoleDeactivationState(crowi: Crowi, roleId: Types.Obje
 export type RoleWriteValues = { displayName?: string; description?: string; color?: string | null; order?: number };
 
 export type ApplyRoleWriteInput =
-  | { action: 'create'; roleId: Types.ObjectId; values: RoleWriteValues & { displayName: string } }
+  // `stateRevision` and `createdAt` are the data import's planned values; an ordinary create issues its own.
+  | { action: 'create'; roleId: Types.ObjectId; values: RoleWriteValues & { displayName: string }; stateRevision?: Types.ObjectId; createdAt?: Date }
   | {
       action: 'update';
       roleId: Types.ObjectId;
@@ -636,10 +638,10 @@ async function applyRoleCreate(
         _id: intent.roleId,
         ...fields,
         status: 'active',
-        createdAt: new Date(),
+        createdAt: intent.createdAt ?? new Date(),
         adminWrite: { operationId, phase: 'applied', result },
         deactivatedByOperationId: null,
-        stateRevision: new Types.ObjectId(),
+        stateRevision: intent.stateRevision ?? new Types.ObjectId(),
       });
       return { kind: 'applied' as const, result: Object.freeze({ ...result }) };
     } catch (err) {
@@ -758,6 +760,62 @@ async function applyRoleExternalKeyReceipt(
   });
 }
 
+export type ImportRoleCreationRow = Readonly<{
+  normalizedName: string;
+  displayName: string;
+  description: string;
+  color: string | null;
+  order: number;
+  membership: string;
+  protected: boolean;
+  status: string;
+  createdAt: Date | null;
+  stateRevision: Types.ObjectId | null;
+  deactivatedByOperationId: Types.ObjectId | null;
+  adminWrite: Readonly<{ operationId: Types.ObjectId; phase: string }> | null;
+}>;
+
+/**
+ * What the data import judges a planned Role create against, from the primary: the row under the planned id, if any,
+ * and the three ordinary create refusals (reserved name, name in use, active-Role cap). Read-only.
+ */
+export async function readImportRoleCreation(
+  crowi: Crowi,
+  input: { roleId: Types.ObjectId; normalizedName: string },
+): Promise<{ row: ImportRoleCreationRow | null; reservedName: boolean; nameTaken: boolean; atCapacity: boolean }> {
+  return guarded(MODULE, async () => {
+    const Role = compileRole(crowi);
+    const row = await Role.findById(input.roleId).read('primary').lean<RoleRow | null>().exec();
+    const nameTaken = (await Role.exists({ normalizedName: input.normalizedName, _id: { $ne: input.roleId } }).read('primary')) != null;
+    const active = await Role.countDocuments({ status: 'active' }, { limit: MAX_ACTIVE_ROLES }).read('primary');
+    const adminWrite = row?.adminWrite ?? null;
+    return {
+      row: row
+        ? Object.freeze({
+            normalizedName: row.normalizedName,
+            displayName: row.displayName,
+            description: row.description ?? '',
+            color: row.color ?? null,
+            order: row.order ?? 0,
+            membership: row.membership,
+            protected: row.protected,
+            status: row.status,
+            createdAt: row.createdAt ?? null,
+            stateRevision: row.stateRevision ?? null,
+            deactivatedByOperationId: row.deactivatedByOperationId ?? null,
+            adminWrite:
+              isRecord(adminWrite) && isObjectId(adminWrite.operationId)
+                ? Object.freeze({ operationId: adminWrite.operationId, phase: String(adminWrite.phase) })
+                : null,
+          })
+        : null,
+      reservedName: isReservedNormalizedName(input.normalizedName),
+      nameTaken,
+      atCapacity: active >= MAX_ACTIVE_ROLES,
+    };
+  });
+}
+
 export type EnsureEveryoneRoleResult = { kind: 'inserted' | 'concurrent' | 'existing'; roleId: Types.ObjectId };
 
 interface EveryoneHealthRow {
@@ -777,6 +835,20 @@ function assertEveryoneHealthy(row: EveryoneHealthRow | null): asserts row is Ev
 }
 
 /**
+ * The row that claims to be `everyone`, from the primary. Looking up by name alone would treat a row whose name
+ * was damaged as absent and mint a second protected `everyone`; any row that carries an `everyone`-only marker is
+ * a candidate, and it must be exactly one.
+ */
+async function readEveryoneCandidate(crowi: Crowi): Promise<EveryoneHealthRow | null> {
+  const candidates = (await compileRole(crowi)
+    .collection.find({ $or: [{ normalizedName: 'everyone' }, { protected: true }, { membership: 'implicit-all' }] }, { readPreference: 'primary' })
+    .limit(2)
+    .toArray()) as EveryoneHealthRow[];
+  if (candidates.length > 1) throw new RoleHealthError('everyone-identity');
+  return candidates[0] ?? null;
+}
+
+/**
  * Boot-only, fixed-effect creation of the protected `everyone` Role. It takes no name,
  * metadata or status: the only effect a caller can select is convergence on the
  * canonical row. It never repairs a malformed row — it stops boot with a sanitized
@@ -786,18 +858,7 @@ function assertEveryoneHealthy(row: EveryoneHealthRow | null): asserts row is Ev
 export async function ensureEveryoneRoleAtBoot(crowi: Crowi): Promise<EnsureEveryoneRoleResult> {
   return guarded(MODULE, async () => {
     const collection = compileRole(crowi).collection;
-    // Looking up by name alone would treat a row whose name was damaged as absent and mint a second protected
-    // `everyone`; any row that carries an `everyone`-only marker is a candidate, and it must be exactly one.
-    const readRow = async (): Promise<EveryoneHealthRow | null> => {
-      const candidates = (await collection
-        .find({ $or: [{ normalizedName: 'everyone' }, { protected: true }, { membership: 'implicit-all' }] }, { readPreference: 'primary' })
-        .limit(2)
-        .toArray()) as EveryoneHealthRow[];
-      if (candidates.length > 1) throw new RoleHealthError('everyone-identity');
-      return candidates[0] ?? null;
-    };
-
-    const first = await readRow();
+    const first = await readEveryoneCandidate(crowi);
     if (first) {
       assertEveryoneHealthy(first);
       return { kind: 'existing' as const, roleId: first._id };
@@ -831,8 +892,96 @@ export async function ensureEveryoneRoleAtBoot(crowi: Crowi): Promise<EnsureEver
       kind = 'concurrent';
     }
 
-    const row = await readRow();
+    const row = await readEveryoneCandidate(crowi);
     assertEveryoneHealthy(row);
     return { kind, roleId: row._id };
   });
+}
+
+/** The healthy `everyone` Role's id, or `null` when it is missing or malformed. Read-only: nothing is repaired or created. */
+export async function readImportEveryoneHealth(crowi: Crowi): Promise<string | null> {
+  return guarded(MODULE, async () => {
+    try {
+      const row = await readEveryoneCandidate(crowi);
+      assertEveryoneHealthy(row);
+      return objectIdHex(row._id);
+    } catch (err) {
+      if (err instanceof RoleHealthError) return null;
+      throw err;
+    }
+  });
+}
+
+const IMPORT_QUERY_CHUNK = 200;
+
+/** A stored Role row an import cannot build on; a missing field and a wrong one are told apart per field. */
+function isDamagedRoleRow(row: Record<string, unknown>): boolean {
+  const { status, membership, displayName, normalizedName, description, color, order } = row;
+  if (status !== 'active' && status !== 'inactive') return true;
+  if (membership !== 'explicit' && membership !== 'implicit-all') return true;
+  if (typeof row.protected !== 'boolean') return true;
+  if (typeof displayName !== 'string' || typeof normalizedName !== 'string') return true;
+  if (description !== undefined && typeof description !== 'string') return true;
+  if (color !== undefined && color !== null && typeof color !== 'string') return true;
+  if (order !== undefined && !Number.isFinite(order)) return true;
+  return status === 'active' && normalizedName !== normalizeRoleName(displayName);
+}
+
+/**
+ * What a data import plan needs to know about the Roles already here: which planned ids and names are used, how
+ * many Roles are active, and which rows under the planned ids are damaged. `names` are normalized names.
+ */
+export async function readImportRolePlanFacts(
+  crowi: Crowi,
+  input: { ids: readonly string[]; names: readonly string[] },
+): Promise<{ occupiedIds: string[]; occupiedNormalizedNames: string[]; activeCount: number; invalidRoleIds: string[] }> {
+  if (!Array.isArray(input?.ids) || !input.ids.every(isLowercaseObjectIdHex))
+    throw new AuthorizationModelValidationError(MODULE, 'ids must be lowercase ObjectId hex strings');
+  if (!Array.isArray(input.names) || !input.names.every((name) => typeof name === 'string'))
+    throw new AuthorizationModelValidationError(MODULE, 'names must be strings');
+
+  return guarded(MODULE, async () => {
+    const Role = compileRole(crowi);
+    const occupiedIds: string[] = [];
+    const invalidRoleIds: string[] = [];
+    for (const ids of chunked([...new Set(input.ids)], IMPORT_QUERY_CHUNK)) {
+      const rows = await Role.find({ _id: { $in: ids } })
+        .read('primary')
+        .lean<(Record<string, unknown> & { _id: Types.ObjectId })[]>()
+        .exec();
+      for (const row of rows) {
+        occupiedIds.push(objectIdHex(row._id));
+        if (isDamagedRoleRow(row)) invalidRoleIds.push(objectIdHex(row._id));
+      }
+    }
+
+    const occupiedNames = new Set<string>();
+    for (const names of chunked([...new Set(input.names)], IMPORT_QUERY_CHUNK)) {
+      const rows = await Role.find({ normalizedName: { $in: names } })
+        .select('normalizedName')
+        .read('primary')
+        .lean<{ normalizedName: unknown }[]>()
+        .exec();
+      for (const row of rows) if (typeof row.normalizedName === 'string') occupiedNames.add(row.normalizedName);
+    }
+
+    const activeCount = await Role.countDocuments({ status: 'active' }).read('primary');
+    return {
+      occupiedIds: occupiedIds.sort(),
+      occupiedNormalizedNames: [...occupiedNames].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b))),
+      activeCount,
+      invalidRoleIds: invalidRoleIds.sort(),
+    };
+  });
+}
+
+/** How an imported display name reads as a Role name. Duplicates and the active-Role cap are not judged here. */
+export function normalizeImportRoleCandidate(displayName: string): { normalizedName: string; reserved: boolean; validPresentation: boolean } {
+  const normalizedName = normalizeRoleName(displayName);
+  const bytes = Buffer.byteLength(displayName, 'utf8');
+  return {
+    normalizedName,
+    reserved: isReservedNormalizedName(normalizedName),
+    validPresentation: bytes >= 1 && bytes <= 256 && !/[\p{Cc}\p{Cf}]/u.test(displayName),
+  };
 }

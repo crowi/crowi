@@ -14,6 +14,7 @@ import { resolveInteractiveSessionOutcome, signInSetupFlag } from 'src/auth/sign
 import type Crowi from 'src/crowi';
 import { canIssueTwoFactorChallenge, completeInteractiveAuth } from 'src/service/interactive-auth';
 import { createMailTokenUtil } from 'src/util/mail-token';
+import { isReservedAccountEmail } from 'src/util/reserved-account-email';
 
 import type { CrowiRouteApp } from '../app';
 
@@ -39,12 +40,12 @@ export const registerActivationRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
     .openapi(activationRoutes.validateActivationTokenRoute, async (c) => {
       const { token } = c.req.valid('query');
       const payload = mailTokenUtil.verifyMailToken(token, 'activate');
-      if (!payload) {
+      if (!payload || isReservedAccountEmail(payload.email)) {
         return c.json(INVALID_TOKEN_BODY, 401);
       }
       try {
         const user = await User.findById(payload.userId);
-        if (!user || (user.activationGeneration ?? 0) !== (payload.activationGeneration ?? 0)) {
+        if (!user || (user.activationGeneration ?? 0) !== (payload.activationGeneration ?? 0) || isReservedAccountEmail(user.email)) {
           return c.json(INVALID_TOKEN_BODY, 401);
         }
         return c.json({ ok: true as const }, 200);
@@ -59,7 +60,7 @@ export const registerActivationRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
 
       try {
         const payload = mailTokenUtil.verifyMailToken(token, 'activate');
-        if (!payload) {
+        if (!payload || isReservedAccountEmail(payload.email)) {
           return c.json(INVALID_TOKEN_BODY, 401);
         }
         // A link minted before the claim existed reads as generation 0, which is what existing accounts carry.
@@ -69,6 +70,8 @@ export const registerActivationRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         if (!user) {
           return c.json(USER_NO_LONGER_EXISTS_BODY, 404);
         }
+        // Before the already-completed answer, the second-factor challenge or a session.
+        if (isReservedAccountEmail(user.email)) return c.json(INVALID_TOKEN_BODY, 401);
 
         // Before the transition below, so a refused request leaves the account and the link untouched.
         const requestOrigin = requestOriginOf(c);

@@ -9,6 +9,7 @@ import Feed from './feed';
 import FeedDelivery from './feed-delivery';
 import FeedNotification from './feed-notification';
 import FeedNotificationPref from './feed-notification-pref';
+import ImportRun from './import-run';
 import MigrationApplication from './migration-application';
 import Notification from './notification';
 import OAuthAuthorizationCode from './oauth-authorization-code';
@@ -67,6 +68,7 @@ export default {
   FeedDelivery,
   Config,
   MigrationApplication,
+  ImportRun,
   PluginRenderCache,
   PageYjsUpdate,
   PersonalAccessToken,

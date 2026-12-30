@@ -1,5 +1,6 @@
-import { Types } from 'mongoose';
+import mongoose, { Types } from 'mongoose';
 import { CREATION_MARKER_KIND, creationInternalPath } from 'src/models/access-components';
+import * as pageModel from 'src/models/page';
 import type { LowercaseObjectIdHex } from 'src/models/page-access-canonical';
 import * as policyModel from 'src/models/page-access-policy';
 import { type PolicySnapshotHead, readPolicyByScope } from 'src/models/page-access-policy';
@@ -14,15 +15,19 @@ import {
   collectionOf,
   createConfirmedSnapshot,
   hexOf,
+  insertRawPage,
   makeUser,
   newId,
   pageUnder,
   publishPolicy,
   resetNonRootPolicies,
 } from 'src/test/authorization-fixtures';
+import { IMPORTED_BODY, type PlanOptions, planImport } from 'src/test/import-creation-fixtures';
 import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
-import { crowi } from 'src/test/setup';
+import { app, crowi } from 'src/test/setup';
+import { authHeaders, createTestUser } from 'src/test/test-helpers';
 import { projectPageForSearch } from 'src/util/page-search-projection';
+import request from 'supertest';
 import { createAdminAuthorizationDispatcher } from './admin-operations';
 import { type PageAccessPolicyAction, readPageAccessPolicyState, writePageAccessPolicyCommand } from './anchor-ops';
 import * as anchorResolver from './anchor-resolver';
@@ -36,8 +41,10 @@ import {
   finishHierarchyCreation,
   listPreparedCreations,
   prepareHierarchyCreation,
+  type ReservedCreation,
   sweepHierarchyCreations,
 } from './hierarchy-creation';
+import * as importCreation from './import-creation';
 import { validatePageAccessBindings } from './policy-bindings';
 import * as protectedWrite from './protected-page-write';
 import { buildRecoveryReport } from './recovery-inventory';
@@ -808,5 +815,619 @@ describe('closedで公開がpublication site writer経由、profile keyの完全
     expect(await finish(unknown)).toEqual({ kind: 'pending', pageId: unknown, code: 'indeterminate' });
     for (const id of [conflicted, denied, raced, unknown]) expect((await pages().findOne({ _id: id }))?.creationReceipt?.state).toBe('prepared');
     expect((await finish(unknown)).kind).toBe('created');
+  });
+});
+
+describe('hierarchy creation with reserved ids and dates', () => {
+  let actor: { _id: Types.ObjectId };
+  let other: { _id: Types.ObjectId };
+
+  beforeEach(async () => {
+    actor = await makeUser(crowi);
+    other = await makeUser(crowi);
+    await enableArmsForTest('page-marker-producers');
+  });
+
+  afterEach(async () => {
+    setRequestAuthorityForTests(crowi, null);
+    await resetArmsForTest();
+    await clearCollections('pages', 'authorizationoperations');
+    await resetNonRootPolicies();
+  });
+
+  const revisions = () => crowi.model('Revision').collection;
+
+  const reservation = (over: Partial<ReservedCreation> = {}): ReservedCreation => ({
+    pageId: newId(),
+    creationId: newId(),
+    seedRevisionId: newId(),
+    seedStageId: newId(),
+    createdAt: new Date('2020-01-02T03:04:05.000Z'),
+    updatedAt: new Date('2021-06-07T08:09:10.000Z'),
+    lastUpdateUser: other._id,
+    ...over,
+  });
+
+  async function prepare(
+    requestedPath: string,
+    reserved: ReservedCreation | undefined,
+    options: { actorId?: Types.ObjectId; insert?: (doc: Record<string, unknown>) => Promise<void> } = {},
+  ) {
+    const actorId = options.actorId ?? actor._id;
+    const user = await userDoc(actorId);
+    return prepareHierarchyCreation(crowi, {
+      context: { kind: 'user', actorId, command: 'pages.create' },
+      requestedPath,
+      bodyDigest: bodyDigestOf('x'),
+      initial: { grant: GRANT_PUBLIC, grantedUsers: [actorId], status: 'published', creator: actorId, contentType: 'markdown', format: 'markdown' },
+      prepareSeed: async ({ pageId, revisionId }) => {
+        const seed = await crowi.model('Revision').prepareRevision({ _id: pageId, path: requestedPath } as never, 'x', user, { format: 'markdown' });
+        seed._id = revisionId;
+        return seed;
+      },
+      insert:
+        options.insert ??
+        (async (doc) => {
+          await pages().insertOne(doc as never);
+        }),
+      reserved,
+    });
+  }
+
+  const conflict = { code: 'page-write-conflict' };
+
+  it('puts the reserved ids, dates and last updater on the Page, its receipt and its staged seed, and publishes it', async () => {
+    const reserved = reservation();
+    expect(await prepare('/reserved/one', reserved)).toEqual({ kind: 'prepared', pageId: reserved.pageId, reused: false });
+
+    const row = await pages().findOne({ _id: reserved.pageId });
+    expect(row).toMatchObject({
+      path: creationInternalPath(reserved.pageId),
+      createdAt: reserved.createdAt,
+      updatedAt: reserved.updatedAt,
+      lastUpdateUser: reserved.lastUpdateUser,
+      creator: actor._id,
+    });
+    expect(row?.creationReceipt).toMatchObject({
+      creationId: reserved.creationId,
+      seedRevisionId: reserved.seedRevisionId,
+      seedStageId: reserved.seedStageId,
+    });
+    expect(row?.accessPolicyTransition?.operationId).toEqual(reserved.creationId);
+    const seed = await staging.loadStagedCreationSeed(crowi, { revisionId: reserved.seedRevisionId, pageId: reserved.pageId, stageId: reserved.seedStageId });
+    expect(seed.kind).toBe('ok');
+
+    expect((await finishHierarchyCreation(crowi, { pageId: reserved.pageId, requester: { kind: 'internal' } })).kind).toBe('created');
+  });
+
+  it('writes nothing for an actor without EDIT, whatever was reserved', async () => {
+    setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+    const anchorId = newId();
+    const head = await publishPolicy(crowi, [binding('user', actor._id, 'manage')], { kind: 'page', anchorPageId: anchorId });
+    await pageUnder(head, { _id: anchorId, path: '/reserved/anchor' });
+    const before = [await pages().countDocuments({}), await revisions().countDocuments({})];
+
+    expect(await prepare('/reserved/anchor/child', reservation(), { actorId: other._id })).toMatchObject({ kind: 'denied' });
+    expect([await pages().countDocuments({}), await revisions().countDocuments({})]).toEqual(before);
+  });
+
+  it('reuses its own prepared Page and refuses any other holder of the identity or of the reserved id', async () => {
+    const reserved = reservation();
+    await prepare('/reserved/reuse', reserved);
+    const staged = await revisions().countDocuments({});
+
+    expect(await prepare('/reserved/reuse', reserved)).toEqual({ kind: 'prepared', pageId: reserved.pageId, reused: true });
+    const another = reservation();
+    await expect(prepare('/reserved/reuse', another)).rejects.toMatchObject(conflict);
+    expect(await pages().countDocuments({ _id: another.pageId })).toBe(0);
+
+    const published = await create('/reserved/taken', actor._id);
+    const afterTaken = await revisions().countDocuments({});
+    await expect(prepare('/reserved/fresh', reservation({ pageId: published._id }))).rejects.toMatchObject(conflict);
+    expect(await revisions().countDocuments({})).toBe(afterTaken);
+    expect(afterTaken).toBe(staged + 1);
+
+    await finishHierarchyCreation(crowi, { pageId: reserved.pageId, requester: { kind: 'internal' } });
+    await expect(prepare('/reserved/reuse', reserved)).rejects.toMatchObject(conflict);
+    expect(await revisions().countDocuments({})).toBe(afterTaken);
+  });
+
+  it('refuses a row that took the reserved id or the identity between the check and the insert', async () => {
+    const reserved = reservation();
+    let inserts = 0;
+    await expect(
+      prepare('/reserved/race-id', reserved, {
+        insert: async (doc) => {
+          inserts += 1;
+          await pages().insertOne({ _id: reserved.pageId, path: '/reserved/occupant' });
+          await pages().insertOne(doc as never);
+        },
+      }),
+    ).rejects.toMatchObject(conflict);
+    expect(inserts).toBe(1);
+
+    await expect(
+      prepare('/reserved/race-identity', reservation(), {
+        insert: async (doc) => {
+          await prepare('/reserved/race-identity', undefined);
+          await pages().insertOne(doc as never);
+        },
+      }),
+    ).rejects.toMatchObject(conflict);
+
+    const own = reservation();
+    const result = await prepare('/reserved/race-own', own, {
+      insert: async (doc) => {
+        await pages().insertOne(doc as never);
+        await pages().insertOne(doc as never);
+      },
+    });
+    expect(result).toEqual({ kind: 'prepared', pageId: own.pageId, reused: true });
+  });
+});
+
+describe("a data import's creation", () => {
+  let creator: { _id: Types.ObjectId };
+  let reader: { _id: Types.ObjectId };
+
+  const revisions = () => crowi.model('Revision').collection;
+  const plan = (path: string, options: Partial<PlanOptions> = {}) => planImport({ path, creatorId: creator._id, ...options });
+  const rowOf = async (pageId: Types.ObjectId) => {
+    const row = await pages().findOne({ _id: pageId });
+    if (!row) throw new Error('row missing');
+    return row;
+  };
+  /** Nothing but the hidden row: no path, pointer or policy of its own, and its seed still staged. */
+  async function expectUnpublished(pageId: Types.ObjectId, path: string) {
+    const row = await rowOf(pageId);
+    expect({
+      path: row.path,
+      state: row.creationReceipt?.state,
+      revision: row.revision ?? null,
+      currentRevision: row.currentRevision ?? null,
+      pointer: row.effectiveAccessPolicyId,
+    }).toEqual({ path: creationInternalPath(pageId), state: 'prepared', revision: null, currentRevision: null, pointer: null });
+    expect(await pages().countDocuments({ path })).toBe(0);
+  }
+  async function prepared(path: string, options: Partial<PlanOptions> = {}) {
+    const planned = await plan(path, options);
+    expect(await planned.prepare()).toEqual({ kind: 'prepared', pageId: planned.pageId, reused: false });
+    if (planned.values.policy.kind === 'own') expect((await planned.genesis()).kind).toBe('ready');
+    return planned;
+  }
+  /** Replace the publication's compare-and-set: `apply` says whether the write lands before its answer is lost. */
+  function loseThePublication(apply: boolean, onLost: () => void = () => undefined) {
+    const prototype = mongoose.mongo.Collection.prototype;
+    const original = prototype.updateOne;
+    return jest.spyOn(prototype, 'updateOne').mockImplementation(async function (this: typeof prototype, ...args: Parameters<typeof original>) {
+      const update = args[1] as { $set?: Record<string, unknown> };
+      if (this.collectionName !== 'pages' || update.$set?.['creationReceipt.state'] !== 'published') return original.apply(this, args);
+      if (apply) await original.apply(this, args);
+      onLost();
+      throw new Error('lost');
+    } as typeof original);
+  }
+
+  beforeAll(async () => {
+    creator = await makeUser(crowi);
+    reader = await makeUser(crowi);
+  });
+
+  beforeEach(async () => {
+    setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+    await enableArmsForTest('page-marker-producers');
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await crowi.drainSideEffects();
+    setRequestAuthorityForTests(crowi, null);
+    await resetArmsForTest();
+    await clearCollections('pages', 'authorizationoperations');
+    await collectionOf('pointeroperationgates' as never).deleteMany({});
+    await revisions().deleteMany({});
+    await resetNonRootPolicies();
+  });
+
+  it.each(['inherit', 'own'] as const)('publishes path, seed pointer, final policy and receipt in one write (%s)', async (kind) => {
+    const author = await makeUser(crowi);
+    const path = `/i/${kind}`;
+    const planned = await prepared(path, {
+      authorId: author._id,
+      dateKnown: kind === 'inherit',
+      ...(kind === 'own' ? { own: [binding('user', reader._id, 'manage')] } : {}),
+    });
+    await expectUnpublished(planned.pageId, path);
+    const inserted = await rowOf(planned.pageId);
+    expect({
+      grant: inserted.grant,
+      grantedUsers: inserted.grantedUsers,
+      status: inserted.status,
+      creator: String(inserted.creator),
+      lastUpdateUser: String(inserted.lastUpdateUser),
+      createdAt: inserted.createdAt.toISOString(),
+      updatedAt: inserted.updatedAt.toISOString(),
+    }).toEqual({
+      grant: GRANT_PUBLIC,
+      grantedUsers: [],
+      status: 'published',
+      creator: String(creator._id),
+      lastUpdateUser: String(author._id),
+      createdAt: planned.values.createdAt,
+      updatedAt: planned.values.seedCreatedAt,
+    });
+    const seed = await revisions().findOne({ _id: new Types.ObjectId(planned.values.seedRevisionId) });
+    const written = Object.keys(seed ?? {}).filter((field) => field !== '__v');
+    const plannedFields = [
+      '_id',
+      'authorizationStage',
+      'author',
+      'body',
+      'contentType',
+      'createdAt',
+      'format',
+      'meta',
+      'page',
+      'parentRevisionId',
+      'path',
+      'type',
+    ];
+    expect(written.sort()).toEqual([...plannedFields, ...(kind === 'own' ? ['dateKnown'] : [])].sort());
+    expect({ parent: seed?.parentRevisionId, at: seed?.createdAt.toISOString(), owner: String(seed?.authorizationStage?.importCreationId) }).toEqual({
+      parent: null,
+      at: planned.values.seedCreatedAt,
+      owner: planned.values.creationId,
+    });
+
+    const events: unknown[] = [];
+    const onCreate = () => events.push('create');
+    crowi.event('Page').on('create', onCreate);
+    const writes = jest.spyOn(mongoose.mongo.Collection.prototype, 'updateOne');
+    try {
+      expect(await planned.publish()).toEqual({ kind: 'published', pageId: planned.pageId });
+    } finally {
+      crowi.event('Page').removeListener('create', onCreate);
+    }
+    const publications = writes.mock.calls.filter(([, update]) => (update as { $set?: Record<string, unknown> }).$set?.['creationReceipt.state']);
+    expect(publications).toHaveLength(1);
+    expect(events).toEqual([]);
+    expect(planned.confirmPublication).toHaveBeenCalledTimes(1);
+
+    const row = await rowOf(planned.pageId);
+    const scopePolicy = planned.values.policy.kind === 'own' ? planned.values.policy.allocation.policyId : planned.values.parentScope.policyId;
+    expect({
+      path: row.path,
+      authorizationPath: row.authorizationPath,
+      revision: String(row.revision),
+      currentRevision: row.currentRevision,
+      pointer: String(row.effectiveAccessPolicyId),
+      state: row.creationReceipt?.state,
+      marker: row.accessPolicyTransition,
+      generation: row.accessGeneration,
+      lastUpdateUser: String(row.lastUpdateUser),
+      updatedAt: row.updatedAt.toISOString(),
+      sequence: row.historySequence ?? null,
+    }).toEqual({
+      path,
+      authorizationPath: path,
+      revision: planned.values.seedRevisionId,
+      currentRevision: null,
+      pointer: scopePolicy,
+      state: 'published',
+      marker: null,
+      generation: 1,
+      lastUpdateUser: String(author._id),
+      updatedAt: planned.values.seedCreatedAt,
+      sequence: null,
+    });
+    const published = await revisions().findOne({ _id: row.revision });
+    expect({ staged: published?.authorizationStage ?? null, sequence: published?.historySequence ?? null }).toEqual({ staged: null, sequence: null });
+    // The same context replayed reports the publication that already happened.
+    expect(await planned.publish()).toEqual({ kind: 'published', pageId: planned.pageId });
+  });
+
+  it('reuses its own prepared row and refuses every other holder of the reserved id', async () => {
+    const planned = await prepared('/i/reuse');
+    expect(await planned.prepare()).toEqual({ kind: 'prepared', pageId: planned.pageId, reused: true });
+    const other = await plan('/i/reuse-other');
+    await insertRawPage({ _id: other.pageId, path: '/i/taken' });
+    await expect(other.prepare()).rejects.toThrow(protectedWrite.ProtectedPageWriteConflictError);
+    expect(await revisions().countDocuments({ _id: new Types.ObjectId(other.values.seedRevisionId) })).toBe(0);
+  });
+
+  it('refuses a forged, foreign or contradicting context and writes nothing', async () => {
+    const planned = await plan('/i/context');
+    const issue = (values: unknown) =>
+      importCreation.issueImportCreationContext(crowi, {
+        values: values as never,
+        assertLive: planned.assertLive,
+        confirmPublication: planned.confirmPublication,
+      });
+    const { values } = planned;
+    for (const patch of [
+      { pageId: 'A'.repeat(24) },
+      { createdAt: '2019-04-05T06:07:08Z' },
+      { requestedPath: 'i/context' },
+      { policy: { kind: 'inherit', scope: { ...values.parentScope, authorizationEpoch: values.parentScope.authorizationEpoch + 1 } } },
+    ]) {
+      expect(() => issue({ ...values, ...patch })).toThrow(importCreation.ImportCreationContextError);
+    }
+    expect(() => importCreation.readImportCreationContext(crowi, Object.freeze({}) as never)).toThrow(importCreation.ImportCreationContextError);
+    expect(() => importCreation.readImportCreationContext(crowi, { ...planned.context })).toThrow(importCreation.ImportCreationContextError);
+    expect(() => importCreation.readImportCreationContext({} as never, planned.context)).toThrow(importCreation.ImportCreationContextError);
+
+    const Page = crowi.model('Page');
+    for (const patch of [{ revisionId: String(newId()) }, { path: '/i/elsewhere' }, { authorId: String(reader._id) }, { createdAt: values.createdAt }]) {
+      await expect(Page.prepareImportedPageCreation(planned.context, { ...planned.prepared, ...patch })).rejects.toThrow(
+        importCreation.ImportCreationContextError,
+      );
+    }
+    expect(await pages().countDocuments({})).toBe(0);
+    expect(await revisions().countDocuments({})).toBe(0);
+  });
+
+  it('prepares only the path and the ids its context names', async () => {
+    const planned = await plan('/i/exact');
+    const inner = jest.spyOn(hierarchyModule, 'prepareHierarchyCreation');
+    expect((await planned.prepare()).kind).toBe('prepared');
+    const [, input] = inner.mock.calls[0];
+    await clearCollections('pages');
+    await revisions().deleteMany({});
+    for (const patch of [
+      { requestedPath: '/i/other' },
+      { reserved: { ...input.reserved, pageId: newId() } },
+      { reserved: { ...input.reserved, seedStageId: newId() } },
+    ]) {
+      await expect(prepareHierarchyCreation(crowi, { ...input, ...patch } as typeof input)).rejects.toThrow(importCreation.ImportCreationContextError);
+    }
+    expect(await pages().countDocuments({})).toBe(0);
+    expect(await revisions().countDocuments({})).toBe(0);
+  });
+
+  it('does not prepare under a parent scope that is no longer the planned one', async () => {
+    const planned = await plan('/i/moved/child');
+    const head = await publishPolicy(crowi, [binding('user', creator._id, 'manage')], { kind: 'page', anchorPageId: newId() });
+    await pageUnder(head, { _id: head.anchorPageId as Types.ObjectId, path: '/i/moved' });
+    expect(await planned.prepare()).toEqual({ kind: 'denied', decision: 'deny-hidden' });
+    expect(await revisions().countDocuments({})).toBe(0);
+  });
+
+  it('publishes nothing when the scope moved, the gate is held, the row was fenced or the path is taken', async () => {
+    const scoped = await prepared('/i/scope/child');
+    const head = await publishPolicy(crowi, [binding('user', creator._id, 'manage')], { kind: 'page', anchorPageId: newId() });
+    await pageUnder(head, { _id: head.anchorPageId as Types.ObjectId, path: '/i/scope' });
+    expect(await scoped.publish()).toEqual({ kind: 'scope-changed', pageId: scoped.pageId });
+    await expectUnpublished(scoped.pageId, '/i/scope/child');
+
+    const gated = await prepared('/i/gated');
+    const holder = newId();
+    const acquired = await acquirePointerOperationGate(crowi, { operationId: holder });
+    if (acquired.kind !== 'acquired') throw new Error('gate busy');
+    expect(await gated.publish()).toEqual({ kind: 'pending', pageId: gated.pageId, code: 'gate-busy' });
+    await releasePointerOperationGate(crowi, { operationId: holder, epoch: acquired.epoch });
+    await expectUnpublished(gated.pageId, '/i/gated');
+
+    // A topology fences the row after its generation was captured: that attempt misses, and the next one recaptures.
+    const fenced = await prepared('/i/fenced');
+    fenced.confirmPublication.mockImplementationOnce(async () => {
+      await fenceProvisionalCreation(crowi, { pageId: fenced.pageId, operationId: newId() });
+      return true;
+    });
+    expect(await fenced.publish()).toEqual({ kind: 'published', pageId: fenced.pageId });
+    expect(fenced.confirmPublication).toHaveBeenCalledTimes(2);
+    expect((await rowOf(fenced.pageId)).accessGeneration).toBe(2);
+
+    const taken = await prepared('/i/taken');
+    await insertRawPage({ path: '/i/taken' });
+    expect(await taken.publish()).toEqual({ kind: 'path-conflict', pageId: taken.pageId });
+    expect((await rowOf(taken.pageId)).creationReceipt?.state).toBe('prepared');
+  });
+
+  it('publishes nothing when the confirmation refuses or either check throws, and the same values resume it', async () => {
+    const planned = await prepared('/i/checks');
+    planned.confirmPublication.mockResolvedValueOnce(false);
+    expect(await planned.publish()).toEqual({ kind: 'denied', pageId: planned.pageId, decision: 'deny-hidden' });
+    await expectUnpublished(planned.pageId, '/i/checks');
+
+    // Whatever the caller's check throws reaches the caller as it is, even a type the publication would otherwise retry.
+    for (const [check, thrown] of [
+      [planned.confirmPublication, new protectedWrite.ProtectedPageWriteConflictError({ code: 'page-write-conflict' })],
+      [planned.assertLive, new Error('step lost')],
+    ] as const) {
+      check.mockRejectedValueOnce(thrown);
+      await expect(planned.publish()).rejects.toBe(thrown);
+      await expectUnpublished(planned.pageId, '/i/checks');
+    }
+    expect(await planned.publish()).toEqual({ kind: 'published', pageId: planned.pageId });
+  });
+
+  it('is either wholly published or wholly unpublished around the compare-and-set', async () => {
+    // The write is lost before it lands: every attempt misses, and nothing is visible.
+    const before = await prepared('/i/lost/before');
+    const lost = loseThePublication(false);
+    expect(await before.publish()).toEqual({ kind: 'pending', pageId: before.pageId, code: 'contended' });
+    lost.mockRestore();
+    await expectUnpublished(before.pageId, '/i/lost/before');
+    expect(await before.publish()).toEqual({ kind: 'published', pageId: before.pageId });
+
+    // The answer is lost after the write landed: the readback finds it published.
+    const after = await prepared('/i/lost/after');
+    loseThePublication(true);
+    expect(await after.publish()).toEqual({ kind: 'published', pageId: after.pageId });
+    expect((await rowOf(after.pageId)).path).toBe('/i/lost/after');
+    jest.restoreAllMocks();
+
+    // The readback fails too: the outcome is unknown to the caller, and the row is one of the two whole states.
+    for (const applied of [false, true]) {
+      const path = `/i/unknown/${applied}`;
+      const planned = await prepared(path);
+      loseThePublication(applied, () => jest.spyOn(pageModel, 'readRawPageRowForAuthorization').mockRejectedValueOnce(new Error('down')));
+      expect(await planned.publish()).toEqual({ kind: 'pending', pageId: planned.pageId, code: 'indeterminate' });
+      jest.restoreAllMocks();
+      if (applied) {
+        const row = await rowOf(planned.pageId);
+        expect({ path: row.path, state: row.creationReceipt?.state, revision: String(row.revision) }).toEqual({
+          path,
+          state: 'published',
+          revision: planned.values.seedRevisionId,
+        });
+      } else {
+        await expectUnpublished(planned.pageId, path);
+      }
+      expect(await planned.publish()).toEqual({ kind: 'published', pageId: planned.pageId });
+    }
+  });
+
+  it('keeps the publication when its stage cannot be cleared, and the stage sweep leaves an import stage alone', async () => {
+    const planned = await prepared('/i/stage');
+    const sweepStages = () => staging.sweepStagedRevisions(crowi, { after: null, batchSize: 10 });
+    const issue = { code: 'import-stage-pending', pageId: String(planned.pageId), revisionId: planned.values.seedRevisionId };
+    expect(await sweepStages()).toMatchObject({ published: 0, issues: [issue] });
+    jest.spyOn(staging, 'publishProtectedRevision').mockResolvedValue({ kind: 'recovery-required', code: 'primary-unreadable' } as never);
+    expect(await planned.publish()).toEqual({ kind: 'published', pageId: planned.pageId });
+    jest.restoreAllMocks();
+    expect(await sweepStages()).toMatchObject({ published: 0, issues: [issue] });
+    const row = await rowOf(planned.pageId);
+    expect({ path: row.path, sequence: row.historySequence ?? null }).toEqual({ path: '/i/stage', sequence: null });
+    expect((await revisions().findOne({ _id: row.revision }))?.authorizationStage).toBeDefined();
+  });
+
+  it('is resumed, cancelled and swept by nobody but its import', async () => {
+    const planned = await prepared('/i/held', { own: [binding('user', reader._id, 'manage')] });
+    for (const requester of [{ kind: 'author', actorId: creator._id }, { kind: 'admin' }, { kind: 'internal' }] as const) {
+      expect(await finishHierarchyCreation(crowi, { pageId: planned.pageId, requester })).toEqual({ kind: 'not-found' });
+      expect(await cancelHierarchyCreation(crowi, { pageId: planned.pageId, requester })).toEqual({ kind: 'not-found' });
+    }
+    const asImport = { kind: 'import', importContext: planned.context } as const;
+    expect(await cancelHierarchyCreation(crowi, { pageId: planned.pageId, requester: asImport })).toEqual({ kind: 'not-found' });
+    // Another step's context does not drive this row either.
+    const other = await plan('/i/held');
+    expect(await finishHierarchyCreation(crowi, { pageId: planned.pageId, requester: { kind: 'import', importContext: other.context } })).toEqual({
+      kind: 'not-found',
+    });
+    // Neither does a context of the same step whose policy or dates are not the ones it was prepared with.
+    const { values } = planned;
+    for (const patch of [{ policy: { kind: 'inherit', scope: values.parentScope } }, { seedCreatedAt: '2030-01-02T03:04:05.006Z' }] as const) {
+      const { assertLive, confirmPublication } = planned;
+      const importContext = importCreation.issueImportCreationContext(crowi, { values: { ...values, ...patch }, assertLive, confirmPublication });
+      expect(await finishHierarchyCreation(crowi, { pageId: planned.pageId, requester: { kind: 'import', importContext } })).toEqual({ kind: 'not-found' });
+    }
+    expect(await sweepHierarchyCreations(crowi, { after: null })).toEqual({
+      published: 0,
+      issues: [{ code: 'creation-import-unpublished', pageId: String(planned.pageId) }],
+      next: null,
+    });
+    await expectUnpublished(planned.pageId, '/i/held');
+  });
+
+  it('cannot be read or changed by its creator, another user or an administrator before it is published', async () => {
+    const tokens = await Promise.all(
+      (['creator', 'stranger', 'admin'] as const).map((name) =>
+        createTestUser({ name: `Held ${name}`, username: `held${name}`, email: `held-${name}@example.com`, admin: name === 'admin' }),
+      ),
+    );
+    const [owner, , admin] = tokens;
+    const planned = await planImport({ path: '/i/http/page', creatorId: owner.user._id });
+    await planned.prepare();
+    const pageId = String(planned.pageId);
+    const internalPath = creationInternalPath(planned.pageId);
+    const neverLeaks = (body: unknown) => {
+      const text = JSON.stringify(body);
+      expect(text).not.toContain(IMPORTED_BODY);
+      expect(text).not.toContain('/i/http/page');
+    };
+    for (const { accessToken } of tokens) {
+      const headers = authHeaders(accessToken);
+      for (const query of [{ page_id: pageId }, { path: '/i/http/page' }, { path: internalPath }]) {
+        const view = await request(app).get('/api/pages').query(query).set(headers);
+        expect(view.status).toBeGreaterThanOrEqual(400);
+        expect(JSON.stringify(view.body)).not.toContain(IMPORTED_BODY);
+      }
+      for (const url of ['/api/pages/list', '/api/pages/children']) {
+        for (const path of ['/i/http/', '/', '/_crowi-internal/creation/']) {
+          const listed = await request(app).get(url).query({ path }).set(headers);
+          neverLeaks(listed.body);
+          expect(JSON.stringify(listed.body)).not.toContain(pageId);
+        }
+      }
+      const found = await request(app).get('/api/search').query({ q: 'zanzibar' }).set(headers);
+      neverLeaks(found.body);
+      expect(JSON.stringify(found.body)).not.toContain(pageId);
+      const links = await request(app).get('/api/backlinks').query({ page_id: pageId }).set(headers);
+      expect(links.status).toBe(404);
+      neverLeaks(links.body);
+      for (const url of [`/api/pages/${pageId}/revisions`, `/api/pages/revisions/${planned.values.seedRevisionId}`, `/api/pages/${pageId}/history`]) {
+        const history = await request(app).get(url).set(headers);
+        expect(history.status).toBeGreaterThanOrEqual(400);
+        neverLeaks(history.body);
+      }
+      for (const change of [
+        request(app).put('/api/pages').send({ page_id: pageId, body: 'changed', revision_id: planned.values.seedRevisionId }),
+        request(app).delete('/api/pages').send({ page_id: pageId }),
+        request(app).post('/api/pages/rename').send({ page_id: pageId, new_path: '/i/http/renamed' }),
+        request(app).post(`/api/pages/${pageId}/creation/resume`),
+        request(app).delete(`/api/pages/${pageId}/creation`),
+      ]) {
+        const refused = await change.set({ ...headers, 'idempotency-key': String(newId()) });
+        // A refusal about the Page, not about the shape of the request.
+        expect([403, 404, 409]).toContain(refused.status);
+      }
+    }
+    const adminHeaders = authHeaders(admin.accessToken);
+    expect((await request(app).post(`/api/admin/access/creations/${pageId}/resume`).set(adminHeaders)).status).toBe(404);
+    expect((await request(app).delete(`/api/admin/access/creations/${pageId}`).set(adminHeaders)).status).toBe(404);
+    const report = await request(app).get('/api/admin/access/recovery').set(adminHeaders);
+    expect(report.status).toBe(200);
+    expect(report.body.categories['pending-creation'].items).toEqual([
+      expect.objectContaining({ pageId, code: 'creation-import-unpublished', repairActions: [], repairAvailable: false }),
+    ]);
+    neverLeaks(report.body);
+    const swept = await request(app).post('/api/admin/access/recovery/sweep').set(adminHeaders).send({});
+    expect(swept.status).toBe(200);
+    expect(JSON.stringify(swept.body)).toContain('creation-import-unpublished');
+    expect(JSON.stringify(swept.body)).toContain('import-stage-pending');
+    await expectUnpublished(planned.pageId, '/i/http/page');
+    expect((await revisions().findOne({ page: planned.pageId }))?.authorizationStage).toBeDefined();
+
+    // The same routes reach the Page once it is published, so the refusals above were not vacuous.
+    expect((await planned.publish()).kind).toBe('published');
+    const view = await request(app).get('/api/pages').query({ page_id: pageId }).set(authHeaders(owner.accessToken));
+    expect(view.status).toBe(200);
+    expect(JSON.stringify(view.body)).toContain(IMPORTED_BODY);
+    for (const [url, query] of [
+      ['/api/search', { q: 'zanzibar' }],
+      ['/api/pages/list', { path: '/i/http/' }],
+    ] as const) {
+      expect(JSON.stringify((await request(app).get(url).query(query).set(authHeaders(owner.accessToken))).body)).toContain(pageId);
+    }
+  });
+
+  it('shows and changes the own policy of an unpublished Page for neither its grantee nor an administrator', async () => {
+    const [grantee, admin] = await Promise.all(
+      (['grantee', 'admin'] as const).map((name) =>
+        createTestUser({ name: `Policy ${name}`, username: `policy${name}`, email: `policy-${name}@example.com`, admin: name === 'admin' }),
+      ),
+    );
+    const planned = await prepared('/i/http/own', { creatorId: grantee.user._id, own: [binding('user', grantee.user._id, 'manage')] });
+    if (planned.values.policy.kind !== 'own') throw new Error('own plan');
+    const { policyId, headRevision } = planned.values.policy.allocation;
+    const url = `/api/pages/${String(planned.pageId)}/access/policy`;
+
+    for (const { accessToken } of [grantee, admin]) {
+      const headers = authHeaders(accessToken);
+      const read = await request(app).get(url).set(headers);
+      expect(read.status).toBe(404);
+      expect(JSON.stringify(read.body)).not.toContain(policyId);
+      const write = await request(app)
+        .put(url)
+        .set({ ...headers, 'idempotency-key': String(newId()) })
+        .send({ expectedRevision: headRevision, bindings: [{ principalType: 'user', principalId: String(admin.user._id), level: 'manage' }] });
+      expect(write.status).toBe(404);
+    }
+    expect((await readPolicyByScope(crowi, { kind: 'page', anchorPageId: planned.pageId }))?.headRevision).toBe(headRevision);
+
+    // The same route answers once the Page is published.
+    expect((await planned.publish()).kind).toBe('published');
+    expect((await request(app).get(url).set(authHeaders(grantee.accessToken))).status).toBe(200);
   });
 });

@@ -3,8 +3,11 @@ import { maxLevel, type PagePermissionLevel } from 'src/models/page-permission-l
 
 /** The facts about one actor that decide a level under a policy's bindings. Every ID is a lowercase ObjectId hex. */
 export interface BindingActor {
-  /** The actor's user ID. */
-  readonly userId: string;
+  /**
+   * The actor's user ID. `null` is only for a hypothetical subject that names no real User (one holding `everyone`
+   * alone): no exact user binding matches it, so passing it for a real User would ignore a binding that denies them.
+   */
+  readonly userId: string | null;
   /** Active Role IDs the actor holds, including the `everyone` Role. */
   readonly roleIds: ReadonlySet<string>;
   /** IDs of the Pages the actor has claimed through a link. */

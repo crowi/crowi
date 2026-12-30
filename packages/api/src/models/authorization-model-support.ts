@@ -186,7 +186,7 @@ export interface IndexableModel {
 }
 
 /** Whether some catalog index carries the expected key spec AND options; other same-key indexes do not count against it. */
-const hasExpectedIndex = (catalog: readonly CatalogIndex[], spec: ExpectedIndex): boolean =>
+export const hasExpectedIndex = (catalog: readonly CatalogIndex[], spec: ExpectedIndex): boolean =>
   catalog.some((idx) => sameKey(idx.key, spec.key) && sameOptions(idx, spec));
 
 async function readCatalog(model: IndexableModel): Promise<CatalogIndex[]> {
@@ -335,13 +335,13 @@ export interface RelationWriteCollection {
 export async function writeRelationRow(
   collection: RelationWriteCollection,
   identity: { first: [string, unknown]; userId: unknown },
-  input: { present: boolean; generation: number },
+  input: { present: boolean; generation: number; createdAt?: Date },
 ): Promise<'applied' | 'generation-noop'> {
   const [firstField, firstValue] = identity.first;
   const filter = { [firstField]: firstValue, userId: identity.userId, actorGeneration: { $lt: input.generation } };
   const update = {
     $set: { present: input.present, actorGeneration: input.generation },
-    $setOnInsert: { [firstField]: firstValue, userId: identity.userId, createdAt: new Date() },
+    $setOnInsert: { [firstField]: firstValue, userId: identity.userId, createdAt: input.createdAt ?? new Date() },
   };
   try {
     const result = await collection.updateOne(filter, update, { upsert: true });

@@ -49,6 +49,7 @@ export interface StageProtectedRevisionInput {
   identity: RevisionStageAttemptIdentity;
   pageId: Types.ObjectId;
   accessVectorDigest: string;
+  importCreationId?: Types.ObjectId;
 }
 
 /**
@@ -58,7 +59,12 @@ export interface StageProtectedRevisionInput {
  */
 export async function stageProtectedRevision(crowi: Crowi, input: StageProtectedRevisionInput): Promise<RevisionStageBoundaryOutcome> {
   if (!input.revision._id.equals(input.identity.revisionId)) return { kind: 'recovery-required', code: 'corrupt-evidence' };
-  input.revision.authorizationStage = { id: input.identity.stageId, pageId: input.pageId, accessVectorDigest: input.accessVectorDigest };
+  input.revision.authorizationStage = {
+    id: input.identity.stageId,
+    pageId: input.pageId,
+    accessVectorDigest: input.accessVectorDigest,
+    ...(input.importCreationId ? { importCreationId: input.importCreationId } : {}),
+  };
   const Revision = crowi.model('Revision');
   try {
     await input.revision.validate();
@@ -202,7 +208,7 @@ export async function classifyPageCasReadback(crowi: Crowi, input: PageCasReadba
 
 export type RevisionSweepCursorAfter = { pageId: Types.ObjectId; revisionId: Types.ObjectId };
 
-export type RevisionSweepIssue = { code: 'stage-corrupt' | 'stage-conflict'; pageId?: string; revisionId?: string };
+export type RevisionSweepIssue = { code: 'stage-corrupt' | 'stage-conflict' | 'import-stage-pending'; pageId?: string; revisionId?: string };
 
 export interface SweepStagedRevisionsResult {
   published: number;
@@ -245,6 +251,11 @@ export async function sweepStagedRevisions(
     const revisionId = row._id.toHexString();
     if (stage.kind !== 'ok' || !isObjectId(row.page) || !row.page.equals(stage.stage.pageId)) {
       result.issues.push({ code: 'stage-corrupt', revisionId });
+      continue;
+    }
+    // A data import's seed is the import's own to publish: neither published nor removed here, published or not.
+    if (stage.stage.importCreationId !== undefined) {
+      result.issues.push({ code: 'import-stage-pending', pageId: stage.stage.pageId.toHexString(), revisionId });
       continue;
     }
     let evidence: PageVersionEvidence | null;

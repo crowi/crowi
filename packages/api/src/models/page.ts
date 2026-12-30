@@ -6,6 +6,9 @@ import { Document, Model, model, Schema, Types } from 'mongoose';
 import { ArtifactInternalError } from 'src/artifact/ingest';
 import Crowi from 'src/crowi';
 import { getActivationSnapshot } from 'src/service/page-access/activation-snapshot';
+import type { PreparedImportedRevision } from 'src/service/import/body-preparation';
+import type { PrepareHierarchyCreationResult } from 'src/service/page-access/hierarchy-creation';
+import type { ImportCreationContext } from 'src/service/page-access/import-creation';
 import type { PageContentCommandId } from 'src/service/page-access/page-write-registry';
 import type { ProtectedWriteBaseEvidence } from 'src/service/page-access/protected-page-write';
 import { findReachableRevision, populateCanonicalRevisions } from 'src/service/page-access/revision-reachability';
@@ -21,7 +24,7 @@ import type { PageListReadScope } from 'src/service/page-list-read-scope';
 import { PAGE_LIST_PAGE_SELECT, PAGE_LIST_REVISION_SELECT } from 'src/util/page-list-projection';
 import { escapeRegExp } from 'src/util/regex';
 import { type CreationReceipt, creationReceiptSchema, nullOrValue, type PageAccessTransition, pageAccessTransitionSchema } from './access-components';
-import { AuthorizationModelOperationalError, ensureCollectionAndIndexes, guarded } from './authorization-model-support';
+import { AuthorizationModelOperationalError, canonicalJson, ensureCollectionAndIndexes, guarded, sha256Hex } from './authorization-model-support';
 // Split into their own leaf module (feature-page-history-phase1-model) so
 // `page-history-event.ts` can depend on `GRANTS` without a page.ts <->
 // page-history-event.ts import cycle — see `page-grants.ts`'s doc comment
@@ -475,6 +478,8 @@ export interface PageModel extends Model<PageDocument> {
   /** The Page an accepted content write returns: its base row, the exact command set it sent and the Revision it saved. */
   snapshotCommittedWrite(committed: CommittedContentPointerWrite): Promise<PageDocument>;
   createPage(path: string, body: string, user: UserDocument | null, options: CreatePageOptions): Promise<PageDocument>;
+  /** A data import's creation: inserted at its internal path under the plan's own ids; its publication is a later step. */
+  prepareImportedPageCreation(context: ImportCreationContext, prepared: PreparedImportedRevision): Promise<PrepareHierarchyCreationResult>;
   createDraftPage(path: string, initialBody: string, user: UserDocument): Promise<CreateDraftPageResult>;
   updatePage(context: PageContentWriteContext, body: string, user: UserDocument, options?: UpdatePageOptions): Promise<PageDocument>;
   completelyDeletePage(pageData: PageDocument, user: UserDocument | null | undefined, options: PageRemovalInvalidationOption): Promise<PageDocument>;
@@ -1313,6 +1318,7 @@ export default (crowi: Crowi) => {
   const loadWriteService = () => import('src/service/page-authorization-write');
   const loadProtectedWrite = () => import('src/service/page-access/protected-page-write');
   const loadHierarchyCreation = () => import('src/service/page-access/hierarchy-creation');
+  const loadImportCreation = () => import('src/service/page-access/import-creation');
 
   /** Decide a Page this module just fetched, as the snapshot it was fetched as, for an authenticated reader. */
   async function authorizeFetchedPage(
@@ -2173,6 +2179,64 @@ export default (crowi: Crowi) => {
     return seed;
   }
 
+  /** The seed of an imported Page: exactly the planned fields, so the import's Revision holds nothing it did not fix. */
+  async function makeImportedRevisionDocument(pageId: Types.ObjectId, prepared: PreparedImportedRevision): Promise<RevisionDocument> {
+    const Revision = crowi.model('Revision');
+    const seed = new Revision({
+      _id: new Types.ObjectId(prepared.revisionId),
+      page: pageId,
+      path: prepared.path,
+      body: prepared.body,
+      format: prepared.format,
+      contentType: prepared.contentType,
+      type: prepared.type,
+      author: new Types.ObjectId(prepared.authorId),
+      createdAt: new Date(prepared.createdAt),
+      // Only an unknown date is stored.
+      ...(prepared.dateKnown ? {} : { dateKnown: false }),
+      parentRevisionId: null,
+      meta: prepared.meta,
+    });
+    await seed.validate();
+    return seed;
+  }
+
+  pageSchema.statics.prepareImportedPageCreation = async function (context: ImportCreationContext, prepared: PreparedImportedRevision) {
+    const { readImportCreationContext, ImportCreationContextError } = await loadImportCreation();
+    const { values } = readImportCreationContext(crowi, context);
+    if (
+      prepared.revisionId !== values.seedRevisionId ||
+      prepared.path !== values.requestedPath ||
+      prepared.authorId !== values.authorId ||
+      prepared.createdAt !== values.seedCreatedAt
+    ) {
+      throw new ImportCreationContextError();
+    }
+    const hierarchy = await loadHierarchyCreation();
+    const creator = new Types.ObjectId(values.creatorId);
+    const insertImported = ownedByStatic((doc: Record<string, unknown>) => Page.create(doc) as unknown as Promise<PageDocument>);
+    return hierarchy.prepareHierarchyCreation(crowi, {
+      context: { kind: 'import', command: 'import.page.create', importContext: context },
+      requestedPath: values.requestedPath,
+      bodyDigest: hierarchy.bodyDigestOf(prepared.body),
+      importSeed: { metaDigest: sha256Hex(canonicalJson(prepared.meta)), dateKnown: prepared.dateKnown },
+      initial: { grant: GRANT_PUBLIC, grantedUsers: [], status: STATUS_PUBLISHED, creator, contentType: prepared.contentType, format: prepared.format },
+      reserved: {
+        pageId: new Types.ObjectId(values.pageId),
+        creationId: new Types.ObjectId(values.creationId),
+        seedRevisionId: new Types.ObjectId(values.seedRevisionId),
+        seedStageId: new Types.ObjectId(values.seedStageId),
+        createdAt: new Date(values.createdAt),
+        updatedAt: new Date(values.seedCreatedAt),
+        lastUpdateUser: new Types.ObjectId(values.authorId),
+      },
+      prepareSeed: (ids) => makeImportedRevisionDocument(ids.pageId, prepared),
+      insert: async (doc) => {
+        await insertImported(doc);
+      },
+    });
+  };
+
   /**
    * RFC-0004 — create the caller's draft at `path`: a typed insert (status draft, public grant, the creator as
    * the only listed user) and its seed. A seed that definitely did not land reports `not-applied`, and only then
@@ -2676,4 +2740,15 @@ export interface PageModelReadView {
   findPageByPath(path: string): Promise<PageDocumentReadView>;
   normalizePath(path: string): string;
   getUserPagePath(user: UserDocument): string;
+}
+
+/** Prepare a data import's Page. The static is reached on the registered Model, which a model-authority boot does not close. */
+export async function prepareImportedPageCreation(
+  crowi: Crowi,
+  context: ImportCreationContext,
+  prepared: PreparedImportedRevision,
+): Promise<PrepareHierarchyCreationResult> {
+  const { readImportCreationContext } = await import('src/service/page-access/import-creation');
+  readImportCreationContext(crowi, context);
+  return model<PageDocument, PageModel>('Page').prepareImportedPageCreation(context, prepared);
 }

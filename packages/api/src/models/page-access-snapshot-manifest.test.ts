@@ -6,6 +6,7 @@ import { readSnapshotGrants, upsertSnapshotGrants } from './page-access-grant';
 import {
   claimSnapshotManifest,
   completeSnapshotManifest,
+  readOccupiedImportManifestIds,
   readSnapshotManifest,
   type SnapshotManifestClaim,
   type SnapshotManifestClaimInput,
@@ -165,6 +166,26 @@ describe('PageAccessSnapshotManifest', () => {
     expect(readPreferenceMode(recorded.records[0])).toBe('primary');
   });
 
+  it('creates the manifest under a named _id and resumes only the same one', async () => {
+    const manifestId = newId();
+    const named = inputFor(bindingsOf(['read']), { manifestId });
+    await claimed(named);
+    await claimed(named);
+    expect(await readSnapshotManifest(crowi, named)).toMatchObject({ manifestId });
+
+    expect(await claimSnapshotManifest(crowi, { ...named, manifestId: newId() })).toEqual({ kind: 'conflict', reason: 'different-id' });
+    // Another snapshot holding the requested `_id` is the same refusal, and nothing is created for this one.
+    const taken = inputFor(bindingsOf(['read']), { manifestId });
+    expect(await claimSnapshotManifest(crowi, taken)).toEqual({ kind: 'conflict', reason: 'different-id' });
+    expect(await readSnapshotManifest(crowi, taken)).toBeNull();
+    expect(await grants().countDocuments({})).toBe(0);
+
+    const assigned = inputFor(bindingsOf(['read']));
+    await claimed(assigned);
+    const row = await manifests().findOne({ policyId: assigned.policyId });
+    expect((await readSnapshotManifest(crowi, assigned))?.manifestId).toEqual(row?._id);
+  });
+
   it('keeps a complete manifest immutable outside the claim and complete protocol', async () => {
     const bindings = bindingsOf(['read']);
     const claim = await claimed(inputFor(bindings));
@@ -176,11 +197,22 @@ describe('PageAccessSnapshotManifest', () => {
       'claimSnapshotManifest',
       'completeSnapshotManifest',
       'ensurePageAccessSnapshotManifestIndexes',
+      'readOccupiedImportManifestIds',
       'readSnapshotManifest',
       'readSnapshotManifests',
       'scanSnapshotManifests',
     ]);
     expect((await manifests().findOne({ policyId: claim.policyId }))?.state).toBe('complete');
+  });
+
+  it('reports which of the asked ids already name a manifest, past one chunk and with duplicates once', async () => {
+    const ids = Array.from({ length: 450 }, () => newId());
+    const used = [ids[0], ids[210], ids[449]];
+    await manifests().insertMany(used.map((_id) => ({ _id, policyId: newId(), policyRevision: hexOf(newId()) })));
+
+    expect(await readOccupiedImportManifestIds(crowi, [...ids, ids[0]])).toEqual(used.map(hexOf).sort());
+    expect(await readOccupiedImportManifestIds(crowi, [])).toEqual([]);
+    await expect(readOccupiedImportManifestIds(crowi, ['secret-id' as never])).rejects.toMatchObject({ code: 'validation-failed' });
   });
 });
 

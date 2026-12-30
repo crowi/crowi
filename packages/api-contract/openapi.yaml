@@ -1570,6 +1570,10 @@ components:
                     - createdAt
                 createdAt:
                   type: string
+                dateKnown:
+                  type: boolean
+                  enum:
+                    - false
                 meta:
                   type: object
                   properties:
@@ -2009,6 +2013,10 @@ components:
                 - createdAt
             createdAt:
               type: string
+            dateKnown:
+              type: boolean
+              enum:
+                - false
             meta:
               type: object
               properties:
@@ -2417,6 +2425,10 @@ components:
             - createdAt
         createdAt:
           type: string
+        dateKnown:
+          type: boolean
+          enum:
+            - false
         meta:
           type: object
           properties:
@@ -2800,6 +2812,10 @@ components:
                           - createdAt
                       createdAt:
                         type: string
+                      dateKnown:
+                        type: boolean
+                        enum:
+                          - false
                       rendererVersion:
                         type: string
                       parentRevisionId:
@@ -3182,6 +3198,10 @@ components:
                         - createdAt
                     createdAt:
                       type: string
+                    dateKnown:
+                      type: boolean
+                      enum:
+                        - false
                     meta:
                       type: object
                       properties:
@@ -3604,6 +3624,10 @@ components:
                         - createdAt
                     createdAt:
                       type: string
+                    dateKnown:
+                      type: boolean
+                      enum:
+                        - false
                     meta:
                       type: object
                       properties:
@@ -4039,6 +4063,10 @@ components:
                     - createdAt
                 createdAt:
                   type: string
+                dateKnown:
+                  type: boolean
+                  enum:
+                    - false
                 meta:
                   type: object
                   properties:
@@ -4597,6 +4625,10 @@ components:
                           - createdAt
                       createdAt:
                         type: string
+                      dateKnown:
+                        type: boolean
+                        enum:
+                          - false
                       rendererVersion:
                         type: string
                       parentRevisionId:
@@ -5254,6 +5286,10 @@ components:
                 type: string
               createdAt:
                 type: string
+              dateKnown:
+                type: boolean
+                enum:
+                  - false
               author:
                 type: object
                 properties:
@@ -5496,6 +5532,10 @@ components:
                       type: string
                     createdAt:
                       type: string
+                    dateKnown:
+                      type: boolean
+                      enum:
+                        - false
                     author:
                       type: object
                       properties:
@@ -5986,6 +6026,14 @@ components:
                   - enabled
                   - passkeyCount
                   - backupCodesSaved
+              imported:
+                type: boolean
+                enum:
+                  - true
+              hasPlaceholderEmail:
+                type: boolean
+                enum:
+                  - true
             required:
               - _id
               - username
@@ -7490,7 +7538,9 @@ components:
         at:
           type: string
         actorId:
-          type: string
+          type:
+            - string
+            - 'null'
           pattern: ^[0-9a-f]{24}$
         kind:
           type: string
@@ -7511,6 +7561,8 @@ components:
             - link-claim.add
             - link-claim.remove
             - link-share.regenerate
+            - user.import
+            - page.import
         target:
           type: object
           properties:
@@ -15422,6 +15474,10 @@ components:
                           - createdAt
                       createdAt:
                         type: string
+                      dateKnown:
+                        type: boolean
+                        enum:
+                          - false
                       rendererVersion:
                         type: string
                       parentRevisionId:
@@ -17601,6 +17657,10 @@ components:
             - content_revision
         revisionId:
           type: string
+        dateKnown:
+          type: boolean
+          enum:
+            - false
         savedBy:
           type:
             - object
@@ -22302,6 +22362,10 @@ paths:
                                     - createdAt
                                 createdAt:
                                   type: string
+                                dateKnown:
+                                  type: boolean
+                                  enum:
+                                    - false
                                 rendererVersion:
                                   type: string
                                 parentRevisionId:
@@ -28648,6 +28712,10 @@ paths:
                                     - createdAt
                                 createdAt:
                                   type: string
+                                dateKnown:
+                                  type: boolean
+                                  enum:
+                                    - false
                                 rendererVersion:
                                   type: string
                                 parentRevisionId:
@@ -29016,6 +29084,10 @@ paths:
                                         - createdAt
                                     createdAt:
                                       type: string
+                                    dateKnown:
+                                      type: boolean
+                                      enum:
+                                        - false
                                     rendererVersion:
                                       type: string
                                     parentRevisionId:
@@ -29582,6 +29654,10 @@ paths:
                                         - createdAt
                                     createdAt:
                                       type: string
+                                    dateKnown:
+                                      type: boolean
+                                      enum:
+                                        - false
                                     rendererVersion:
                                       type: string
                                     parentRevisionId:
@@ -30160,6 +30236,10 @@ paths:
                                     - createdAt
                                 createdAt:
                                   type: string
+                                dateKnown:
+                                  type: boolean
+                                  enum:
+                                    - false
                                 rendererVersion:
                                   type: string
                                 parentRevisionId:
@@ -30685,6 +30765,10 @@ paths:
                                     - createdAt
                                 createdAt:
                                   type: string
+                                dateKnown:
+                                  type: boolean
+                                  enum:
+                                    - false
                                 rendererVersion:
                                   type: string
                                 parentRevisionId:
@@ -31525,6 +31609,10 @@ paths:
                                       - createdAt
                                   createdAt:
                                     type: string
+                                  dateKnown:
+                                    type: boolean
+                                    enum:
+                                      - false
                                   rendererVersion:
                                     type: string
                                   parentRevisionId:
@@ -32151,6 +32239,10 @@ paths:
                                         - createdAt
                                     createdAt:
                                       type: string
+                                    dateKnown:
+                                      type: boolean
+                                      enum:
+                                        - false
                                     rendererVersion:
                                       type: string
                                     parentRevisionId:
@@ -33502,6 +33594,10 @@ paths:
                             - pat
                         createdAt:
                           type: string
+                        dateKnown:
+                          type: boolean
+                          enum:
+                            - false
                         contentType:
                           type: string
                           enum:
@@ -33675,6 +33771,10 @@ paths:
                             - createdAt
                         createdAt:
                           type: string
+                        dateKnown:
+                          type: boolean
+                          enum:
+                            - false
                         meta:
                           type: object
                           properties:
@@ -33990,6 +34090,10 @@ paths:
                           - createdAt
                       createdAt:
                         type: string
+                      dateKnown:
+                        type: boolean
+                        enum:
+                          - false
                       meta:
                         type: object
                         properties:
@@ -34631,6 +34735,10 @@ paths:
                               - createdAt
                           createdAt:
                             type: string
+                          dateKnown:
+                            type: boolean
+                            enum:
+                              - false
                           meta:
                             type: object
                             properties:
@@ -35193,6 +35301,10 @@ paths:
                                       - createdAt
                                   createdAt:
                                     type: string
+                                  dateKnown:
+                                    type: boolean
+                                    enum:
+                                      - false
                                   meta:
                                     type: object
                                     properties:
@@ -35941,6 +36053,10 @@ paths:
                                   - createdAt
                               createdAt:
                                 type: string
+                              dateKnown:
+                                type: boolean
+                                enum:
+                                  - false
                               meta:
                                 type: object
                                 properties:
@@ -36854,6 +36970,10 @@ paths:
                                   - createdAt
                               createdAt:
                                 type: string
+                              dateKnown:
+                                type: boolean
+                                enum:
+                                  - false
                               meta:
                                 type: object
                                 properties:
@@ -38199,6 +38319,10 @@ paths:
                                     - createdAt
                                 createdAt:
                                   type: string
+                                dateKnown:
+                                  type: boolean
+                                  enum:
+                                    - false
                                 rendererVersion:
                                   type: string
                                 parentRevisionId:
@@ -38582,6 +38706,10 @@ paths:
                                   - createdAt
                               createdAt:
                                 type: string
+                              dateKnown:
+                                type: boolean
+                                enum:
+                                  - false
                               meta:
                                 type: object
                                 properties:
@@ -39004,6 +39132,10 @@ paths:
                                   - createdAt
                               createdAt:
                                 type: string
+                              dateKnown:
+                                type: boolean
+                                enum:
+                                  - false
                               meta:
                                 type: object
                                 properties:
@@ -40105,6 +40237,10 @@ paths:
                                   - createdAt
                               createdAt:
                                 type: string
+                              dateKnown:
+                                type: boolean
+                                enum:
+                                  - false
                               meta:
                                 type: object
                                 properties:
@@ -40929,6 +41065,10 @@ paths:
                                   - createdAt
                               createdAt:
                                 type: string
+                              dateKnown:
+                                type: boolean
+                                enum:
+                                  - false
                               meta:
                                 type: object
                                 properties:
@@ -41448,6 +41588,10 @@ paths:
                                   - createdAt
                               createdAt:
                                 type: string
+                              dateKnown:
+                                type: boolean
+                                enum:
+                                  - false
                               meta:
                                 type: object
                                 properties:
@@ -41968,6 +42112,10 @@ paths:
                               - createdAt
                           createdAt:
                             type: string
+                          dateKnown:
+                            type: boolean
+                            enum:
+                              - false
                           meta:
                             type: object
                             properties:
@@ -42819,6 +42967,10 @@ paths:
                                   - createdAt
                               createdAt:
                                 type: string
+                              dateKnown:
+                                type: boolean
+                                enum:
+                                  - false
                               meta:
                                 type: object
                                 properties:
@@ -43656,6 +43808,10 @@ paths:
                                   - createdAt
                               createdAt:
                                 type: string
+                              dateKnown:
+                                type: boolean
+                                enum:
+                                  - false
                               meta:
                                 type: object
                                 properties:
@@ -45482,6 +45638,10 @@ paths:
                                   - createdAt
                               createdAt:
                                 type: string
+                              dateKnown:
+                                type: boolean
+                                enum:
+                                  - false
                               meta:
                                 type: object
                                 properties:
@@ -96996,6 +97156,10 @@ paths:
                                 type: string
                               createdAt:
                                 type: string
+                              dateKnown:
+                                type: boolean
+                                enum:
+                                  - false
                               author:
                                 type: object
                                 properties:
@@ -99868,6 +100032,10 @@ paths:
                                         - createdAt
                                     createdAt:
                                       type: string
+                                    dateKnown:
+                                      type: boolean
+                                      enum:
+                                        - false
                                     rendererVersion:
                                       type: string
                                     parentRevisionId:
@@ -102591,6 +102759,10 @@ paths:
                                     - createdAt
                                 createdAt:
                                   type: string
+                                dateKnown:
+                                  type: boolean
+                                  enum:
+                                    - false
                                 rendererVersion:
                                   type: string
                                 parentRevisionId:
@@ -106324,6 +106496,10 @@ paths:
                                     - createdAt
                                 createdAt:
                                   type: string
+                                dateKnown:
+                                  type: boolean
+                                  enum:
+                                    - false
                                 rendererVersion:
                                   type: string
                                 parentRevisionId:
@@ -115074,6 +115250,14 @@ paths:
                             - enabled
                             - passkeyCount
                             - backupCodesSaved
+                        imported:
+                          type: boolean
+                          enum:
+                            - true
+                        hasPlaceholderEmail:
+                          type: boolean
+                          enum:
+                            - true
                       required:
                         - _id
                         - username
@@ -116735,6 +116919,29 @@ paths:
                       - message
                 required:
                   - error
+        '409':
+          description: >-
+            An imported user still has the placeholder address; set a real email
+            address first
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - CONFLICT
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
         '500':
           description: Internal server error
           content:
@@ -117146,7 +117353,7 @@ paths:
             Refused: the target is the operating admin themself
             (CANNOT_RESET_SELF), mail is not configured (MAIL_NOT_CONFIGURED),
             CLIENT_URL is not set (CLIENT_URL_NOT_CONFIGURED), or the user is
-            not active (CONFLICT)
+            not active or still has a reserved address (CONFLICT)
           content:
             application/json:
               schema:
@@ -117937,8 +118144,8 @@ paths:
                   - error
         '409':
           description: >-
-            Email already in use by another user, or locked by a linked
-            federated identity
+            Email already in use by another user, a reserved address, or locked
+            by a linked federated identity
           content:
             application/json:
               schema:
@@ -127198,7 +127405,9 @@ paths:
                         at:
                           type: string
                         actorId:
-                          type: string
+                          type:
+                            - string
+                            - 'null'
                           pattern: ^[0-9a-f]{24}$
                         kind:
                           type: string
@@ -127219,6 +127428,8 @@ paths:
                             - link-claim.add
                             - link-claim.remove
                             - link-share.regenerate
+                            - user.import
+                            - page.import
                         target:
                           type: object
                           properties:

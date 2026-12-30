@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import mongoose from 'mongoose';
+import { readImportInstallationId } from 'src/models/config';
 import { crowi, Fixture } from 'src/test/setup';
 import { registerSensitiveConfigKeys, resetRuntimeSensitiveConfigKeys } from 'src/models/config-sensitive';
 import { isEncrypted, resetKeyProvider } from 'src/util/crypto';
@@ -43,6 +45,56 @@ describe('Config model test', () => {
       expect(config.crowi).toHaveProperty('test:test3', [1, 2, 3, 4, 5]);
 
       expect(config.plugin).toHaveProperty('other:config', 'this is data');
+    });
+  });
+
+  describe('the import installation id', () => {
+    const rows = () => mongoose.connection.collection('configs');
+    const filter = { ns: 'import', key: 'installationId' };
+    const stored = (value: unknown) => rows().insertOne({ ...filter, value });
+    let booted: mongoose.mongo.Document[];
+
+    // The boot migration has already created the row in this file's database.
+    beforeAll(async () => {
+      booted = await rows().find(filter).toArray();
+    });
+    beforeEach(async () => {
+      await rows().deleteMany(filter);
+    });
+    afterAll(async () => {
+      await rows().deleteMany(filter);
+      if (booted.length > 0) await rows().insertMany(booted);
+    });
+
+    test('is null and adds no import namespace when there is no row', async () => {
+      expect(await readImportInstallationId(crowi)).toBeNull();
+      expect(await Config.loadAllConfig()).not.toHaveProperty('import');
+    });
+
+    test('is read and loaded from one well formed row', async () => {
+      const id = 'a'.repeat(24);
+      await stored(JSON.stringify(id));
+      expect(await readImportInstallationId(crowi)).toBe(id);
+      const config = await Config.loadAllConfig();
+      expect(config.import).toEqual({ installationId: id });
+      expect(config.crowi).toHaveProperty('test:test2', 11111);
+    });
+
+    test.each([
+      ['unparseable JSON', ['{"secret-value']],
+      ['a number', [1234567]],
+      ['an object', [{ secret: 'secret-value' }]],
+      ['a JSON number', ['1234567']],
+      ['23 hex characters', [JSON.stringify('b'.repeat(23))]],
+      ['two rows', [JSON.stringify('a'.repeat(24)), JSON.stringify('b'.repeat(24))]],
+    ])('rejects %s with the fixed error only', async (_label, values) => {
+      for (const value of values) await stored(value);
+      for (const read of [() => readImportInstallationId(crowi), () => Config.loadAllConfig()]) {
+        const error = await read().catch((e: unknown) => e);
+        expect(error).toMatchObject({ code: 'import-installation-id-invalid', message: 'import-installation-id-invalid' });
+        expect((error as Error).cause).toBeUndefined();
+        expect((error as Error).stack).not.toMatch(/secret-value|1234567|a{24}|b{23}/);
+      }
     });
   });
 

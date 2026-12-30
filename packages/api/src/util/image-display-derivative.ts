@@ -9,13 +9,15 @@
  * "no derivative", which the delivery handler (Phase 2) safely resolves by
  * falling back to the original.
  *
- * This module has two layers:
+ * This module is layered:
  *   - `generateDisplayDerivativeBuffer` — pure classification + encode. No
  *     Mongo, no storage I/O. Reads `sourcePath` (a local file), decides
  *     `mode`/`reason`, and for `mode: 'resized'` returns the re-encoded
  *     bytes in memory.
+ *   - `generateAndStoreDisplayDerivative` — the above plus the storage put.
+ *     Never touches the Attachment row, so it can run before one exists.
  *   - `generateAndPublishDisplayDerivative` — the write orchestration from
- *     spec §7 (put → conditional `updateOne` publish → compensating delete
+ *     spec §7 (store → conditional `updateOne` publish → compensating delete
  *     on a lost race → best-effort old-key cleanup). No admission control —
  *     this is the function a future `rebuild` command (Phase 3) calls
  *     directly, bounded only by its own worker pool.
@@ -471,6 +473,43 @@ async function publishFailureOnly(
 }
 
 /**
+ * Generate a display derivative and, for `resized`, store it under its
+ * deterministic key. Never reads or writes the Attachment row, so it works
+ * before one exists; the caller owns recording the result and cleaning up.
+ *
+ * A failed storage write is returned as `mode: 'failed'` /
+ * `'storage-write-failed'`, a reason the pure generator never produces.
+ */
+export async function generateAndStoreDisplayDerivative(params: Omit<GenerateAndPublishParams, 'oldFilePath'>): Promise<AttachmentDisplayDerivative> {
+  const { crowi, attachmentId, pageId, sourcePath } = params;
+
+  const generated = await generateDisplayDerivativeBuffer(sourcePath);
+
+  if (generated.mode !== 'resized') {
+    return { recipeVersion: DISPLAY_DERIVATIVE_RECIPE_VERSION, mode: generated.mode, reason: generated.reason, generatedAt: new Date() };
+  }
+
+  const filePath = buildDisplayDerivativeKey(pageId, attachmentId, generated.ext);
+  try {
+    await FileUploader(crowi).uploadFile(filePath, generated.mimeType, Readable.from(generated.data));
+  } catch (err) {
+    debug('failed to store display derivative for attachment %s: %s', String(attachmentId), errorMessage(err));
+    return { recipeVersion: DISPLAY_DERIVATIVE_RECIPE_VERSION, mode: 'failed', reason: 'storage-write-failed', generatedAt: new Date() };
+  }
+
+  return {
+    recipeVersion: DISPLAY_DERIVATIVE_RECIPE_VERSION,
+    mode: 'resized',
+    filePath,
+    format: generated.mimeType,
+    width: generated.width,
+    height: generated.height,
+    size: generated.size,
+    generatedAt: new Date(),
+  };
+}
+
+/**
  * Generate + publish a display derivative for one attachment. No admission
  * control — callers that need to bound process-wide concurrency wrap this
  * (see `generateDisplayDerivativeForUpload` below for the upload paths).
@@ -480,39 +519,15 @@ async function publishFailureOnly(
  * that; a future rebuild command decides its own per-item failure handling.
  */
 export async function generateAndPublishDisplayDerivative(params: GenerateAndPublishParams): Promise<GenerateAndPublishResult> {
-  const { crowi, attachmentId, pageId, sourcePath, oldFilePath } = params;
+  const { crowi, attachmentId, oldFilePath } = params;
 
-  const generated = await generateDisplayDerivativeBuffer(sourcePath);
+  const derivative = await generateAndStoreDisplayDerivative(params);
 
-  if (generated.mode !== 'resized') {
-    const derivative: AttachmentDisplayDerivative = {
-      recipeVersion: DISPLAY_DERIVATIVE_RECIPE_VERSION,
-      mode: generated.mode,
-      reason: generated.reason,
-      generatedAt: new Date(),
-    };
-    const published = await publishDerivative(crowi, attachmentId, derivative, undefined, oldFilePath);
-    return { derivative, published };
-  }
-
-  const newFilePath = buildDisplayDerivativeKey(pageId, attachmentId, generated.ext);
-  try {
-    await FileUploader(crowi).uploadFile(newFilePath, generated.mimeType, Readable.from(generated.data));
-  } catch (err) {
-    debug('failed to store display derivative for attachment %s: %s', String(attachmentId), errorMessage(err));
+  if (derivative.mode === 'failed' && derivative.reason === 'storage-write-failed') {
     return publishFailureOnly(crowi, attachmentId, oldFilePath, 'storage-write-failed');
   }
 
-  const derivative: AttachmentDisplayDerivative = {
-    recipeVersion: DISPLAY_DERIVATIVE_RECIPE_VERSION,
-    mode: 'resized',
-    filePath: newFilePath,
-    format: generated.mimeType,
-    width: generated.width,
-    height: generated.height,
-    size: generated.size,
-    generatedAt: new Date(),
-  };
+  const newFilePath = derivative.filePath;
   try {
     const published = await publishDerivative(crowi, attachmentId, derivative, newFilePath, oldFilePath);
     return { derivative, published };
@@ -520,14 +535,16 @@ export async function generateAndPublishDisplayDerivative(params: GenerateAndPub
     // The `updateOne` call itself threw (e.g. a Mongo connectivity blip) —
     // NOT the `matchedCount === 0` branch inside `publishDerivative`, which
     // already compensates on its own. Unlike that branch, an exception here
-    // means `publishDerivative` never got to decide anything: the object we
-    // just `put` above is now orphaned unless we clean it up ourselves.
+    // means `publishDerivative` never got to decide anything: an object just
+    // `put` for this publish is now orphaned unless we clean it up ourselves.
     // Compensate, then propagate — the doc comment on this function already
     // says callers must handle a throw here (the upload wrapper below
     // catches it and republishes `mode: 'failed'`; a future rebuild command
     // decides its own per-item handling).
-    debug('publish threw after a successful storage put for attachment %s — compensating: %s', String(attachmentId), errorMessage(err));
-    await bestEffortDeleteDerivative(crowi, attachmentId, newFilePath);
+    if (newFilePath) {
+      debug('publish threw after a successful storage put for attachment %s — compensating: %s', String(attachmentId), errorMessage(err));
+      await bestEffortDeleteDerivative(crowi, attachmentId, newFilePath);
+    }
     throw err;
   }
 }

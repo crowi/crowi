@@ -30,6 +30,9 @@
     "---保守---",
     "backup",
     "upgrade",
-    "upgrading-from-v1"
+    "upgrading-from-v1",
+    "import-confluence",
+    "import-markdown-folder",
+    "import-notion"
   ]
 }

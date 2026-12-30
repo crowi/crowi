@@ -854,7 +854,9 @@ export function PageView({ path, revisionId }: PageViewProps) {
       <PageTocColumns toc={toc} activeTocId={activeTocId} railActions={railActions} wide={isArtifact} readingWidthEnabled>
         <LiveSyncBanner state={bannerState} onReadOld={handleReadOld} onShowLatest={handleShowLatest} onDismiss={handleDismiss} />
         <article className="space-y-12">
-          {isStaleRevision && page.revision?._id && <StaleRevisionBanner pagePath={page.path} pageId={page._id} revisionId={page.revision._id} />}
+          {isStaleRevision && page.revision?._id && (
+            <StaleRevisionBanner pagePath={page.path} pageId={page._id} revisionId={page.revision._id} dateKnown={page.revision.dateKnown} />
+          )}
           <PageHeader
             grantReadOnly={isStaleRevision || isDisplayingOld(bannerState)}
             pageQueryStatus={{ isFetching, isError }}

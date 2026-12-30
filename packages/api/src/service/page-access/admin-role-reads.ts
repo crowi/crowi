@@ -78,6 +78,31 @@ export async function readRoleUsagePages(
 }
 
 /**
+ * One page of the current policy heads naming the Role, each with the level it grants or why the head cannot be
+ * verified. No Page is read, so what an administrator may see of the anchors stays with the caller.
+ */
+export async function readRolePolicyUsePage(crowi: Crowi, input: { roleId: Types.ObjectId; after?: Types.ObjectId; limit: number }) {
+  const principalId = objectIdHex(input.roleId);
+  const page = await readPolicyHeadsByPrincipals(crowi, {
+    principalKeys: [principalKeyOf({ principalType: 'role', principalId })],
+    after: input.after,
+    limit: input.limit,
+  });
+  const items: { head: (typeof page.items)[number]; health: { level: PagePermissionLevel } | { code: string } }[] = [];
+  for (const head of page.items) {
+    try {
+      const grants = await readCurrentPolicyGrants(crowi, head);
+      const binding = grants.find((g) => g.principalType === 'role' && g.principalId === principalId);
+      items.push({ head, health: binding ? { level: binding.level } : { code: 'principal-mismatch' } });
+    } catch (err) {
+      if (!(err instanceof SnapshotIntegrityError) || err.code === 'scope-mismatch') throw err;
+      items.push({ head, health: { code: err.code } });
+    }
+  }
+  return { items, next: page.next };
+}
+
+/**
  * One page of the current policies that name an active Role (the protected `everyone` included), in policy
  * id order. A head that cannot be verified is reported as unhealthy with its code and the revision that was
  * captured, never as an empty usage. A scope pair that is not canonical cannot be captured at all and fails
@@ -94,20 +119,8 @@ export async function readAdminRoleUsage(
     return state.kind === 'missing' ? { kind: 'missing' } : { kind: 'inactive' };
   }
 
-  const principalId = objectIdHex(input.roleId);
-  const page = await readPolicyHeadsByPrincipals(crowi, { principalKeys: [principalKeyOf({ principalType: 'role', principalId })], after: input.after, limit });
-
-  const rows: { head: (typeof page.items)[number]; health: { level: PagePermissionLevel } | { code: string } }[] = [];
-  for (const head of page.items) {
-    try {
-      const grants = await readCurrentPolicyGrants(crowi, head);
-      const binding = grants.find((g) => g.principalType === 'role' && g.principalId === principalId);
-      rows.push({ head, health: binding ? { level: binding.level } : { code: 'principal-mismatch' } });
-    } catch (err) {
-      if (!(err instanceof SnapshotIntegrityError) || err.code === 'scope-mismatch') throw err;
-      rows.push({ head, health: { code: err.code } });
-    }
-  }
+  const page = await readRolePolicyUsePage(crowi, { roleId: input.roleId, after: input.after, limit });
+  const rows = page.items;
 
   const anchors = rows.map((row) => row.head.anchorPageId).filter((id): id is Types.ObjectId => id !== null);
   const pages = await readRoleUsagePages(crowi, anchors);

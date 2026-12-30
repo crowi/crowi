@@ -60,10 +60,12 @@
   },
   "dependencies": {
     "@hono/zod-openapi": "^1.4.0",
+    "@types/mdast": "^4.0.4",
     "css-tree": "^3.2.1",
     "hast-util-raw": "^9.2.2",
     "hast-util-sanitize": "^5.0.2",
     "hono": "^4.13.28",
+    "mdast-util-to-hast": "catalog:",
     "style-to-js": "1.1.21",
     "vfile": "^6.0.3",
     "zod": "catalog:"

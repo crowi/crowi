@@ -12,7 +12,7 @@
  * into `<img src>` / `<a href>` routes it through this function first.
  *
  * Deliberately a **substring replace**, never an ID-extract-and-rebuild:
- * `extractAttachmentId()` (`inline-attachment-link.tsx`) only recognises a
+ * `extractAttachmentId()` (`@crowi/api-contract`) only recognises a
  * 24-hex ObjectId as the final path segment, so re-deriving the URL from
  * just the id would silently drop the original's origin (absolute URLs),
  * query, hash, `/original` suffix, and by-key form's encoded key. A pure

@@ -1,0 +1,200 @@
+---
+title: Import from Notion
+description: How to read selected Notion pages and databases through the API into the wiki, and what cannot be migrated
+---
+
+Since 2.2 you can import selected Notion pages and databases into the wiki with `crowi-admin import`. The source plugin reads them through the Notion API into a bundle. The check, plan and apply that follow do not connect to Notion.
+
+**This source is still being checked against real data.** It is built from the official Notion documentation and has not been checked against a real Notion workspace. Where the documentation does not settle a point ([What is not confirmed](#what-is-not-confirmed)), the real behaviour may differ. Compare the imported content with Notion before you apply it. If something does not work, report it together with the [diagnostic file](../reference/admin-cli#diagnostic-file).
+
+For stopping the wiki, backups, resuming, memory and claims, see [Importing data in the admin CLI reference](../reference/admin-cli#importing-data).
+
+## Before you start
+
+- The target wiki must decide permissions from page access policies. With the old permission check, `import plan` stops. See [Migrating existing permissions and switching the authority](../operations/upgrade#migrating-existing-permissions-and-switching-the-authority). A newly created wiki is already in this state.
+- Create the role that manages the import and the reader roles beforehand on the admin screens, and put an active user in the managing role.
+- You must be able to stop edits in Notion while the content is read.
+
+## Where the plugin is available
+
+`@crowi/plugin-import-notion` is not published to npm, so it is available only in the official full image and in a build from the repository. The slim image and your own runner project cannot use it. The `crowi.config.json` of the full image already lists it. If you replace that file with your own, add it to `plugins`.
+
+```json
+{ "plugins": ["@crowi/plugin-import-notion"] }
+```
+
+```console
+$ crowi-admin import sources
+@crowi/plugin-import-notion (notion) input-kind: api; contract: 1.0
+```
+
+## Prepare a Notion connection
+
+Use the token of an internal connection, or a personal access token. Create it as described in Notion's [Connections and tokens](https://developers.notion.com/guides/connections-and-tokens/overview).
+
+| Capability | Required | Without it |
+| --- | --- | --- |
+| Read content | Yes | Nothing can be read |
+| Read comments | No | Whether there are comments cannot be checked, and this is reported |
+| User information | No | People are named `Notion user <ID>`, and the missing attributes are reported |
+| User email addresses | No | No email addresses are imported |
+
+Add the connection to the root pages and databases you import. **What the connection cannot see is not imported.** Notion does not tell how many pages are not shared with it. Stop other processes that use the same connection while you read.
+
+## Write the selection and credentials
+
+Make the working directory readable by you only (`chmod 700`) and give the credentials file the mode `0600`.
+
+The example uses a made-up workspace, "総務" (general affairs). The page `社内手引き` (directly under the workspace) holds one image and the child database `備品台帳` (data source `備品`, properties `名称` and `状態`). The row `会議室の鍵` has the body `受付で借りる。` and the status `貸出可`. There are two users whose email addresses are not shared, and at least one comment.
+
+`work/selection.json`:
+
+```json
+{ "instance": "soumu-notion", "dataset": "guide", "roots": [{ "kind": "page", "id": "00000000-0000-4000-8000-000000000001" }] }
+```
+
+`work/credentials.json`:
+
+```json
+{ "token": "<the secret of the read connection>" }
+```
+
+- `instance` and `dataset` are required names of the source. Use the same values for the same workspace and selection. Do not put URLs, credentials or times in them.
+- `roots` has one or more entries. `kind` is `page`, `database` or `data_source`, and `id` is its UUID (hyphenated or 32 hex digits). The pages under each root are walked. Links and relations to pages outside the roots do not widen what is read.
+- `workspaceId` is optional. When given, it must match the workspace of the token, or the run stops.
+
+## prepare and check
+
+Stop edits in Notion while reading. Run the command in the runner project directory. `--out` must not exist yet.
+
+```bash
+crowi-admin import prepare @crowi/plugin-import-notion --input-kind api --input https://api.notion.com/v1 \
+  --selection ./work/selection.json --credentials ./work/credentials.json --out ./work/bundle
+crowi-admin import check ./work/bundle
+```
+
+`--input` accepts only this value. The `check` of the example reports the counts below (the example was run against responses made by hand; your numbers depend on your source): 2 people, 3 pages, 3 revisions, 4 access records, 1 attachment, 3 links and 1 file, with 20 diagnostics.
+
+Read what the report says: the original readers are unknown, only the current version is taken, and how many losses and limits of coverage there are. The token is not used after sealing. Treat the bundle and the credentials as secrets.
+
+## What is imported and what is not
+
+Imported:
+
+- Pages, with their child pages and databases
+- Database rows (archived rows included and marked) and their properties
+- The creator, last editor and dates of each page
+- Bodies and the files uploaded to Notion
+- Links between imported pages
+
+A database becomes a table that links to its rows, and each row page starts with a table of its properties. A database with one data source holds the table on the database page; with two or more, each data source gets its own page. The example creates three pages: `/資料/` (`社内手引き`), `/資料/備品台帳/` and `/資料/備品台帳/会議室の鍵` (under the prefix `/資料`).
+
+Not imported. What was lost or could not be expressed is left as a visible line in the body or as a diagnostic:
+
+- The access settings of pages and attachments (you decide them in the plan), and past versions
+- The text of comments, and page icons and covers
+- The behaviour of database views, filters, sorts, formulas, relations, rollups and automations (values become the text of that moment)
+- Relation targets the connection does not share. They can be left out of a value without notice, and the gap cannot be detected reliably
+- Files at external URLs (the link stays; the file is not downloaded) and embeds of uploaded files (embeds with a signed URL become a placeholder line)
+- Files on a host that cannot be shown to be Notion's (a placeholder line)
+- Pages inside a folder, and anything in the trash
+- Attachments over 50 MiB (noted in the body and reported)
+- URLs that carry credentials (removed and reported as a diagnostic. A URL written in the text is replaced with a notice. A link on text or a mention is dropped without a note in the body. A block such as a bookmark or an embed becomes a placeholder line)
+
+An author or date the source does not return stays unknown. Notion users have no username, so the import makes one, and new users cannot sign in until you activate them on the admin screens. Email addresses stay in the bundle as part of the migrated data and do not appear in diagnostic files or logs.
+
+## From mapping to apply
+
+Create a template mapping file. While any item is still `"?"`, the exit code is `3`.
+
+```bash
+crowi-admin import plan ./work/bundle --write-mapping ./work/mapping.json
+```
+
+In the example, the reader role gets read access, the managing role is the steward, attachments follow their page, only the current version is imported, and the static conversion and the loss of comments are accepted. Replace `bundleDigest`, the role IDs and `rootPage` with your values. Which items are needed depends on the source and is shown in the `_help` of the template.
+
+```json
+{
+  "version": "1.0",
+  "bundleDigest": "<bundleDigest>",
+  "prefix": "/資料",
+  "rolePrefix": "Imported",
+  "targetOrigins": ["https://wiki.example.test"],
+  "rootPage": "page/00000000-0000-4000-8000-000000000001",
+  "accept": {
+    "missingAuthors": "missing-person",
+    "conversionLosses": "accept",
+    "omittedData": "accept",
+    "unresolvedLinks": "text",
+    "lostFragments": "drop"
+  },
+  "access": {
+    "steward": "<ID of the managing role>",
+    "unknownPages": { "roles": [{ "id": "<ID of the reader role>", "level": "read" }] },
+    "differentFiles": "like-page",
+    "differentHistory": "current-only"
+  }
+}
+```
+
+```bash
+crowi-admin import plan ./work/bundle --mapping ./work/mapping.json --out ./work/plan.json
+```
+
+Check where the pages go, who can read them, what is added or lost, and note the SHA-256. To apply, follow the order in [Importing data](../reference/admin-cli#importing-data): stop every API replica, worker, cron job, role sync and other writer, close signup, take a consistent backup of the database and attachments, run `plan` again with the CLI of the same build, and go on.
+
+```bash
+crowi-admin import apply ./work/bundle --plan ./work/plan.json --accept <sha256>
+crowi-admin import status
+crowi-admin import verify ./work/bundle --plan ./work/plan.json &&
+  crowi-admin rebuild rendered-ast &&
+  crowi-admin rebuild backlink
+```
+
+When both rebuilds succeed, start all replicas of the same build. As a user in the reader role, check pages, attachments, authors and dates, search, and the links of the database rows, and check that a user without access cannot read them.
+
+## When a run stops
+
+`import prepare` does not seal a bundle unless the read is complete. An interrupted read cannot be resumed: fix the cause and read again with a **new `--out`**. `--recover-seal` applies only when sealing itself was interrupted.
+
+| Code | Meaning and what to do |
+| --- | --- |
+| `import.source.invalid_selection` | The selection is malformed, or `workspaceId` differs from the token's workspace |
+| `import.source.access_denied` | The token is missing or rejected |
+| `import.source.unavailable` | A named root cannot be read. Check that the connection was added to it, and its `kind` and `id` |
+| `import.source.read_failed` | A request failed during the read. Try again later |
+| `import.source.invalid_response` | Notion answered in an unexpected shape. Report it with the diagnostic file |
+| `import.source.changed` | Content changed while reading. Stop edits and run again |
+| `import.source.credential_in_content` | The token or a signed URL in use appears in a body or metadata. Remove it from the source |
+| `import.source.result_limit` | A limit was exceeded, such as more than 10,000 rows in one data source |
+
+## Time and limits
+
+Requests are sent one at a time, at least 0.334 seconds apart. Notion limits each connection to 180 requests per minute (600 on Business and Enterprise), with a limit shared with other use.
+
+- A page with few blocks that have children takes 7 to 13 requests. 1,000 pages take 7,000 to 13,000 requests, about 40 to 70 minutes at 180 per minute, not counting file downloads.
+- A 1,000-row database with 5 formula or rollup columns adds about 5,000 requests (about 30 minutes).
+- No completion time is guaranteed. If the content does not fit the memory limits, split the roots into separate `dataset`s. Links between split bundles may not resolve.
+- 429 and 529 responses are retried a few times, following `Retry-After`. Notion asks clients not to retry a `public_api_request_blocked` 429, but this source decides retries by status, so it retries 5 times and then fails.
+
+The result is `best-effort`. At the end, the listing, metadata, blocks and properties are read again and compared, and a change means nothing is sealed. Edits made and undone between the two reads, the bytes of files, and changes to comments and permissions are not observed.
+
+## What is not confirmed
+
+The official documentation does not settle these points, so they are handled provisionally until checked against a real Notion workspace.
+
+| Subject | Current handling |
+| --- | --- |
+| Folders | A placeholder line is added at the end of the body and the pages inside are not imported |
+| Hosts of Notion files | Files are downloaded from known hosts only; others become a placeholder line |
+| Embeds of uploaded files | Every embed whose URL carries credentials becomes a placeholder line |
+| Duplicated synced blocks | When no children are returned, the children of the original block are read |
+| Views of linked databases | A placeholder line when they cannot be read |
+| Child databases of a wiki | Placed under the path they were found by |
+| Parents of pages in folders, meeting notes and custom pages | If the stated parent cannot be resolved, the walked path is used |
+| Custom pages | A placeholder line with the title |
+| Meeting notes | A placeholder line when they cannot be read |
+| Partial user objects | The name `Notion user <ID>` is used |
+| Response shapes that differ | A wrong list frame stops the run; a wrong block or property payload becomes a placeholder line |
+
+After an import, compare pages that contain these with Notion.

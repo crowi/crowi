@@ -117,9 +117,14 @@ export function AttachmentUsageView({ pageId }: AttachmentUsageViewProps) {
                         <Link
                           href={revisionHref(data.pagePath, rev.revisionId)}
                           className="inline-flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-primary"
+                          title={rev.dateKnown === false ? m['page_history.date_unknown']() : undefined}
                         >
-                          <History className="h-3.5 w-3.5" aria-hidden="true" />
-                          {m['page.attachments_used_in_revision']({ date: formatDateTime(rev.createdAt) })}
+                          <History className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span className="min-w-0 break-words">
+                            {rev.dateKnown === false
+                              ? m['page.attachments_used_in_revision_date_unknown']()
+                              : m['page.attachments_used_in_revision']({ date: formatDateTime(rev.createdAt) })}
+                          </span>
                         </Link>
                       </li>
                     ))}

@@ -1,10 +1,10 @@
 import type { Element, Root } from 'hast';
 import { raw } from 'hast-util-raw';
-import { sanitize } from 'hast-util-sanitize';
 import type { Schema } from 'hast-util-sanitize';
+import { sanitize } from 'hast-util-sanitize';
 import { VFile } from 'vfile';
-import { isGeneratedHtmlOrigin } from '../util/generated-html';
 import { sanitizeRelaxedStyle } from '../relaxed-html-style';
+import { isGeneratedHtmlOrigin } from '../util/generated-html';
 import type { AnchorProvenance } from './anchors';
 import { collectGeneratedAnchorValues, filterAuthorAnchorAttributes } from './anchors';
 import type { HtmlIframeOrigins, HtmlSanitizationPolicy, LNode, SanitizeFailure } from './model';
@@ -12,15 +12,15 @@ import {
   ALLOWED_TAGS,
   ANCHOR_CARRIER_TAGS,
   CODE_CONTENT_TAGS,
+  emptyRoot,
   FLOW_CONTAINERS,
   HEADING_TAGS,
+  isRecord,
   NONCE_RE,
   PHRASING_TAGS,
   RELAXED_ALLOWED_TAGS,
-  SLOT_PROPERTY,
   SanitizeFailureError,
-  emptyRoot,
-  isRecord,
+  SLOT_PROPERTY,
   utf8Length,
 } from './model';
 import type { OwnerEntry } from './owners';
@@ -124,7 +124,32 @@ interface Owner {
   claimed: boolean;
 }
 
+/**
+ * Optional position tracking for callers that map the output back to the input
+ * (the data import's destination listing). It only reports; nothing it does
+ * changes what the sanitizer emits or which URL it accepts.
+ */
+export interface SanitizeObserver {
+  /** A node was copied: the clone of the input, or one half of an element split around a hoisted block. */
+  cloned?(source: object, clone: object): void;
+  /** A raw chunk was cut; `segment` covers `[start, end)` of `source`'s value. */
+  rawSegment?(source: object, segment: object, start: number, end: number): void;
+  /** `node`'s raw text starts at this virtual source offset. */
+  rawPart?(node: object, offset: number, length: number): void;
+  /** A URL attribute reached the URL gate. `offset` is the virtual start offset of the element. */
+  urlCheck?(offset: number | undefined, attribute: 'href' | 'src', value: string, accepted: boolean): void;
+  /** An element of the output carries the URL attribute that passed the gate. */
+  element?(element: object, offset: number | undefined, attribute: 'href' | 'src', value: string): void;
+  /** A text or element of the parse input got its virtual start offset (in ascending order, interleaved with rawPart). */
+  positioned?(node: object, offset: number): void;
+  /** A text or element of the output was made from the parsed node covering [start, end); both are undefined when the parser gave the node no location (a copy made for mis-nested tags, or an implied element). */
+  emitted?(output: object, start: number | undefined, end: number | undefined): void;
+  /** Adjacent output text was merged: `absorbed` is gone and `into` now ends with it. */
+  merged?(into: object, absorbed: object): void;
+}
+
 export interface SanitizeContext {
+  observer?: SanitizeObserver;
   nonce: string;
   /** Issued generated-fragment sources, by slot index. */
   slots: Map<number, string>;
@@ -139,8 +164,9 @@ export interface SanitizeContext {
   iframeOrigins?: HtmlIframeOrigins;
 }
 
-function newContext(nonce: string, policy: HtmlSanitizationPolicy, iframeOrigins?: HtmlIframeOrigins): SanitizeContext {
+function newContext(nonce: string, policy: HtmlSanitizationPolicy, iframeOrigins?: HtmlIframeOrigins, observer?: SanitizeObserver): SanitizeContext {
   return {
+    observer,
     policy,
     iframeOrigins,
     nonce,
@@ -156,8 +182,9 @@ function newContext(nonce: string, policy: HtmlSanitizationPolicy, iframeOrigins
 // ---------------------------------------------------------------------------
 // input clone + slot extraction
 
-function cloneTree(node: LNode): LNode {
+function cloneTree(node: LNode, observer?: SanitizeObserver): LNode {
   const out: LNode = { type: node.type };
+  observer?.cloned?.(node, out);
   if (node.value !== undefined) out.value = node.value;
   if (node.tagName !== undefined) out.tagName = node.tagName;
   if (node.properties) out.properties = { ...node.properties };
@@ -165,7 +192,7 @@ function cloneTree(node: LNode): LNode {
   // A `template` carries its body in `content`; the parse input has no such
   // field, so the body is folded into `children` (the parser re-creates it).
   const kids = [...(node.children ?? []), ...(node.content?.children ?? [])];
-  if (node.children !== undefined || node.content !== undefined) out.children = kids.map(cloneTree);
+  if (node.children !== undefined || node.content !== undefined) out.children = kids.map((kid) => cloneTree(kid, observer));
   return out;
 }
 
@@ -225,6 +252,8 @@ function assignPositions(root: LNode, ctx: SanitizeContext): void {
       const value = typeof node.value === 'string' ? node.value : '';
       const offset = cursor;
       node.position = { start: virtualPoint(offset), end: virtualPoint(offset + value.length) };
+      if (node.type === 'raw') ctx.observer?.rawPart?.(node, offset, value.length);
+      else if (node.type === 'text') ctx.observer?.positioned?.(node, offset);
       if (node.type !== 'comment')
         ctx.parts.push({ offset, length: value.length, kind: ctx.synthetic.has(node) ? 'synthetic' : node.type === 'raw' ? 'raw' : 'text' });
       cursor += value.length + 1;
@@ -232,6 +261,7 @@ function assignPositions(root: LNode, ctx: SanitizeContext): void {
     }
     if (node.type !== 'element') return;
     const start = cursor;
+    ctx.observer?.positioned?.(node, start);
     cursor += 2;
     for (const child of node.children ?? []) visit(child);
     const end = cursor;
@@ -261,16 +291,16 @@ function isDocumentMode(root: LNode): boolean {
 export function prepareAuthoredTree(
   input: Root,
   nonce: string,
-  options: { policy?: HtmlSanitizationPolicy; iframeOrigins?: HtmlIframeOrigins } = {},
+  options: { policy?: HtmlSanitizationPolicy; iframeOrigins?: HtmlIframeOrigins; observer?: SanitizeObserver } = {},
 ): PreparedParse {
-  const tree = cloneTree(input as unknown as LNode);
+  const tree = cloneTree(input as unknown as LNode, options.observer);
   if (isDocumentMode(tree)) throw new SanitizeFailureError('invalid-input');
   // Any policy value other than the literal 'relaxed' is strict.
   const policy: HtmlSanitizationPolicy = options.policy === 'relaxed' ? 'relaxed' : 'strict';
-  const ctx = newContext(nonce, policy, policy === 'relaxed' ? options.iframeOrigins : undefined);
+  const ctx = newContext(nonce, policy, policy === 'relaxed' ? options.iframeOrigins : undefined, options.observer);
   extractSlots(tree, ctx);
   escapeUnknownRawHtml(tree);
-  classifyAuthoredRaw(tree, policy);
+  classifyAuthoredRaw(tree, policy, options.observer);
   insertResetNewlines(tree, ctx);
   assignPositions(tree, ctx);
   return { tree, ctx };
@@ -464,8 +494,10 @@ const IFRAME_TITLE_BAD_RE = /[\u0000-\u001f\u007f]/;
 const IFRAME_SANDBOX = ['allow-scripts', 'allow-same-origin', 'allow-popups', 'allow-popups-to-escape-sandbox', 'allow-presentation'];
 
 /** Builds the validated iframe shell, or `undefined` when the iframe is rejected. */
-function iframeShell(props: Record<string, unknown>, ctx: SanitizeContext): LNode | undefined {
+function iframeShell(node: LNode, ctx: SanitizeContext): LNode | undefined {
+  const props = node.properties ?? {};
   const src = sanitizeIframeSrc(props.src, ctx.iframeOrigins);
+  if (typeof props.src === 'string') ctx.observer?.urlCheck?.(ownerKey(node)?.offset, 'src', props.src, src !== undefined);
   if (src === undefined) return undefined;
   const attrs = authoredAttributes('iframe', props, true);
   const title = str(props.title);
@@ -475,7 +507,10 @@ function iframeShell(props: Record<string, unknown>, ctx: SanitizeContext): LNod
   if (width !== undefined) attrs.width = width;
   if (height !== undefined) attrs.height = height;
   const extra = { src, sandbox: IFRAME_SANDBOX, referrerPolicy: 'strict-origin-when-cross-origin', allowFullScreen: true, loading: 'lazy' };
-  return finishElement('iframe', attrs, extra, [], undefined, ctx);
+  const shell = finishElement('iframe', attrs, extra, [], undefined, ctx);
+  reportEmitted(ctx, shell, node);
+  ctx.observer?.element?.(shell, ownerKey(node)?.offset, 'src', String(props.src));
+  return shell;
 }
 
 // ---------------------------------------------------------------------------
@@ -490,12 +525,23 @@ function textNode(value: string): LNode {
   return { type: 'text', value };
 }
 
-function mergeText(nodes: LNode[]): LNode[] {
+/** Tells the observer which parsed node `output` was made from. */
+function reportEmitted(ctx: SanitizeContext, output: LNode, source: LNode): LNode {
+  if (ctx.observer?.emitted) {
+    const position = source.position as { start?: { offset?: number }; end?: { offset?: number } } | undefined;
+    ctx.observer.emitted(output, position?.start?.offset, position?.end?.offset);
+  }
+  return output;
+}
+
+function mergeText(nodes: LNode[], observer?: SanitizeObserver): LNode[] {
   const out: LNode[] = [];
   for (const node of nodes) {
     const prev = out[out.length - 1];
-    if (node.type === 'text' && prev?.type === 'text') prev.value = String(prev.value) + String(node.value);
-    else out.push(node);
+    if (node.type === 'text' && prev?.type === 'text') {
+      prev.value = String(prev.value) + String(node.value);
+      observer?.merged?.(prev, node);
+    } else out.push(node);
   }
   return out;
 }
@@ -531,11 +577,11 @@ function slotIndexOf(node: LNode, ctx: SanitizeContext): number | undefined {
 function walkChildren(children: LNode[], ctx: SanitizeContext): LNode[] {
   const out: LNode[] = [];
   for (const child of children) out.push(...walk(child, ctx));
-  return mergeText(out);
+  return mergeText(out, ctx.observer);
 }
 
 function walk(node: LNode, ctx: SanitizeContext): LNode[] {
-  if (node.type === 'text') return typeof node.value === 'string' && node.value !== '' ? [textNode(node.value)] : [];
+  if (node.type === 'text') return typeof node.value === 'string' && node.value !== '' ? [reportEmitted(ctx, textNode(node.value), node)] : [];
   if (node.type !== 'element') return [];
 
   const tag = String(node.tagName).toLowerCase();
@@ -550,7 +596,7 @@ function walk(node: LNode, ctx: SanitizeContext): LNode[] {
   }
   if (ctx.policy === 'relaxed' && tag === 'iframe') {
     // A rejected iframe is unwrapped; the parser's raw-text body stays inert text.
-    const shell = iframeShell(props, ctx);
+    const shell = iframeShell(node, ctx);
     return shell ? [shell] : walkChildren(children, ctx);
   }
   if (CODE_CONTENT_TAGS.has(tag)) return [];
@@ -559,7 +605,7 @@ function walk(node: LNode, ctx: SanitizeContext): LNode[] {
     for (const child of children) collectText(child, parts);
     if (node.content) for (const child of node.content.children ?? []) collectText(child, parts);
     const text = parts.join('');
-    return text === '' ? [] : [textNode(text)];
+    return text === '' ? [] : [reportEmitted(ctx, textNode(text), node)];
   }
   if (tag === 'template') return walkChildren(node.content?.children ?? children, ctx);
   if (!(ctx.policy === 'relaxed' ? RELAXED_ALLOWED_TAGS : ALLOWED_TAGS).has(tag)) return walkChildren(children, ctx);
@@ -585,21 +631,29 @@ function walk(node: LNode, ctx: SanitizeContext): LNode[] {
 
   if (tag === 'img') {
     const src = sanitizeDisplayUrl(props.src, 'src');
+    if (typeof props.src === 'string') ctx.observer?.urlCheck?.(key?.offset, 'src', props.src, src !== undefined);
     if (src === undefined) {
       const alt = typeof props.alt === 'string' ? props.alt : '';
-      return alt === '' ? [] : [textNode(alt)];
+      return alt === '' ? [] : [reportEmitted(ctx, textNode(alt), node)];
     }
-    return [finishElement(tag, attrs, { src }, [], owner, ctx)];
+    const image = finishElement(tag, attrs, { src }, [], owner, ctx);
+    reportEmitted(ctx, image, node);
+    ctx.observer?.element?.(image, key?.offset, 'src', String(props.src));
+    return [image];
   }
 
   const extra: Record<string, unknown> = {};
   if (tag === 'a') {
     const href = sanitizeDisplayUrl(props.href, 'href');
+    if (typeof props.href === 'string') ctx.observer?.urlCheck?.(key?.offset, 'href', props.href, href !== undefined);
     if (href !== undefined) extra.href = href;
   }
 
   const kids = walkChildren(children, ctx);
-  return [finishElement(tag, attrs, extra, kids, owner, ctx)];
+  const element = finishElement(tag, attrs, extra, kids, owner, ctx);
+  reportEmitted(ctx, element, node);
+  if (extra.href !== undefined) ctx.observer?.element?.(element, key?.offset, 'href', String(props.href));
+  return [element];
 }
 
 function finishElement(
@@ -759,6 +813,7 @@ function cloneForSplit(node: LNode, children: LNode[], ctx: SanitizeContext): LN
   const clone: LNode = { type: 'element', tagName: node.tagName, properties: { ...(node.properties ?? {}) }, children };
   if (ctx.provenance.owned.has(node)) ctx.provenance.owned.add(clone);
   if (ctx.provenance.generated.has(node)) ctx.provenance.generated.add(clone);
+  ctx.observer?.cloned?.(node, clone);
   return clone;
 }
 
@@ -950,7 +1005,7 @@ function assertFinalShape(root: LNode): void {
 
 export function sanitizeWebHast(
   tree: Root,
-  options: { policy: HtmlSanitizationPolicy; slotNonce: string; iframeOrigins?: HtmlIframeOrigins },
+  options: { policy: HtmlSanitizationPolicy; slotNonce: string; iframeOrigins?: HtmlIframeOrigins; observer?: SanitizeObserver },
 ): SanitizeWebHastResult {
   // Any policy value other than 'relaxed' (including one smuggled in from JS) is strict.
   try {
@@ -958,7 +1013,11 @@ export function sanitizeWebHast(
     const invalid = validateWebRenderInput(tree);
     if (invalid) throw new SanitizeFailureError(invalid);
 
-    const prepared = prepareAuthoredTree(tree, options.slotNonce, { policy: options.policy, iframeOrigins: options.iframeOrigins });
+    const prepared = prepareAuthoredTree(tree, options.slotNonce, {
+      policy: options.policy,
+      iframeOrigins: options.iframeOrigins,
+      observer: options.observer,
+    });
     const parsed = parseAuthoredHast(prepared);
     const sanitized = sanitizeAuthoredTree(parsed, prepared.ctx);
     const composed = composeGeneratedFragments(sanitized, prepared.ctx);

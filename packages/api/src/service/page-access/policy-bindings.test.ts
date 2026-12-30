@@ -364,6 +364,21 @@ describe('policy bindings', () => {
       expect(await collectionOf('pageaccesssnapshotmanifests').countDocuments({ policyId: input.policyId })).toBe(0);
     });
 
+    it('creates the snapshot under a named manifest _id and writes no grant when the _id differs', async () => {
+      const manager = await makeUser(crowi);
+      const manifestId = newId();
+      const { input } = await snapshotInput([binding('user', manager._id, 'manage')], { manifestId });
+      expect((await createSnapshot(crowi, input)).kind).toBe('complete');
+      expect((await collectionOf('pageaccesssnapshotmanifests').findOne({ policyId: input.policyId }))?._id).toEqual(manifestId);
+      const grantCount = () => collectionOf('pageaccessgrants').countDocuments({});
+      const before = await grantCount();
+
+      expect(await createSnapshot(crowi, { ...input, manifestId: newId() })).toEqual({ kind: 'conflict', reason: 'different-id' });
+      const { input: other } = await snapshotInput([binding('user', manager._id, 'manage')], { manifestId });
+      expect(await createSnapshot(crowi, other)).toEqual({ kind: 'conflict', reason: 'different-id' });
+      expect(await grantCount()).toBe(before);
+    });
+
     it('publishes a zero-manager snapshot only with destructive confirmation and the matching canonical digest', async () => {
       const role = await makeRole();
       const { result, input } = await snapshotInput([binding('role', role, 'manage')]);

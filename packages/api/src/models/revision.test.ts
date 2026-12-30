@@ -1,7 +1,11 @@
 import { faker } from '@faker-js/faker';
 import mongoose from 'mongoose';
 import { ArtifactInternalError } from 'src/artifact/ingest';
+import { metadataToRevisionMeta } from 'src/models/revision';
+import { runCoreMetadata } from 'src/renderer/pipeline';
+import { metadataToRevisionMeta as sharedMetadataToRevisionMeta } from 'src/renderer/revision-meta';
 import { PageContentTypeConflictError } from 'src/service/page-body-write';
+import { prepared, revisionDecision } from 'src/test/import-body-input';
 import { crowi, Fixture, randomUsername } from 'src/test/setup';
 
 describe('Revision (RFC-0003 collab fields)', () => {
@@ -15,6 +19,10 @@ describe('Revision (RFC-0003 collab fields)', () => {
 
     const users = await Fixture.generate('User', [{ name: faker.person.fullName(), username: randomUsername(), email: faker.internet.email() }]);
     user = users[0];
+  });
+
+  test('re-exports the shared meta projection under the same name', () => {
+    expect(metadataToRevisionMeta).toBe(sharedMetadataToRevisionMeta);
   });
 
   describe('v1.x backward compat', () => {
@@ -42,6 +50,33 @@ describe('Revision (RFC-0003 collab fields)', () => {
       expect(fetched.savedBy).toBeUndefined();
       expect(fetched.contributors).toBeUndefined();
       expect(fetched.message).toBeUndefined();
+    });
+  });
+
+  describe('record order and unknown dates', () => {
+    test('keeps both earlier page indexes beside the record-order one, none unique or partial', async () => {
+      await Revision.init();
+      const indexes = await mongoose.connection.collection('revisions').listIndexes().toArray();
+      for (const key of [
+        { page: 1, createdAt: -1, _id: -1 },
+        { page: 1, historySequence: -1, _id: -1 },
+        { page: 1, historySequence: -1, createdAt: -1, _id: -1 },
+      ]) {
+        const index = indexes.find((candidate) => JSON.stringify(candidate.key) === JSON.stringify(key));
+        expect({ key, found: index !== undefined }).toEqual({ key, found: true });
+        expect(index?.unique).toBeFalsy();
+        expect(index?.partialFilterExpression).toBeUndefined();
+      }
+    });
+
+    test('stores dateKnown only when false', async () => {
+      const save = async (dateKnown?: boolean) => {
+        const doc = await Revision.create({ path: '/date-known/page', body: 'b', author: user._id, ...(dateKnown === undefined ? {} : { dateKnown }) });
+        return mongoose.connection.collection('revisions').findOne({ _id: doc._id });
+      };
+      expect((await save(false))?.dateKnown).toBe(false);
+      expect(await save(true)).not.toHaveProperty('dateKnown');
+      expect(await save()).not.toHaveProperty('dateKnown');
     });
   });
 
@@ -102,6 +137,28 @@ describe('Revision (RFC-0003 collab fields)', () => {
           type: 'rogue',
         }),
       ).rejects.toThrow(/`rogue` is not a valid enum value for path `type`/);
+    });
+  });
+
+  describe('an imported body saved the ordinary way', () => {
+    test.each([
+      [
+        'a rewritten body',
+        '## Title\n\n[x](/old) [[/old|w]] @someone\n\n```ts\nconst a = 1;\n```\n\n[rel](./sibling)\n',
+        { '/old': { page: '/imports/guide' }, someone: { person: 'alice' }, './sibling': 'inert' as const },
+        [],
+      ],
+      ['a body kept as its original text', '# t\r\n[x](/old)', { '/old': 'inert' as const }, ['original-body' as const]],
+    ])('has the same metadata for %s', async (_name, body, targets, subjects) => {
+      const imported = await prepared(body, { targets, decisions: subjects.map((subject) => revisionDecision(subject, body)) });
+      const page = new Page();
+      page.path = imported.path;
+      const saved = await Revision.prepareRevision(page, imported.body, user);
+
+      expect(metadataToRevisionMeta(runCoreMetadata(imported.body))).toEqual(imported.meta);
+      for (const field of ['toc', 'wikiLinks', 'mentions', 'codeBlockLanguages', 'rawSpaceLinks', 'relativeLinks'] as const) {
+        expect(JSON.parse(JSON.stringify(saved.meta[field]))).toEqual(imported.meta[field]);
+      }
     });
   });
 
@@ -204,6 +261,44 @@ describe('Revision (RFC-0003 collab fields)', () => {
       const page = await seedPage('raw-space-meta-empty');
       const rev = await Revision.prepareRevision(page, 'plain body, no raw-space links.', user);
       expect(rev.meta?.rawSpaceLinks).toEqual([]);
+    });
+
+    // The data import builds `revision.meta` with `runCoreMetadata`; it has to
+    // match what a normal save persists.
+    test('runCoreMetadata yields the same meta as a normal save', async () => {
+      const page = await seedPage('core-metadata');
+      const body = [
+        '---\ntitle: t\n---',
+        '# Dup',
+        '# Dup',
+        '## 日本語の見出し',
+        '## Smile :smile:',
+        `@${user.username} and @nobody_known_here`,
+        'first line\nsecond line<br>third',
+        '```ts\nconst a = 1;\n```',
+        '```python\na = 1\n```',
+        '[[/wiki/target]] [[./child|label]]',
+        '[raw](/raw space+doc#frag)',
+        '[rel](./sibling) [up](../up?q=1)',
+        '> [!NOTE]\n> note',
+        '![img](./image.png){width=60%}',
+      ].join('\n\n');
+
+      for (const source of [body, '']) {
+        const rev = await Revision.prepareRevision(page, source, user);
+        expect(rev.toObject().meta).toEqual(metadataToRevisionMeta(runCoreMetadata(source)));
+      }
+      const meta = metadataToRevisionMeta(runCoreMetadata(body));
+      for (const values of Object.values(meta)) expect(values).not.toHaveLength(0);
+      expect(meta.mentions.map((mention) => mention.username)).toContain('nobody_known_here');
+    });
+
+    test('a link card with a relative destination is listed in relativeLinks only by runCoreMetadata', async () => {
+      const page = await seedPage('core-metadata-card');
+      const rev = await Revision.prepareRevision(page, '@[card](./relative)', user);
+
+      expect(rev.toObject().meta?.relativeLinks).toEqual([]);
+      expect(runCoreMetadata('@[card](./relative)').relativeLinks).toEqual(['./relative']);
     });
 
     // feature-plugin-renderer-mermaid spec §6 — `Renderer.runRender`'s

@@ -43,6 +43,7 @@ import { ingestEmbeddedArtifact, ingestEmbeddedArtifactFile } from 'src/artifact
 import { artifactWriteRejectionBody } from 'src/artifact/write-rejection';
 import type Crowi from 'src/crowi';
 import { ARTIFACT_HTML_RULES_NOTE } from 'src/mcp/tools/artifact-note';
+import { checkAttachmentUpload } from 'src/util/attachment-upload-policy';
 import { createAttachmentUploadTokenUtil } from 'src/util/attachment-upload-token';
 import FileUploader from 'src/util/file-uploader';
 import { INITIAL_API_CREDENTIAL_VERSION, isCurrentApiCredentialVersion } from 'src/util/jwt';
@@ -56,14 +57,7 @@ import type { CrowiHonoBindings, CrowiRouteApp } from '../app';
 import { withRateLimit } from '../middleware/rate-limit';
 import { applyScope } from '../middleware/require-scope';
 
-import {
-  attachmentToResponse,
-  disallowedMimeMessage,
-  isUploadAllowedMime,
-  resolveEffectiveUploadMimeFor,
-  UPLOAD_RATE_LIMIT,
-  UPLOAD_RATE_WINDOW_MS,
-} from './attachment';
+import { attachmentToResponse, disallowedMimeMessage, UPLOAD_RATE_LIMIT, UPLOAD_RATE_WINDOW_MS } from './attachment';
 import {
   ARTIFACT_MIME_INVALID_BODY,
   allocateUploadTmpPath,
@@ -227,12 +221,13 @@ export const registerAttachmentUploadUrlRoutes = (app: CrowiRouteApp, crowi: Cro
           return c.json(PAGE_NOT_FOUND_BODY, 404);
         }
 
-        if (size_bytes > uploadMaxBytes) {
+        const check = checkAttachmentUpload({ name: filename, declared: mime_type ?? '' }, size_bytes, uploadMaxBytes);
+        if (!check.sizeAllowed) {
           return c.json(fileTooLargeBody(uploadMaxBytes), 413);
         }
 
-        const mime = resolveEffectiveUploadMimeFor(filename, mime_type ?? '');
-        if (!isUploadAllowedMime(mime)) {
+        const mime = check.effectiveMime;
+        if (!check.mimeAllowed) {
           return c.json(errorBody('DISALLOWED_MIME', disallowedMimeMessage(mime)), 415);
         }
 
@@ -292,7 +287,8 @@ export const registerAttachmentUploadUrlRoutes = (app: CrowiRouteApp, crowi: Cro
           return c.json(PAGE_NOT_FOUND_BODY, 404);
         }
 
-        if (!isUploadAllowedMime(claims.mime)) {
+        const check = checkAttachmentUpload({ effective: claims.mime }, claims.size, uploadMaxBytes);
+        if (!check.mimeAllowed) {
           return c.json(errorBody('DISALLOWED_MIME', disallowedMimeMessage(claims.mime)), 415);
         }
 
@@ -322,7 +318,8 @@ export const registerAttachmentUploadUrlRoutes = (app: CrowiRouteApp, crowi: Cro
           if (!gate.ok) return c.json(gate.body, 422);
           artifactGate = gate;
         }
-        if (declaredBytes > uploadMaxBytes) {
+        // `declaredBytes === claims.size` here, so the verdict on the signed size is the verdict on this body.
+        if (!check.sizeAllowed) {
           return c.json(fileTooLargeBody(uploadMaxBytes), 413);
         }
         const effectiveMax = Math.min(claims.size, uploadMaxBytes, artifactGate ? embeddedArtifactMaxBytes(artifactGate.snapshot.maxBytes) : Infinity);

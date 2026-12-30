@@ -6,10 +6,18 @@ import type { PaginateModel, PaginateOptions, PaginateResult } from 'mongoose';
 import { Document, model, type PipelineStage, Schema, Types } from 'mongoose';
 import Crowi from 'src/crowi';
 import { NEXT_API_CREDENTIAL_VERSION } from 'src/service/api-credential-version';
+import { assertWritableImportStep, type ImportStepContext } from 'src/service/import/authority';
+import type { PlannedPerson } from 'src/service/import/people-roles';
 import { INITIAL_API_CREDENTIAL_VERSION } from 'src/util/jwt';
 import { createLogger } from 'src/util/logger';
 import { createMailTokenUtil } from 'src/util/mail-token';
 import { applyPaginatePlugin } from 'src/util/mongoose-paginate';
+import {
+  importPlaceholderEmail,
+  isReservedAccountEmail,
+  RESERVED_ACCOUNT_EMAIL_MESSAGE,
+  RESERVED_ACCOUNT_EMAIL_PATTERN,
+} from 'src/util/reserved-account-email';
 import { guarded } from './authorization-model-support';
 import {
   MFA_NO_ATTEMPTS,
@@ -76,6 +84,28 @@ export function tombstoneIdentity(id: { toString(): string }): { username: strin
   const suffix = id.toString();
   return { username: `deleted-${suffix}`, email: `deleted-${suffix}@deleted.invalid` };
 }
+/** A write of a reserved address, or of the import marker, outside the one path allowed to create them. */
+export class ReservedIdentityError extends Error {
+  constructor() {
+    super(RESERVED_ACCOUNT_EMAIL_MESSAGE);
+    this.name = 'ReservedIdentityError';
+  }
+}
+
+/** An imported person still has the placeholder address, so the account cannot be activated yet. */
+export class ImportEmailSetupRequiredError extends Error {
+  constructor() {
+    super('Set a real email address before activating this imported user');
+    this.name = 'ImportEmailSetupRequiredError';
+  }
+}
+
+export const requiresImportEmailSetup = (user: { importProvenance?: unknown; email?: string | null }): boolean =>
+  user.importProvenance != null && isReservedAccountEmail(user.email);
+
+/** The only new documents allowed to carry the import marker and its placeholder address. */
+const importPermits = new WeakSet<object>();
+
 const LANG_EN = 'en';
 const LANG_JA = 'ja';
 // Legacy regional variants ('en-US' / 'en-GB') were retired; only 'en' / 'ja'
@@ -163,6 +193,8 @@ export interface UserDocument extends Document {
    * Optional for the same reason as `authVersion` above.
    */
   emailChangeGeneration?: number;
+  /** Set on people created by a data import; kept for the life of the account and never sent to a client. */
+  importProvenance?: { runId: string; sourceRefDigest: string };
   /** Raised by every two-factor security transition; challenges carry the value they were issued under. Missing reads as 0. */
   mfaFenceVersion?: number;
   /** Generation of the account's activation links. Missing reads as 0. */
@@ -269,13 +301,14 @@ export interface UserModel extends PaginateModel<UserDocument> {
  */
 export async function findActiveUserIdsPrimary(
   crowi: Crowi,
-  input: { ids?: readonly Types.ObjectId[]; excludeIds?: readonly Types.ObjectId[]; limit: number },
+  input: { ids?: readonly Types.ObjectId[]; excludeIds?: readonly Types.ObjectId[]; after?: Types.ObjectId; limit: number },
 ): Promise<Types.ObjectId[]> {
   return guarded('user', async () => {
     const User = crowi.model('User');
     const idFilter: Record<string, unknown> = {};
     if (input.ids) idFilter.$in = [...input.ids];
     if (input.excludeIds && input.excludeIds.length > 0) idFilter.$nin = [...input.excludeIds];
+    if (input.after) idFilter.$gt = input.after;
     const filter: Record<string, unknown> = { status: User.STATUS_ACTIVE };
     if (Object.keys(idFilter).length > 0) filter._id = idFilter;
     const rows = await User.find(filter).select('_id').sort({ _id: 1 }).limit(input.limit).read('primary').lean<{ _id: Types.ObjectId }[]>().exec();
@@ -333,6 +366,8 @@ const totpStateSchema = new Schema(
   { _id: false },
 );
 
+const importProvenanceSchema = new Schema({ runId: { type: String, required: true }, sourceRefDigest: { type: String, required: true } }, { _id: false });
+
 const passkeySchema = new Schema(
   {
     id: { type: String },
@@ -352,6 +387,7 @@ const passkeySchema = new Schema(
 
 interface SerializedMfaSecrets {
   mfaChallenges?: unknown;
+  importProvenance?: unknown;
   mfa?: {
     totp?: { secretEncrypted?: unknown; backupCodeHashes?: unknown; pendingEnrollment?: { secretEncrypted?: unknown } | null } | null;
     passkeys?: unknown;
@@ -359,9 +395,30 @@ interface SerializedMfaSecrets {
   };
 }
 
+/** The one non-active, credential-less shape an imported person is inserted in. */
+function isInertImportDocument(doc: UserDocument): boolean {
+  return (
+    doc.status === STATUS_SUSPENDED &&
+    doc.admin === false &&
+    doc.email === importPlaceholderEmail(doc._id.toString()) &&
+    doc.emailConfirmedAt == null &&
+    doc.importProvenance != null &&
+    [doc.password, doc.userId, doc.googleId, doc.githubId, doc.image, doc.introduction].every((value) => value == null)
+  );
+}
+
+function assertImportIdentityWrite(doc: UserDocument): void {
+  const reservedWrite = (doc.isNew || doc.isModified('email')) && isReservedAccountEmail(doc.email);
+  const markerWrite = doc.isNew ? doc.importProvenance != null : doc.isModified('importProvenance');
+  if (!reservedWrite && !markerWrite) return;
+  if (doc.isNew && importPermits.has(doc) && isInertImportDocument(doc)) return;
+  throw new ReservedIdentityError();
+}
+
 /** `select: false` does not keep a field out of a document that selected it explicitly, so serialization drops them too. */
 function omitMfaSecrets<T extends SerializedMfaSecrets>(_doc: unknown, ret: T): T {
   delete ret.mfaChallenges;
+  delete ret.importProvenance;
   delete ret.mfa?.passkeys;
   delete ret.mfa?.passkeyUserHandle;
   const totp = ret.mfa?.totp;
@@ -371,6 +428,35 @@ function omitMfaSecrets<T extends SerializedMfaSecrets>(_doc: unknown, ret: T): 
     delete totp.pendingEnrollment?.secretEncrypted;
   }
   return ret;
+}
+
+/**
+ * Create the inert account of an imported person: suspended, no credential, no activation, no home Page, no mail. It
+ * takes only the accepted plan step held by the context; a duplicate key propagates to the caller.
+ */
+export async function insertImportedPerson(crowi: Crowi, planned: PlannedPerson & { kind: 'person.create' }, context: ImportStepContext): Promise<void> {
+  const { session, step } = await assertWritableImportStep(context);
+  if (step.kind !== 'person.create' || step.userId !== planned.userId) throw new ReservedIdentityError();
+  const User = crowi.model('User');
+  const doc = new User({
+    _id: new Types.ObjectId(step.userId),
+    name: step.name,
+    username: step.username,
+    email: importPlaceholderEmail(step.userId),
+    status: STATUS_SUSPENDED,
+    admin: false,
+    emailConfirmedAt: null,
+    createdAt: new Date(session.executionAt),
+    lang: LANG_EN,
+    theme: THEME_SYSTEM,
+    importProvenance: { runId: session.runId, sourceRefDigest: step.sourceRefDigest },
+  });
+  importPermits.add(doc);
+  try {
+    await doc.save();
+  } finally {
+    importPermits.delete(doc);
+  }
 }
 
 export default (crowi: Crowi) => {
@@ -445,6 +531,7 @@ export default (crowi: Crowi) => {
     apiCredentialVersion: { type: Number },
     passwordResetGeneration: { type: Number },
     emailChangeGeneration: { type: Number },
+    importProvenance: { type: importProvenanceSchema, default: undefined },
     mfaFenceVersion: { type: Number },
     activationGeneration: { type: Number },
     lastUsedTotpStep: { type: Number },
@@ -488,6 +575,8 @@ export default (crowi: Crowi) => {
   // side effect survives a crash between the save and the 'activated' listener and is drained from the marker.
   // A brand-new account saved active by registration records its marker in `createUserByEmailAndPassword` itself.
   userSchema.pre('save', async function () {
+    // Before the activation marker and the credential counters, so a refused write leaves nothing behind.
+    assertImportIdentityWrite(this as unknown as UserDocument);
     // Stamped here, not as a schema default: see the `authVersion` note above.
     if (this.isNew && this.apiCredentialVersion == null) this.apiCredentialVersion = INITIAL_API_CREDENTIAL_VERSION;
     // Stamped so the `user-mfa-state` boot migration stays a one-time pass over older rows.
@@ -663,7 +752,9 @@ export default (crowi: Crowi) => {
     bridgeSave(this.save(), this, callback);
   };
 
-  userSchema.methods.updateEmail = function (email) {
+  userSchema.methods.updateEmail = async function (email) {
+    // A conditional update skips `pre('save')`, so the reserved address is refused here, before any counter moves.
+    if (isReservedAccountEmail(email)) throw new ReservedIdentityError();
     return User.findOneAndUpdate(
       { _id: this._id },
       // Nobody has confirmed an address an admin typed.
@@ -701,6 +792,7 @@ export default (crowi: Crowi) => {
   };
 
   userSchema.methods.activateInvitedUser = function (username, name, password, callback) {
+    if (isReservedAccountEmail(this.email)) return callback(new ReservedIdentityError(), this as unknown as UserDocument);
     this.setPassword(password);
     this.name = name;
     this.username = username;
@@ -717,13 +809,13 @@ export default (crowi: Crowi) => {
   };
 
   userSchema.methods.removeFromAdmin = function (callback) {
-    debug('Remove from admin', this);
+    debug('removeFromAdmin %s', this._id);
     this.admin = false;
     bridgeSave(this.save(), this, callback);
   };
 
   userSchema.methods.makeAdmin = function (callback) {
-    debug('Admin', this);
+    debug('makeAdmin %s', this._id);
     this.admin = true;
     bridgeSave(this.save(), this, callback);
   };
@@ -737,14 +829,28 @@ export default (crowi: Crowi) => {
   }
 
   userSchema.methods.statusActivate = function (callback) {
-    debug('Activate User', this);
+    debug('statusActivate %s', this._id);
+    const self = this as unknown as UserDocument;
+    // Before the activation marker: an imported person with the placeholder address stays untouched.
+    if (requiresImportEmailSetup(self)) return callback(new ImportEmailSetupRequiredError(), self);
     // The generation bump ends any activation link still pending. An account that is already active is left as it is.
-    activateIf(this._id, { status: { $ne: STATUS_ACTIVE } }, { $set: { status: STATUS_ACTIVE }, $inc: { activationGeneration: 1 } })
-      .then(async (activated) => callback(null, (activated ?? (await User.findById(this._id))) as UserDocument))
-      .catch((err) => callback(err as Error, this as unknown as UserDocument));
+    activateIf(
+      this._id,
+      { status: { $ne: STATUS_ACTIVE }, $nor: [{ importProvenance: { $exists: true }, email: RESERVED_ACCOUNT_EMAIL_PATTERN }] },
+      { $set: { status: STATUS_ACTIVE }, $inc: { activationGeneration: 1 } },
+    )
+      .then(async (activated) => {
+        const current = (activated ?? (await User.findById(this._id))) as UserDocument;
+        if (!activated && current && current.status !== STATUS_ACTIVE && requiresImportEmailSetup(current)) {
+          return callback(new ImportEmailSetupRequiredError(), current);
+        }
+        return callback(null, current);
+      })
+      .catch((err) => callback(err as Error, self));
   };
 
-  userSchema.statics.activateRegisteredUser = function ({ userId, email, activationGeneration }, now) {
+  userSchema.statics.activateRegisteredUser = async function ({ userId, email, activationGeneration }, now) {
+    if (isReservedAccountEmail(email)) return null;
     return activateIf(
       userId,
       {
@@ -758,7 +864,10 @@ export default (crowi: Crowi) => {
     );
   };
 
-  userSchema.statics.acceptInvitedUser = function ({ userId, username, name, passwordHash, lang }, now) {
+  userSchema.statics.acceptInvitedUser = async function ({ userId, username, name, passwordHash, lang }, now) {
+    // Read before `activateIf` records its marker: an invitation to a reserved address is never accepted.
+    const invited = await User.findById(userId).select('email').lean<{ email?: string } | null>();
+    if (invited && isReservedAccountEmail(invited.email)) return null;
     // Clicking the invite link proves control of the email address.
     const set = { status: STATUS_ACTIVE, username, name, password: passwordHash, emailConfirmedAt: now, ...(lang ? { lang } : {}) };
     return activateIf(userId, { status: STATUS_INVITED }, { $set: set });
@@ -777,7 +886,7 @@ export default (crowi: Crowi) => {
   }
 
   userSchema.methods.statusSuspend = function (callback) {
-    debug('Suspend User', this);
+    debug('statusSuspend %s', this._id);
     const update = {
       status: STATUS_SUSPENDED,
       // migrate old data
@@ -791,7 +900,7 @@ export default (crowi: Crowi) => {
   };
 
   userSchema.methods.statusDelete = function (callback) {
-    debug('Delete User', this);
+    debug('statusDelete %s', this._id);
     // Tombstone the identity: discard the original username / email and write
     // per-id sentinels so the plain unique indexes free the name for re-use and
     // never collide this departed user against a living one (Phase 5 tombstone
@@ -834,6 +943,7 @@ export default (crowi: Crowi) => {
   };
 
   userSchema.statics.isEmailValid = function (email) {
+    if (isReservedAccountEmail(email)) return false;
     const config = crowi.getConfig();
     const whitelist = config.crowi['security:registrationWhiteList'];
 
@@ -926,7 +1036,7 @@ export default (crowi: Crowi) => {
       .exec()
       .then(
         (admins) => {
-          debug('Admins: ', admins);
+          debug('findAdmins: %d', admins.length);
           callback(null, admins);
         },
         (err) => callback(err as Error, []),
@@ -1030,6 +1140,7 @@ export default (crowi: Crowi) => {
     if (!UsernameSchema.safeParse(username).success) {
       return callback(false, { username: false });
     }
+    if (isReservedAccountEmail(email)) return callback(false, { email: false, username: true });
 
     let emailUsable = true;
     let usernameUsable = true;
@@ -1060,7 +1171,7 @@ export default (crowi: Crowi) => {
           return callback(null, null);
         }
 
-        debug('Removing user:', userData);
+        debug('removeCompletelyById %s', userData._id);
         // 物理削除可能なのは、招待中ユーザーのみ
         // 利用を一度開始したユーザーは論理削除のみ可能
         if (userData.status !== STATUS_INVITED) {
@@ -1092,6 +1203,8 @@ export default (crowi: Crowi) => {
    * surface so it can be mapped to a 5xx.
    */
   userSchema.statics.sendInvitationMail = async function (user: UserDocument): Promise<void> {
+    // Before a token or a link exists for an address nobody can receive mail at.
+    if (isReservedAccountEmail(user.email)) throw new ReservedIdentityError();
     const mailer = crowi.getMailer();
     const mailTokenUtil = createMailTokenUtil();
     // Absolute base for the invite link (CLIENT_URL).
@@ -1135,6 +1248,12 @@ export default (crowi: Crowi) => {
         let password;
         const email = rawEmail.trim();
 
+        // Refused before any credential or mail is made for it.
+        if (isReservedAccountEmail(email)) {
+          createdUserList.push({ email, password: null, user: null });
+          return Promise.resolve();
+        }
+
         // email check
         // TODO: 削除済みはチェック対象から外そう〜
         return User.findOne({ email })
@@ -1155,17 +1274,17 @@ export default (crowi: Crowi) => {
             return newUser.save().then(
               (saved) => {
                 createdUserList.push({ email, password, user: saved });
-                debug('saved!', email);
+                debug('saved invited user %s', saved._id);
               },
               () => {
                 createdUserList.push({ email, password: null, user: null });
-                debug('save failed!! ', email);
+                debug('invite: save failed');
               },
             );
           })
           .catch(() => {
             createdUserList.push({ email, password: null, user: null });
-            debug('save failed!! ', email);
+            debug('invite: lookup failed');
           });
       }),
     ).then(() => {
@@ -1189,10 +1308,10 @@ export default (crowi: Crowi) => {
             // so the remaining invitations still go out.
             try {
               await User.sendInvitationMail(item.user);
-              debug('completed to send invitation to', item.email);
-            } catch (err) {
+              debug('completed to send invitation %s', item.user._id);
+            } catch {
               failed += 1;
-              debug('failed to send invitation email: ', err);
+              debug('invite: mail failed %s', item.user._id);
             }
           }
           if (failed > 0) createLogger('crowi:models:user').warn('failed to send invitation emails', { failed, total });
@@ -1200,17 +1319,15 @@ export default (crowi: Crowi) => {
         })(),
       );
 
-      // Log only email/outcome, never the plaintext `password` field the
-      // caller (admin invite UI) still gets back in `createdUserList` itself.
-      debug(
-        'createdUserList!!! ',
-        createdUserList.map(({ email, user }) => ({ email, created: user != null })),
-      );
+      // Log only counts, never the address or the plaintext `password` the caller still gets back in `createdUserList`.
+      debug('invited %d of %d', createdUserList.filter((item) => item.user).length, createdUserList.length);
       callback(null, createdUserList);
     });
   };
 
   userSchema.statics.createUserByEmailAndPassword = function (name, username, email, password, lang, callback) {
+    // Before the activation marker and the save.
+    if (isReservedAccountEmail(email)) return callback(new ReservedIdentityError(), null);
     const newUser = new User();
 
     newUser.name = name;

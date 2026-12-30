@@ -1,4 +1,5 @@
 import type { AttachmentUsageResponse, PastAttachmentUsage } from '@crowi/api-contract';
+import * as m from '@paraglide/messages.js';
 import { cleanup, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -106,5 +107,25 @@ describe('AttachmentUsageView', () => {
     expect(screen.getByRole('img', { name: 'old.png' })).toBeTruthy();
     expect(screen.queryByRole('link', { name: /の版で使用/ })).toBeNull();
     expect(screen.getByText('どの版からも参照されていません')).toBeTruthy();
+  });
+});
+
+describe('AttachmentUsageView — unknown revision date', () => {
+  it('links the revision with the unknown-date wording and title and shows no date', () => {
+    const [rev] = makePastUsage().referencingRevisions;
+    mockUsage({ past: [makePastUsage({ referencingRevisions: [{ ...rev, dateKnown: false }] })] });
+    const { container } = render(<AttachmentUsageView pageId="page-1" />);
+
+    const link = screen.getByRole('link', { name: m['page.attachments_used_in_revision_date_unknown']() });
+    expect(link.getAttribute('href')).toBe('/docs/page?revision_id=rev-9');
+    expect(link.getAttribute('title')).toBe(m['page_history.date_unknown']());
+    expect(container.textContent).not.toContain('2026');
+    expect(container.querySelector('[datetime]')).toBeNull();
+  });
+
+  it('keeps the dated wording and no title when the date is known', () => {
+    mockUsage({ past: [makePastUsage()] });
+    render(<AttachmentUsageView pageId="page-1" />);
+    expect(screen.getByRole('link', { name: /の版で使用/ }).getAttribute('title')).toBeNull();
   });
 });

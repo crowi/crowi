@@ -7,7 +7,10 @@
     "@crowi/plugin-renderer-mermaid",
     "@crowi/plugin-slack",
     "@crowi/plugin-google",
-    "@crowi/plugin-discord"
+    "@crowi/plugin-discord",
+    "@crowi/plugin-import-confluence",
+    "@crowi/plugin-import-markdown",
+    "@crowi/plugin-import-notion"
   ],
   "storage": {
     "driver": "s3"

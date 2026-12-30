@@ -7,6 +7,7 @@ import { isCanonicalPointerRow, requireRevisionReaderSnapshot, revisionReachabil
 import { loadRawPageVersionEvidence, PageEvidenceMalformedError, type PageVersionEvidence } from 'src/service/page-authorization-evaluator';
 import type { UserDocument } from 'src/models/user';
 import { selectReadableRecipients } from 'src/util/notification-recipients';
+import { REVISION_HISTORY_SORT } from 'src/util/revision-order';
 
 const debug = Debug('crowi:events:mention-dispatch');
 
@@ -139,7 +140,7 @@ export async function dispatchMentions(crowi: Crowi, savedPage: PageLike | undef
   // revision just to throw it away.
   requireRevisionReaderSnapshot(crowi);
   const prevRevisionQuery = { $and: [{ page: evidence.pageId, _id: { $ne: currentRev._id } }, revisionReachabilityClause(evidence)] };
-  const prevRev = (await Revision.findOne(prevRevisionQuery).sort({ createdAt: -1, _id: -1 }).select('meta').read('primary').exec()) as RevisionDocument | null;
+  const prevRev = (await Revision.findOne(prevRevisionQuery).sort(REVISION_HISTORY_SORT).select('meta').read('primary').exec()) as RevisionDocument | null;
   const prevMentions = extractMentionUsernames(prevRev?.meta?.mentions);
 
   const newUsernames: string[] = [];

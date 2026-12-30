@@ -1,8 +1,12 @@
 import fs from 'node:fs';
 
+import { markGeneratedHtml } from '@crowi/api-contract';
+import { renderMdastToHast, sanitizeWebHast } from '@crowi/api-contract/html-sanitizer';
+import { createCrowiMarkdownProcessor, createCrowiProfileProcessor, loadCrowiMarkdownParserDeps } from '@crowi/import-contract';
 import type { NodeRenderer, PluginLogger, PluginRouterScope, RenderContext, RendererRegistry, RenderPhase } from '@crowi/plugin-api';
 import { Hono } from 'hono';
 import { createJiti } from 'jiti';
+import katex from 'katex';
 import type { Root } from 'mdast';
 import katexPlugin, { _internal, _renderers, loadRemarkMath } from './index';
 
@@ -314,5 +318,75 @@ describe('registerRoutes — missing assets fails the whole route mount', () => 
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+/**
+ * The data import lists a body's destinations assuming `remark-math` parses as
+ * its `katex` profile does and that nothing KaTeX renders is a URL.
+ */
+describe('destinations the data import relies on', () => {
+  const registered = () => {
+    const { scope, unifiedCaptured, nodeCaptured } = makeRegistry();
+    katexPlugin.registerRenderer?.(scope, { log: silentLogger } as never);
+    return { unified: unifiedCaptured[0].plugin, renderers: nodeCaptured };
+  };
+
+  const body = [
+    'a $\\href{https://example.test/x}{x} \\url{https://example.test/x} \\includegraphics{https://example.test/x}$ b',
+    '',
+    '$$',
+    '\\href{https://example.test/x}{x} \\url{https://example.test/x} \\includegraphics{https://example.test/x}',
+    '$$',
+    '',
+    '[l](/l) $[m](/m)$',
+  ].join('\n');
+
+  /** Every URL attribute of the Web's sanitized output for `tree` (generated HTML is composed as it is). */
+  const urlAttributes = (tree: unknown): string[] => {
+    const result = sanitizeWebHast(renderMdastToHast(tree) as never, { policy: 'strict', slotNonce: '0'.repeat(32) });
+    expect(result.failure).toBeUndefined();
+    const found: string[] = [];
+    const visit = (node: { properties?: Record<string, unknown>; children?: unknown[] }): void => {
+      for (const name of ['href', 'src', 'xLinkHref', 'xlinkHref']) {
+        if (node.properties?.[name] !== undefined) found.push(String(node.properties[name]));
+      }
+      for (const child of node.children ?? []) visit(child as never);
+    };
+    visit(result.tree as never);
+    return found;
+  };
+
+  it('parses as the katex profile does', () => {
+    const actual = createCrowiMarkdownProcessor(loadCrowiMarkdownParserDeps()).use(registered().unified).parse(body);
+    expect(actual).toEqual(createCrowiProfileProcessor('katex').parse(body));
+  });
+
+  it('renders no link, image or embed from math', async () => {
+    const { renderers } = registered();
+    const tree = createCrowiProfileProcessor('katex').parse(body);
+    const math: Array<{ type: string; data?: object }> = [];
+    const collect = (node: { type: string; children?: unknown[] }): void => {
+      if (node.type === 'math' || node.type === 'inlineMath') math.push(node);
+      for (const child of node.children ?? []) collect(child as never);
+    };
+    collect(tree as never);
+    expect(math.map((node) => node.type)).toEqual(expect.arrayContaining(['math', 'inlineMath']));
+    for (const node of math) {
+      const renderer = renderers.find((candidate) => candidate.type === node.type)?.renderer as NodeRenderer;
+      await renderer(node as never, stubCtx);
+      // Without this, math that was never rendered would pass the URL check too.
+      expect(node.type).toBe('html');
+      markGeneratedHtml(node);
+    }
+    // Only the ordinary link outside the math remains.
+    expect(urlAttributes(tree)).toEqual(['/l']);
+  });
+
+  it('would see a URL that a trusting KaTeX generated', () => {
+    const value = katex.renderToString('\\href{https://example.test/x}{x}', { trust: true, strict: 'ignore', output: 'html' });
+    const node: { type: string; value: string; data?: object } = { type: 'html', value };
+    markGeneratedHtml(node);
+    expect(urlAttributes({ type: 'root', children: [node] })).toEqual(['https://example.test/x']);
   });
 });

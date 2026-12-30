@@ -13,6 +13,7 @@ import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
 import { createMailTokenUtil } from 'src/util/mail-token';
+import { isReservedAccountEmail } from 'src/util/reserved-account-email';
 import { mapDuplicateKeyError } from 'src/util/map-duplicate-key-error';
 
 import type { CrowiRouteApp } from '../app';
@@ -47,7 +48,7 @@ export const registerEmailChangeRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
     .openapi(emailChangeRoutes.validateEmailChangeTokenRoute, async (c) => {
       const { token } = c.req.valid('query');
       const payload = mailTokenUtil.verifyMailToken(token, 'email-change');
-      if (!payload) {
+      if (!payload || isReservedAccountEmail(payload.email)) {
         return c.json(INVALID_TOKEN_BODY, 401);
       }
       // Apply the same bindings the POST does. A well-signed link is not the
@@ -81,7 +82,7 @@ export const registerEmailChangeRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
 
       try {
         const payload = mailTokenUtil.verifyMailToken(token, 'email-change');
-        if (!payload) {
+        if (!payload || isReservedAccountEmail(payload.email)) {
           return c.json(INVALID_TOKEN_BODY, 401);
         }
 

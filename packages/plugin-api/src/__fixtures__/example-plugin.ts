@@ -8,13 +8,83 @@
  * Do not import from here at runtime.
  */
 
+import { ImportCheckpointInvalidError } from '@crowi/import-contract';
 import { z } from 'zod/v3';
-import type { CrowiPlugin } from '../plugin';
+
+import type { CrowiPlugin, ImportCapabilities, ImportCapability, ImportCheckpointState, ImportReadRequest, ImportSink } from '..';
+
+const capabilities: ImportCapabilities = {
+  pages: { permissions: 'absent', history: 'unavailable' },
+  attachments: { permissions: 'absent' },
+  consistency: { snapshot: 'point-in-time', basis: ['the dataset is a constant of the adapter'] },
+  checkpoint: 'resumable',
+};
+
+/** An importer over an empty synthetic dataset; the README shows the same code. */
+const exampleImporter: ImportCapability = {
+  sourceKind: 'example',
+  adapter: { name: '@crowi/example', version: '1' },
+  contractVersions: ['1.0'],
+  inputs: ['directory'],
+
+  check: async (_request) => ({
+    source: { instance: 'example-instance', dataset: 'empty' },
+    capabilities,
+    diagnostics: [],
+  }),
+
+  read: async (request, sink) => {
+    const identity = 'empty-dataset-v1';
+    if (request.checkpoint) {
+      const state = request.checkpoint.state as unknown as ImportCheckpointState;
+      if (state.identity !== identity) throw new ImportCheckpointInvalidError();
+    } else {
+      sink.diagnostic({
+        kind: 'diagnostic',
+        id: 'example:empty',
+        code: 'import.example.empty_dataset',
+        severity: 'info',
+        message: 'The dataset has no pages.',
+        information: 'none',
+        subject: 'other',
+        scope: 'selection',
+        disposition: 'info',
+        decisionScope: 'none',
+      });
+      await sink.checkpoint({
+        identity,
+        cursor: null,
+        completedScope: { pages: 0 },
+        claims: { capabilities, gaps: [], zeroWork: true },
+      });
+    }
+    return { capabilities, gaps: [], zeroWork: true };
+  },
+};
+
+/** The request and the sink carry nothing of the target Crowi. */
+type TargetKeys = 'ctx' | 'crowi' | 'model' | 'pageId' | 'userId' | 'roleId' | 'authorized' | 'storageKey' | 'targetUrl' | 'writer' | 'dir';
+type NoTargetKeys<T> = Extract<keyof T, TargetKeys> extends never ? true : false;
+const sourceOnly: [NoTargetKeys<ImportReadRequest>, NoTargetKeys<ImportSink>] = [true, true];
+
+function assertSourceOnly(request: ImportReadRequest, sink: ImportSink): void {
+  // @ts-expect-error no model access
+  void request.model;
+  // @ts-expect-error no plugin context
+  void request.ctx;
+  // @ts-expect-error no target page
+  void request.pageId;
+  // @ts-expect-error no authorization decision
+  void request.authorized;
+  // @ts-expect-error no target storage key
+  void sink.storageKey;
+}
 
 const examplePlugin: CrowiPlugin = {
   name: '@crowi/example',
   version: '0.0.0',
   requires: [],
+  importer: exampleImporter,
 
   configSchema: z.object({
     region: z.string().describe('AWS region (e.g. ap-northeast-1)'),
@@ -85,4 +155,4 @@ const examplePlugin: CrowiPlugin = {
 };
 
 // Re-export to avoid "unused" warning. Pure type-checking fixture.
-export { examplePlugin };
+export { assertSourceOnly, exampleImporter, examplePlugin, sourceOnly };

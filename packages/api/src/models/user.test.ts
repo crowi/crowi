@@ -66,6 +66,18 @@ describe('User', () => {
   });
 
   describe('findActiveUserIdsPrimary (feature-rbac-phase1-model-and-service)', () => {
+    test('returns the ids after the cursor, under the same ids, excludeIds and limit', async () => {
+      const users = [];
+      for (let i = 0; i < 4; i += 1) users.push(await makeUser(crowi));
+      const [first, second, third, fourth] = users.map((u) => u._id).sort((a, b) => String(a).localeCompare(String(b)));
+      const ids = [first, second, third, fourth];
+
+      const page = await findActiveUserIdsPrimary(crowi, { ids, after: first, limit: 2 });
+      expect(page.map(String)).toEqual([String(second), String(third)]);
+      const rest = await findActiveUserIdsPrimary(crowi, { ids, excludeIds: [second], after: first, limit: 10 });
+      expect(rest.map(String)).toEqual([String(third), String(fourth)]);
+    });
+
     test('queries numeric User STATUS_ACTIVE fixtures through the typed helper pins reads to primary and rejects a candidate suspended on primary even when a secondary snapshot is stale', async () => {
       const active = await makeUser(crowi);
       const suspendedOnPrimary = await makeUser(crowi, { status: User.STATUS_SUSPENDED });

@@ -33,6 +33,7 @@ import { USER_UNIQUE_COLLATION, type UserDocument, type UserModel } from 'src/mo
 import type { UserIdentityModel } from 'src/models/user-identity';
 import { systemPageCreation } from 'src/service/page-authorization-write';
 import { isDuplicateKeyError, mapDuplicateKeyError } from 'src/util/map-duplicate-key-error';
+import { isReservedAccountEmail } from 'src/util/reserved-account-email';
 
 /**
  * Where a user's home Page stands after one attempt (S-1 / S-2). `done` only for a real, live, seeded Page at the
@@ -182,6 +183,8 @@ export function createAuthRegistrationTerminal(crowi: Crowi): FederatedProfileTe
       // email rather than a possibly-changed IdP claim; every other path
       // uses the profile's own verified email).
       const issueGrant = async (email: string): Promise<FederatedProfileTerminalResult> => {
+        // Before any grant, whether it starts afresh or revives an earlier row.
+        if (isReservedAccountEmail(email)) return { kind: 'redirect_error', code: 'email_not_allowed' };
         const token = await PendingAuthRegistration.issueRegistrationGrant({
           provider,
           providerUserId: profile.providerUserId,
@@ -433,6 +436,8 @@ async function provisionClaimedRow(
 
   const parsedUsername = UsernameSchema.safeParse(username);
   if (!parsedUsername.success) return { kind: 'invalid_username' };
+  // Before a user id is reserved, also for a grant issued earlier.
+  if (isReservedAccountEmail(row.profile.email)) return { kind: 'conflict', field: 'email' };
 
   let userId = row.userId;
   if (!userId) {
@@ -693,6 +698,7 @@ async function createUserForRegistration(
   username: string,
   lang: 'en' | 'ja',
 ): Promise<{ kind: 'ok' } | { kind: 'conflict'; field: 'username' | 'email' }> {
+  if (isReservedAccountEmail(row.profile.email)) return { kind: 'conflict', field: 'email' };
   const existingById = await User.findById(userId);
   if (existingById) {
     // Already created by a prior (crashed or concurrent) attempt against

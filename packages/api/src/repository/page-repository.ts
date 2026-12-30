@@ -6,7 +6,7 @@ import type { FeedQueryPlan } from 'src/service/feed-query-plan';
 import type { PageListReadScope } from 'src/service/page-list-read-scope';
 import type { PageMutationReadScope, PageViewReadScope } from 'src/service/page-read-authorizer';
 
-export type PageListRevisionSource = Pick<RevisionDetailRow, 'id' | 'path' | 'format' | 'author' | 'editVia' | 'createdAt' | 'contentType'>;
+export type PageListRevisionSource = Pick<RevisionDetailRow, 'id' | 'path' | 'format' | 'author' | 'editVia' | 'createdAt' | 'dateKnown' | 'contentType'>;
 
 /** A listed Page as plain values: stored fields are passed through as they are, never defaulted here. */
 export type PageListRowSource = Readonly<{

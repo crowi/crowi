@@ -1447,3 +1447,27 @@ describe('PluginManager.activateAll — registerFeedChannelDirectory', () => {
     expect(manager.getFailedPlugins()).toEqual([]);
   });
 });
+
+describe('PluginManager.activateAll — a plugin with an importer', () => {
+  it('activateAll preserves existing hooks with and without importer', async () => {
+    const check = jest.fn();
+    const read = jest.fn();
+    const hooks = { plain: jest.fn(), source: jest.fn() };
+    const manager = new PluginManager(makeFakeCrowi());
+
+    await activateAll(manager, [
+      stubPlugin({ name: '@crowi/plugin-plain', registerNotifier: hooks.plain }),
+      stubPlugin({
+        name: '@crowi/plugin-source',
+        registerNotifier: hooks.source,
+        importer: { sourceKind: 'fake', adapter: { name: 'fake', version: '1' }, contractVersions: ['1.0'], inputs: ['api'], check, read },
+      }),
+    ]);
+
+    expect(hooks.plain).toHaveBeenCalledTimes(1);
+    expect(hooks.source).toHaveBeenCalledTimes(1);
+    expect(check).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+    expect(manager.getFailedPlugins()).toEqual([]);
+  });
+});

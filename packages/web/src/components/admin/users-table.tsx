@@ -93,6 +93,22 @@ function statusPillClass(status: number | undefined): string {
   }
 }
 
+/** Marks a person created by a data import, and what the administrator has to do before they can sign in. */
+function ImportedNotice({ user }: { user: AdminUserListItem }) {
+  if (!user.imported) return null;
+  const hint = user.hasPlaceholderEmail
+    ? m['admin.users.imported_activation_hint']()
+    : user.status === UserStatusEnum.SUSPENDED
+      ? m['admin.users.imported_reset_hint']()
+      : null;
+  return (
+    <div className="mt-1 text-xs text-muted-foreground" data-testid="user-imported">
+      <span className="inline-flex items-center rounded-full bg-muted px-2 py-0.5 font-medium whitespace-nowrap">{m['admin.users.imported']()}</span>
+      {hint && <p className="mt-0.5">{hint}</p>}
+    </div>
+  );
+}
+
 /** Which second factors an account has. Not shown for accounts that are invited or deleted. */
 function TwoFactorCell({ user }: { user: AdminUserListItem }) {
   if (user.status === UserStatusEnum.INVITED || user.status === UserStatusEnum.DELETED) return null;
@@ -231,6 +247,10 @@ function RowActionMenu({ user, isSelf, providerLabels, onAction, mailUnavailable
   // admin has to unlink first (spec: "変更が必要な場合は先に連携を解除します").
   const hasLinkedIdentity = user.linkedProviders.length > 0;
   const hasSecondFactor = user.twoFactor.enabled || user.twoFactor.passkeyCount > 0;
+  // An imported person cannot be activated on the placeholder address, nor mailed a link before being activated.
+  const needsEmail = user.hasPlaceholderEmail === true;
+  const resetNeedsActivation = user.imported === true && user.status !== UserStatusEnum.ACTIVE;
+  const importResetHint = needsEmail ? m['admin.users.imported_activation_hint']() : resetNeedsActivation ? m['admin.users.imported_reset_hint']() : undefined;
 
   // Invited (never-activated) users have a deliberately minimal menu: the only
   // meaningful operations are correcting the invite email or removing the
@@ -274,10 +294,10 @@ function RowActionMenu({ user, isSelf, providerLabels, onAction, mailUnavailable
           {m['admin.users.action.update_email']()}
         </DropdownMenuItem>
         <DropdownMenuItem
-          disabled={isSelf || mailUnavailable}
-          title={isSelf ? m['admin.users.action.self_disabled_hint']() : undefined}
+          disabled={isSelf || mailUnavailable || importResetHint !== undefined}
+          title={isSelf ? m['admin.users.action.self_disabled_hint']() : importResetHint}
           aria-describedby={mailUnavailable ? mailNoticeId : undefined}
-          onSelect={() => !isSelf && onAction({ kind: 'reset-password', user })}
+          onSelect={() => !isSelf && importResetHint === undefined && onAction({ kind: 'reset-password', user })}
         >
           {m['admin.users.action.reset_password']()}
         </DropdownMenuItem>
@@ -302,7 +322,15 @@ function RowActionMenu({ user, isSelf, providerLabels, onAction, mailUnavailable
         ) : (
           <DropdownMenuItem onSelect={() => onAction({ kind: 'make-admin', user })}>{m['admin.users.action.make_admin']()}</DropdownMenuItem>
         )}
-        {showActivate && <DropdownMenuItem onSelect={() => onAction({ kind: 'activate', user })}>{m['admin.users.action.activate']()}</DropdownMenuItem>}
+        {showActivate && (
+          <DropdownMenuItem
+            disabled={needsEmail}
+            title={needsEmail ? m['admin.users.imported_activation_hint']() : undefined}
+            onSelect={() => !needsEmail && onAction({ kind: 'activate', user })}
+          >
+            {m['admin.users.action.activate']()}
+          </DropdownMenuItem>
+        )}
         {showSuspend && (
           <DropdownMenuItem
             variant="destructive"
@@ -373,9 +401,10 @@ export function UsersTable({ users, pager, onPageChange, onAction, currentUserId
               <tr key={user._id} className="border-t align-top">
                 <td className="px-4 py-3">
                   <div className="flex items-start gap-2">
-                    <UserIdentityCell user={user} />
+                    <UserIdentityCell user={user.hasPlaceholderEmail ? { ...user, email: m['admin.users.imported_email_placeholder']() } : user} />
                     <LinkedIdentityBadge providers={user.linkedProviders} providerLabels={providerLabels} />
                   </div>
+                  <ImportedNotice user={user} />
                 </td>
                 <td className="px-4 py-3">
                   <span className={cn('inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap', statusPillClass(user.status))}>

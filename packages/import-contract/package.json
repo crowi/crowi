@@ -1,0 +1,63 @@
+{
+  "name": "@crowi/import-contract",
+  "version": "0.1.0",
+  "description": "Bundle format for importing data into Crowi: wire types, schemas, reader and writer. See docs/rfcs/0030-data-import-plugin.md.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/crowi/crowi.git",
+    "directory": "packages/import-contract"
+  },
+  "main": "dist/index.js",
+  "module": "dist/index.mjs",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch --no-clean",
+    "type-check": "tsc --noEmit",
+    "test": "jest && node scripts/check-packed-package.mjs",
+    "test:package": "pnpm run build && node scripts/check-packed-package.mjs"
+  },
+  "dependencies": {
+    "@crowi/api-contract": "workspace:^",
+    "@types/hast": "^3.0.4",
+    "@types/mdast": "^4.0.4",
+    "@types/unist": "^3.0.3",
+    "github-slugger": "catalog:",
+    "jiti": "^2.7.0",
+    "mdast-util-to-string": "catalog:",
+    "micromark": "4.0.2",
+    "micromark-util-decode-string": "2.0.1",
+    "parse5": "8.1.1",
+    "remark-breaks": "catalog:",
+    "remark-emoji": "catalog:",
+    "remark-frontmatter": "catalog:",
+    "remark-gfm": "catalog:",
+    "remark-math": "catalog:",
+    "remark-parse": "catalog:",
+    "unified": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@crowi/tsconfig": "workspace:*",
+    "@types/jest": "catalog:",
+    "@types/node": "catalog:",
+    "jest": "catalog:",
+    "ts-jest": "catalog:",
+    "tsup": "catalog:",
+    "typescript": "catalog:"
+  }
+}
