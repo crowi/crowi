@@ -1,4 +1,5 @@
 import { z } from '@hono/zod-openapi';
+import { AccessChangeCommandSchema, AccessChangePlanStateSchema } from './access-change-plans';
 import { WsCredentialRefSchema } from './collab';
 import { PageSchema, PagerSchema } from './page';
 import { UserPublicSchema } from './user-public';
@@ -19,19 +20,23 @@ export type NotificationStatus = z.infer<typeof NotificationStatusSchema>;
 // MENTION is dispatched by RFC-0002 Phase 8 mention-dispatch listener.
 // UPDATE is fanned out to watchers on a page body revision
 // (feature-page-update-notification).
-export const NotificationActionSchema = z.enum(['COMMENT', 'LIKE', 'MENTION', 'UPDATE']);
+// ACCESS_CHANGE tells a proposer that a permission change waits for approval; only a caller that asks with
+// `includeAccessChanges` ever receives it.
+export const NotificationActionSchema = z.enum(['COMMENT', 'LIKE', 'MENTION', 'UPDATE', 'ACCESS_CHANGE']);
 export const NotificationActionEnum = {
   COMMENT: 'COMMENT',
   LIKE: 'LIKE',
   MENTION: 'MENTION',
   UPDATE: 'UPDATE',
+  ACCESS_CHANGE: 'ACCESS_CHANGE',
 } as const;
 export type NotificationAction = z.infer<typeof NotificationActionSchema>;
 
-// Notification target model enum - currently only Page is supported
-export const NotificationTargetModelSchema = z.enum(['Page']);
+// Notification target model enum
+export const NotificationTargetModelSchema = z.enum(['Page', 'AccessChangePlan']);
 export const NotificationTargetModelEnum = {
   PAGE: 'Page',
+  ACCESS_CHANGE_PLAN: 'AccessChangePlan',
 } as const;
 export type NotificationTargetModel = z.infer<typeof NotificationTargetModelSchema>;
 
@@ -46,6 +51,19 @@ export const PageRefSchema = PageSchema.pick({
 });
 export type PageRef = z.infer<typeof PageRefSchema>;
 
+// What an ACCESS_CHANGE row says about its proposal, as the reader may see it now. A name the reader may not see is `null`.
+export const NotificationAccessChangeSchema = z.object({
+  planId: z.string(),
+  kind: z.enum(AccessChangeCommandSchema.options.map((option) => option.shape.kind.value)),
+  state: AccessChangePlanStateSchema,
+  expiresAt: z.string(),
+  path: z.string().nullable(),
+  roleName: z.string().nullable(),
+  userName: z.string().nullable(),
+  userDeleted: z.boolean(),
+});
+export type NotificationAccessChange = z.infer<typeof NotificationAccessChangeSchema>;
+
 // Notification schema - matches NotificationDocument shape with target populated
 // to a lightweight PageRef and actionUsers virtual resolved to UserPublicSchema[].
 export const NotificationSchema = z.object({
@@ -57,13 +75,18 @@ export const NotificationSchema = z.object({
   status: NotificationStatusSchema,
   actionUsers: z.array(UserPublicSchema),
   createdAt: z.string(),
+  accessChange: NotificationAccessChangeSchema.optional(),
 });
 export type Notification = z.infer<typeof NotificationSchema>;
 
-// GET /notifications?limit&offset
+// Proposal notifications are returned and counted only when asked for, so a client that does not know the kind never gets one.
+const IncludeAccessChangesSchema = z.enum(['true', 'false']).optional();
+
+// GET /notifications?limit&offset&includeAccessChanges
 export const ListNotificationsRequestSchema = z.object({
   limit: z.coerce.number().optional().default(10),
   offset: z.coerce.number().optional().default(0),
+  includeAccessChanges: IncludeAccessChangesSchema,
 });
 export type ListNotificationsRequest = z.infer<typeof ListNotificationsRequestSchema>;
 
@@ -91,7 +114,10 @@ export const OpenNotificationResponseSchema = z.object({
 });
 export type OpenNotificationResponse = z.infer<typeof OpenNotificationResponseSchema>;
 
-// GET /notifications/status
+// GET /notifications/status?includeAccessChanges
+export const NotificationStatusRequestSchema = z.object({
+  includeAccessChanges: IncludeAccessChangesSchema,
+});
 export const NotificationStatusResponseSchema = z.object({
   count: z.number(),
 });

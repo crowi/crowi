@@ -18,25 +18,27 @@ import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
 import type { CrowiHonoBindings, CrowiRouteApp } from '../app';
 import { AUTH_REQUIRED_BODY } from '../middleware/auth';
 import { isWebSession } from './federated-auth';
-import { accessChangeProposalRateLimiter, guardAccessChangeRequest, principalOf, respondToAccessChangeOutcome } from './access-change-plans';
+import { guardAccessChangeRequest, principalOf, respondToAccessChangeOutcome } from './access-change-plans';
 
-const EXECUTION_RATE = { limit: 30, windowMs: 60_000 } as const;
-const executionLimiters = new WeakMap<Crowi, RateLimiter>();
+/** One limiter per Crowi instance, shared by every registration on it. */
+const limiterPerCrowi = (name: string, rate: { limit: number; windowMs: number }): ((crowi: Crowi) => RateLimiter) => {
+  const limiters = new WeakMap<Crowi, RateLimiter>();
+  return (crowi) => {
+    let limiter = limiters.get(crowi);
+    if (!limiter) {
+      limiter = createRateLimiter({ name, ...rate, redisClient: crowi.redis ?? null, keyspace: resolveRedisKeyspaceIfEnabled(crowi) });
+      limiters.set(crowi, limiter);
+    }
+    return limiter;
+  };
+};
 
 /** The 30-per-minute budget approve, resume and reject share. Reject sharing it with approve/resume is deliberate: the spec sets no separate budget for it. */
-const executionRateLimiter = (crowi: Crowi): RateLimiter => {
-  let limiter = executionLimiters.get(crowi);
-  if (!limiter) {
-    limiter = createRateLimiter({
-      name: 'access-change-execute',
-      ...EXECUTION_RATE,
-      redisClient: crowi.redis ?? null,
-      keyspace: resolveRedisKeyspaceIfEnabled(crowi),
-    });
-    executionLimiters.set(crowi, limiter);
-  }
-  return limiter;
-};
+const executionRateLimiter = limiterPerCrowi('access-change-execute', { limit: 30, windowMs: 60_000 });
+
+// Reviews have their own budget: the screen reviews on arrival and again on approval, so sharing the proposal budget
+// would stop a person from approving a batch a token has just proposed.
+export const accessChangeReviewRateLimiter = limiterPerCrowi('access-change-review', { limit: 30, windowMs: 60_000 });
 
 async function hit(limiter: RateLimiter, userId: Types.ObjectId): Promise<AccessChangeRefusal | null> {
   const result = await limiter.hit(String(userId));
@@ -49,7 +51,7 @@ export const registerAccessChangeApprovalRoutes = (
   crowi: Crowi,
   dispatcher: AuthorizationOperationDispatcher = createAdminAuthorizationDispatcher(crowi),
 ) => {
-  const reviewLimiter = accessChangeProposalRateLimiter(crowi);
+  const reviewLimiter = accessChangeReviewRateLimiter(crowi);
   const executionLimiter = executionRateLimiter(crowi);
 
   /** Authentication, then the Web-session requirement, then the plan's visibility, then the rate budget. */

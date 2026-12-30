@@ -328,6 +328,8 @@ These lines stay with `--quiet` and `--json`. If you lose the response, run the 
 
 `access apply` returns the result of requesting execution as an exit code. It is `0` only when the execution has completed (applied); pending and approval-required are `1`. A failed execution is `5` / `3` / `6` / `7` depending on the reason code. A proposal can also be rejected by the checks at execution time after approval; that too is reported as a failure with the reason code. `access status` is `0` whenever it can read the proposal, even a failed or expired one; the result is in the JSON state and execution. There is no command that approves, and no `--yes` that stands in for approval.
 
+A proposal waiting for approval expires after 24 hours, and one person can have 20 waiting at a time. Storing a proposal puts one "waiting for approval" entry in your in-wiki notifications, which opens its review screen ([Notifications](./notifications#permission-change-proposals)).
+
 ### Restoring a completed permission change
 
 A page permission change that a proposal's execution completed can be undone with `access restore-plan`. The restore is stored as a new proposal too, and like any other proposal it takes effect only after a person approves it on the Web. It needs the `page-access:propose` and `pages:read` scopes, and only someone who can manage (MANAGE) the page whose permissions changed can use it.
