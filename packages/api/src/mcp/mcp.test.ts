@@ -23,6 +23,7 @@
 
 import { Types } from 'mongoose';
 import type { UserDocument } from 'src/models/user';
+import * as readAdapter from 'src/service/page-authorization-read';
 import { VALID_ARTIFACT_HTML, validArtifactHtml } from 'src/test/artifact-fixtures';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
 import { creationFor } from 'src/test/page-write-helpers';
@@ -31,7 +32,6 @@ import { createJwtUtil } from 'src/util/jwt';
 import request from 'supertest';
 import type { DispatchInit } from './dispatch';
 import { accessTools } from './tools/access';
-import * as readAdapter from 'src/service/page-authorization-read';
 
 /**
  * Send a JSON-RPC request to `/api/mcp`. The `@hono/mcp` transport replies
@@ -395,6 +395,79 @@ describe('MCP server (/api/mcp)', () => {
         ['crowi_get_page_access', 'GET', '/pages/{pageId}/access/summary', 'pages:read'],
         ['crowi_check_page_access', 'GET', '/pages/{pageId}/access/check', 'pages:read (roles:read for another user)'],
       ]);
+    });
+  });
+
+  describe('embedded user rows', () => {
+    // Another user than the page's author, which also keeps the shared user's per-minute budget for the other tests.
+    let callerToken: string;
+    beforeAll(async () => {
+      callerToken = await patToken(otherUser, ['write']);
+    });
+    const callTool = async (name: string, args: Record<string, unknown>, token = callerToken) => {
+      const res = await callMcp(token, { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name, arguments: args } });
+      expect(res.status).toBe(200);
+      const result = parseRpc(res).result as { isError?: boolean; content: Array<{ text: string }>; structuredContent: Record<string, unknown> };
+      expect(result.isError).toBeFalsy();
+      return result;
+    };
+    const identity = () => ({ _id: String(user._id), id: String(user._id), username: 'mcpTester', name: 'MCP Tester' });
+
+    it('carry only the id, username and name in every page and search tool', async () => {
+      const Page = crowi.model('Page');
+      const movable = await Page.createPage(`${PATH_PREFIX}user-rows`, 'rows', user, { creation: creationFor(user), grant: Page.GRANT_PUBLIC });
+      const movableId = String(movable._id);
+      const Backlink = crowi.model('Backlink');
+      await Backlink.create({ page: new Types.ObjectId(pageId), fromPage: movable._id, fromRevision: movable.revision });
+
+      const registries = crowi.pluginRegistries;
+      if (!registries) throw new Error('pluginRegistries not initialized');
+      const original = registries.active.search;
+      registries.active.search = {
+        supportsAuthorizationFilter: true,
+        async index() {},
+        async remove() {},
+        async query() {
+          return { total: 1, hits: [{ id: pageId, path: `${PATH_PREFIX}home`, snippet: 'snip' }] };
+        },
+      };
+      try {
+        const listed = await callTool('crowi_list_pages', { path: PATH_PREFIX });
+        const byUser = await callTool('crowi_list_pages', { user: String(user._id) });
+        const history = await callTool('crowi_get_page_history', { page_id: pageId });
+        const found = await callTool('crowi_search_pages', { q: 'home' });
+        const backlinks = await callTool('crowi_get_backlinks', { page_id: pageId });
+
+        const rowOf = (result: { structuredContent: Record<string, unknown> }) =>
+          (result.structuredContent.pages as Array<{ _id: string; creator: unknown }>).find((p) => p._id === pageId);
+        expect(rowOf(listed)?.creator).toEqual(identity());
+        expect(rowOf(byUser)?.creator).toEqual(identity());
+        expect((history.structuredContent.revisions as Array<{ author: unknown }>)[0].author).toEqual(identity());
+        expect((found.structuredContent.data as Array<{ page: { creator: unknown } }>)[0].page.creator).toEqual(identity());
+        expect((backlinks.structuredContent.backlinks as Array<{ fromRevision: { author: unknown } }>)[0].fromRevision.author).toEqual(identity());
+
+        const others = [
+          await callTool('crowi_list_child_pages', { path: PATH_PREFIX }),
+          await callTool('crowi_autocomplete_pages', { q: 'home' }),
+          await callTool('crowi_get_page', { page_id: pageId }),
+          await callTool('crowi_get_revision', { id: String((history.structuredContent.revisions as Array<{ _id: string }>)[0]._id) }),
+          await callTool('crowi_rename_page', { page_id: movableId, new_path: `${PATH_PREFIX}user-rows-moved` }),
+          await callTool('crowi_delete_page', { page_id: movableId }),
+          await callTool('crowi_revert_page', { page_id: movableId }),
+        ];
+        for (const result of [listed, byUser, history, found, backlinks, ...others]) {
+          expect(JSON.stringify(result)).not.toContain(USER_EMAIL);
+          expect(JSON.stringify(result)).not.toContain(OTHER_EMAIL);
+        }
+      } finally {
+        registries.active.search = original;
+        await Backlink.deleteMany({ page: new Types.ObjectId(pageId) });
+      }
+    });
+
+    it('leave the own profile of crowi_whoami as the route answers it', async () => {
+      expect((await callTool('crowi_whoami', {}, await patToken(otherUser, ['profile:read']))).structuredContent.user).toMatchObject({ email: OTHER_EMAIL });
+      expect((await callTool('crowi_whoami', {}, await patToken(otherUser, ['pages:read']))).structuredContent.user).not.toHaveProperty('email');
     });
   });
 

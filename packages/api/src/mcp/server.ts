@@ -22,7 +22,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { ZodObject, ZodRawShape } from 'zod';
 
 import type { ApiToolError, Dispatch, DispatchInit } from './dispatch';
-import { type McpToolResult, okResult, runTool } from './result';
+import { type McpToolResult, okResult, reduceEmbeddedUsers, runTool } from './result';
 import { accessTools } from './tools/access';
 import { accessPlanTools, PLAN_TOOL_SENTENCE } from './tools/access-plans';
 import { accessRestoreTools } from './tools/access-restore';
@@ -122,6 +122,11 @@ export interface ToolDescriptor {
   scope: string;
   /** Map the dispatched route's JSON result into an MCP tool result. Also handed the validated input it was called with. */
   resultMapper: (body: unknown, args: Record<string, unknown>) => McpToolResult;
+  /**
+   * Set only by a tool whose answer is the caller's own profile. Every other tool's response has its embedded user
+   * rows reduced to their identity (`reduceEmbeddedUsers`) before `resultMapper` sees it.
+   */
+  returnsOwnProfile?: true;
   /** Shapes a non-2xx result; handed the validated input (idempotencyKey included) so a failure can still return the caller's key. */
   errorMapper?: (err: ApiToolError, args: Record<string, unknown>) => McpToolResult;
   /**
@@ -222,7 +227,7 @@ export const buildMcpServer = (ctx: McpServerContext): McpServer => {
             };
           }
           const body = await ctx.dispatch(route?.method ?? tool.method, path, sent);
-          return tool.resultMapper(body, args);
+          return tool.resultMapper(tool.returnsOwnProfile ? body : reduceEmbeddedUsers(body), args);
         },
         errorMapper ? (err) => errorMapper(err, args) : undefined,
       );
