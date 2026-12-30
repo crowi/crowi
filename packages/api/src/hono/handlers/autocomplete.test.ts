@@ -1,5 +1,5 @@
-import { mongo, Types } from 'mongoose';
 import { Server } from 'node:http';
+import { mongo, Types } from 'mongoose';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
 import request from 'supertest';
@@ -113,6 +113,31 @@ describe('Routes /api/{users,pages}/autocomplete (Hono autocomplete)', () => {
       expect(res.status).toBe(200);
       // `has-query-inside` leaf is a prefix match; ranked first.
       expect(res.body.results[0].label).toBe(`${PATH_PREFIX}nested/has-query-inside`);
+    });
+
+    it('finds the best matches when more pages match than one candidate query reads', async () => {
+      const pages = crowi.model('Page').collection;
+      const row = (path: string) => ({
+        _id: new Types.ObjectId(),
+        path,
+        status: 'published',
+        grant: 1,
+        creator: new Types.ObjectId(aliceId),
+        redirectTo: null,
+        updatedAt: new Date(),
+      });
+      const base = `${PATH_PREFIX}many`;
+      // Inserted first, so an unordered scan meets these before the exact matches.
+      await pages.insertMany(Array.from({ length: 250 }, (_, i) => row(`${base}/a${String(i).padStart(3, '0')}-crowdedleaf-x`)));
+      await pages.insertMany([row(base), row(`${base}/z/crowdedleaf`), row(`${base}/z/crowdedleaf-first`)]);
+      const suggest = async (query: Record<string, string>) =>
+        (await request(app).get('/api/pages/autocomplete').set(authHeaders(aliceToken)).query(query)).body.results.map((r: { label: string }) => r.label);
+
+      expect((await suggest({ q: base }))[0]).toBe(base);
+      expect((await suggest({ q: base, anchor: 'prefix' }))[0]).toBe(base);
+      const byLeaf = await suggest({ q: 'crowdedleaf' });
+      expect(byLeaf.slice(0, 2)).toEqual([`${base}/z/crowdedleaf`, `${base}/z/crowdedleaf-first`]);
+      expect(byLeaf).toHaveLength(10);
     });
 
     it("excludes another user's owner-granted page", async () => {

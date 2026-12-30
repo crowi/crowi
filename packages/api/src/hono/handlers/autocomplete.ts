@@ -60,6 +60,16 @@ const buildMatcher = (q: string, anchor: 'substring' | 'prefix'): RegExp => {
   return new RegExp(anchor === 'prefix' ? `^${escaped}` : escaped, 'i');
 };
 
+/**
+ * Matchers for the page candidates, best score first (see `scoreCandidate`): the query as a whole path or leaf, then
+ * as the start of one, then anywhere. A query with a `/` can only match a path, one without only a leaf.
+ */
+const pageMatcherTiers = (q: string, anchor: 'substring' | 'prefix'): RegExp[] => {
+  const escaped = escapeRegExp(q);
+  const wholeOrStart = anchor === 'prefix' || q.includes('/') ? [`^${escaped}$`, `^${escaped}`] : [`(?:^|/)${escaped}/*$`, `(?:^|/)${escaped}[^/]*/*$`];
+  return [...wholeOrStart.map((source) => new RegExp(source, 'i')), ...(anchor === 'prefix' ? [] : [buildMatcher(q, anchor)])];
+};
+
 /** Last `/`-separated segment of a wiki path — the page's "title". */
 const pathLeaf = (path: string): string => {
   const trimmed = path.replace(/\/+$/, '');
@@ -161,17 +171,24 @@ export const registerAutocompleteRoutes = (app: CrowiRouteApp, crowi: Crowi) => 
 
         debug('autocompletePages', { q, limit, anchor, userId: user._id.toString() });
 
-        const re = buildMatcher(q, anchor);
         // The same live read filter the page listings use.
         const viewer = await readViewer(crowi, user._id, 'read', { lifecycle: 'live' });
-        const candidates = (await Page.find({
-          path: re,
-          $and: [viewer.readFilter],
-        })
-          .select('_id path updatedAt')
-          .limit(200)
-          .lean()
-          .exec()) as Array<{ _id: { toString(): string }; path: string; updatedAt?: Date }>;
+        // Each read is capped, so the best tier is read first: a better match can then never be cut off by worse ones.
+        const found = new Map<string, { _id: { toString(): string }; path: string; updatedAt?: Date }>();
+        for (const tier of pageMatcherTiers(q, anchor)) {
+          const rows = (await Page.find({
+            path: tier,
+            $and: [viewer.readFilter],
+          })
+            .select('_id path updatedAt')
+            .sort({ path: 1 })
+            .limit(200)
+            .lean()
+            .exec()) as Array<{ _id: { toString(): string }; path: string; updatedAt?: Date }>;
+          for (const row of rows) found.set(row._id.toString(), row);
+          if (found.size >= limit) break;
+        }
+        const candidates = [...found.values()];
 
         const results: AutocompleteResult[] = candidates
           .map((cand) => {
