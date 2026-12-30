@@ -22,6 +22,8 @@ describe('the memory held while the pages are computed (AC-22)', () => {
   setFlagsFromString('--expose_gc');
   const collectGarbage = runInNewContext('gc') as () => void;
   const bufferBytes = () => {
+    // The first may only finish a collection already under way, which keeps what was made since that began.
+    collectGarbage();
     collectGarbage();
     return process.memoryUsage().arrayBuffers;
   };
@@ -56,5 +58,5 @@ describe('the memory held while the pages are computed (AC-22)', () => {
     // The engine still holds the last few of a loop, two or three so far; one per page would be 64.
     expect(retained).not.toBeNull();
     expect(retained).toBeLessThan(pages.length / 8);
-  });
+  }, 30_000);
 });
