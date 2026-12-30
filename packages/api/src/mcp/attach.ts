@@ -27,6 +27,7 @@
 
 import { scopeSatisfies } from '@crowi/api-contract';
 import { StreamableHTTPTransport } from '@hono/mcp';
+import type { Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 
 import type Crowi from 'src/crowi';
@@ -42,7 +43,8 @@ import { makeDispatch } from './dispatch';
 import { buildMcpServer } from './server';
 
 /**
- * Per-user budget for the `/mcp` endpoint. A single budget covers all
+ * Per-user budget for the `/mcp` endpoint, in JSON-RPC messages: a batch
+ * takes one per message it carries. A single budget covers all
  * tool calls (reads + writes); a runaway agent cannot hammer the wiki.
  * Note the dispatched routes that have their own limiter (autocomplete)
  * are double-counted — accepted for v1 (RFC-0011 open question).
@@ -61,6 +63,17 @@ const JSONRPC_METHOD_NOT_ALLOWED = -32000;
 
 /** A bare JSON-RPC error envelope (`id: null` — pre-dispatch, no request id). */
 const jsonRpcError = (code: number, message: string) => ({ jsonrpc: '2.0' as const, error: { code, message }, id: null });
+
+/**
+ * How many messages a request asks the server to handle. Batches stay accepted because protocol version 2025-03-26,
+ * which the transport still negotiates, requires a server to receive them. Anything that is not a batch counts as one,
+ * a malformed body included (the transport answers it). Hono caches the parsed body, so the transport reads it again.
+ */
+const countMessages = async (c: Context): Promise<number> => {
+  if (c.req.method !== 'POST') return 1;
+  const body: unknown = await c.req.json().catch(() => null);
+  return Array.isArray(body) ? Math.max(1, body.length) : 1;
+};
 
 export const attachMcp = (app: CrowiRouteApp, crowi: Crowi): void => {
   // One shared limiter per process (Redis-backed when `crowi.redis !==
@@ -86,10 +99,14 @@ export const attachMcp = (app: CrowiRouteApp, crowi: Crowi): void => {
     const user = c.get('user');
     // Defensive: createMcpAuth always populates `user` before this runs.
     if (user) {
-      const result = await limiter.hit(user._id.toString());
-      if (!result.allowed) {
-        c.header('Retry-After', String(result.retryAfterSeconds));
-        return c.json(jsonRpcError(JSONRPC_RATE_LIMITED, `Rate limit exceeded. Retry after ${result.retryAfterSeconds}s.`), 429);
+      // One past the budget is always refused, so counting further would change nothing.
+      const hits = Math.min(await countMessages(c), RATE_LIMIT + 1);
+      for (let i = 0; i < hits; i += 1) {
+        const result = await limiter.hit(user._id.toString());
+        if (!result.allowed) {
+          c.header('Retry-After', String(result.retryAfterSeconds));
+          return c.json(jsonRpcError(JSONRPC_RATE_LIMITED, `Rate limit exceeded. Retry after ${result.retryAfterSeconds}s.`), 429);
+        }
       }
     }
     await next();

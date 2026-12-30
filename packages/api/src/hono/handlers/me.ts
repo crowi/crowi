@@ -32,8 +32,7 @@
  *  - `recentlyViewedPages` reads `crowi.lru.get(userId, 6)` (6 entries
  *    to absorb at most one root-portal entry, then truncates to 5).
  */
-import { randomBytes } from 'node:crypto';
-import { mkdirSync, createWriteStream, createReadStream, unlink } from 'node:fs';
+import { createReadStream, unlink } from 'node:fs';
 import path from 'node:path';
 
 import {
@@ -51,7 +50,7 @@ import Debug from 'debug';
 
 import { hasLinkedFederatedIdentity } from 'src/auth/auth-provider-linking';
 import type Crowi from 'src/crowi';
-import { PROFILE_PICTURE_ALLOWED_MIME, PROFILE_PICTURE_MAX_BYTES, resolveEffectiveUploadMime } from 'src/hono/handlers/attachment';
+import { PROFILE_PICTURE_ALLOWED_MIME, PROFILE_PICTURE_MAX_BYTES, persistUploadToTmp, resolveEffectiveUploadMime } from 'src/hono/handlers/attachment';
 import type { PageDocument } from 'src/models/page';
 import type { UserDocument } from 'src/models/user';
 import { readEveryoneRole } from 'src/models/role';
@@ -114,43 +113,6 @@ const extractMongooseErrors = (err: unknown, fallback: string): string[] => {
     if (messages.length > 0) return messages;
   }
   return [fallback];
-};
-
-/**
- * Drain a Web `File` (returned by `c.req.parseBody()`) to a temp file on
- * disk. The legacy multer pipeline returns a path + mimetype the rest
- * of `FileUploader` consumes via a `fs.createReadStream`; mirror that
- * shape so the downstream code stays unchanged.
- */
-const persistUploadToTmp = async (file: File, tmpDir: string): Promise<{ tmpPath: string; mimetype: string; originalname: string }> => {
-  mkdirSync(tmpDir, { recursive: true });
-  // 32-hex-char random suffix; collision-resistant for concurrent uploads.
-  const randomId = `${Date.now()}-${randomBytes(16).toString('hex')}`;
-  const tmpPath = path.join(tmpDir, randomId);
-
-  await new Promise<void>((resolve, reject) => {
-    const stream = createWriteStream(tmpPath);
-    stream.on('finish', () => resolve());
-    stream.on('error', (err) => reject(err));
-    Promise.resolve(file.arrayBuffer())
-      .then((buf) => {
-        stream.end(Buffer.from(buf));
-      })
-      .catch((err) => {
-        stream.destroy(err as Error);
-        reject(err);
-      });
-  });
-
-  return {
-    tmpPath,
-    // Same fallback `attachment.ts` uses: an undeclared (or explicitly
-    // `application/octet-stream`) type is backfilled from the filename, so a
-    // client that sends no Content-Type (CLI / curl / MCP) can still set a
-    // recognisable picture.
-    mimetype: resolveEffectiveUploadMime(file),
-    originalname: file.name || randomId,
-  };
 };
 
 const cleanupTmp = (tmpPath: string): void => {

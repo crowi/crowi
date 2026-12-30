@@ -22,7 +22,10 @@ import type { OAuthClientDocument } from 'src/models/oauth-client';
 import type { OAuthRefreshTokenDocument } from 'src/models/oauth-refresh-token';
 import {
   type ExternalOAuthPolicy,
+  ExternalOAuthPolicyChangedError,
   ExternalOAuthPolicyValidationError,
+  externalOAuthPolicyRevision,
+  isHostAllowed,
   readExternalOAuthPolicy,
   saveExternalOAuthPolicy,
 } from 'src/service/external-oauth-policy';
@@ -42,7 +45,7 @@ export const AI_INTEGRATION_CONNECTION_LIST_LIMIT = 500;
 const NOT_FOUND_BODY = { error: { code: 'NOT_FOUND' as const, message: 'No such external client' } };
 
 const refusedBody = (reason: AiIntegrationRefusalReason) => ({
-  error: { code: 'CONFLICT' as const, message: 'The client cannot be changed', reason },
+  error: { code: 'CONFLICT' as const, message: 'The change was refused', reason },
 });
 
 const invalidFieldBody = (field: string) => ({
@@ -66,6 +69,7 @@ const toSettingsResponse = (crowi: Crowi, policy: ExternalOAuthPolicy): AiIntegr
   const protectedResourceMetadataUrl = buildProtectedResourceMetadataUrl(crowi);
   return {
     policy,
+    revision: externalOAuthPolicyRevision(policy),
     endpoints: binding && protectedResourceMetadataUrl ? { issuer: binding.issuer, mcpUrl: binding.resource, protectedResourceMetadataUrl } : null,
   };
 };
@@ -92,7 +96,12 @@ const latest = (a: Date | null | undefined, b: Date | null | undefined): Date | 
   return a > b ? a : b;
 };
 
-const toClientResponse = (doc: OAuthClientDocument, userNames: UserNames, counts: ClientCounts | undefined): AiIntegrationClient => {
+const toClientResponse = (
+  doc: OAuthClientDocument,
+  userNames: UserNames,
+  counts: ClientCounts | undefined,
+  policy: ExternalOAuthPolicy,
+): AiIntegrationClient => {
   const external = doc.source === 'cimd';
   return {
     clientId: doc.clientId,
@@ -112,6 +121,7 @@ const toClientResponse = (doc: OAuthClientDocument, userNames: UserNames, counts
     createdAt: doc.createdAt.toISOString(),
     connectionCount: counts?.connections ?? 0,
     connectedUserCount: counts?.users ?? 0,
+    blockedByPolicy: external && !isHostAllowed(policy, doc.metadataHost ?? null),
   };
 };
 
@@ -151,10 +161,11 @@ export const registerAdminAiIntegrationsRoutes = (app: CrowiRouteApp, crowi: Cro
       }
     })
     .openapi(adminAiIntegrationsRoutes.updateAiIntegrationPolicyRoute, async (c) => {
-      const body = c.req.valid('json');
+      const { revision, ...policy } = c.req.valid('json');
       try {
-        return c.json(toSettingsResponse(crowi, await saveExternalOAuthPolicy(crowi, body)), 200);
+        return c.json(toSettingsResponse(crowi, await saveExternalOAuthPolicy(crowi, policy, revision)), 200);
       } catch (err) {
+        if (err instanceof ExternalOAuthPolicyChangedError) return c.json(refusedBody('policy-changed'), 409);
         if (err instanceof ExternalOAuthPolicyValidationError) return c.json(invalidFieldBody(err.field), 400);
         logFailure('updatePolicy', err);
         return c.json(INTERNAL_ERROR_BODY, 500);
@@ -167,14 +178,15 @@ export const registerAdminAiIntegrationsRoutes = (app: CrowiRouteApp, crowi: Cro
         const truncated = rows.length > AI_INTEGRATION_CLIENT_LIST_LIMIT;
         // A row the OAuth boundary cannot use is not something an administrator can act on.
         const docs = rows.slice(0, AI_INTEGRATION_CLIENT_LIST_LIMIT).filter((doc) => toOAuthClientResolution(doc) !== null);
-        const [counts, userNames] = await Promise.all([
+        const [counts, userNames, policy] = await Promise.all([
           OAuthRefreshToken.countActiveByClients(
             docs.map((doc) => doc.clientId),
             now,
           ),
           readUserNames(crowi, docs.flatMap(actorIds)),
+          readExternalOAuthPolicy(crowi),
         ]);
-        return c.json({ clients: docs.map((doc) => toClientResponse(doc, userNames, counts.get(doc.clientId))), truncated }, 200);
+        return c.json({ clients: docs.map((doc) => toClientResponse(doc, userNames, counts.get(doc.clientId), policy)), truncated }, 200);
       } catch (err) {
         logFailure('listClients', err);
         return c.json(INTERNAL_ERROR_BODY, 500);

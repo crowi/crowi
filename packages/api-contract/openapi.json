@@ -1066,6 +1066,9 @@
               "unknown",
               null
             ]
+          },
+          "blockedByPolicy": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -1079,7 +1082,8 @@
           "resource",
           "external",
           "clientHost",
-          "clientStatus"
+          "clientStatus",
+          "blockedByPolicy"
         ]
       },
       "ListOAuthSessionsResponse": {
@@ -1144,6 +1148,9 @@
                     "unknown",
                     null
                   ]
+                },
+                "blockedByPolicy": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -1157,7 +1164,8 @@
                 "resource",
                 "external",
                 "clientHost",
-                "clientStatus"
+                "clientStatus",
+                "blockedByPolicy"
               ]
             }
           }
@@ -21113,6 +21121,37 @@
               }
             }
           },
+          "403": {
+            "description": "Non-web credential (PAT / OAuth access token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "$ref": "#/components/schemas/ErrorCode"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal server error",
             "content": {
@@ -25396,6 +25435,9 @@
                               "unknown",
                               null
                             ]
+                          },
+                          "blockedByPolicy": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -25409,7 +25451,8 @@
                           "resource",
                           "external",
                           "clientHost",
-                          "clientStatus"
+                          "clientStatus",
+                          "blockedByPolicy"
                         ]
                       }
                     }
@@ -25651,6 +25694,9 @@
                         "unknown",
                         null
                       ]
+                    },
+                    "blockedByPolicy": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -25664,7 +25710,8 @@
                     "resource",
                     "external",
                     "clientHost",
-                    "clientStatus"
+                    "clientStatus",
+                    "blockedByPolicy"
                   ]
                 }
               }
@@ -135107,6 +135154,9 @@
                         "scopeCap"
                       ]
                     },
+                    "revision": {
+                      "type": "string"
+                    },
                     "endpoints": {
                       "type": [
                         "object",
@@ -135132,6 +135182,7 @@
                   },
                   "required": [
                     "policy",
+                    "revision",
                     "endpoints"
                   ]
                 }
@@ -135285,12 +135336,16 @@
                       "read",
                       "read_write"
                     ]
+                  },
+                  "revision": {
+                    "type": "string"
                   }
                 },
                 "required": [
                   "enabled",
                   "allowedHosts",
-                  "scopeCap"
+                  "scopeCap",
+                  "revision"
                 ]
               }
             }
@@ -135330,6 +135385,9 @@
                         "scopeCap"
                       ]
                     },
+                    "revision": {
+                      "type": "string"
+                    },
                     "endpoints": {
                       "type": [
                         "object",
@@ -135355,6 +135413,7 @@
                   },
                   "required": [
                     "policy",
+                    "revision",
                     "endpoints"
                   ]
                 }
@@ -135486,6 +135545,47 @@
                       "required": [
                         "code",
                         "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Refused for the reason in `error.reason`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CONFLICT"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string",
+                          "enum": [
+                            "wrong-state",
+                            "policy-changed"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "reason"
                       ]
                     }
                   },
@@ -135689,6 +135789,9 @@
                           "connectedUserCount": {
                             "type": "integer",
                             "minimum": 0
+                          },
+                          "blockedByPolicy": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -135706,7 +135809,8 @@
                           "lastUsedAt",
                           "createdAt",
                           "connectionCount",
-                          "connectedUserCount"
+                          "connectedUserCount",
+                          "blockedByPolicy"
                         ]
                       }
                     },
@@ -136086,7 +136190,8 @@
                         "reason": {
                           "type": "string",
                           "enum": [
-                            "wrong-state"
+                            "wrong-state",
+                            "policy-changed"
                           ]
                         }
                       },

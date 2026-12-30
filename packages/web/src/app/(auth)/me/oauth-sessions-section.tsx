@@ -16,12 +16,15 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
+import { summarizeOAuthScopes } from '@/lib/oauth-scope-summary';
 import { useDeleteOAuthSession, useOAuthSessions } from '@/lib/use-oauth-sessions';
 import * as m from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
 
+const formatDate = (value: string): string =>
+  new Date(value).toLocaleString(getLocale() === 'ja' ? 'ja-JP' : 'en-US', { dateStyle: 'medium', timeStyle: 'short' });
+
 export function OAuthSessionsSection() {
-  const dateLocale = getLocale() === 'ja' ? 'ja-JP' : 'en-US';
   const { data, isLoading, error: fetchError } = useOAuthSessions();
   const deleteSession = useDeleteOAuthSession();
 
@@ -75,35 +78,21 @@ export function OAuthSessionsSection() {
               <div className="space-y-1 min-w-0">
                 <div className="flex items-center gap-2">
                   <ConnectedAppIcon clientId={session.clientId} host={session.clientHost} className="size-5" />
-                  <span className="font-medium truncate">{session.clientName}</span>
-                  {session.external && <span className="shrink-0 rounded border px-1.5 py-0.5 text-xs">{m['me.oauth_sessions.external_badge']()}</span>}
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-2">
+                    <span className="font-medium wrap-anywhere">{session.clientName}</span>
+                    {session.clientHost !== null && <span className="text-sm text-muted-foreground wrap-anywhere">{session.clientHost}</span>}
+                  </div>
                 </div>
-                {session.clientHost !== null && (
-                  <p className="text-xs text-muted-foreground break-all">
-                    {m['me.oauth_sessions.client_host']()}: {session.clientHost}
-                  </p>
-                )}
-                {session.resource !== null && (
-                  <p className="text-xs text-muted-foreground break-all">
-                    {m['me.oauth_sessions.resource']()}: {session.resource}
-                  </p>
-                )}
                 {session.clientStatus === 'revoked' && <p className="text-sm text-destructive">{m['me.oauth_sessions.unusable_revoked']()}</p>}
                 {session.clientStatus === 'unknown' && <p className="text-sm text-destructive">{m['me.oauth_sessions.unusable_unknown']()}</p>}
-                <div className="flex flex-wrap items-center gap-1">
-                  <span className="text-xs text-muted-foreground">{m['me.oauth_sessions.scopes']()}:</span>
-                  {session.scopes.map((scope) => (
-                    <span key={scope} className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
-                      {scope}
-                    </span>
-                  ))}
-                </div>
+                {session.blockedByPolicy && session.clientStatus !== 'revoked' && (
+                  <p className="text-sm text-destructive">{m['me.oauth_sessions.blocked_by_policy']()}</p>
+                )}
+                <p className="text-sm wrap-anywhere">{summarizeOAuthScopes(session.scopes).join(m['admin.ai_integrations.scope_summary_separator']())}</p>
                 <p className="text-xs text-muted-foreground">
-                  {m['me.oauth_sessions.authorized_at']({ date: new Date(session.authorizedAt).toLocaleString(dateLocale) })}
+                  {m['me.oauth_sessions.last_used']({ date: formatDate(session.lastRefreshedAt) })}
                   {' · '}
-                  {m['me.oauth_sessions.last_refreshed_at']({ date: new Date(session.lastRefreshedAt).toLocaleString(dateLocale) })}
-                  {' · '}
-                  {m['me.oauth_sessions.expires_at']({ date: new Date(session.expiresAt).toLocaleString(dateLocale) })}
+                  {m['me.oauth_sessions.connected_at']({ date: formatDate(session.authorizedAt) })}
                 </p>
               </div>
               <AlertDialog>

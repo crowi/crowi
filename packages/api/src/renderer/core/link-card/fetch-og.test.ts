@@ -1,10 +1,9 @@
 import { Semaphore } from 'src/util/semaphore';
 import { extractOgMeta, FETCH_CONCURRENCY_LIMIT, FETCH_QUEUE_LIMIT, FETCH_QUEUE_WAIT_MS, fetchOg } from './fetch-og';
-import { type DnsLookupResult } from './ssrf-guard';
 
-const PUBLIC_ADDRESS: DnsLookupResult = { address: '93.184.216.34', family: 4 };
-const allowLookup = () => jest.fn().mockResolvedValue(PUBLIC_ADDRESS);
-const denyLookup = () => jest.fn().mockResolvedValue({ address: '10.0.0.5', family: 4 } satisfies DnsLookupResult);
+const PUBLIC_ADDRESS = { address: '93.184.216.34', family: 4 };
+const allowLookup = () => jest.fn().mockResolvedValue([PUBLIC_ADDRESS]);
+const denyLookup = () => jest.fn().mockResolvedValue([{ address: '10.0.0.5', family: 4 }]);
 
 function htmlResponse(html: string, init: { status?: number; contentType?: string } = {}): Response {
   return new Response(html, {
@@ -108,13 +107,34 @@ describe('fetchOg — SSRF (3 vectors: direct IP literal, DNS-resolved, redirect
       .mockResolvedValueOnce(htmlResponse('<html></html>'));
     // First hop's hostname resolves publicly; the redirect TARGET resolves privately.
     const dnsLookup = jest.fn().mockImplementation(async (hostname: string) => {
-      if (hostname === 'internal.example.test') return { address: '10.0.0.9', family: 4 };
-      return PUBLIC_ADDRESS;
+      if (hostname === 'internal.example.test') return [{ address: '10.0.0.9', family: 4 }];
+      return [PUBLIC_ADDRESS];
     });
     const result = await fetchOg('https://example.test/', { fetchImpl, dnsLookup });
     expect(result).toEqual({ kind: 'error', code: 'blocked' });
     // The guard rejected before the 2nd GET was ever attempted.
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('fetchOg — the connection uses the checked addresses', () => {
+  it('passes each hop exactly the addresses that were checked for that hop, resolving each name once', async () => {
+    const addressesByHost: Record<string, { address: string; family: number }[]> = {
+      'first.example.test': [{ address: '2606:4700::1111', family: 6 }, PUBLIC_ADDRESS],
+      'second.example.test': [{ address: '93.184.216.35', family: 4 }],
+    };
+    const dnsLookup = jest.fn(async (hostname: string) => addressesByHost[hostname]);
+    const fetchImpl = jest.fn().mockResolvedValueOnce(redirectResponse('https://second.example.test/')).mockResolvedValueOnce(htmlResponse('<html></html>'));
+    const result = await fetchOg('https://first.example.test/', { fetchImpl, dnsLookup });
+    expect(result.kind).toBe('ok');
+    expect(fetchImpl.mock.calls.map(([, init]) => init.addresses)).toEqual([addressesByHost['first.example.test'], addressesByHost['second.example.test']]);
+    expect(dnsLookup).toHaveBeenCalledTimes(2);
+  });
+
+  it('releases the connection of a response it does not read', async () => {
+    const fetchImpl = jest.fn().mockResolvedValue(new Response('binary', { status: 200, headers: { 'content-type': 'application/pdf' } }));
+    await fetchOg('https://example.test/file.pdf', { fetchImpl, dnsLookup: allowLookup() });
+    expect(fetchImpl.mock.calls[0][1].signal.aborted).toBe(true);
   });
 });
 

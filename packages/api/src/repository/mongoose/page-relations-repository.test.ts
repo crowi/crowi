@@ -273,8 +273,9 @@ describe('mongoose page relation query shapes', () => {
     expect(readPreferenceMode(query)).toBeUndefined();
   });
 
-  it('rejects an id that is not an ObjectId before reading', async () => {
-    await expect(createMongooseUserRepository(crowi.model('User')).findById('not-an-object-id')).rejects.toThrow();
+  it('answers an id that is not an ObjectId before reading: no such user, and a refusal where a count was asked for', async () => {
+    expect(await recorded(() => createMongooseUserRepository(crowi.model('User')).findById('not-an-object-id'), 'User')).toEqual([]);
+    expect(await createMongooseUserRepository(crowi.model('User')).findById('not-an-object-id')).toBeNull();
     await expect(createMongooseLikeRepository(crowi.model('Like')).countByUserId('not-an-object-id')).rejects.toThrow();
     await expect(createMongooseBookmarkRepository(crowi.model('Bookmark')).countByUserId('not-an-object-id')).rejects.toThrow();
   });

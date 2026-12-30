@@ -1,3 +1,4 @@
+import type { LookupAddress } from 'node:dns';
 import { lookup as nodeDnsLookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 
@@ -6,31 +7,17 @@ import { isIP } from 'node:net';
  * hostname resolves (or is literally) a private / loopback /
  * link-local / unique-local / metadata address, per spec §"SSRF ガード".
  *
- * KNOWN RESIDUAL RISK (DNS rebinding / TOCTOU): this validates the
- * hostname's resolved address at call time via `dns.lookup`, then the
- * caller (`fetch-og.ts`) hands the *hostname* — not the pinned address —
- * to `fetch()`. An attacker who controls DNS for the target hostname
- * could serve a public IP for this lookup and then flip the record to a
- * private/metadata IP before the underlying fetch's own resolution
- * happens a few milliseconds later, defeating the check. Closing this
- * fully requires an undici custom dispatcher that pins the
- * connect-time IP to the address this guard already validated. The spec
- * explicitly allows deferring that (implementer judgement, "lookup +
- * redirect re-validation" is the documented floor) — see this package's
- * README §"Known limitations" for the operator-facing writeup.
+ * The check covers every address the name resolves to and returns them, and the
+ * caller connects to exactly those (`util/pinned-fetch.ts`): resolving the name
+ * again for the connection could give a different answer than the one checked.
  */
 
-/** What `dns.lookup` (or a test double) resolves a hostname to. */
-export interface DnsLookupResult {
-  address: string;
-  family: number;
-}
+/** Resolves a hostname to all of its addresses. */
+export type DnsLookupFn = (hostname: string) => Promise<LookupAddress[]>;
 
-export type DnsLookupFn = (hostname: string) => Promise<DnsLookupResult>;
+const defaultDnsLookup: DnsLookupFn = (hostname) => nodeDnsLookup(hostname, { all: true });
 
-const defaultDnsLookup: DnsLookupFn = (hostname) => nodeDnsLookup(hostname);
-
-export type SsrfCheckResult = { allowed: true; address: string } | { allowed: false; reason: string };
+export type SsrfCheckResult = { allowed: true; addresses: LookupAddress[] } | { allowed: false; reason: string };
 
 /**
  * Validate a hostname is safe to connect to — used for the initial
@@ -53,19 +40,19 @@ export async function checkHostnameSsrf(hostname: string, dnsLookup: DnsLookupFn
   if (literalFamily !== 0) {
     return isBlockedAddress(normalized, literalFamily)
       ? { allowed: false, reason: `address literal is in a blocked range: ${normalized}` }
-      : { allowed: true, address: normalized };
+      : { allowed: true, addresses: [{ address: normalized, family: literalFamily }] };
   }
 
-  let resolved: DnsLookupResult;
+  let resolved: LookupAddress[];
   try {
     resolved = await dnsLookup(normalized);
   } catch {
     return { allowed: false, reason: `DNS lookup failed for hostname: ${normalized}` };
   }
 
-  return isBlockedAddress(resolved.address, resolved.family)
-    ? { allowed: false, reason: `resolved address is in a blocked range: ${resolved.address}` }
-    : { allowed: true, address: resolved.address };
+  if (resolved.length === 0) return { allowed: false, reason: `DNS lookup returned no address for hostname: ${normalized}` };
+  const blocked = resolved.find(({ address, family }) => isBlockedAddress(address, family));
+  return blocked ? { allowed: false, reason: `resolved address is in a blocked range: ${blocked.address}` } : { allowed: true, addresses: resolved };
 }
 
 /** Strip a `[…]` bracket wrapper (WHATWG `URL.hostname`'s IPv6 literal shape) down to the bare address. A no-op for anything else (plain hostnames, already-unbracketed literals). */
@@ -106,26 +93,32 @@ function isBlockedIPv4(ip: string): boolean {
 }
 
 /**
- * IPv6 loopback (`::1`), unspecified (`::`), link-local (`fe80::/10`),
- * unique-local (`fc00::/7`, covers the common `fd00::/8` operator
- * range), and IPv4-mapped (`::ffff:a.b.c.d`) addresses — the latter is
- * unwrapped and re-checked against the IPv4 rules above so a mapped
- * loopback/private address can't slip through. Malformed input fails
- * closed.
+ * IPv6 ranges that are not publicly routable, plus the forms that carry an IPv4
+ * address inside: those reach that IPv4 host, so the embedded address is judged
+ * by the IPv4 rules above. They are not refused as a whole because an IPv6-only
+ * network reaches every IPv4 site through NAT64. Malformed input fails closed.
  */
 function isBlockedIPv6(ip: string): boolean {
   const groups = expandIPv6(ip);
   if (!groups) return true;
+  const startsWith = (...prefix: number[]): boolean => prefix.every((group, i) => groups[i] === group);
+  const isBlockedEmbeddedIPv4 = (at: number): boolean =>
+    isBlockedIPv4([groups[at] >> 8, groups[at] & 0xff, groups[at + 1] >> 8, groups[at + 1] & 0xff].join('.'));
 
-  const isMapped = groups[0] === 0 && groups[1] === 0 && groups[2] === 0 && groups[3] === 0 && groups[4] === 0 && groups[5] === 0xffff;
-  if (isMapped) {
-    const v4 = `${(groups[6] >> 8) & 0xff}.${groups[6] & 0xff}.${(groups[7] >> 8) & 0xff}.${groups[7] & 0xff}`;
-    return isBlockedIPv4(v4);
+  if (startsWith(0, 0, 0, 0, 0, 0xffff)) return isBlockedEmbeddedIPv4(6); // ::ffff:0:0/96 IPv4-mapped
+  if (startsWith(0, 0, 0, 0, 0, 0)) return isBlockedEmbeddedIPv4(6); // ::/96 IPv4-compatible; `::` and `::1` read as 0.0.0.0/8, blocked
+  if (startsWith(0x64, 0xff9b, 0, 0, 0, 0)) return isBlockedEmbeddedIPv4(6); // 64:ff9b::/96 NAT64
+  if (startsWith(0x64, 0xff9b, 1)) {
+    // 64:ff9b:1::/48 local-use NAT64. Where the IPv4 address sits depends on the prefix length the network
+    // picked, which the address does not tell; only the /96 at the start of the block is unambiguous.
+    return !startsWith(0x64, 0xff9b, 1, 0, 0, 0) || isBlockedEmbeddedIPv4(6);
   }
-  if (groups.every((g) => g === 0)) return true; // :: unspecified
-  if (groups.slice(0, 7).every((g) => g === 0) && groups[7] === 1) return true; // ::1 loopback
+  if (startsWith(0x2002)) return isBlockedEmbeddedIPv4(1); // 2002::/16 6to4
+  if (startsWith(0x2001, 0)) return true; // 2001::/32 Teredo
   if ((groups[0] & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+  if ((groups[0] & 0xffc0) === 0xfec0) return true; // fec0::/10 site-local (deprecated)
   if ((groups[0] & 0xfe00) === 0xfc00) return true; // fc00::/7 unique-local
+  if ((groups[0] & 0xff00) === 0xff00) return true; // ff00::/8 multicast
   return false;
 }
 

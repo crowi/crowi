@@ -1309,7 +1309,7 @@ const adminPageDeletionContractApp = new OpenAPIHono()
   .openapi(adminPageDeletionRoutes.erasePageDeletionRoute, (c) => c.json({ deletedCount: 0 }, 200));
 
 /** `admin.ai-integrations` — 7 routes, on their own chain (TS2589 mitigation, see the file header). */
-const stubAiIntegrationSettings = { policy: { enabled: false, allowedHosts: [], scopeCap: 'read_write' as const }, endpoints: null };
+const stubAiIntegrationSettings = { policy: { enabled: false, allowedHosts: [], scopeCap: 'read_write' as const }, revision: '', endpoints: null };
 
 const adminAiIntegrationsContractApp = new OpenAPIHono()
   .openapi(adminAiIntegrationsRoutes.getAiIntegrationSettingsRoute, (c) => c.json(stubAiIntegrationSettings, 200))
@@ -1352,6 +1352,7 @@ const oauthContractApp = new OpenAPIHono()
         external: false,
         clientHost: null,
         clientStatus: null,
+        blockedByPolicy: false,
       } satisfies OAuthSession,
       200,
     ),

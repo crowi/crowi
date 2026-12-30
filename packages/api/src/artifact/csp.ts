@@ -178,8 +178,9 @@ export function buildArtifactContentSecurityPolicy(markers: ArtifactDigestMarker
     // what a declaration may load.
     "style-src-attr 'unsafe-inline'",
     'img-src data: blob:', // D-4
-    ...(snapshot.allowWebFonts ? [`font-src ${GOOGLE_FONTS_FONT_ORIGIN}`] : []), // D-5
+    `font-src data:${snapshot.allowWebFonts ? ` ${GOOGLE_FONTS_FONT_ORIGIN}` : ''}`, // D-5
     "connect-src 'none'", // D-6
+    "webrtc 'block'", // `connect-src` does not cover peer connections
     `frame-ancestors ${snapshot.crowiOrigin}`, // D-7
     "form-action 'none'", // D-8
     "base-uri 'none'", // D-9

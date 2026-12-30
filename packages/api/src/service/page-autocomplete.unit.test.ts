@@ -89,7 +89,7 @@ const build = (authorizer?: PageListReadAuthorizer, found: readonly PageAutocomp
   const issue =
     authorizer ??
     jest.fn<ReturnType<PageListReadAuthorizer>, Parameters<PageListReadAuthorizer>>(async ({ actorId, lifecycle }) => scopeOf(actorId, lifecycle));
-  const findAutocompleteCandidates = jest.fn(async (_q: string, _anchor: 'substring' | 'prefix', _scope: PageListReadScope) => found);
+  const findAutocompleteCandidates = jest.fn(async (_q: string, _anchor: 'substring' | 'prefix', _scope: PageListReadScope, _wanted?: number) => found);
   return { autocomplete: createPageAutocompleteService({ authorizer: issue, pages: { findAutocompleteCandidates } }), issue, findAutocompleteCandidates };
 };
 
@@ -101,8 +101,8 @@ describe('createPageAutocompleteService', () => {
     expect(issue).toHaveBeenCalledTimes(1);
     expect(issue).toHaveBeenCalledWith({ actorId: ACTOR, lifecycle: 'live' });
     expect(findAutocompleteCandidates).toHaveBeenCalledTimes(1);
-    const [q, anchor, scope] = findAutocompleteCandidates.mock.calls[0];
-    expect([q, anchor]).toEqual(['foo', 'prefix']);
+    const [q, anchor, scope, wanted] = findAutocompleteCandidates.mock.calls[0];
+    expect([q, anchor, wanted]).toEqual(['foo', 'prefix', 5]);
     expect(scope).toBe(await (issue as jest.Mock).mock.results[0].value);
   });
 

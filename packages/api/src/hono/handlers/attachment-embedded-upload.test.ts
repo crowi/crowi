@@ -301,6 +301,15 @@ describe('artifact attachment upload (Hono)', () => {
       await expectNoTmpFiles();
     });
 
+    it('refuses a request body far over the limit before reading it as JSON', async () => {
+      const page = await newPage();
+      const parse = jest.spyOn(JSON, 'parse');
+      const res = await embed(page._id, 'x'.repeat(2 * 1024 * 1024));
+      expect([res.status, res.body.error.code]).toEqual([413, 'FILE_TOO_LARGE']);
+      expect(parse.mock.calls.some(([text]) => typeof text === 'string' && text.length > 2 * 1024 * 1024)).toBe(false);
+      parse.mockRestore();
+    });
+
     it('needs edit permission on the page and the attachments:write scope', async () => {
       const page = await newPage(token, 4);
       const hidden = await embed(page._id, FRAGMENT, 'Widget', otherToken);

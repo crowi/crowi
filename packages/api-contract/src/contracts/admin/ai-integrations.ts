@@ -50,7 +50,7 @@ export const updateAiIntegrationPolicyRoute = createRoute({
   security: [{ bearerAuth: [] }],
   summary: 'Replace the external client policy',
   request: { body: { content: { 'application/json': { schema: UpdateAiIntegrationPolicyRequestSchema } } } },
-  responses: { 200: json('Saved policy and endpoints', AiIntegrationSettingsResponseSchema), ...invalid, ...adminErrors },
+  responses: { 200: json('Saved policy and endpoints', AiIntegrationSettingsResponseSchema), ...invalid, ...refused, ...adminErrors },
 });
 
 export const listAiIntegrationClientsRoute = createRoute({

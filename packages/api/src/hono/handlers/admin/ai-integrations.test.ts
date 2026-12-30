@@ -4,7 +4,12 @@ import { Types } from 'mongoose';
 import request from 'supertest';
 
 import type { UserDocument } from 'src/models/user';
-import { EXTERNAL_OAUTH_POLICY_KEY } from 'src/service/external-oauth-policy';
+import {
+  DEFAULT_EXTERNAL_OAUTH_POLICY,
+  EXTERNAL_OAUTH_POLICY_KEY,
+  externalOAuthPolicyRevision,
+  saveExternalOAuthPolicy,
+} from 'src/service/external-oauth-policy';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
@@ -32,6 +37,7 @@ const CLIENT_KEYS = [
   'createdAt',
   'connectionCount',
   'connectedUserCount',
+  'blockedByPolicy',
 ].sort();
 
 describe('Routes /api/admin/ai-integrations (Hono)', () => {
@@ -70,7 +76,9 @@ describe('Routes /api/admin/ai-integrations (Hono)', () => {
   });
 
   const get = (path = '') => request(app).get(`${BASE}${path}`).set(authHeaders(adminToken));
-  const put = (body: object) => request(app).put(BASE).set(authHeaders(adminToken)).send(body);
+  const putRaw = (body: object) => request(app).put(BASE).set(authHeaders(adminToken)).send(body);
+  /** Saves as a form that has just read the current policy. */
+  const put = async (body: object) => putRaw({ ...body, revision: (await get()).body.revision });
   const post = (path: string, body: object) => request(app).post(`${BASE}${path}`).set(authHeaders(adminToken)).send(body);
   const policyRow = () => Config().findOne({ ns: 'crowi', key: EXTERNAL_OAUTH_POLICY_KEY }).lean().exec();
 
@@ -122,7 +130,7 @@ describe('Routes /api/admin/ai-integrations (Hono)', () => {
 
     const calls: Array<[method: 'get' | 'put' | 'post', path: string, body?: object]> = [
       ['get', ''],
-      ['put', '', { enabled: true, allowedHosts: ['chatgpt.com'], scopeCap: 'read' }],
+      ['put', '', { enabled: true, allowedHosts: ['chatgpt.com'], scopeCap: 'read', revision: 'x' }],
       ['get', '/clients'],
       ['post', '/clients/revoke', { clientId: CIMD }],
       ['get', `/connections?clientId=${encodeURIComponent(CIMD)}`],
@@ -161,6 +169,7 @@ describe('Routes /api/admin/ai-integrations (Hono)', () => {
     const binding = buildMcpBinding(crowi);
     const expected = {
       policy: { enabled: false, allowedHosts: [], scopeCap: 'read_write' },
+      revision: externalOAuthPolicyRevision(DEFAULT_EXTERNAL_OAUTH_POLICY),
       endpoints: { issuer: binding?.issuer, mcpUrl: binding?.resource, protectedResourceMetadataUrl: buildProtectedResourceMetadataUrl(crowi) },
     };
     const res = await get();
@@ -196,6 +205,37 @@ describe('Routes /api/admin/ai-integrations (Hono)', () => {
     const failed = await put({ enabled: false, allowedHosts: [], scopeCap: 'read' });
     expect(failed.status).toBe(500);
     expect(failed.body.error.code).toBe('INTERNAL_ERROR');
+  });
+
+  it('refuses a save from a form that read an earlier policy, and changes nothing', async () => {
+    await saveExternalOAuthPolicy(crowi, { enabled: true, allowedHosts: ['chatgpt.com', 'claude.ai'], scopeCap: 'read_write' });
+    const stale = (await get()).body as { policy: object; revision: string };
+    // Another administrator stops one service.
+    expect((await put({ enabled: true, allowedHosts: ['chatgpt.com'], scopeCap: 'read_write' })).status).toBe(200);
+
+    const refused = await putRaw({ ...stale.policy, scopeCap: 'read', revision: stale.revision });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toMatchObject({ code: 'CONFLICT', reason: 'policy-changed' });
+    const now = (await get()).body;
+    expect(now.policy).toEqual({ enabled: true, allowedHosts: ['chatgpt.com'], scopeCap: 'read_write' });
+
+    expect((await putRaw({ ...now.policy, scopeCap: 'read', revision: now.revision })).status).toBe(200);
+    expect((await putRaw({ ...now.policy })).status).toBe(400);
+  });
+
+  it('marks the external clients the policy stops', async () => {
+    await Client().collection.insertMany([
+      clientRow({ status: 'active' }),
+      clientRow({ clientId: 'https://claude.ai/oauth/client.json', metadataHost: 'claude.ai', status: 'active' }),
+    ] as never);
+    const blocked = async () =>
+      Object.fromEntries(
+        ((await get('/clients')).body.clients as Array<{ clientId: string; blockedByPolicy: boolean }>).map((row) => [row.clientId, row.blockedByPolicy]),
+      );
+    await saveExternalOAuthPolicy(crowi, { enabled: true, allowedHosts: ['chatgpt.com'], scopeCap: 'read_write' });
+    expect(await blocked()).toMatchObject({ [CIMD]: false, 'https://claude.ai/oauth/client.json': true, 'crowi-cli': false });
+    await saveExternalOAuthPolicy(crowi, { enabled: false, allowedHosts: ['chatgpt.com'], scopeCap: 'read_write' });
+    expect(await blocked()).toMatchObject({ [CIMD]: true, 'crowi-cli': false });
   });
 
   it('lists seeded and metadata-document clients with inventory fields as text', async () => {

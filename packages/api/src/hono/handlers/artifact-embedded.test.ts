@@ -156,6 +156,7 @@ describe('embedded artifact mint and delivery routes (Hono)', () => {
       expect(res.status).toBe(200);
       expect(res.headers['content-type']).toBe('text/html; charset=utf-8');
       expect(res.headers['referrer-policy']).toBe('no-referrer');
+      expect(res.headers['x-dns-prefetch-control']).toBe('off');
       expect(res.headers['cache-control']).toBe('no-store');
       for (const directive of ["default-src 'none'", "connect-src 'none'", 'sandbox allow-scripts', 'frame-ancestors']) {
         expect(res.headers['content-security-policy']).toContain(directive);

@@ -64,6 +64,8 @@ describe('GET /pages/section', () => {
     expect(byId.status).toBe(200);
     expect(byId.body.section).toMatchObject({ revisionId: firstRevisionId, body: '## Alpha <b>x</b>\nalpha v1' });
 
+    expect(answer(await section({ page_id: 'nope', anchor: 'alpha-x' }))).toEqual({ status: 404, code: 'PAGE_NOT_FOUND' });
+
     const other = (await createPageViaApi(owner.accessToken, `${PREFIX}other`, V1)) as { _id: string; revision: { _id: string } };
     for (const revision_id of [String(other.revision._id), '000000000000000000000000', 'nope']) {
       for (const page of [{ page_id: pageId }, { path: `${PREFIX}doc` }]) {

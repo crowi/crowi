@@ -33,7 +33,7 @@
  *    draft", "not a draft", "not your draft", and malformed id into
  *    one response (existence leak guard).
  */
-import { cancelDraftRoute, createDraftRoute, listDraftsRoute, type PageContentType } from '@crowi/api-contract';
+import { cancelDraftRoute, createDraftRoute, hasControlCharOrLoneSurrogate, listDraftsRoute, type PageContentType } from '@crowi/api-contract';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
@@ -178,6 +178,11 @@ export const registerDraftRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
 
         const occupied = await resolveOccupied();
         if (occupied) return occupied;
+
+        // Only for a page that would be new: a draft that already has such a path was returned above.
+        if (hasControlCharOrLoneSurrogate(path)) {
+          return c.json({ error: 'invalid_path' as const, message: `Cannot create a page at this path (${path}).` }, 400);
+        }
 
         let created: Awaited<ReturnType<typeof Page.createDraftPage>>;
         try {

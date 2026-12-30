@@ -1,6 +1,4 @@
 import { Types } from 'mongoose';
-import request from 'supertest';
-
 import * as evaluator from 'src/service/page-authorization-evaluator';
 import * as readAdapter from 'src/service/page-authorization-read';
 import { binding, collectionOf, joinRole, makeRole, publishPolicy, resetNonRootPolicies } from 'src/test/authorization-fixtures';
@@ -11,6 +9,7 @@ import { app, crowi } from 'src/test/setup';
 import * as bookmarkListResponse from 'src/util/bookmark-list-response';
 import { authHeaders, createTestUser, createPageViaApi } from 'src/test/test-helpers';
 import { createJwtUtil } from 'src/util/jwt';
+import request from 'supertest';
 
 /**
  * RFC-0006 Phase 4 Batch 3 — integration tests for the migrated
@@ -173,11 +172,10 @@ describe('Routes /api/bookmarks (Hono)', () => {
       expect(stored).not.toBeNull();
     });
 
-    it('does not return the page body to a bookmarks:write-only token', async () => {
+    it('does not return the page body', async () => {
       const page = await createPageViaApi(accessToken, `${PATH_PREFIX}no-body`, '# body-marker-9f2c');
-      const writeOnly = createJwtUtil(crowi).signOauthAccessToken({ user: { _id: userId } as never, scopes: ['bookmarks:write'], clientId: 'crowi-cli' });
 
-      const res = await request(app).post('/api/bookmarks').set(authHeaders(writeOnly)).send({ page_id: page._id });
+      const res = await request(app).post('/api/bookmarks').set(authHeaders(accessToken)).send({ page_id: page._id });
 
       expect(res.status).toBe(200);
       expect(res.body.bookmark.page.path).toBe(page.path);
@@ -365,6 +363,26 @@ describe('Routes /api/bookmarks (Hono)', () => {
       expect(second.body.pager.prev).toBe(0);
       expect(second.body.pager.offset).toBe(2);
     });
+  });
+
+  it('adding a bookmark and listing them return page rows, so both also need pages:read', async () => {
+    const tokenWith = (...scopes: ('bookmarks:read' | 'bookmarks:write' | 'pages:read')[]) =>
+      createJwtUtil(crowi).signOauthAccessToken({ user: { _id: userId } as never, scopes, clientId: 'crowi-cli' });
+    const page = await createPageViaApi(accessToken, `${PATH_PREFIX}scopes`, '# scopes');
+    const add = (token: string) => request(app).post('/api/bookmarks').set(authHeaders(token)).send({ page_id: page._id });
+    const list = (token: string) => request(app).get('/api/bookmarks/me').set(authHeaders(token));
+
+    for (const refused of [await add(tokenWith('bookmarks:write')), await list(tokenWith('bookmarks:read'))]) {
+      expect(refused.status).toBe(403);
+      expect(refused.body.error).toMatchObject({ code: 'INSUFFICIENT_SCOPE', details: { requiredScope: 'pages:read' } });
+    }
+    expect(await crowi.model('Bookmark').countDocuments({ page: new Types.ObjectId(page._id) })).toBe(0);
+    expect((await add(tokenWith('bookmarks:write', 'pages:read'))).status).toBe(200);
+    expect((await list(tokenWith('bookmarks:read', 'pages:read'))).status).toBe(200);
+    // Neither returns anything of the page.
+    const own = tokenWith('bookmarks:write');
+    expect((await request(app).get('/api/bookmarks').set(authHeaders(own)).query({ page_id: page._id })).status).toBe(200);
+    expect((await request(app).delete('/api/bookmarks').set(authHeaders(own)).send({ page_id: page._id })).status).toBe(200);
   });
 
   describe('GET /api/bookmarks/me — readable public Pages only (RFC-0026 B-2 / B-3)', () => {
@@ -619,11 +637,12 @@ describe('Routes /api/bookmarks (Hono)', () => {
       }
     });
 
-    it('refuses a token without bookmarks:read, and accepts bookmarks:read and the umbrella read scope', async () => {
+    it('needs both bookmarks:read and pages:read, or the umbrella read scope', async () => {
       const sign = (scopes: string[]) =>
         createJwtUtil(crowi).signOauthAccessToken({ user: { _id: new Types.ObjectId(userId) } as never, scopes: scopes as never, clientId: 'crowi-cli' });
       expect((await get({}, sign(['pages:read']))).status).toBe(403);
-      expect((await get({}, sign(['bookmarks:read']))).status).toBe(200);
+      expect((await get({}, sign(['bookmarks:read']))).status).toBe(403);
+      expect((await get({}, sign(['bookmarks:read', 'pages:read']))).status).toBe(200);
       expect((await get({}, sign(['read']))).status).toBe(200);
     });
   });
