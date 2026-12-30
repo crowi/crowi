@@ -58,14 +58,12 @@ describe('OAuthSessionsSection', () => {
     expect(screen.getByText('認証済みアプリはまだありません。')).toBeInTheDocument();
   });
 
-  it('lists clientName, scopes, and all 3 timestamps for each session', () => {
+  it('lists each app with what it can do in words, its last use and when it was connected', () => {
     render(<OAuthSessionsSection />);
     expect(screen.getByText('Crowi CLI')).toBeInTheDocument();
-    expect(screen.getByText('pages:read')).toBeInTheDocument();
-    expect(screen.getByText('pages:write')).toBeInTheDocument();
-    expect(screen.getByText(/認証日時 2026/)).toBeInTheDocument();
-    expect(screen.getByText(/最終更新 2026/)).toBeInTheDocument();
-    expect(screen.getByText(/有効期限 2026/)).toBeInTheDocument();
+    expect(screen.getByText('ページの読み書き')).toBeInTheDocument();
+    expect(screen.getByText(/^最後の利用 2026\/01\/05 .* · 2026\/01\/01 .*に接続$/)).toBeInTheDocument();
+    expect(screen.queryByText(/pages:read|有効期限/)).not.toBeInTheDocument();
   });
 
   it('does not call the mutation before the confirm dialog is accepted', () => {
@@ -110,7 +108,7 @@ describe('OAuthSessionsSection', () => {
     expect(await screen.findByText('認証済みアプリの失効に失敗しました。もう一度お試しください。')).toBeInTheDocument();
   });
 
-  it('marks external and unusable connections and keeps revoke', () => {
+  it('shows the host of an external app, marks unusable connections and keeps revoke', () => {
     const external = {
       ...SESSION,
       id: 's2',
@@ -126,12 +124,10 @@ describe('OAuthSessionsSection', () => {
     render(<OAuthSessionsSection />);
 
     const [seededRow, externalRow, revokedRow, unknownRow] = screen.getAllByRole('listitem').map((row) => within(row));
-    const badge = m['me.oauth_sessions.external_badge']();
-    expect(seededRow.queryByText(badge)).not.toBeInTheDocument();
+    expect(seededRow.queryByText('chatgpt.com')).not.toBeInTheDocument();
     expect(seededRow.queryByText(/使えません/)).not.toBeInTheDocument();
-    expect(externalRow.getByText(badge)).toBeInTheDocument();
-    expect(externalRow.getByText(/: chatgpt\.com$/)).toBeInTheDocument();
-    expect(externalRow.getByText(/https:\/\/wiki\.example\.com\/api\/mcp/)).toBeInTheDocument();
+    expect(externalRow.getByText('chatgpt.com')).toBeInTheDocument();
+    expect(externalRow.queryByText(/api\/mcp/)).not.toBeInTheDocument();
     expect(externalRow.queryByText(/使えません/)).not.toBeInTheDocument();
     expect(revokedRow.getByText(m['me.oauth_sessions.unusable_revoked']())).toBeInTheDocument();
     expect(unknownRow.getByText(m['me.oauth_sessions.unusable_unknown']())).toBeInTheDocument();

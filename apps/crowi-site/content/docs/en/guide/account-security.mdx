@@ -28,7 +28,7 @@ When an administrator resets your password from the admin panel, a reset link is
 
 A **personal access token (PAT)** lets an external tool use the Crowi API as you. The [CLI (command line)](./cli) authenticates with one.
 
-For [Using Crowi from AI tools (MCP)](./mcp), tools on your computer such as Claude Code and Codex CLI connect first over OAuth by approving in the browser, with no token. A token is for a wiki not served over `https`, for CI that cannot open a browser, for adding attachments and for proposing permission changes.
+For [Using Crowi from AI tools (MCP)](./mcp), tools on your computer such as Claude Code and Codex CLI connect first over OAuth by approving in the browser, with no token. A token is for a wiki not served over `https`, for CI that cannot open a browser and for proposing permission changes.
 
 - You can hold **several tokens**. Each has its own name, scopes (what it may do) and expiry (30 / 90 / 365 days, or never).
 - The `read` and `write` scopes at the top grant all read access, and all read and write access, respectively. Ticking one checks and locks every scope it includes; ticking a per-resource write (such as `pages:write`) likewise locks the read on the same resource. To pick scopes individually, untick the top one first, then untick the ones you do not need.
@@ -44,9 +44,9 @@ For [Using Crowi from AI tools (MCP)](./mcp), tools on your computer such as Cla
 
 External apps you connected over OAuth — the CLI, the mobile app — are listed here and can be revoked. **Web login sessions do not appear in this list**; they are a separate kind of credential.
 
-[External MCP connections](./mcp) such as ChatGPT and Claude.ai are listed too. Their rows carry an "External app" mark and show the host and what the app is connected to. Tools on your computer such as Claude Code and Codex CLI that you connected over OAuth are listed as `MCP client (Claude Code, Codex, etc.)`, with what they are connected to.
+[External MCP connections](./mcp) such as ChatGPT and Claude.ai are listed too. Their rows show the host next to the name. Tools on your computer such as Claude Code and Codex CLI that you connected over OAuth are listed as `MCP client (Claude Code, Codex, etc.)`.
 
-Each row shows the app name, its scopes, when it was authorized, when it last refreshed, and when it expires. **"Last refreshed" is when the app renewed its credentials, not when it last called the API.**
+Each row shows the app name, what it can do, its last use and when it was connected. **"Last used" is updated roughly every hour while the app is in use; it is not the time of each access.**
 
 Revoking a row stops every credential that came from the same sign-in from being renewed, including a new credential that a refresh already in progress is about to create. You do not need to revoke rows one by one. **For general API tokens, such as the CLI's, an access token it already holds keeps working until it expires (one hour by default).** Changing your password does not stop an access token that was already issued; to lock the app out completely, wait for it to expire.
 
