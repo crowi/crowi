@@ -394,12 +394,18 @@ const attachmentToMetaResponse = (attachment: AttachmentDocument): AttachmentMet
  * pipeline (streams from disk) is left unchanged downstream so we mirror
  * multer's "tmp path + mimetype" shape exactly. Streams the body directly
  * to disk to avoid buffering the full file in memory twice
- * (`arrayBuffer()` + `Buffer.from(...)`).
+ * (`arrayBuffer()` + `Buffer.from(...)`). A failed write removes its partial
+ * file: the caller never learns the path, so it could not.
  */
-const persistUploadToTmp = async (file: File, tmpDir: string): Promise<{ tmpPath: string; mimetype: string; originalname: string; size: number }> => {
+export const persistUploadToTmp = async (file: File, tmpDir: string): Promise<{ tmpPath: string; mimetype: string; originalname: string; size: number }> => {
   const tmpPath = allocateUploadTmpPath(tmpDir);
 
-  await pipeline(Readable.fromWeb(file.stream() as Parameters<typeof Readable.fromWeb>[0]), fs.createWriteStream(tmpPath));
+  try {
+    await pipeline(Readable.fromWeb(file.stream() as Parameters<typeof Readable.fromWeb>[0]), fs.createWriteStream(tmpPath));
+  } catch (err) {
+    await fs.promises.rm(tmpPath, { force: true });
+    throw err;
+  }
 
   return {
     tmpPath,

@@ -115,6 +115,7 @@ export const registerEmbeddedArtifactRoutes = (app: CrowiRouteApp, crowi: Crowi)
         'Content-Type': 'text/html; charset=utf-8',
         'Content-Security-Policy': delivery.header,
         'Referrer-Policy': 'no-referrer',
+        'X-DNS-Prefetch-Control': 'off',
         'Cache-Control': 'no-store',
         'Content-Length': String(Buffer.byteLength(delivery.body, 'utf8')),
       };

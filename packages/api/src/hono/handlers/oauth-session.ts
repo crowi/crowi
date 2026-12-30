@@ -6,7 +6,7 @@
  *
  * Mirrors `./access-token.ts`'s web-session-only pattern and rides `registerMeRoutes`'s broad `/me/*` `createJwtAuth` apply (no second install here — see `hono/index.ts`).
  *
- * A "session" here is one active `OAuthRefreshToken` tip document, not a stable identity: the public `id` is the tip's `_id`, which changes on every rotation. `DELETE` therefore does its ownership lookup WITHOUT an active-tip filter (a rotated-away id still resolves while its document exists, pre-TTL) and revokes the document's whole family via `revokeFamily`, then re-confirms the SAME `_id + userId` is now revoked before returning 200 — the addressed document can be TTL-deleted between the lookup and the check, and that must not be reported as success.
+ * A "session" here is one sign-in family, represented by its newest active `OAuthRefreshToken` tip, not a stable identity: the public `id` is that tip's `_id`, which changes on every rotation. `DELETE` therefore does its ownership lookup WITHOUT an active-tip filter (a rotated-away id still resolves while its document exists, pre-TTL) and revokes the document's whole family via `revokeFamily`, then re-confirms the SAME `_id + userId` is now revoked before returning 200 — the addressed document can be TTL-deleted between the lookup and the check, and that must not be reported as success.
  */
 import type { ForbiddenError, NotFoundError, OAuthSession } from '@crowi/api-contract';
 import { deleteOAuthSessionRoute, listOAuthSessionsRoute } from '@crowi/api-contract';
@@ -58,6 +58,19 @@ const toSessionFields = (tip: OAuthRefreshTokenDocument): OAuthSessionFields => 
   resource: tip.resource ?? null,
 });
 
+/**
+ * One tip per sign-in family: a family can hold several active tips after concurrent refreshes, and revoking any of
+ * them ends all of them. `tips` are newest first, so the first of each family supplies its current values.
+ */
+const latestTipPerFamily = (tips: OAuthRefreshTokenDocument[]): OAuthRefreshTokenDocument[] => {
+  const latest = new Map<string, OAuthRefreshTokenDocument>();
+  for (const tip of tips) {
+    const key = tip.familyId || tip._id.toString();
+    if (!latest.has(key)) latest.set(key, tip);
+  }
+  return [...latest.values()];
+};
+
 /** Serialise session fields to public metadata (never the tokenHash). `summaries` is null when the client lookup failed. */
 const toOAuthSessionResponse = (fields: OAuthSessionFields, summaries: Map<string, OAuthClientSummary> | null): OAuthSession => {
   const client = summaries?.get(fields.clientId);
@@ -95,7 +108,7 @@ export const registerOAuthSessionRoutes = (app: CrowiRouteApp, crowi: Crowi) => 
         // the response — a rotation/DELETE elsewhere mid-request is simply
         // not reflected in THIS response; the client's next refetch sees it.
         const now = new Date();
-        const tips = await OAuthRefreshToken.listActiveByUser(currentUser._id, now);
+        const tips = latestTipPerFamily(await OAuthRefreshToken.listActiveByUser(currentUser._id, now));
         if (tips.length === 0) {
           return c.json({ oauthSessions: [] }, 200);
         }

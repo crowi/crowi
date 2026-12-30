@@ -91,7 +91,7 @@ export const mapAccessChangeResult =
       const parsed = AccessChangePreviewSchema.safeParse(body);
       if (!parsed.success) return unexpected(kind, args);
       const text = [...evaluationLines(parsed.data), `previewDigest: ${parsed.data.previewDigest}`, evaluationBlock(parsed.data)].join('\n');
-      return { content: [{ type: 'text', text }], structuredContent: parsed.data };
+      return { content: [{ type: 'text', text }], structuredContent: { ...parsed.data, trust: 'untrusted' } };
     }
     const parsed = AccessChangePlanSchema.safeParse(body);
     if (!parsed.success) return unexpected(kind, args);
@@ -101,7 +101,7 @@ export const mapAccessChangeResult =
     else lines.push(...evaluationLines(plan.details), evaluationBlock(plan.details));
     return {
       content: [{ type: 'text', text: lines.join('\n') }],
-      structuredContent: plan,
+      structuredContent: { ...plan, trust: 'untrusted' },
       ...(kind === 'apply' && applyIsError(plan) ? { isError: true } : {}),
     };
   };

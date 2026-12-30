@@ -35,6 +35,8 @@ export interface OAuthAuthorizationCodeDocument extends Document {
   codeHash: string;
   clientId: string;
   userId: Types.ObjectId;
+  /** `User.authVersion` when the code was issued; a code from before a password reset is refused. Missing means 0. */
+  authVersion?: number;
   scopes: string[];
   codeChallenge: string;
   codeChallengeMethod: 'S256';
@@ -85,6 +87,9 @@ export default (_crowi: Crowi) => {
       ref: 'User',
       required: true,
       index: true,
+    },
+    authVersion: {
+      type: Number,
     },
     scopes: {
       type: [String],

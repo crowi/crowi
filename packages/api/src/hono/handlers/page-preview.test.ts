@@ -3,6 +3,7 @@ import type { CodeBlockRenderer, PluginLogger } from '@crowi/plugin-api';
 import type { PluginRenderCacheModel } from 'src/models/plugin-render-cache';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
+import { createJwtUtil } from 'src/util/jwt';
 import request from 'supertest';
 
 describe('Routes /api/pages/preview (Hono previewPage)', () => {
@@ -20,6 +21,18 @@ describe('Routes /api/pages/preview (Hono previewPage)', () => {
 
     expect(res.status).toBe(401);
     expect(res.body.error.code).toBe('AUTHENTICATION_REQUIRED');
+  });
+
+  it('needs pages:read', async () => {
+    const preview = (scopes: ('comments:read' | 'pages:read' | 'pages:write')[]) => {
+      const token = createJwtUtil(crowi).signOauthAccessToken({ user: { _id: accessTokenUserId } as never, scopes, clientId: 'crowi-cli' });
+      return request(app).post('/api/pages/preview').set(authHeaders(token)).send({ body: '# hello' });
+    };
+    const refused = await preview(['comments:read']);
+    expect(refused.status).toBe(403);
+    expect(refused.body.error).toMatchObject({ code: 'INSUFFICIENT_SCOPE', details: { requiredScope: 'pages:read' } });
+    expect((await preview(['pages:read'])).status).toBe(200);
+    expect((await preview(['pages:write'])).status).toBe(200);
   });
 
   it('renders an empty body to an empty mdast root', async () => {

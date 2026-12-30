@@ -116,6 +116,7 @@ import { registerSelfAccessRoutes } from './handlers/self-access';
 import { registerTokenAuthRoutes } from './handlers/token-auth';
 import { registerUserRoutes } from './handlers/user';
 import { createAstNegotiation } from './middleware/ast-negotiation';
+import { installBodyLimits } from './middleware/body-limit';
 import { createCors } from './middleware/cors';
 import { createRequestScope, REQUEST_ID_HEADER } from './middleware/request-scope';
 import { createSecurityHeaders } from './middleware/security-headers';
@@ -225,14 +226,17 @@ export const buildHonoApp = (crowi: Crowi) => {
   // preflights. Outside-in, this one still sets its header on the way back out.
   base.use('*', createSecurityHeaders());
   base.use('*', createCors(crowi));
+  // MCP tool dispatch hands its already-authenticated caller to `createJwtAuth`
+  // through this; it must run before any route auth (plugin routes included), and
+  // before the body limit, which replaces the `Request` the caller is keyed by.
+  base.use('*', createDispatchAuthMiddleware());
+  // After CORS so a split-origin web app can read the 413, and before every route that reads a body.
+  installBodyLimits(base);
   // RFC-0023 §9 — read `X-Crowi-Ast-Version` once, app-wide, into a
   // typed context variable. Installed right after CORS (not on a path
   // prefix) so the 4 `renderedAst` emitting handlers all see it without
   // any double-install-on-the-same-prefix hazard.
   base.use('*', createAstNegotiation());
-  // MCP tool dispatch hands its already-authenticated caller to `createJwtAuth`
-  // through this; it must run before any route auth (plugin routes included).
-  base.use('*', createDispatchAuthMiddleware());
   // RFC-0013 Phase 0 — mount plugin-contributed HTTP routes. Each loaded
   // plugin's `registerRoutes(scope, ctx)` is called here (NOT at boot-time
   // activation, where the Hono app does not exist yet) with a per-plugin

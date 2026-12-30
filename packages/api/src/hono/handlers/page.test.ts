@@ -164,6 +164,15 @@ describe('Routes /api/pages (Hono createPage)', () => {
       const created = await Page.findOne({ path });
       expect(created).toBeNull();
     });
+
+    it('returns 400 PAGE_INVALID_NAME when the path contains a control character', async () => {
+      for (const path of [`${PATH_PREFIX}line\nbreak`, `${PATH_PREFIX}tab\there`]) {
+        const res = await request(app).post('/api/pages').set(authHeaders(accessToken)).send({ path, body: '# control' });
+        expect(res.status).toBe(400);
+        expect(res.body.error.code).toBe('PAGE_INVALID_NAME');
+        expect(await Page.findOne({ path })).toBeNull();
+      }
+    });
   });
 });
 
@@ -845,6 +854,40 @@ describe('Routes /api/pages/rename (Hono renamePage)', () => {
 
       const pageDoc = await Page.findById(pageId);
       expect(pageDoc.path).toBe(fromPath);
+    });
+
+    it('refuses a new path with a control character, and still reads and renames the pages that already have one', async () => {
+      const headers = authHeaders(accessToken);
+      const rename = (body: Record<string, unknown>) => request(app).post('/api/pages/rename').set(headers).set('Idempotency-Key', idempotencyKey()).send(body);
+      const [root, child] = await Promise.all(
+        ['control-root', 'control-root/child'].map(async (name) => {
+          const res = await request(app)
+            .post('/api/pages')
+            .set(headers)
+            .send({ path: `${PATH_PREFIX}${name}`, body: '# page' });
+          return res.body.page as { _id: string; revision: { _id: string } };
+        }),
+      );
+      const oldChildPath = `${PATH_PREFIX}control-root/chi\nld`;
+      await Page.collection.updateOne({ _id: new Types.ObjectId(child._id) }, { $set: { path: oldChildPath } });
+
+      const newPath = `${PATH_PREFIX}control\nmoved`;
+      const refused = await rename({ page_id: root._id, new_path: newPath });
+      expect({ status: refused.status, code: refused.body.error?.code }).toEqual({ status: 400, code: 'PAGE_INVALID_NAME' });
+      const preview = await request(app).post('/api/pages/move-preview').set(headers).send({ page_id: root._id, new_path: newPath });
+      expect({ status: preview.status, code: preview.body.error?.code }).toEqual({ status: 400, code: 'PAGE_INVALID_NAME' });
+      const folder = await request(app)
+        .post('/api/pages/rename-subtree')
+        .set(headers)
+        .set('Idempotency-Key', idempotencyKey())
+        .send({ old_path: `${PATH_PREFIX}control-root`, new_path: newPath });
+      expect({ status: folder.status, code: folder.body.error?.code }).toEqual({ status: 400, code: 'PAGE_INVALID_NAME' });
+
+      expect((await request(app).get('/api/pages').set(headers).query({ path: oldChildPath })).status).toBe(200);
+      const moved = await rename({ page_id: root._id, new_path: `${PATH_PREFIX}control-moved`, include_descendants: true });
+      expect(moved.status).toBe(200);
+      expect((await Page.findById(child._id)).path).toBe(`${PATH_PREFIX}control-moved/chi\nld`);
+      expect((await rename({ page_id: child._id, new_path: `${PATH_PREFIX}control-moved/child` })).status).toBe(200);
     });
 
     it('returns 400 PAGE_EXISTS when the destination path is already taken by a non-redirect page', async () => {
@@ -7796,10 +7839,11 @@ describe('Routes /api/pages/list — read surfaces (RFC-0026)', () => {
         });
         expect(empty.headers.vary ?? '').toMatch(/ast/i);
 
-        // An id that is not an ObjectId, a failed scope and a failed lookup are all internal errors, with a fixed body.
+        // An id that is not an ObjectId names no user.
         const malformed = await list({ user: 'not-an-object-id' });
-        expect(malformed.status).toBe(500);
-        expect(malformed.body).toEqual({ error: { code: 'INTERNAL_ERROR', message: expect.any(String) } });
+        expect(malformed.status).toBe(200);
+        expect(malformed.body).toMatchObject({ pages: [], total: 0, portalPathOccupied: false });
+        // A failed scope and a failed lookup are internal errors, with a fixed body.
         jest.spyOn(readAdapter, 'readPageListScope').mockRejectedValueOnce(new Error('authorization down'));
         const denied = await list({ user: String(userId) });
         expect(denied.status).toBe(500);

@@ -772,6 +772,40 @@ describe('Routes /api attachments (Hono)', () => {
         }
         expect(await fs.promises.readdir(isolatedTmpDir)).toEqual([]);
       });
+
+      it.each([
+        ['the page attachment route', (pageId: string) => `/api/pages/${pageId}/attachments`],
+        ['the editor upload route', () => '/api/attachments/upload'],
+      ])('leaves no tmp file on %s when writing it fails partway', async (label, routeFor) => {
+        const page = await createPageViaApi(accessToken, `${PATH_PREFIX}tmp-write-fails-${label.replace(/ /g, '-')}`, '# add');
+        let writtenBeforeFailure: string[] = [];
+        const streamSpy = jest.spyOn(File.prototype, 'stream').mockImplementation(() => {
+          let pulls = 0;
+          return new ReadableStream<Uint8Array<ArrayBuffer>>({
+            async pull(controller) {
+              pulls += 1;
+              if (pulls === 1) return controller.enqueue(new Uint8Array(1024));
+              while ((await fs.promises.readdir(isolatedTmpDir)).length === 0) await new Promise((resolve) => setImmediate(resolve));
+              writtenBeforeFailure = await fs.promises.readdir(isolatedTmpDir);
+              controller.error(new Error('simulated read failure'));
+            },
+          });
+        });
+        let res: request.Response;
+        try {
+          res = await request(app)
+            .post(routeFor(page._id))
+            .set(authHeaders(accessToken))
+            .field('pageId', page._id)
+            .attach('file', pngBuffer, { filename: 'pixel.png', contentType: 'image/png' });
+        } finally {
+          streamSpy.mockRestore();
+        }
+
+        expect(res.status).toBe(500);
+        expect(writtenBeforeFailure).toHaveLength(1);
+        expect(await fs.promises.readdir(isolatedTmpDir)).toEqual([]);
+      });
     });
 
     describe('feature-image-derivative-optimization Phase 1 — display derivative generation', () => {
