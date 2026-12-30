@@ -1,6 +1,6 @@
 import type { FeedNotification, Notification, NotificationAccessChange as AccessChange } from '@crowi/api-contract';
 import * as m from '@paraglide/messages.js';
-import { formatPlanTime, type PlanSubject, planTitle } from './access-change-plan-view';
+import { formatPlanTime, type PlanSubject, planTitle } from './access-change-plan-title';
 import { formatDistanceToNow } from './date-utils';
 import { isRedactedNotificationTarget } from './notification-href';
 import { displayUserName } from './page-display-user';
