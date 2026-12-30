@@ -18,8 +18,8 @@ import {
 import { Button } from '@/components/ui/button';
 import {
   acknowledgementSentence,
-  claimsRetire,
   type Conclusion,
+  claimsRetire,
   formatExpiry,
   formatPlanTime,
   mergeBindingRows,
@@ -317,7 +317,7 @@ function EvaluationDetails({
     if (impact.truncated) notes.push(m['access_plan.detail_truncated']());
     if (impact.unstable) notes.push(m['access_plan.detail_unstable']());
     // The evaluation counts the same readers before and after, so it does not tell who joined through a shared link.
-    if (plan.state === 'proposed' && diff.kind === 'page-policy' && claimsRetire(diff))
+    if (plan.state === 'proposed' && diff.kind === 'page-policy' && claimsRetire(diff, view.userNames))
       items.push([m['access_plan.detail_link_claims'](), m['access_plan.detail_link_claims_value']()]);
     if (diff.kind === 'page-policy' && risk.proposerLosesManage === null && !actorIsProposer)
       items.push([m['access_plan.detail_proposer_loses'](), m['access_plan.detail_private']()]);

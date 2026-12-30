@@ -1,10 +1,11 @@
-import { setLocale } from '@paraglide/runtime.js';
 import * as m from '@paraglide/messages.js';
+import { setLocale } from '@paraglide/runtime.js';
 import { afterAll, describe, expect, it } from 'vitest';
 import en from '../../messages/en.json';
 import ja from '../../messages/ja.json';
 import {
   acknowledgementSentence,
+  claimsRetire,
   groupPagesByFolder,
   mergeBindingRows,
   type PlanKind,
@@ -478,5 +479,38 @@ describe('words', () => {
   it('answers a refusal in words, never with its code', () => {
     setLocale('ja', { reload: false });
     for (const code of ['REVIEW_STALE', 'RATE_LIMITED', 'PAGE_NOT_GRANTED', 'SOMETHING_NEW']) expect(refusalText(code)).not.toContain(code);
+  });
+});
+
+describe('a user page switching between the default and its own permissions', () => {
+  const switching = (path: string, after: 'read' | null): PageDiff => ({
+    ...(pageDiff() as PageDiff),
+    path,
+    policyState: { before: 'explicit', after: 'inherited' },
+    inheritedSource: { before: null, after: { policyId: ROLE, kind: 'root', path: null } },
+    bindings: { before: [], after: [{ principalType: 'user', principalId: USER, level: 'manage' }] },
+    linkShare: { before: 'read', after, change: after === null ? 'disabled' : 'unchanged', explanation: null },
+  });
+  const names = { [USER]: { name: 'Alice', username: 'alice' } };
+
+  it('drops the record only when the new permissions share no link', () => {
+    expect(claimsRetire(switching('/user/alice', 'read'), names)).toBe(false);
+    expect(claimsRetire(switching('/user/alice', null), names)).toBe(true);
+  });
+
+  it('judges the other direction by the side that follows the default', () => {
+    const individualizing = (after: 'read' | null): PageDiff => ({
+      ...switching('/user/alice', after),
+      policyState: { before: 'inherited', after: 'explicit' },
+      inheritedSource: { before: { policyId: ROLE, kind: 'root', path: null }, after: null },
+      bindings: { before: [{ principalType: 'user', principalId: USER, level: 'manage' }], after: [] },
+    });
+    expect(claimsRetire(individualizing('read'), names)).toBe(false);
+    expect(claimsRetire(individualizing(null), names)).toBe(true);
+  });
+
+  it('keeps the usual rule for a page below the home and for any other page', () => {
+    expect(claimsRetire(switching('/user/alice/notes', 'read'), names)).toBe(true);
+    expect(claimsRetire(switching('/team', 'read'), names)).toBe(true);
   });
 });

@@ -1652,3 +1652,42 @@ describe('link claims: a change that takes link access away asks first, in the s
     });
   });
 });
+
+describe('a user page range', () => {
+  const owned = () =>
+    inheritedPolicy({
+      bindings: [
+        { principalType: 'role', principalId: EVERYONE, level: 'read' },
+        { principalType: 'user', principalId: id('2'), level: 'manage' },
+      ],
+      userNames: { [id('2')]: { name: 'Ken', username: 'ken' } },
+    });
+
+  beforeEach(() => {
+    useAuth.mockReturnValue({ user: { id: id('2'), admin: false } });
+    api.summary.mockImplementation(() => respond(200, summary()));
+    api.policy.mockImplementation(() => respond(200, owned()));
+    api.myRoles.mockImplementation(() => respond(200, []));
+  });
+
+  it('says whose manage the default keeps, and offers no way to lower or remove that row below the home', async () => {
+    renderPanel({ pagePath: '/user/ken/notes' });
+    await ready();
+    await screen.findByText(m['edit.page_access.state_follows_default_owner']({ name: 'ken' }));
+    act(() => button(m['edit.page_access.create_own']()).click());
+    const row = screen.getByTestId('page-access-owner-row');
+    expect(within(row).queryByRole('button')).toBeNull();
+    expect(within(row).queryByRole('combobox')).toBeNull();
+    expect(row).toHaveTextContent(m['edit.page_access.owner_locked']());
+  });
+
+  it("locks nothing outside that user's range", async () => {
+    renderPanel({ pagePath: '/user/kenx/notes' });
+    await ready();
+    await screen.findByRole('button', { name: m['edit.page_access.create_own']() });
+    expect(screen.queryByText(m['edit.page_access.owner_locked']())).toBeNull();
+    act(() => button(m['edit.page_access.create_own']()).click());
+    expect(screen.queryByTestId('page-access-owner-row')).toBeNull();
+    expect(screen.getAllByTestId('page-access-row')).toHaveLength(1);
+  });
+});
