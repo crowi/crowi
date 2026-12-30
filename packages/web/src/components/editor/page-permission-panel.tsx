@@ -38,8 +38,8 @@ import {
 import { Button } from '@/components/ui/button';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { type ResolvedUser, UserPicker, useKnownUsers } from '@/components/user-picker';
-import { type BindingRow, withEveryoneFirst } from '@/lib/page-access-bindings';
 import { linkClaimRetirementCopy } from '@/lib/link-claim-retirement-copy';
+import { type BindingRow, withEveryoneFirst } from '@/lib/page-access-bindings';
 import { levelLabel, levelsFor, principalLabel } from '@/lib/page-access-labels';
 import type { HeldPageAccessOperation, PageAccessOutcome, PageAccessRequest } from '@/lib/page-access-operation-store';
 import { pageDisplayName, pageDisplayParent, pagePathToHref } from '@/lib/page-path';
@@ -78,6 +78,8 @@ type Confirmation = {
   reason: PageAccessDestructiveReason;
   linkClaimantCount?: number | null;
   linkShareRevoked?: boolean | null;
+  /** The settings being sent let everyone open the Page, so the people who joined by link still can. */
+  stillReadable?: boolean;
   carried?: CarriedConfirmation;
 };
 
@@ -90,6 +92,7 @@ const confirmationCopy = (confirmation: Confirmation) => {
     const { title, body } = linkClaimRetirementCopy({
       count: confirmation.linkClaimantCount ?? null,
       linkShareRevoked: confirmation.linkShareRevoked ?? null,
+      stillReadable: confirmation.stillReadable,
     });
     return { guidance: false, title, body, apply: m['edit.page_access.confirm_link_claims_apply']() };
   }
@@ -350,6 +353,9 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
             reason: 'link-claims-retired',
             linkClaimantCount: warning.data.linkClaimantCount,
             linkShareRevoked: warning.data.linkShareRevoked,
+            stillReadable: (request.method === 'put' ? request.body.bindings : (edit.current.removal?.preview.bindings ?? [])).some(
+              (binding) => binding.principalType === 'role' && binding.principalId === policy?.everyoneRoleId,
+            ),
             ...(held.existing ? { carried: held.existing } : {}),
           });
           return;
