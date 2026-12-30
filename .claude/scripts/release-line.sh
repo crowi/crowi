@@ -5,10 +5,11 @@
 # write lock) asks this helper instead.
 #
 # A line is a long-lived integration branch: `main` (the current release),
-# `dev-2.1` (the next minor), `dev-2.2` (Discord sign-in and role sync),
-# `dev-2.3` (the iOS app's minor), `dev-2.4` (two-factor authentication and
-# passkeys), `dev-2.5` (feeds) or `dev-2.6` (data import). A worktree branch
-# records its line in
+# `dev-2.1` (the next minor), `dev-2.2` (Discord sign-in, role sync and data
+# import), `dev-2.3` (the iOS app's minor), `dev-2.4` (two-factor
+# authentication and passkeys), `dev-2.5` (feeds) or `dev-2.6` (a local
+# reference kept from building data import). A worktree branch records its
+# line in
 # `branch.<branch>.crowiLine` (set by crowi-kickoff from the spec's
 # `release_line:` front matter); a branch without it belongs to `main`.
 #
