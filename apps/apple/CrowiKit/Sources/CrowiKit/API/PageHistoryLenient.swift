@@ -33,6 +33,10 @@ public struct PageHistoryContentRowLenient: Sendable, Equatable, Identifiable, C
     /// must exclude `pending` rows from both tap-to-view (its GET would
     /// 404) and diff-compare selection.
     public let pending: Bool
+    /// `false` when an import could not tell when this revision was saved:
+    /// `occurredAt` is then a substitute that keeps the row in order (so it
+    /// still picks the day header) but must not be shown as its date.
+    public let dateKnown: Bool?
 
     public init(
         id: String,
@@ -43,7 +47,8 @@ public struct PageHistoryContentRowLenient: Sendable, Equatable, Identifiable, C
         actorImage: String?,
         revisionId: String,
         editVia: String?,
-        pending: Bool
+        pending: Bool,
+        dateKnown: Bool? = nil
     ) {
         self.id = id
         self.sequence = sequence
@@ -54,6 +59,11 @@ public struct PageHistoryContentRowLenient: Sendable, Equatable, Identifiable, C
         self.revisionId = revisionId
         self.editVia = editVia
         self.pending = pending
+        self.dateKnown = dateKnown
+    }
+
+    public var dateText: String? {
+        dateKnown == false ? "Date unknown" : PageRowMetadataLabel.relativeTimeText(from: occurredAt)
     }
 
     public var isAPIEdit: Bool { editVia == "oauth" || editVia == "pat" }
@@ -78,7 +88,8 @@ public struct PageHistoryContentRowLenient: Sendable, Equatable, Identifiable, C
             actorImage: user?["image"] as? String,
             revisionId: revisionId,
             editVia: object["editVia"] as? String,
-            pending: object["pending"] as? Bool ?? false
+            pending: object["pending"] as? Bool ?? false,
+            dateKnown: object["dateKnown"] as? Bool
         )
     }
 }

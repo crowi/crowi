@@ -24,6 +24,27 @@ final class PageHistoryLenientTests: XCTestCase {
         XCTAssertFalse(row.pending)
     }
 
+    /// A data import keeps the order of a revision whose save date it could
+    /// not read by giving it a substitute one.
+    func testARevisionWithAnUnknownDateNeverShowsItsSubstituteDate() throws {
+        let json = """
+        { "entries": [
+          { "type": "content_revision", "id": "e2", "occurredAt": "2026-01-02T00:00:00.000Z", "actor": null, "revisionId": "r2", "dateKnown": false },
+          { "type": "content_revision", "id": "e1", "occurredAt": "2026-01-01T00:00:00.000Z", "actor": null, "revisionId": "r1" } ],
+          "nextCursor": null, "tracking": { "state": "untracked" } }
+        """
+        let decoded = try PageHistoryResponseLenient.decode(Data(json.utf8)).entries
+        let cached = try JSONDecoder().decode([PageHistoryEntryLenient].self, from: JSONEncoder().encode(decoded))
+
+        for entries in [decoded, cached] {
+            guard entries.count == 2, case .contentRevision(let unknown) = entries[0], case .contentRevision(let known) = entries[1] else {
+                return XCTFail("expected two content_revision rows")
+            }
+            XCTAssertEqual(unknown.dateText, "Date unknown")
+            XCTAssertEqual(known.dateText, PageRowMetadataLabel.relativeTimeText(from: "2026-01-01T00:00:00.000Z"))
+        }
+    }
+
     /// `savedBy ?? actor`, applied to the WHOLE user — a row carrying both
     /// must not print one person's name beside the other's avatar. This is
     /// the web's own rule (`page-history.tsx`: `entry.savedBy ?? entry.actor`),

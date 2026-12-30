@@ -238,7 +238,7 @@ struct RevisionHistoryView: View {
                 name: revision.displayName ?? "Unknown",
                 username: revision.actorUsername,
                 imageURLString: revision.actorImage,
-                relativeTime: PageRowMetadataLabel.relativeTimeText(from: revision.occurredAt),
+                relativeTime: revision.dateText,
                 isCurrent: revision.revisionId == currentRevisionId,
                 isAPIEdit: revision.isAPIEdit,
                 loader: session.imageCache
