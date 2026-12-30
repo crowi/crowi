@@ -38,7 +38,10 @@ export function NotificationAvatar({ user, action, size }: NotificationAvatarPro
 
   if (action === 'ACCESS_CHANGE') {
     return (
-      <span className={cn('mt-0.5 flex shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground', sizes.avatar)} aria-hidden>
+      <span
+        className={cn('mt-0.5 flex shrink-0 items-center justify-center rounded-full bg-background text-muted-foreground ring-1 ring-border', sizes.avatar)}
+        aria-hidden
+      >
         <Icon className={sizes.glyph} />
       </span>
     );

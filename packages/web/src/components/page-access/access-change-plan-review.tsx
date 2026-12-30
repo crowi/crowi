@@ -5,7 +5,7 @@ import * as m from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
 import { CircleAlert, CircleCheck, Info, TriangleAlert } from 'lucide-react';
 import Link from 'next/link';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, type Ref, useEffect, useRef, useState } from 'react';
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -51,7 +51,7 @@ import { useAuth } from '@/lib/use-auth';
 type Diff = PlanView['diff'];
 type PageDiff = Extract<Diff, { kind: 'page-policy' }>;
 
-const BUTTON_CLASS = 'w-full @[560px]:w-auto';
+const BUTTON_CLASS = 'h-11 w-full @[560px]:w-auto';
 
 function Box({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -82,10 +82,17 @@ const TONES: Record<Tone, { box: string; text: string; Icon: typeof Info }> = {
   neutral: { box: 'border-border bg-muted', text: 'text-foreground', Icon: Info },
 };
 
-function ConclusionCard({ conclusion }: { conclusion: Conclusion }) {
+function ConclusionCard({ conclusion, ref }: { conclusion: Conclusion; ref: Ref<HTMLElement> }) {
   const { box, text, Icon } = TONES[conclusion.tone];
   return (
-    <section className={`flex min-w-0 gap-3 rounded-lg border p-4 ${box}`} data-testid="access-plan-status" data-rule={conclusion.rule} aria-live="polite">
+    <section
+      ref={ref}
+      tabIndex={-1}
+      className={`flex min-w-0 gap-3 rounded-lg border p-4 ${box}`}
+      data-testid="access-plan-status"
+      data-rule={conclusion.rule}
+      aria-live="polite"
+    >
       <Icon className={`mt-0.5 size-5 shrink-0 ${text}`} aria-hidden="true" />
       <div className="min-w-0 space-y-1">
         <p className={`text-base font-semibold ${text}`}>{conclusion.headline}</p>
@@ -99,10 +106,20 @@ function ConclusionCard({ conclusion }: { conclusion: Conclusion }) {
   );
 }
 
-const sourceText = (source: PageDiff['inheritedSource']['before']): string => {
-  if (source === null || source.kind === 'root') return m['access_plan.root_default']();
+/** `null` for the wiki-wide settings, which have their own sentence. */
+const sourceText = (source: PageDiff['inheritedSource']['before']): string | null => {
+  if (source === null || source.kind === 'root') return null;
   return source.path ?? m['access_plan.unreadable_page']();
 };
+
+function inheritanceSentence(diff: PageDiff): string {
+  if (diff.policyState.after === 'explicit') {
+    const source = sourceText(diff.inheritedSource.before);
+    return source === null ? m['access_plan.leaving_inherit_root']() : m['access_plan.leaving_inherit']({ source });
+  }
+  const source = sourceText(diff.inheritedSource.after);
+  return source === null ? m['access_plan.joining_inherit_root']() : m['access_plan.joining_inherit']({ source });
+}
 
 const LEVEL_CHANGE_CLASS = {
   up: 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200',
@@ -133,13 +150,7 @@ function PageChange({ diff, view }: { diff: PageDiff; view: PlanView }) {
           </li>
         ))}
       </ul>
-      {before !== after && (
-        <p className="text-muted-foreground text-sm">
-          {after === 'explicit'
-            ? m['access_plan.leaving_inherit']({ source: sourceText(diff.inheritedSource.before) })
-            : m['access_plan.joining_inherit']({ source: sourceText(diff.inheritedSource.after) })}
-        </p>
-      )}
+      {before !== after && <p className="text-muted-foreground text-sm">{inheritanceSentence(diff)}</p>}
     </Box>
   );
 }
@@ -223,7 +234,7 @@ function Pages({ section }: { section: PagesSection }) {
         const count = pagesCount(folder.pages.length);
         return (
           <details key={folder.folder} open={folder.open} className="min-w-0 border-t first-of-type:border-t-0">
-            <summary className="cursor-pointer py-2 text-sm font-medium">
+            <summary className="cursor-pointer py-3 text-sm font-medium">
               {folder.folder}
               <span className="text-muted-foreground ml-2 font-normal">{section.partial ? m['access_plan.pages_shown']({ pages: count }) : count}</span>
             </summary>
@@ -305,7 +316,7 @@ function EvaluationDetails({
   if (codes.length > 0) items.push([m['access_plan.detail_failure_code'](), codes.join(' / ')]);
   return (
     <details className="text-muted-foreground min-w-0 border-t pt-2 text-sm">
-      <summary className="cursor-pointer py-2">{m['access_plan.details_heading']()}</summary>
+      <summary className="cursor-pointer py-3">{m['access_plan.details_heading']()}</summary>
       {notes.map((note) => (
         <p key={note} className="mb-1">
           {note}
@@ -315,6 +326,9 @@ function EvaluationDetails({
     </details>
   );
 }
+
+/** A refusal whose words the conclusion card already says once the status is read again. */
+const SAID_BY_CARD: Partial<Record<AccessChangePlan['state'], string>> = { stale: 'PLAN_STALE', expired: 'PLAN_EXPIRED', rejected: 'PLAN_REJECTED' };
 
 function LastResultNotice({ result }: { result: LastResult }) {
   const op = opLabel(result.op);
@@ -372,14 +386,31 @@ export function AccessChangePlanReview({ planId }: { planId: string }) {
   const [busy, setBusy] = useState(false);
   const [ticked, setTicked] = useState<{ key: string; checked: boolean }>({ key: '', checked: false });
 
+  // What an action answered can be off screen on a phone, and the button that had the focus may be gone.
+  const noticeRef = useRef<HTMLDivElement>(null);
+  const cardRef = useRef<HTMLElement>(null);
+  const announce = useRef(false);
+  const confirmed = useRef(false);
+
   const run = async (action: () => Promise<unknown>) => {
     setBusy(true);
     try {
       await action();
+      announce.current = true;
     } finally {
       setBusy(false);
     }
   };
+
+  useEffect(() => {
+    if (!announce.current || busy) return;
+    announce.current = false;
+    if (linkClaimConfirmation) return;
+    const settledCard = status.data?.kind === 'plan' && status.data.plan.state !== 'proposed' ? cardRef.current : null;
+    const target = noticeRef.current?.firstElementChild ? noticeRef.current : settledCard;
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView?.({ block: 'center' });
+  });
 
   const data = status.data;
   const plan = data?.kind === 'plan' ? data.plan : null;
@@ -441,6 +472,8 @@ export function AccessChangePlanReview({ planId }: { planId: string }) {
   const showReject = proposed && caps.canReject;
   const showResume = plan.state === 'executing' && caps.canResume;
   const showResend = heldSend !== null;
+  const repeatsCard = lastResult?.outcome.kind === 'refused' && SAID_BY_CARD[plan.state] === lastResult.outcome.code;
+  const noticeResult = !linkClaimConfirmation && !repeatsCard ? lastResult : null;
 
   const approve = async () => {
     const outcome = await runner.approve();
@@ -461,10 +494,12 @@ export function AccessChangePlanReview({ planId }: { planId: string }) {
       </header>
 
       {status.isError && <p role="alert">{m['access_plan.transient_read_failed']()}</p>}
-      {lastResult && !linkClaimConfirmation && <LastResultNotice result={lastResult} />}
-      {runner.changed && <p role="alert">{m['access_plan.changed_notice']()}</p>}
+      <div ref={noticeRef} tabIndex={-1} className="space-y-4 empty:hidden">
+        {noticeResult && <LastResultNotice result={noticeResult} />}
+        {runner.changed && <p role="alert">{m['access_plan.changed_notice']()}</p>}
+      </div>
 
-      <ConclusionCard conclusion={conclusion} />
+      <ConclusionCard ref={cardRef} conclusion={conclusion} />
       {runner.reviewing && (
         <p className="text-muted-foreground text-sm" aria-live="polite">
           {m['access_plan.checking']()}
@@ -530,18 +565,29 @@ export function AccessChangePlanReview({ planId }: { planId: string }) {
       <EvaluationDetails plan={plan} view={view} kind={kind} actorIsProposer={actorIsProposer} />
 
       <AlertDialog open={linkClaimConfirmation !== null} onOpenChange={(next) => !next && runner.dismissLinkClaimConfirmation()}>
-        <AlertDialogContent>
+        <AlertDialogContent
+          onCloseAutoFocus={(event) => {
+            // After a confirmation the answer takes the focus; a cancel gives it back as usual.
+            if (confirmed.current) event.preventDefault();
+            confirmed.current = false;
+          }}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>{warningCopy?.title}</AlertDialogTitle>
             <AlertDialogDescription className="whitespace-pre-line">{warningCopy?.body}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>{m['common.cancel']()}</AlertDialogCancel>
+            <AlertDialogCancel className="h-11">{m['common.cancel']()}</AlertDialogCancel>
             <Button
               type="button"
               variant="destructive"
+              className="h-11"
               disabled={busy || !linkClaimConfirmation}
-              onClick={() => linkClaimConfirmation && void run(() => runner.confirmLinkClaims(linkClaimConfirmation.digest))}
+              onClick={() => {
+                if (!linkClaimConfirmation) return;
+                confirmed.current = true;
+                void run(() => runner.confirmLinkClaims(linkClaimConfirmation.digest));
+              }}
             >
               {m['access_plan.approve_button']()}
             </Button>

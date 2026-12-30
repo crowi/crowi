@@ -226,7 +226,7 @@ describe('AccessChangePlanReview display', () => {
     expect(
       screen.getByText(m['access_plan.changed_from_to']({ before: m['access_plan.unspecified'](), after: m['edit.page_access.level_manage']() })),
     ).toBeTruthy();
-    expect(screen.getByText(m['access_plan.leaving_inherit']({ source: m['access_plan.root_default']() }))).toBeTruthy();
+    expect(screen.getByText(m['access_plan.leaving_inherit_root']())).toBeTruthy();
     expect(screen.queryByText('Anyone with the link can read', { exact: false })).toBeNull();
   });
 
@@ -438,7 +438,8 @@ describe('AccessChangePlanReview review and approval', () => {
     mount();
     await tick();
     fireEvent.click(await enabled());
-    expect(await text(m['access_plan.changed_notice']())).toBeTruthy();
+    const notice = await text(m['access_plan.changed_notice']());
+    await waitFor(() => expect(document.activeElement).toBe(notice.parentElement));
     expect(postApprove).not.toHaveBeenCalled();
     expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false);
     expect(((await approveButton()) as HTMLButtonElement).disabled).toBe(true);
@@ -555,8 +556,11 @@ describe('AccessChangePlanReview review and approval', () => {
     expect(screen.queryByRole('button', { name: m['access_plan.approve_button']() })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: m['access_plan.recheck_button']() }));
     postApprove.mockResolvedValue(wire(200, approvable({ state: 'completed', execution: executionOf({ outcome: 'applied' }) })));
-    fireEvent.click(await enabled());
+    const ready = await enabled();
+    showing(approvable({ state: 'completed', execution: executionOf({ outcome: 'applied' }) }));
+    fireEvent.click(ready);
     await waitFor(() => expect(postApprove).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(document.activeElement).toBe(status()));
   });
 
   it('lets a proposer who cannot review reject with the status digest', async () => {
@@ -779,8 +783,11 @@ describe('AccessChangePlanReview recovery branches', () => {
     await screen.findByRole('button', { name: label.reject() });
     showing(planOf({ state: 'stale', staleReason: 'evidence-changed', capabilities: caps() }));
     fireEvent.click(screen.getByRole('button', { name: label.reject() }));
-    expect(await text(refusedHeading('reject'))).toBeTruthy();
     expect(await text(m['access_plan.stale_evidence_changed']())).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(status()));
+    // The card says the plan is unusable, so the refusal does not repeat it above the card.
+    expect(screen.getAllByText(m['access_plan.state_stale']())).toHaveLength(1);
+    expect(screen.queryByText(refusedHeading('reject'))).toBeNull();
     expect(button(label.reject())).toBeNull();
   });
 });

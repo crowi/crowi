@@ -40,7 +40,7 @@ export function NotificationItem({ notification, onOpen }: NotificationItemProps
       {isUnread ? <span className="absolute inset-y-0 left-0 w-0.5 bg-primary" aria-label={m['notifications.unread_aria']()} /> : null}
       <NotificationAvatar user={notification.actionUsers[0]} action={notification.action} size="md" />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <div className="text-sm break-words text-foreground/80">
+        <div className={cn('text-sm break-words text-foreground/80', isUnread && notification.action === 'ACCESS_CHANGE' && 'font-semibold text-foreground')}>
           <NotificationMessage notification={notification} />
         </div>
         <div className="text-xs text-muted-foreground">{notificationMeta(notification)}</div>

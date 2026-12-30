@@ -39,7 +39,12 @@ function NotificationRow({ notification, onOpen }: NotificationRowProps) {
     >
       <NotificationAvatar user={firstUser} action={notification.action} size="sm" />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <div className="line-clamp-2 break-words text-muted-foreground">
+        <div
+          className={cn(
+            'line-clamp-2 break-words text-muted-foreground',
+            isUnread && notification.action === 'ACCESS_CHANGE' && 'font-semibold text-foreground',
+          )}
+        >
           <NotificationMessage notification={notification} />
         </div>
         <div className="text-xs text-muted-foreground">{notificationMeta(notification)}</div>
