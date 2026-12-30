@@ -491,6 +491,52 @@ describe('MCP server (/api/mcp)', () => {
     }
   });
 
+  describe('rate limit', () => {
+    const LIMIT = 120;
+    const ping = (id: number) => ({ jsonrpc: '2.0', id, method: 'ping' });
+    // The clock is held still in each test: the limiter counts per wall-clock minute.
+    const freshToken = async (name: string) => patToken(await createTestUser({ name, username: name, email: `${name}@example.com` }), ['read']);
+
+    afterAll(async () => {
+      await crowi.model('User').deleteMany({ username: { $in: ['mcpBatchOver', 'mcpBatchWithin'] } });
+    });
+
+    it('counts each message of a batch, and refuses a batch over the budget before running any of it', async () => {
+      const token = await freshToken('mcpBatchOver');
+      const now = Date.now();
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
+      try {
+        const res = await callMcp(
+          token,
+          Array.from({ length: LIMIT + 1 }, (_, i) => ping(i + 1)),
+        );
+        expect(res.status).toBe(429);
+        expect(res.headers['retry-after']).toBeDefined();
+      } finally {
+        clock.mockRestore();
+      }
+    });
+
+    it('answers a batch within the budget and takes its messages off the budget', async () => {
+      const token = await freshToken('mcpBatchWithin');
+      const now = Date.now();
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
+      try {
+        expect(
+          (
+            await callMcp(
+              token,
+              Array.from({ length: LIMIT }, (_, i) => ping(i + 1)),
+            )
+          ).status,
+        ).toBe(200);
+        expect((await callMcp(token, ping(1))).status).toBe(429);
+      } finally {
+        clock.mockRestore();
+      }
+    });
+  });
+
   it('advertises Crowi path conventions via the initialize `instructions`', async () => {
     const res = await callMcp(fullPatToken, {
       jsonrpc: '2.0',
