@@ -330,6 +330,7 @@ describe('AccessChangePlanReview link-claim warning', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: m['common.cancel']() }));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(postApprove).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(document.activeElement).not.toBe(document.body));
 
     postApprove.mockResolvedValueOnce(warning());
     fireEvent.click(await enabled());
@@ -364,8 +365,10 @@ describe('AccessChangePlanReview link-claim warning', () => {
     expect(dialog.textContent).toContain(m['edit.page_access.confirm_link_share_maybe_revoked']());
   });
 
-  it('says in the evaluation details that link holders are checked at approval, only when the followed setting changes', async () => {
-    showing(planOf());
+  it('says in the evaluation details that link holders are checked at approval, only when the server counts them', async () => {
+    const linked = detailsOf({ diff: pageDiff({ linkShare: { before: 'read', after: 'read', change: 'unchanged', explanation: null } }) });
+    showing(planOf({ details: linked }));
+    postReview.mockResolvedValue(wire(200, reviewOf(linked)));
     const first = mount();
     expect(await text(m['access_plan.detail_link_claims_value']())).toBeTruthy();
     first.unmount();
@@ -979,5 +982,37 @@ describe('AccessChangePlanReview readability and actor switching', () => {
     expect(screen.queryByText(m['access_plan.refused_review_stale']())).toBeNull();
     expect(getStatus.mock.calls.length).toBe(reads);
     expect(view.client.getQueryData(accessChangePlanKeys.detail(B, ID))).toBe(bBefore);
+  });
+});
+
+describe('AccessChangePlanReview focus and button places (AC-47)', () => {
+  const caps = { canReview: true, canApprove: true, canResume: false, canReject: true };
+
+  it('holds the approve place, disabled, while the check runs, ahead of Reject', async () => {
+    postReview.mockReturnValue(new Promise(() => {}));
+    showing(planOf({ capabilities: caps }));
+    mount();
+    const approve = (await approveButton()) as HTMLButtonElement;
+    expect(approve.disabled).toBe(true);
+    expect(approve.nextElementSibling?.textContent).toBe(m['access_plan.reject_button']());
+  });
+
+  it('words a completed change as done and drops the note about checking at approval', async () => {
+    const linked = detailsOf({ diff: pageDiff({ linkShare: { before: 'read', after: 'read', change: 'unchanged', explanation: null } }) });
+    showing(planOf({ state: 'completed', details: linked, execution: executionOf({ outcome: 'applied' }) }));
+    mount();
+    expect(await screen.findByText(m['access_plan.done_leaving_inherit_root']())).toBeTruthy();
+    expect(screen.queryByText(m['access_plan.leaving_inherit_root']())).toBeNull();
+    expect(screen.queryByText(m['access_plan.detail_link_claims_value']())).toBeNull();
+  });
+
+  it('keeps the focus on the screen after a successful check', async () => {
+    postReview.mockResolvedValueOnce(refusal(503, 'IMPACT_BUSY'));
+    showing(planOf({ capabilities: caps }));
+    mount();
+    const recheck = await screen.findByRole('button', { name: m['access_plan.recheck_button']() });
+    recheck.focus();
+    fireEvent.click(recheck);
+    await waitFor(() => expect(document.activeElement).toBe(status()));
   });
 });

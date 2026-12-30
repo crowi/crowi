@@ -221,25 +221,25 @@ describe.each(['ja', 'en'] as const)('link sharing in the conclusion and the con
   });
 
   it.each([
-    ['enabled', null, 'read', 'warning', () => m['access_plan.link_enabled']({ level: word('read') })],
-    ['raised', 'read', 'edit', 'warning', () => m['access_plan.link_enabled']({ level: word('edit') })],
-    ['lowered', 'edit', 'comment', 'danger', () => m['access_plan.link_lowered']({ level: word('comment') })],
-    ['disabled', 'read', null, 'danger', () => m['access_plan.link_disabled']()],
-  ] as const)('heads a %s link with its own sentence when nobody else is counted', (change, before, after, tone, headline) => {
+    ['enabled', null, 'read', 'warning', () => m['access_plan.link_enabled']({ level: word('read') }), () => []],
+    ['raised', 'read', 'edit', 'warning', () => m['access_plan.link_enabled']({ level: word('edit') }), () => []],
+    ['lowered', 'edit', 'comment', 'danger', () => m['access_plan.link_lowered']({ level: word('comment') }), () => [m['access_plan.link_not_counted']()]],
+    ['disabled', 'read', null, 'danger', () => m['access_plan.link_disabled'](), () => [m['access_plan.link_checked_on_approval']()]],
+  ] as const)('heads a %s link with its own sentence when nobody else is counted', (change, before, after, tone, headline, lines) => {
     setLocale(locale, { reload: false });
     const card = conclude({ diff: link(change, before, after), risk: { expands: true } });
     expect(card).toMatchObject({ rule: 'C-12', tone, headline: headline() });
-    expect(card.lines).toEqual([m['access_plan.link_checked_on_approval']()]);
+    expect(card.lines).toEqual(lines());
   });
 
   it('says so when other rows change too, and keeps the link line under a counted headline', () => {
     setLocale(locale, { reload: false });
     const diff = link('disabled', 'read', null);
     const others = { ...diff, bindings: { before: [], after: [{ principalType: 'role' as const, principalId: ROLE, level: 'edit' as const }] } };
-    expect(conclude({ diff: others }).lines).toContain(m['access_plan.others_change']());
+    expect(conclude({ diff: others }).lines).toContain(m['access_plan.also_expands']());
     const counted = conclude({ diff, counts: { usersLosingRead: 1 } });
     expect(counted.rule).toBe('C-7');
-    expect(counted.lines).toEqual(expect.arrayContaining([m['access_plan.link_disabled'](), m['access_plan.link_not_counted']()]));
+    expect(counted.lines).toEqual(expect.arrayContaining([m['access_plan.link_disabled'](), m['access_plan.link_checked_on_approval']()]));
     const hidden = conclude({ diff, impact: { countsVisibility: 'admin-only' }, risk: { contracts: true } });
     expect(hidden.rule).toBe('C-10');
     expect(hidden.lines).toContain(m['access_plan.link_disabled']());
@@ -252,10 +252,46 @@ describe.each(['ja', 'en'] as const)('link sharing in the conclusion and the con
     for (const risk of [{}, { expands: true }, { contracts: true }]) {
       const card = conclude({ diff, risk });
       expect(card).toMatchObject({ tone: 'warning', headline: m['access_plan.link_may_close']() });
-      expect(card.lines).toContain(m['access_plan.link_not_counted']());
+      expect(card.lines).toContain(m['access_plan.link_checked_on_approval']());
     }
+    const hidden = conclude({ diff, impact: { countsVisibility: 'admin-only' } });
+    expect(hidden).toMatchObject({ rule: 'C-10', tone: 'warning', headline: m['access_plan.link_may_close']() });
+    expect(conclude({ diff, counts: { usersGainingRead: 1 } }).lines).toContain(m['access_plan.link_may_close']());
+    const phrases = [m['access_plan.ack_link_may_close'](), m['access_plan.ack_inherit_own']()];
+    expect(acknowledgementSentence(['inheritance-changes'], { view: view({ diff }), actorIsProposer: true })).toBe(
+      m['access_plan.ack_sentence']({ phrases: locale === 'ja' ? phrases.join('と、') : new Intl.ListFormat('en').format(phrases) }),
+    );
     expect(conclude({ diff, risk: { contracts: true } }).lines).toContain(m['access_plan.also_contracts']());
-    expect(conclude({ diff: { ...diff, linkShare: { before: null, after: null, change: 'unchanged', explanation: null } } }).rule).toBe('C-11');
+    const unlinked = conclude({ diff: { ...diff, linkShare: { before: null, after: null, change: 'unchanged', explanation: null } } });
+    expect(unlinked).toMatchObject({ rule: 'C-11', tone: 'success', headline: m['access_plan.concl_no_effect'](), lines: [] });
+  });
+
+  it.each([
+    ['lowered', 'edit', 'comment'],
+    ['disabled', 'read', null],
+  ] as const)('says the other rows too when the link is %s (AC-45)', (change, before, after) => {
+    setLocale(locale, { reload: false });
+    const row = (principalType: 'role' | 'user', level: 'read' | 'edit') => ({ principalType, principalId: principalType === 'role' ? ROLE : USER, level });
+    const join = (parts: string[]) => (locale === 'ja' ? parts.join('と、') : new Intl.ListFormat('en').format(parts));
+    const linkPhrase = change === 'lowered' ? m['access_plan.ack_link_lowered']({ level: word('comment') }) : m['access_plan.ack_link_disabled']();
+    const cases = [
+      [{ before: [row('role', 'edit')], after: [row('role', 'read')] }, m['access_plan.also_contracts'](), m['access_plan.ack_contracts']()],
+      [{ before: [], after: [row('user', 'edit')] }, m['access_plan.others_change'](), m['access_plan.ack_others_change']()],
+    ] as const;
+    for (const [bindings, line, phrase] of cases) {
+      const diff: PageDiff = { ...link(change, before, after), bindings: { before: [...bindings.before], after: [...bindings.after] } };
+      expect(conclude({ diff }).lines).toContain(line);
+      expect(acknowledgementSentence(['scope-contracts'], { view: view({ diff }), actorIsProposer: true })).toBe(
+        m['access_plan.ack_sentence']({ phrases: join([linkPhrase, phrase]) }),
+      );
+    }
+    // The server also flags a lowered user row as widening here; no row widens, so the sentence does not claim it.
+    const lowered: PageDiff = { ...link(change, before, after), bindings: { before: [row('user', 'edit')], after: [row('user', 'read')] } };
+    expect(acknowledgementSentence(['scope-expands', 'scope-contracts'], { view: view({ diff: lowered }), actorIsProposer: true })).toBe(
+      m['access_plan.ack_sentence']({ phrases: join([linkPhrase, m['access_plan.ack_contracts']()]) }),
+    );
+    const widened: PageDiff = { ...link(change, before, after), bindings: { before: [row('role', 'read')], after: [row('role', 'edit')] } };
+    expect(conclude({ diff: widened }).lines).toContain(m['access_plan.also_expands']());
   });
 
   it('names the link and its level in the confirmation', () => {

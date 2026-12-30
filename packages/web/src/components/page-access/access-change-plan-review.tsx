@@ -18,6 +18,7 @@ import {
 import { Button } from '@/components/ui/button';
 import {
   acknowledgementSentence,
+  claimsRetire,
   type Conclusion,
   formatExpiry,
   formatPlanTime,
@@ -112,7 +113,13 @@ const sourceText = (source: PageDiff['inheritedSource']['before']): string | nul
   return source.path ?? m['access_plan.unreadable_page']();
 };
 
-function inheritanceSentence(diff: PageDiff): string {
+function inheritanceSentence(diff: PageDiff, done: boolean): string {
+  if (done) {
+    const explicit = diff.policyState.after === 'explicit';
+    const source = sourceText(explicit ? diff.inheritedSource.before : diff.inheritedSource.after);
+    if (explicit) return source === null ? m['access_plan.done_leaving_inherit_root']() : m['access_plan.done_leaving_inherit']({ source });
+    return source === null ? m['access_plan.done_joining_inherit_root']() : m['access_plan.done_joining_inherit']({ source });
+  }
   if (diff.policyState.after === 'explicit') {
     const source = sourceText(diff.inheritedSource.before);
     return source === null ? m['access_plan.leaving_inherit_root']() : m['access_plan.leaving_inherit']({ source });
@@ -127,8 +134,10 @@ const LEVEL_CHANGE_CLASS = {
   same: '',
   changed: '',
 };
+// Only a coloured level is padded, so an uncoloured one ends where the other rows do.
+const BADGE_CLASS = 'rounded px-2 py-0.5';
 
-function PageChange({ diff, view }: { diff: PageDiff; view: PlanView }) {
+function PageChange({ diff, view, done }: { diff: PageDiff; view: PlanView; done: boolean }) {
   const rows = mergeBindingRows(diff.bindings, view);
   const { before, after } = diff.policyState;
   return (
@@ -143,7 +152,9 @@ function PageChange({ diff, view }: { diff: PageDiff; view: PlanView }) {
               <span>
                 <span aria-hidden="true">
                   <span className="text-muted-foreground">{row.beforeText}</span> →{' '}
-                  <span className={`rounded px-2 py-0.5 font-semibold ${LEVEL_CHANGE_CLASS[row.direction]}`}>{row.afterText}</span>
+                  <span className={`font-semibold ${row.direction === 'changed' ? '' : BADGE_CLASS} ${LEVEL_CHANGE_CLASS[row.direction]}`}>
+                    {row.afterText}
+                  </span>
                 </span>
                 <span className="sr-only">{m['access_plan.changed_from_to']({ before: row.beforeText, after: row.afterText })}</span>
               </span>
@@ -151,7 +162,7 @@ function PageChange({ diff, view }: { diff: PageDiff; view: PlanView }) {
           </li>
         ))}
       </ul>
-      {before !== after && <p className="text-muted-foreground text-sm">{inheritanceSentence(diff)}</p>}
+      {before !== after && <p className="text-muted-foreground text-sm">{inheritanceSentence(diff, done)}</p>}
     </Box>
   );
 }
@@ -221,9 +232,9 @@ function MembershipChange({ diff, view }: { diff: Extract<Diff, { kind: 'members
   );
 }
 
-function Change({ view, kind }: { view: PlanView; kind: PlanKind }) {
+function Change({ view, kind, done }: { view: PlanView; kind: PlanKind; done: boolean }) {
   const { diff } = view;
-  if (diff.kind === 'page-policy') return <PageChange diff={diff} view={view} />;
+  if (diff.kind === 'page-policy') return <PageChange diff={diff} view={view} done={done} />;
   if (diff.kind === 'role') return <RoleChange diff={diff} kind={kind} />;
   return <MembershipChange diff={diff} view={view} />;
 }
@@ -306,7 +317,7 @@ function EvaluationDetails({
     if (impact.truncated) notes.push(m['access_plan.detail_truncated']());
     if (impact.unstable) notes.push(m['access_plan.detail_unstable']());
     // The evaluation counts the same readers before and after, so it does not tell who joined through a shared link.
-    if (diff.kind === 'page-policy' && diff.policyState.before !== diff.policyState.after)
+    if (plan.state === 'proposed' && diff.kind === 'page-policy' && claimsRetire(diff))
       items.push([m['access_plan.detail_link_claims'](), m['access_plan.detail_link_claims_value']()]);
     if (diff.kind === 'page-policy' && risk.proposerLosesManage === null && !actorIsProposer)
       items.push([m['access_plan.detail_proposer_loses'](), m['access_plan.detail_private']()]);
@@ -390,25 +401,32 @@ export function AccessChangePlanReview({ planId }: { planId: string }) {
   // What an action answered can be off screen on a phone, and the button that had the focus may be gone.
   const noticeRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<HTMLElement>(null);
-  const announce = useRef(false);
+  const approveRef = useRef<HTMLButtonElement>(null);
+  /** The actor and plan whose action is waiting to be shown. */
+  const announce = useRef<string | null>(null);
   const confirmed = useRef(false);
+  const binding = `${actorId ?? ''}/${planId}`;
 
-  const run = async (action: () => Promise<unknown>) => {
+  const run = async (action: () => Promise<{ kind: string }>) => {
     setBusy(true);
     try {
-      await action();
-      announce.current = true;
+      const outcome = await action();
+      if (outcome.kind !== 'blocked') announce.current = binding;
     } finally {
       setBusy(false);
     }
   };
 
   useEffect(() => {
-    if (!announce.current || busy) return;
-    announce.current = false;
-    if (linkClaimConfirmation) return;
+    if (announce.current === null || busy) return;
+    const started = announce.current;
+    announce.current = null;
+    // After a switch of actor or plan the answer is not on this screen.
+    if (started !== binding || linkClaimConfirmation) return;
     const settledCard = status.data?.kind === 'plan' && status.data.plan.state !== 'proposed' ? cardRef.current : null;
-    const target = noticeRef.current?.firstElementChild ? noticeRef.current : settledCard;
+    // The pressed button may be gone, as after a successful check.
+    const lostFocus = document.activeElement === null || document.activeElement === document.body;
+    const target = noticeRef.current?.firstElementChild ? noticeRef.current : (settledCard ?? (lostFocus ? cardRef.current : null));
     target?.focus({ preventScroll: true });
     target?.scrollIntoView?.({ block: 'center' });
   });
@@ -416,7 +434,7 @@ export function AccessChangePlanReview({ planId }: { planId: string }) {
   const data = status.data;
   const plan = data?.kind === 'plan' ? data.plan : null;
   const now = useExpiryClock({
-    binding: `${actorId ?? ''}/${planId}`,
+    binding,
     expiresAt: plan?.state === 'proposed' ? plan.expiresAt : null,
     onExpire: () => void status.refetch(),
   });
@@ -479,6 +497,7 @@ export function AccessChangePlanReview({ planId }: { planId: string }) {
   const approve = async () => {
     const outcome = await runner.approve();
     if (outcome.kind === 'changed') setTicked({ key: '', checked: false });
+    return outcome;
   };
 
   return (
@@ -511,7 +530,7 @@ export function AccessChangePlanReview({ planId }: { planId: string }) {
         <p className="text-muted-foreground text-sm">{m['access_plan.minimal_status']()}</p>
       ) : (
         <>
-          <Change view={view} kind={kind} />
+          <Change view={view} kind={kind} done={plan.state === 'completed'} />
           {section && <Pages section={section} />}
         </>
       )}
@@ -530,15 +549,19 @@ export function AccessChangePlanReview({ planId }: { planId: string }) {
       )}
 
       <div className="flex flex-wrap gap-2">
-        {showApprove && (
-          <Button type="button" className={BUTTON_CLASS} disabled={busy || !approvable} onClick={() => void run(approve)}>
-            {m['access_plan.approve_button']()}
-          </Button>
-        )}
-        {showRecheck && (
-          <Button type="button" className={BUTTON_CLASS} disabled={busy} onClick={() => void run(runner.requestReview)}>
+        {/* The first place is taken from the start, so nothing moves under a finger aimed at Reject when the check ends. */}
+        {showRecheck ? (
+          <Button key="recheck" type="button" className={BUTTON_CLASS} disabled={busy} onClick={() => void run(runner.requestReview)}>
             {m['access_plan.recheck_button']()}
           </Button>
+        ) : (
+          proposed &&
+          caps.canReview &&
+          details !== null && (
+            <Button key="approve" ref={approveRef} type="button" className={BUTTON_CLASS} disabled={busy || !approvable} onClick={() => void run(approve)}>
+              {m['access_plan.approve_button']()}
+            </Button>
+          )
         )}
         {showReject && (
           <Button type="button" variant="outline" className={BUTTON_CLASS} disabled={busy} onClick={() => void run(runner.reject)}>
@@ -568,8 +591,9 @@ export function AccessChangePlanReview({ planId }: { planId: string }) {
       <AlertDialog open={linkClaimConfirmation !== null} onOpenChange={(next) => !next && runner.dismissLinkClaimConfirmation()}>
         <AlertDialogContent
           onCloseAutoFocus={(event) => {
-            // After a confirmation the answer takes the focus; a cancel gives it back as usual.
-            if (confirmed.current) event.preventDefault();
+            // The button that opened this lost the focus while it was busy, so there is nothing to give it back to.
+            event.preventDefault();
+            if (!confirmed.current) (approveRef.current && !approveRef.current.disabled ? approveRef.current : cardRef.current)?.focus();
             confirmed.current = false;
           }}
         >
