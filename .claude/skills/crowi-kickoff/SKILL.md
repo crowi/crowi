@@ -114,7 +114,7 @@ description: |
 
 ### Step 1.5: リリースラインの決定
 
-> **`dev-2.1` と書いた手順は、main 以外のすべてのライン (`$LINE`) に同じように当てはめる。** checkout・lock は `release-line.sh` に `$LINE` を渡して引く。ラインに取り込むのは main ではなく 1 つ前のライン (`dev-2.6` なら `dev-2.5`)。手元だけに置くラインは push しない (CLAUDE.md の「Release lines」)。
+> **`dev-2.1` と書いた手順は、main 以外のすべてのライン (`$LINE`) に同じように当てはめる。** checkout・lock は `release-line.sh` に `$LINE` を渡して引く。ラインに取り込むのは main ではなく 1 つ前のライン (`dev-2.5` なら `dev-2.4`)。参照用に残した `dev-2.6` には何も取り込まず、push もしない (CLAUDE.md の「Release lines」)。
 
 worktree を切る元と統合先 (リリースライン) を spec の front matter から決める。ラインの正本は CLAUDE.md の「Release lines: main is 2.0, `dev-2.1` is 2.1」節で、ブランチとラインの対応・統合先の checkout・write lock の場所は `.claude/scripts/release-line.sh` だけが知っている (この skill の中で導き直さない)。
 

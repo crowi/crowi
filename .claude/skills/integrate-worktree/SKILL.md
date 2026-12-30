@@ -44,7 +44,7 @@ dev-2.1 に統合するときは、selective `/crowi-qa` と site docs 追随を
 
 ### Step 0: 統合先のラインを決める
 
-> **`dev-2.1` と書いた手順は、main 以外のすべてのライン (`$LINE`) に同じように当てはめる。** checkout・lock は `release-line.sh` に `$LINE` を渡して引く。ラインに取り込むのは main ではなく 1 つ前のライン (`dev-2.6` なら `dev-2.5`)。手元だけに置くラインは push しない (CLAUDE.md の「Release lines」)。
+> **`dev-2.1` と書いた手順は、main 以外のすべてのライン (`$LINE`) に同じように当てはめる。** checkout・lock は `release-line.sh` に `$LINE` を渡して引く。ラインに取り込むのは main ではなく 1 つ前のライン (`dev-2.5` なら `dev-2.4`)。参照用に残した `dev-2.6` には何も取り込まず、push もしない (CLAUDE.md の「Release lines」)。
 
 この skill は main worktree をカレントにしたまま進める。ブランチのライン・統合先の checkout・write lock は `.claude/scripts/release-line.sh` だけが知っているので、ここで 1 回だけ引いて以降はこの 3 つの変数を使う:
 
