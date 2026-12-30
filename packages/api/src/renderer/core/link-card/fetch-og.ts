@@ -1,3 +1,4 @@
+import { type PinnedFetch, pinnedFetch } from 'src/util/pinned-fetch';
 import { Semaphore } from 'src/util/semaphore';
 import { checkHostnameSsrf, type DnsLookupFn, type SsrfCheckResult } from './ssrf-guard';
 
@@ -89,8 +90,8 @@ export const FETCH_QUEUE_WAIT_MS = 2 * FETCH_TIMEOUT_MS;
 const sharedSemaphore = new Semaphore(FETCH_CONCURRENCY_LIMIT, FETCH_QUEUE_LIMIT, FETCH_QUEUE_WAIT_MS);
 
 export interface FetchOgDeps {
-  /** Test seam — defaults to `globalThis.fetch`. */
-  fetchImpl?: typeof fetch;
+  /** Test seam — defaults to `pinnedFetch`. */
+  fetchImpl?: PinnedFetch;
   /** Test seam — threaded through to `checkHostnameSsrf` for both the initial URL and every redirect hop. */
   dnsLookup?: DnsLookupFn;
   /** Test seam — defaults to the module-level shared semaphore (production concurrency cap). */
@@ -114,7 +115,7 @@ export async function fetchOg(inputUrl: string, deps: FetchOgDeps = {}): Promise
 }
 
 async function fetchOgLocked(inputUrl: string, deps: FetchOgDeps): Promise<FetchOgResult> {
-  const fetchImpl = deps.fetchImpl ?? globalThis.fetch;
+  const fetchImpl = deps.fetchImpl ?? pinnedFetch;
 
   let current: URL;
   try {
@@ -152,8 +153,7 @@ async function fetchOgLocked(inputUrl: string, deps: FetchOgDeps): Promise<Fetch
       let response: Response;
       try {
         response = await fetchImpl(current.toString(), {
-          method: 'GET',
-          redirect: 'manual',
+          addresses: guard.addresses,
           signal: controller.signal,
           headers: { 'user-agent': USER_AGENT, accept: 'text/html,application/xhtml+xml' },
         });
@@ -171,9 +171,6 @@ async function fetchOgLocked(inputUrl: string, deps: FetchOgDeps): Promise<Fetch
         // hop: draining would buffer however many bytes the server chooses
         // to attach to a 3xx — an attacker-controlled redirect chain could
         // use that as an amplification vector inside our own 5s window.
-        // The cost is that an aborted body may prevent this connection's
-        // keep-alive reuse for a same-origin next hop — accepted; most
-        // hops change origin anyway (http→https), where no reuse exists.
         await response.body?.cancel().catch(() => undefined);
         try {
           current = new URL(location, current);
@@ -216,6 +213,8 @@ async function fetchOgLocked(inputUrl: string, deps: FetchOgDeps): Promise<Fetch
     return { kind: 'error', code: 'unknown' };
   } finally {
     clearTimeout(timer);
+    // Closes the socket of a response whose body was not read to the end.
+    controller.abort();
   }
 }
 

@@ -16,6 +16,8 @@ import { escapeRegExp } from 'src/util/regex';
 import { toStringId } from 'src/util/ts-rest-helpers';
 
 import type {
+  PageAutocompleteAnchor,
+  PageAutocompleteCandidate,
   PageChildDescendantRow,
   PageListOptions,
   PageListResult,
@@ -87,6 +89,16 @@ export type MongoosePageMutationStorage = Readonly<{
   remember: (scope: PageMutationReadEvidence, page: PageDocument) => void;
   get: (scope: PageMutationReadEvidence) => PageDocument;
 }>;
+
+const AUTOCOMPLETE_TIER_LIMIT = 200;
+
+/** Path patterns for a completion, best score first (see `scoreCandidate`). A `q` with a `/` can only match a path, one without only a leaf. */
+const autocompletePathTiers = (q: string, anchor: PageAutocompleteAnchor): RegExp[] => {
+  const escaped = escapeRegExp(q);
+  if (anchor === 'prefix') return [`^${escaped}$`, `^${escaped}`].map((source) => new RegExp(source, 'i'));
+  const wholeThenStart = q.includes('/') ? [`^/?${escaped}$`, `^/?${escaped}`] : [`(?:^|/)${escaped}/*$`, `(?:^|/)${escaped}[^/]*/*$`];
+  return [...wholeThenStart, escaped].map((source) => new RegExp(source, 'i'));
+};
 
 /** `crowi` is needed by `findFeedPage` only. */
 export const createMongoosePageRepository = (
@@ -350,15 +362,24 @@ export const createMongoosePageRepository = (
         return row;
       });
     },
-    findAutocompleteCandidates: async (q, anchor, scope) => {
+    findAutocompleteCandidates: async (q, anchor, scope, wanted = AUTOCOMPLETE_TIER_LIMIT) => {
       if (scope.lifecycle !== 'live') throw new Error('a completion reads live pages only');
-      const found = await pages
-        .find({ path: new RegExp(`${anchor === 'prefix' ? '^' : ''}${escapeRegExp(q)}`, 'i'), $and: [buildPageListReadFilter(scope)] })
-        .select('_id path updatedAt')
-        .limit(200)
-        .lean()
-        .exec();
-      return found.map((doc) => Object.freeze({ id: toStringId(doc._id), path: doc.path, storedUpdatedAt: doc.updatedAt }));
+      const found = new Map<string, PageAutocompleteCandidate>();
+      for (const path of autocompletePathTiers(q, anchor)) {
+        const rows = await pages
+          .find({ path, $and: [buildPageListReadFilter(scope)] })
+          .select('_id path updatedAt')
+          .sort({ path: 1 })
+          .limit(AUTOCOMPLETE_TIER_LIMIT)
+          .lean()
+          .exec();
+        for (const doc of rows) {
+          const id = toStringId(doc._id);
+          found.set(id, Object.freeze({ id, path: doc.path, storedUpdatedAt: doc.updatedAt }));
+        }
+        if (found.size >= wanted) break;
+      }
+      return [...found.values()];
     },
     locatePortal: async (path, revisionId, scope) => {
       const found = await pages.locateListPortalForRead(path, revisionId, scope);

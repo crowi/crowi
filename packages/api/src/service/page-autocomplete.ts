@@ -29,11 +29,15 @@ export const pathLeaf = (path: string): string => {
   return path.slice(path.lastIndexOf('/', end - 1) + 1, end);
 };
 
-/** Candidates scored on the whole path (weight 30) and its leaf (weight 15), best first, ties by path; only a positive score is kept. */
+/**
+ * Candidates scored on the whole path (weight 30) and its leaf (weight 15), best first, ties by path; only a positive
+ * score is kept. With several `forms` of the query, the best score counts.
+ */
 export const rankPageAutocompleteCandidates = (
   candidates: readonly PageAutocompleteCandidate[],
   q: string,
   limit: number,
+  forms: readonly string[] = [q],
 ): readonly RankedPageAutocompleteCandidate[] =>
   candidates
     .map((candidate) => {
@@ -41,12 +45,16 @@ export const rankPageAutocompleteCandidates = (
       return {
         candidate,
         leaf,
-        score: scoreCandidate(
-          [
-            { text: candidate.path, weight: 30 },
-            { text: leaf, weight: 15 },
-          ],
-          q,
+        score: Math.max(
+          ...forms.map((form) =>
+            scoreCandidate(
+              [
+                { text: candidate.path, weight: 30 },
+                { text: leaf, weight: 15 },
+              ],
+              form,
+            ),
+          ),
         ),
       };
     })
@@ -59,5 +67,7 @@ export const createPageAutocompleteService =
   (deps: PageAutocompleteDependencies): AutocompletePages =>
   async ({ actorId, q, anchor, limit }) => {
     const scope = await issuePageListScope(deps.authorizer, { actorId, lifecycle: 'live' });
-    return rankPageAutocompleteCandidates(await deps.pages.findAutocompleteCandidates(q, anchor, scope), q, limit);
+    // `docs/api` names `/docs/api`, except where the leading slash is typed out.
+    const forms = anchor === 'prefix' || !q.includes('/') || q.startsWith('/') ? [q] : [q, `/${q}`];
+    return rankPageAutocompleteCandidates(await deps.pages.findAutocompleteCandidates(q, anchor, scope, limit), q, limit, forms);
   };

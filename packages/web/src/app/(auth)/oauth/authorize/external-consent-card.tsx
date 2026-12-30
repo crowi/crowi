@@ -61,8 +61,6 @@ export function ExternalConsentCard({
       ? m['oauth.consent.external_choice_read_write_hint_with_feeds']()
       : m['oauth.consent.external_choice_read_write_hint_feeds_only']();
   };
-  // A single `read_write` choice means the app holds no read permission at all.
-  const fixedLabel = choice === 'read' ? choiceLabel(choice) : m['oauth.consent.external_choice_write_only']();
 
   const writeDisclosure = !scopes.includes('feeds:write')
     ? m['oauth.consent.external_disclosure_write']
@@ -131,7 +129,7 @@ export function ExternalConsentCard({
         ) : (
           <div className="space-y-1 text-sm">
             <p className="font-medium">{m['oauth.consent.external_permission_legend']()}</p>
-            <p>{fixedLabel}</p>
+            <p>{choiceLabel(choice)}</p>
             <p className="text-muted-foreground">{choiceHint(choice)}</p>
           </div>
         )}

@@ -97,6 +97,20 @@ describe('feed tools over /api/mcp', () => {
     expect(read.structuredContent?.items?.map((row) => row.path)).toContain('/mcp-feed/page');
   });
 
+  it('returns who made and updated a page, without email addresses', async () => {
+    const id = await created(ownerToken, { name: 'users', definition });
+    for (const [name, args] of [
+      ['crowi_preview_feed', { definition }],
+      ['crowi_read_feed', { feed_id: id }],
+      ['crowi_read_feed', { feed_id: id, body: true }],
+    ] as const) {
+      const result = await callMcp(ownerToken, name, args);
+      const row = result.structuredContent?.items?.find((item) => item.path === '/mcp-feed/page');
+      expect(row).toMatchObject({ creator: { username: 'mcpFeedOwner' }, lastUpdateUser: { username: 'mcpFeedOwner' } });
+      expect(JSON.stringify(result)).not.toContain('mcp-feed-owner@example.com');
+    }
+  });
+
   it('updates without a version, and returns a tool error for a stale one', async () => {
     const id = await created(ownerToken, { name: 'versioned', definition });
     expect((await callMcp(ownerToken, 'crowi_update_feed', { feed_id: id, name: 'one' })).isError).toBeFalsy();

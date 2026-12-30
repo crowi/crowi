@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 
 import { CROWI_MCP_CLIENT_ID, ISSUABLE_SCOPES } from '@crowi/api-contract';
 import type { UserDocument } from 'src/models/user';
-import { EXTERNAL_OAUTH_POLICY_KEY } from 'src/service/external-oauth-policy';
+import { EXTERNAL_OAUTH_POLICY_KEY, saveExternalOAuthPolicy } from 'src/service/external-oauth-policy';
 import { authorizeThroughContext, createAuthorizeContext } from 'src/test/oauth-authorize-helpers';
 import { app, crowi } from 'src/test/setup';
 import { createTestUser } from 'src/test/test-helpers';
@@ -98,6 +98,21 @@ describe('crowi-mcp OAuth client', () => {
     expect(res.status).toBe(200);
     return res.body as { access_token: string; refresh_token: string; scope: string };
   };
+
+  it('offers and grants only reading under a read-only cap, also to a tool that asks for no scope, and keeps earlier connections', async () => {
+    const earlier = await connect();
+    await saveExternalOAuthPolicy(crowi, { enabled: false, allowedHosts: [], scopeCap: 'read' });
+    try {
+      for (const scope of [undefined, BOTH, 'pages:write']) {
+        const { res } = await createAuthorizeContext(app, webToken, params(pkce().challenge, { scope }));
+        expect([scope, res.status, res.body.scopes, res.body.scopeChoice?.options]).toEqual([scope, 200, ['pages:read', 'feeds:read'], ['read']]);
+        expect((await connect({ scope })).scope).toBe('pages:read feeds:read');
+      }
+      expect((await refresh(earlier.refresh_token)).body.scope).toBe(BOTH);
+    } finally {
+      await crowi.model('Config').deleteMany({ ns: 'crowi', key: EXTERNAL_OAUTH_POLICY_KEY });
+    }
+  });
 
   it('authorizes loopback redirects on any port and path with external clients off, through MCP use and refresh', async () => {
     for (const redirect_uri of [LOCALHOST_REDIRECT, LOOPBACK_REDIRECT, 'http://127.0.0.1:5/callback']) {

@@ -244,7 +244,7 @@ The command only writes the setting in the database. It does not connect to Redi
 The screen for connecting external MCP clients such as ChatGPT and Claude.ai over OAuth (**AI integrations** in the admin panel).
 
 - **Allow external MCP OAuth clients**: turns external connections on or off as a whole. It is off by default.
-- **Allowed metadata hosts**: the host names of the services allowed to connect, one per line. A service on one of these hosts can connect as soon as a user consents. Do not allow a host where anyone can publish files.
+- **Host names of allowed services**: the services users can connect, one host name per line. A user connects a listed service just by allowing it on the consent screen. Add only services you trust.
 - **Maximum access for external connections**: read only, or read and write.
 
 Reviewing and revoking connected clients and listing connections are done on this screen too. See [AI integrations](./ai-integrations) for the details.

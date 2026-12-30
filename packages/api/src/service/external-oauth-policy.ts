@@ -5,6 +5,8 @@
  * saved on one replica applies to the next request on all of them. The
  * in-process config snapshot (`crowi.getConfig()`) is never used here.
  */
+import crypto from 'node:crypto';
+
 import { EXTERNAL_SCOPE_CHOICES, type Scope } from '@crowi/api-contract';
 import Debug from 'debug';
 
@@ -37,6 +39,25 @@ export class ExternalOAuthPolicyValidationError extends Error {
     this.name = 'ExternalOAuthPolicyValidationError';
   }
 }
+
+/** The policy was changed after the caller read it. */
+export class ExternalOAuthPolicyChangedError extends Error {
+  constructor() {
+    super('The external client policy changed after it was read');
+    this.name = 'ExternalOAuthPolicyChangedError';
+  }
+}
+
+/** Identifies the content of a policy. */
+export const externalOAuthPolicyRevision = ({ enabled, allowedHosts, scopeCap }: ExternalOAuthPolicy): string =>
+  crypto
+    .createHash('sha256')
+    .update(JSON.stringify([enabled, allowedHosts, scopeCap]))
+    .digest('hex');
+
+/** Whether `policy` lets a client on `host` connect. */
+export const isHostAllowed = (policy: ExternalOAuthPolicy, host: string | null): boolean =>
+  policy.enabled && host !== null && policy.allowedHosts.includes(host);
 
 const isScopeCap = (value: unknown): value is ExternalOAuthScopeCap => value === 'read' || value === 'read_write';
 
@@ -83,7 +104,8 @@ const normalizeHost = (raw: unknown): string => {
   return host;
 };
 
-export async function saveExternalOAuthPolicy(crowi: Crowi, input: ExternalOAuthPolicy): Promise<ExternalOAuthPolicy> {
+/** Replaces the policy. With `expectedRevision`, refuses when the stored policy is no longer the one it names. */
+export async function saveExternalOAuthPolicy(crowi: Crowi, input: ExternalOAuthPolicy, expectedRevision?: string): Promise<ExternalOAuthPolicy> {
   if (typeof input.enabled !== 'boolean') {
     throw new ExternalOAuthPolicyValidationError('enabled', 'enabled must be a boolean');
   }
@@ -98,6 +120,9 @@ export async function saveExternalOAuthPolicy(crowi: Crowi, input: ExternalOAuth
     allowedHosts: [...new Set(input.allowedHosts.map(normalizeHost))],
     scopeCap: input.scopeCap,
   };
+  if (expectedRevision !== undefined && externalOAuthPolicyRevision(await readExternalOAuthPolicy(crowi)) !== expectedRevision) {
+    throw new ExternalOAuthPolicyChangedError();
+  }
   await crowi.getConfigService().saveConfigValue('crowi', EXTERNAL_OAUTH_POLICY_KEY, normalized);
   return normalized;
 }

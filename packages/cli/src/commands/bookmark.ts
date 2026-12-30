@@ -34,7 +34,7 @@ async function resolvePageId(profile: Parameters<typeof fetchCurrentPage>[0], pa
 
 /**
  * `crowi bookmark add <path-or-id>` — bookmark a page
- * (`POST /api/bookmarks`, needs `bookmarks:write`).
+ * (`POST /api/bookmarks`, needs `pages:read` and `bookmarks:write`).
  */
 async function runAdd(pathOrId: string, command: Command): Promise<void> {
   const { profile, globals } = requireProfile(command);
@@ -50,7 +50,7 @@ async function runAdd(pathOrId: string, command: Command): Promise<void> {
   try {
     body = await authedFetch<BookmarkResponse>(profile, 'POST', '/bookmarks', { json: parsed.data });
   } catch (err) {
-    rethrowScopeHint(err, 'bookmarks:write');
+    rethrowScopeHint(err, 'pages:read bookmarks:write');
   }
 
   // Add returns { bookmark: null } when the page is missing / not granted.
@@ -77,25 +77,25 @@ async function runRemove(pathOrId: string, command: Command): Promise<void> {
   try {
     body = await authedFetch<unknown>(profile, 'DELETE', '/bookmarks', { json: parsed.data });
   } catch (err) {
-    rethrowScopeHint(err, 'bookmarks:write');
+    rethrowScopeHint(err, 'pages:read bookmarks:write');
   }
   render(body, () => `Removed bookmark for ${pathOrId}.`, globals);
 }
 
 /**
  * `crowi bookmark list` — list the signed-in user's bookmarks
- * (`GET /api/bookmarks/me`, needs `bookmarks:read`).
+ * (`GET /api/bookmarks/me`, needs `pages:read` and `bookmarks:read`).
  */
 async function runList(options: { limit?: string; offset?: string }, command: Command): Promise<void> {
   const { profile, globals } = requireProfile(command);
-  // No capability pre-flight (see runAdd) — gate is the `bookmarks:read` scope.
+  // No capability pre-flight (see runAdd) — gate is the `pages:read` + `bookmarks:read` scopes.
   let body: ListMyBookmarksResponse;
   try {
     body = await authedFetch<ListMyBookmarksResponse>(profile, 'GET', '/bookmarks/me', {
       query: { limit: options.limit, offset: options.offset },
     });
   } catch (err) {
-    rethrowScopeHint(err, 'bookmarks:read');
+    rethrowScopeHint(err, 'pages:read bookmarks:read');
   }
 
   const bookmarks = body.bookmarks ?? [];

@@ -163,18 +163,15 @@ describe('oauth client resolver', () => {
     });
     expect(await resolveOAuthClient(crowi, 'crowi-cli')).toMatchObject({ ok: true, client: { mcpOnly: false } });
 
-    const readPolicy = jest.spyOn(policyModule, 'readExternalOAuthPolicy');
+    // Only a new sign-in is held to the administrator's cap; external clients being off does not matter.
+    await policyModule.saveExternalOAuthPolicy(crowi, { enabled: false, allowedHosts: [], scopeCap: 'read' });
     for (const path of PATHS) {
       const admission = await resolveAdmittedOAuthClient(crowi, 'crowi-mcp', path);
-      expect([path, admission]).toEqual([
-        path,
-        path === 'device'
-          ? { ok: false }
-          : expect.objectContaining({ ok: true, permittedScopes: ['pages:read', 'pages:write', 'attachments:write', 'feeds:read', 'feeds:write'] }),
-      ]);
+      const permittedScopes =
+        path === 'authorize' ? ['pages:read', 'feeds:read'] : ['pages:read', 'pages:write', 'attachments:write', 'feeds:read', 'feeds:write'];
+      expect([path, admission]).toEqual([path, path === 'device' ? { ok: false } : expect.objectContaining({ ok: true, permittedScopes })]);
       expect([path, await resolveAdmittedOAuthClient(crowi, 'crowi-cli', path)]).toEqual([path, expect.objectContaining({ ok: true, permittedScopes: null })]);
     }
-    expect(readPolicy).not.toHaveBeenCalled();
   });
 
   it('resolveOAuthClientSummaries uses the shared record conversion and returns null on failure', async () => {
@@ -189,8 +186,8 @@ describe('oauth client resolver', () => {
 
     expect(await resolveOAuthClientSummaries(crowi, ids)).toEqual(
       new Map([
-        ['crowi-cli', { displayName: 'name of crowi-cli', metadataHost: null, source: 'seeded', status: 'active' }],
-        [CIMD, { displayName: 'ChatGPT', metadataHost: 'chatgpt.com', source: 'cimd', status: 'revoked' }],
+        ['crowi-cli', { displayName: 'name of crowi-cli', metadataHost: null, source: 'seeded', status: 'active', blockedByPolicy: false }],
+        [CIMD, { displayName: 'ChatGPT', metadataHost: 'chatgpt.com', source: 'cimd', status: 'revoked', blockedByPolicy: true }],
       ]),
     );
 

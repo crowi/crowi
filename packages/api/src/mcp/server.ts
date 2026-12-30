@@ -24,7 +24,7 @@ import type { ZodObject, ZodRawShape } from 'zod';
 import { formatWikiGuidelinesBlock } from 'src/util/wiki-guidelines';
 
 import { ApiToolError, type Dispatch, type DispatchInit } from './dispatch';
-import { type McpToolResult, okResult, runTool } from './result';
+import { type McpToolResult, okResult, reduceEmbeddedUsers, runTool } from './result';
 import { accessTools } from './tools/access';
 import { accessPlanTools, PLAN_TOOL_SENTENCE } from './tools/access-plans';
 import { accessRestoreTools } from './tools/access-restore';
@@ -179,6 +179,11 @@ interface ToolDescriptorFields {
    * `routeFrom`, `requestFrom`, the dispatch and the result shaping; `errorMapper` gets the input as it was sent.
    */
   resolveInput?: (args: Record<string, unknown>, dispatch: Dispatch) => Promise<Record<string, unknown>>;
+  /**
+   * Set only by a tool whose answer is the caller's own profile. Every other tool's response has its embedded user
+   * rows reduced to their identity (`reduceEmbeddedUsers`) before the result shaping sees it.
+   */
+  returnsOwnProfile?: true;
   /** Shapes a non-2xx result; handed the validated input (idempotencyKey included) so a failure can still return the caller's key. */
   errorMapper?: (err: ApiToolError, args: Record<string, unknown>) => McpToolResult;
   /**
@@ -317,7 +322,8 @@ export const buildMcpServer = (ctx: McpServerContext): McpServer => {
         }
         const body = await ctx.dispatch(route?.method ?? tool.method, path, sent);
         if (tool.readsPageBody && ctx.onPageRead) notifyPageRead(tool.readsPageBody, ctx.onPageRead, body);
-        return tool.compose ? tool.compose(body, resolved, ctx.dispatch) : tool.resultMapper(body, resolved);
+        const shaped = tool.returnsOwnProfile ? body : reduceEmbeddedUsers(body);
+        return tool.compose ? tool.compose(shaped, resolved, ctx.dispatch) : tool.resultMapper(shaped, resolved);
       };
       const guarded = tool.mapUnexpectedError
         ? () =>

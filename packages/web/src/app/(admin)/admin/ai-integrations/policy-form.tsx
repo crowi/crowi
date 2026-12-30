@@ -1,6 +1,6 @@
 'use client';
 
-import type { AiIntegrationPolicy } from '@crowi/api-contract';
+import type { AiIntegrationPolicy, AiIntegrationSettingsResponse } from '@crowi/api-contract';
 import * as m from '@paraglide/messages.js';
 import { Check, Plus, Save } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -13,7 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { AI_SERVICE_HOSTS } from '@/lib/ai-service-hosts';
-import { AiIntegrationRequestError, useUpdateAdminAiIntegrationPolicy } from '@/lib/use-admin-ai-integrations';
+import { AiIntegrationRequestError, useReloadAdminAiIntegrationSettings, useUpdateAdminAiIntegrationPolicy } from '@/lib/use-admin-ai-integrations';
 
 type ScopeCap = AiIntegrationPolicy['scopeCap'];
 type Field = keyof AiIntegrationPolicy;
@@ -32,7 +32,9 @@ const parseHosts = (raw: string): string[] =>
     .map((entry) => entry.trim())
     .filter((entry) => entry.length > 0);
 
-export function AiIntegrationPolicyForm({ policy }: { policy: AiIntegrationPolicy }) {
+export function AiIntegrationPolicyForm({ policy, revision: initialRevision }: { policy: AiIntegrationPolicy; revision: string }) {
+  // The revision the fields below were filled from. Not the prop at save time: that follows a refetch the fields do not.
+  const [revision, setRevision] = useState(initialRevision);
   const [enabled, setEnabled] = useState(policy.enabled);
   const [hostsText, setHostsText] = useState(policy.allowedHosts.join('\n'));
   const [scopeCap, setScopeCap] = useState<ScopeCap>(policy.scopeCap);
@@ -41,6 +43,7 @@ export function AiIntegrationPolicyForm({ policy }: { policy: AiIntegrationPolic
   const [saved, setSaved] = useState(false);
 
   const update = useUpdateAdminAiIntegrationPolicy();
+  const reload = useReloadAdminAiIntegrationSettings();
   const isPending = update.isPending;
 
   const refs = {
@@ -67,18 +70,28 @@ export function AiIntegrationPolicyForm({ policy }: { policy: AiIntegrationPolic
     clearFeedback();
   };
 
+  const show = (settings: AiIntegrationSettingsResponse) => {
+    setEnabled(settings.policy.enabled);
+    setHostsText(settings.policy.allowedHosts.join('\n'));
+    setScopeCap(settings.policy.scopeCap);
+    setRevision(settings.revision);
+  };
+
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (isPending) return;
     clearFeedback();
     try {
-      const { policy: next } = await update.mutateAsync({ enabled, allowedHosts: parseHosts(hostsText), scopeCap });
       // The server normalizes hosts; show what was stored.
-      setEnabled(next.enabled);
-      setHostsText(next.allowedHosts.join('\n'));
-      setScopeCap(next.scopeCap);
+      show(await update.mutateAsync({ enabled, allowedHosts: parseHosts(hostsText), scopeCap, revision }));
       setSaved(true);
     } catch (err) {
+      if (err instanceof AiIntegrationRequestError && err.reason === 'policy-changed') {
+        const latest = await reload().catch(() => null);
+        if (latest) show(latest);
+        setFailure(latest ? m['admin.ai_integrations.policy_changed']() : m['admin.ai_integrations.save_failed']());
+        return;
+      }
       const field = err instanceof AiIntegrationRequestError ? (FIELDS.find((name) => err.fieldErrors[name]) ?? null) : null;
       setInvalidField(field);
       setFailure(field ? m['admin.common.field_errors_summary']() : m['admin.ai_integrations.save_failed']());
@@ -86,9 +99,9 @@ export function AiIntegrationPolicyForm({ policy }: { policy: AiIntegrationPolic
   };
 
   /** Error state of one field; the message is referenced only while it is shown. */
-  const errorProps = (field: Field, helpId: string) => ({
+  const errorProps = (field: Field, helpId?: string) => ({
     'aria-invalid': invalidField === field ? true : undefined,
-    'aria-describedby': invalidField === field ? `${helpId} ai-integrations-${field}-error` : helpId,
+    'aria-describedby': [helpId, invalidField === field && `ai-integrations-${field}-error`].filter(Boolean).join(' ') || undefined,
   });
   const errorMessage = (field: Field) =>
     invalidField === field && (
@@ -99,7 +112,10 @@ export function AiIntegrationPolicyForm({ policy }: { policy: AiIntegrationPolic
 
   return (
     <form onSubmit={handleSubmit} noValidate className="space-y-6">
-      <h2 className="text-lg font-semibold">{m['admin.ai_integrations.policy_heading']()}</h2>
+      <div>
+        <h2 className="text-lg font-semibold">{m['admin.ai_integrations.policy_heading']()}</h2>
+        <p className="text-muted-foreground text-sm">{m['admin.ai_integrations.policy_lead']()}</p>
+      </div>
 
       {failure && (
         <Alert variant="destructive">
@@ -112,25 +128,22 @@ export function AiIntegrationPolicyForm({ policy }: { policy: AiIntegrationPolic
         </Alert>
       )}
 
-      <div className="flex items-start gap-3">
-        <Switch
-          ref={refs.enabled}
-          id="ai-integrations-enabled"
-          checked={enabled}
-          disabled={isPending}
-          onCheckedChange={(checked) => {
-            setEnabled(checked);
-            clearFeedback();
-          }}
-          {...errorProps('enabled', 'ai-integrations-enabled-help')}
-        />
-        <div className="space-y-1">
+      <div className="space-y-2">
+        <div className="flex items-center gap-3">
+          <Switch
+            ref={refs.enabled}
+            id="ai-integrations-enabled"
+            checked={enabled}
+            disabled={isPending}
+            onCheckedChange={(checked) => {
+              setEnabled(checked);
+              clearFeedback();
+            }}
+            {...errorProps('enabled')}
+          />
           <Label htmlFor="ai-integrations-enabled">{m['admin.ai_integrations.enabled_label']()}</Label>
-          <p id="ai-integrations-enabled-help" className="text-muted-foreground text-xs">
-            {m['admin.ai_integrations.enabled_help']()}
-          </p>
-          {errorMessage('enabled')}
         </div>
+        {errorMessage('enabled')}
       </div>
 
       <div className="space-y-2">

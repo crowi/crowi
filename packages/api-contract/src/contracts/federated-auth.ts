@@ -119,6 +119,10 @@ export const listLinkedAuthProvidersRoute = createRoute({
       description: 'Authentication required',
       content: { 'application/json': { schema: AuthenticationRequiredErrorSchema } },
     },
+    403: {
+      description: 'Non-web credential (PAT / OAuth access token)',
+      content: { 'application/json': { schema: ApiErrorSchema } },
+    },
     500: {
       description: 'Internal server error',
       content: { 'application/json': { schema: InternalServerErrorSchema } },

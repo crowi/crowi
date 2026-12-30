@@ -53,7 +53,7 @@ The scope names are the ones in the catalog on [HTTP API](./api). The default lo
 | `attach list <path-or-id>` | List the attachments (each line starts with its id) | — | `pages:read` / `attachments:read` |
 | `attach add <path-or-id> <file>` | Upload an attachment | — | `pages:read` / `attachments:write` |
 | `attach download <id>` | Fetch an attachment | `-o, --output <file>` | `attachments:read` |
-| `bookmark list` | List your bookmarks | `--limit <n>` / `--offset <n>` | `bookmarks:read` |
+| `bookmark list` | List your bookmarks | `--limit <n>` / `--offset <n>` | `pages:read` / `bookmarks:read` |
 | `bookmark add <path-or-id>` | Add a bookmark | — | `pages:read` / `bookmarks:write` |
 | `bookmark remove <path-or-id>` | Remove a bookmark | — | `pages:read` / `bookmarks:write` |
 | `access show <path-or-id>` | Show a page's access summary (your account's level, the level and operations this token can use, whether you can manage it, where its policy comes from) | — | `pages:read` |

@@ -41,7 +41,7 @@ export const registerPageSectionRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
       return c.json(PAGE_NOT_FOUND_BODY, 404);
     }
     // Answering with the latest body instead would pass it off as the requested revision.
-    if (revision_id && !isValidObjectId(revision_id)) {
+    if ((revision_id && !isValidObjectId(revision_id)) || (page_id && !isValidObjectId(page_id))) {
       return c.json(PAGE_NOT_FOUND_BODY, 404);
     }
 

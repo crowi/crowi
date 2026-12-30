@@ -2511,6 +2511,20 @@ describe('federated auth (RFC-0014 phase 1)', () => {
         expect(res.body.identities).toEqual([]);
       });
 
+      it('403s for a personal access token and an OAuth access token', async () => {
+        const { user } = await seedWebUser('fed-list-token@example.com', 'fed-list-token');
+        const PersonalAccessToken = crowi.model('PersonalAccessToken');
+        const { token: pat, tokenHash } = PersonalAccessToken.generateToken();
+        await PersonalAccessToken.create({ tokenHash, userId: user._id, name: 'list-identities-test', scopes: ['profile:read'] });
+        const oauth = createJwtUtil(crowi).signOauthAccessToken({ user, scopes: ['profile:read'], clientId: 'crowi-cli' });
+
+        for (const token of [pat, oauth]) {
+          const res = await request(app).get('/api/auth/providers/identities').set('authorization', `Bearer ${token}`);
+          expect(res.status).toBe(403);
+          expect(res.body.identities).toBeUndefined();
+        }
+      });
+
       it('401s without a JWT — the linked set is not public', async () => {
         const res = await request(app).get('/api/auth/providers/identities');
         expect(res.status).toBe(401);

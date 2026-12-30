@@ -43,7 +43,7 @@ Every scope a token can carry. `write` implies the `read` of the same resource, 
 
 `admin:read` and `admin:write` are reserved and cannot be issued to a token — the admin API is reachable only from a browser session. That leaves the other 19 issuable to a personal access token.
 
-Reading a user page, a user's bookmarks and created pages, and your recently viewed pages needs both `profile:read` and `pages:read`.
+Reading a user page, a user's bookmarks and created pages, and your recently viewed pages needs both `profile:read` and `pages:read`. Listing your own bookmarks needs `bookmarks:read` and `pages:read`, and adding one needs `bookmarks:write` and `pages:read`.
 
 For how to issue one, see [Account and security](../guide/account-security).
 

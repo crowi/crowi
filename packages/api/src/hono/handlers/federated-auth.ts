@@ -1192,6 +1192,8 @@ export const registerFederatedAuthRoutes = (app: CrowiRouteApp, crowi: Crowi, op
       }
     })
     .openapi(listLinkedAuthProvidersRoute, async (c) => {
+      if (!isWebSession(c)) return c.json(NOT_WEB_SESSION_BODY, 403);
+
       const user = c.get('user');
       if (!user) return c.json(AUTH_REQUIRED_BODY, 401);
 

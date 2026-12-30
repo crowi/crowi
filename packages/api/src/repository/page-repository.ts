@@ -172,8 +172,18 @@ export type PageRepository = Readonly<{
   readMutationResponse: (scope: PageMutationReadEvidence) => Promise<PageMutationRow>;
   /** Every Page `scope` may read (live only) whose path starts with `prefix`, literally and case-sensitively, the prefix itself included, in the database's own order. */
   listChildDescendants: (prefix: string, scope: PageListReadScope) => Promise<readonly PageChildDescendantRow[]>;
-  /** Up to 200 Pages `scope` may read (live only) whose path contains `q` (or starts with it for `prefix`), literally and case-insensitively, in the database's own order. */
-  findAutocompleteCandidates: (q: string, anchor: PageAutocompleteAnchor, scope: PageListReadScope) => Promise<readonly PageAutocompleteCandidate[]>;
+  /**
+   * Pages `scope` may read (live only) whose path contains `q` (or starts with it for `prefix`), literally and
+   * case-insensitively. Whole-path and whole-leaf matches are read first, then the ones that start with `q`, then the
+   * rest, at most 200 of each by path, and no further tier once `wanted` were found: a better match is never cut off
+   * by worse ones. Except for `prefix`, the leading `/` of a path may be left out of `q`.
+   */
+  findAutocompleteCandidates: (
+    q: string,
+    anchor: PageAutocompleteAnchor,
+    scope: PageListReadScope,
+    wanted?: number,
+  ) => Promise<readonly PageAutocompleteCandidate[]>;
   /** The portal Page at exactly `path` that the any-lifecycle `scope` lists, or null. `revisionId` names an earlier version to show. */
   locatePortal: (path: string, revisionId: string | null, scope: PageListReadScope) => Promise<PortalCandidate | null>;
   /** Completes a candidate whose revision, if historical, was authorized: the Page with the Revision to show, or null when that version is not reachable. */

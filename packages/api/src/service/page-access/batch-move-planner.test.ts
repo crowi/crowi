@@ -98,6 +98,16 @@ describe('batch move planner', () => {
     expect(result.conflicts.find((conflict) => conflict.code === 'BATCH_MOVE_DESTINATION_OCCUPIED')?.path).toBe(under('/occupied'));
   });
 
+  it('refuses a destination with a control character or a lone surrogate, as a single move does', async () => {
+    await page('/named');
+    await page('/folder/child');
+
+    for (const bad of ['\u0007', '\ud800']) {
+      const result = await plan([move('/named', `/x${bad}`), move('/folder', `/y${bad}`, { include_descendants: true })]);
+      expect(codes(result)).toEqual([0, 1].map((index) => ({ code: 'BATCH_MOVE_INVALID_NAME', entryIndexes: [index] })));
+    }
+  });
+
   it('accepts a chain in either order and its reverse, and refuses a stub in the middle of it (AC-3)', async () => {
     const a = await page('/A');
     const b = await page('/B');

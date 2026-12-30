@@ -44,16 +44,42 @@ url = "https://wiki.example.com/api/mcp"
 client_id = "crowi-mcp"
 ```
 
+For Grok Build, add the following to `~/.grok/config.toml`, then run `grok mcp login crowi`.
+
+```toml
+[mcp_servers.crowi]
+url = "https://wiki.example.com/api/mcp"
+
+[mcp_servers.crowi.oauth]
+clientId = "crowi-mcp"
+```
+
+For OpenCode, add the following to `~/.config/opencode/opencode.json`, then run `opencode mcp auth crowi`.
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "crowi": {
+        "type": "remote",
+        "url": "https://wiki.example.com/api/mcp",
+        "oauth": { "client_id": "crowi-mcp" }
+      }
+    }
+  }
+}
+```
+
 - When Crowi's consent screen opens in your browser, choose "Read only" or "Read and write" under "Permission to grant" and allow it. The consent screen says "App on your computer", and you can check that it returns to your own computer (`http://localhost:…` or `http://127.0.0.1:…`).
 - If the tool says the option does not exist, update it to a newer version.
 - If you registered a server with the same name before (for example with an access token), remove it first with `claude mcp remove crowi` / `codex mcp remove crowi`.
 - Where there is no browser, run `claude mcp login --no-browser crowi` / `codex mcp login --no-browser crowi` and open the URL it prints in a browser on another computer.
 
-This connection can only read (`pages:read`) and write (`pages:write`) pages, and view (`feeds:read`) and create, change and delete (`feeds:write`) [saved feeds](#saved-feeds), and only through the MCP URL. Its token cannot call the HTTP API.
+This connection can only read (`pages:read`) and write (`pages:write`) pages, add files (`attachments:write`), and view (`feeds:read`) and create, change and delete (`feeds:write`) [saved feeds](#saved-feeds), and only through the MCP URL. Its token cannot call the HTTP API.
 
 **It does not work on a wiki that is not served over `https`.** Claude Code and Codex refuse to exchange OAuth tokens with an `http://` wiki (except one opened on `localhost`). Use an access token for such a wiki. "MCP setup" in your personal settings tells you why when OAuth is not available and shows only the access token steps.
 
-On a wiki whose administrator set "Maximum access for external connections" in AI integrations to read only, the tools ask for read only, so this connection can only read too. Use an access token to write. Lowering the cap later does not narrow the connections of local tools that already exist.
+On a wiki whose administrator set "Maximum access for external connections" in AI integrations to read only, the consent screen offers read only. Use an access token to write. Lowering the cap later does not narrow the connections of local tools that already exist.
 
 The connection is listed as `MCP client (Claude Code, Codex, etc.)` under "Authorized apps" in [Account and security](./account-security). Revoking it there stops it from the next request.
 
@@ -348,8 +374,8 @@ The reasons for a refusal are in `error.details.blockers` of `structuredContent`
 ## Things to keep in mind
 
 - **The token is your own permissions.** A page you cannot see is invisible over MCP too — and conversely, a write-scoped token can edit anything you can edit.
-- **Page bodies are treated as data.** Anyone can write a wiki page, so a body may contain text that reads like an instruction to the AI. Crowi returns page content wrapped in an unguessable delimiter with a note saying it is data and not instructions. Whether a client honours that is ultimately up to the client, so on a wiki with outside contributors, use a read-only token.
-- **Calls are rate limited.** A per-user budget stops a runaway agent from hammering the wiki.
+- **Page bodies and paths are treated as data.** Anyone can write a wiki page, so a body or a page name may contain text that reads like an instruction to the AI. Crowi returns page content wrapped in an unguessable delimiter with a note saying it is data and not instructions. Whether a client honours that is ultimately up to the client, so on a wiki with outside contributors, use a read-only token.
+- **Calls are rate limited.** A per-user budget stops a runaway agent from hammering the wiki. Messages sent together as one JSON-RPC batch are counted one by one.
 - **If an attachment PUT times out, check the page's attachment list before sending again.** The server may keep saving after something on the way cuts the connection. A duplicate attachment can be deleted from the attachment list.
 - **If an attachment PUT ends in a dropped or reset connection, the outcome is unknown too.** The server may have rejected the request without reading its body and the answer never arrived, or it may have received the body and finished saving. Check the page's attachment list first, and only if the file is not there start again from `crowi_begin_attachment_upload`. When you do, check that `size_bytes` equals the byte size of the body, that the body is the raw bytes, and that the URL has not expired.
 
