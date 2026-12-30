@@ -6,6 +6,7 @@ import { expireLeases } from 'src/test/import-page-helpers';
 import { stepIndexOf } from 'src/test/import-run-faults';
 import {
   compareImportRunResult,
+  composeTestContext,
   createImportRunFixture,
   createImportRunWorld,
   type ImportRunBaseline,
@@ -13,6 +14,7 @@ import {
   raw,
   readImportRunResult,
   removeImportRunFixture,
+  reopenPageWrites,
   snapshotDatabase,
   spawnImportRunWorker,
   TEST_BUILD,
@@ -20,7 +22,7 @@ import {
 import { makeImportRunProject } from 'src/test/import-run-project';
 import type { ImportRunStop } from 'src/test/import-run-worker';
 import { crowi } from 'src/test/setup';
-import { recoverImportClaim } from './maintenance';
+import { applyImport, recoverImportClaim } from './maintenance';
 
 let fixture: ImportRunFixture;
 let restore: () => Promise<void>;
@@ -31,7 +33,10 @@ beforeAll(async () => {
   restore = await snapshotDatabase();
 });
 afterAll(() => removeImportRunFixture(fixture));
-afterEach(() => restore());
+afterEach(async () => {
+  reopenPageWrites();
+  await restore();
+});
 
 const child = (project: string, stop?: ImportRunStop) =>
   spawnImportRunWorker(project, { buildVersion: TEST_BUILD, input: fixture.input, ...(stop && { stop }) });
@@ -41,8 +46,13 @@ async function finishInChild(project: string): Promise<void> {
   expect(report).toEqual({ kind: 'written', code: null });
 }
 
-/** Kills the child at the stop, frees its claim as an operator does, and finishes the run in a new process. */
-async function killAndResume(stop: ImportRunStop): Promise<string> {
+/** Finishes the run on the test's own Crowi, which costs no process start. */
+async function finishHere(): Promise<void> {
+  await expect(applyImport(fixture.input, composeTestContext())).resolves.toMatchObject({ kind: 'written' });
+}
+
+/** Kills the child at the stop, frees its claim as an operator does, and finishes the run. */
+async function killAndResume(stop: ImportRunStop, finish: (project: string) => Promise<void> = finishHere): Promise<string> {
   const project = await makeImportRunProject(fixture.dir);
   const running = child(project, stop);
   await running.reached;
@@ -55,7 +65,7 @@ async function killAndResume(stop: ImportRunStop): Promise<string> {
     recoverImportClaim({ runId: fixture.plan.runId, oldToken: row?.claim?.token as string, confirmProcessEnded: true }, { runs }),
   ).resolves.toMatchObject({ kind: 'recovered' });
   await expireLeases();
-  await finishInChild(project);
+  await finish(project);
   await compareImportRunResult(fixture, baseline);
   expect(await raw('importRuns').countDocuments({ state: 'written' })).toBe(1);
   return project;
@@ -80,7 +90,7 @@ describe('a killed process (AC-9, AC-10)', () => {
   });
 
   it('puts the file again after a stop between the put and the row, in the runner directory', async () => {
-    const project = await killAndResume({ port: 'attachment', method: 'insert', when: 'before' });
+    const project = await killAndResume({ port: 'attachment', method: 'insert', when: 'before' }, finishInChild);
     const [attachment] = fixture.plan.attachments;
     // The configured directory is relative, so it is found under the runner directory the process was started in.
     await expect(readFile(path.join(project, 'data', 'uploads', attachment.blobKey), 'utf8')).resolves.toBe('bytes');
@@ -103,7 +113,7 @@ describe('SIGINT (AC-8)', () => {
       claim: null,
       lastStop: { stepIndex: index + 1, code: 'interrupted' },
     });
-    await finishInChild(project);
+    await finishHere();
     await compareImportRunResult(fixture, baseline);
   });
 });
