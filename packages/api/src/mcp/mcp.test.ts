@@ -636,6 +636,8 @@ describe('MCP server (/api/mcp)', () => {
       const Page = crowi.model('Page');
       const movable = await Page.createPage(`${PATH_PREFIX}user-rows`, 'rows', user, { creation: creationFor(user), grant: Page.GRANT_PUBLIC });
       const movableId = String(movable._id);
+      // Creating the page rebuilds its backlink rows in the background, which would remove the one added here.
+      await crowi.drainSideEffects();
       const Backlink = crowi.model('Backlink');
       await Backlink.create({ page: new Types.ObjectId(pageId), fromPage: movable._id, fromRevision: movable.revision });
 
