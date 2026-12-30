@@ -109,7 +109,7 @@
   "admin.artifact.field_max_bytes_label": "artifact 本文の上限バイト数",
   "admin.artifact.field_same_origin_help": "CLIENT_URL が設定され、api がその同一 origin 配下(reverse proxy 経由など)で到達できる構成のときだけ有効になります。",
   "admin.artifact.field_same_origin_label": "same-origin 配信を有効にする",
-  "admin.artifact.field_web_fonts_help": "artifact 内の文書から Google Fonts のスタイルシートとフォントファイルの読み込みを許可します。オフのままにすると artifact 配信は完全にオフラインで完結します。",
+  "admin.artifact.field_web_fonts_help": "artifact 内の文書から Google Fonts のスタイルシートとフォントファイルの読み込みを許可します。オフにすると、artifact は外部のフォントを読み込みません。",
   "admin.artifact.field_web_fonts_label": "Google Fonts を許可する",
   "admin.artifact.heading": "artifact 配信",
   "admin.artifact.lead": "HTML artifact ページの配信方法を選び、現在の配信状態を確認します。",
