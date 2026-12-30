@@ -659,6 +659,22 @@ describe('Routes /api/me (Hono)', () => {
       expect(reread?.image).toEqual(res.body.url);
     });
 
+    it('gives a replaced picture a new url that still serves the file', async () => {
+      const upload = () =>
+        request(app)
+          .post('/api/me/picture')
+          .set('Authorization', `Bearer ${accessToken}`)
+          .attach('file', TINY_PNG, { filename: 'pixel.png', contentType: 'image/png' });
+      const first = await upload();
+      const second = await upload();
+      expect(second.status).toBe(200);
+      expect(second.body.url).not.toBe(first.body.url);
+
+      const served = await request(app).get(second.body.url).set('Authorization', `Bearer ${accessToken}`);
+      expect(served.status).toBe(200);
+      expect(served.headers['content-type']).toContain('image/png');
+    });
+
     it('clears the user image on DELETE /me/picture', async () => {
       const res = await request(app).delete('/api/me/picture').set('Authorization', `Bearer ${accessToken}`);
       expect(res.status).toBe(200);

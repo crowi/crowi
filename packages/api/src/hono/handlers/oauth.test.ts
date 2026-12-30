@@ -1016,6 +1016,24 @@ describe('Routes /api/oauth (Hono)', () => {
       expect(body.expires_in).toBeGreaterThan(0);
     });
 
+    it('accepts an application/x-www-form-urlencoded body', async () => {
+      const res = await request(app).post('/api/oauth/device/authorize').type('form').send({ client_id: 'crowi-cli', scope: 'pages:read pages:write' });
+      expect(res.status).toBe(200);
+      expect(res.body.device_code).toEqual(expect.any(String));
+
+      const pending = await request(app)
+        .post('/api/oauth/token')
+        .type('form')
+        .send({ grant_type: DEVICE_GRANT, device_code: res.body.device_code, client_id: 'crowi-cli' });
+      expect(pending.body.error).toBe('authorization_pending');
+    });
+
+    it('answers invalid_request when a form body lacks a required parameter', async () => {
+      const res = await request(app).post('/api/oauth/device/authorize').type('form').send({ client_id: 'crowi-cli' });
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe('invalid_request');
+    });
+
     it('rejects a scope outside the client allowed set (400 invalid_scope)', async () => {
       const res = await deviceAuthorize({ client_id: 'crowi-cli', scope: 'admin:read' });
       expect(res.status).toBe(400);

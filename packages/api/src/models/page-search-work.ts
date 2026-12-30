@@ -128,13 +128,23 @@ export async function claimPageSearchWork(crowi: Crowi, pageId: Types.ObjectId):
   });
 }
 
-/** Record the captured ticket as completed and release the row, by the owning token only. Later tickets stay owed. */
-export async function ackPageSearchWork(crowi: Crowi, claim: ClaimedPageSearchWork): Promise<boolean> {
+/** The row's tickets after an acknowledgement. */
+export type AckedPageSearchWork = Readonly<{ requested: number; completed: number }>;
+
+/**
+ * Record the captured ticket as completed and release the row, by the owning token only. Later tickets stay owed.
+ * `null` when the row is no longer owned by this claim (maintenance released it).
+ */
+export async function ackPageSearchWork(crowi: Crowi, claim: ClaimedPageSearchWork): Promise<AckedPageSearchWork | null> {
   return guarded(MODULE, async () => {
-    const result = await compilePageSearchWork(crowi).collection.updateOne({ pageId: claim.pageId, ownerToken: claim.token, ownerTicket: claim.ticket }, [
-      { $set: { completed: { $max: ['$completed', claim.ticket] }, ownerToken: null, ownerTicket: null, blockedCode: null, updatedAt: '$$NOW' } },
-    ]);
-    return result.matchedCount === 1;
+    const row = await compilePageSearchWork(crowi).collection.findOneAndUpdate(
+      { pageId: claim.pageId, ownerToken: claim.token, ownerTicket: claim.ticket },
+      [{ $set: { completed: { $max: ['$completed', claim.ticket] }, ownerToken: null, ownerTicket: null, blockedCode: null, updatedAt: '$$NOW' } }],
+      { returnDocument: 'after' },
+    );
+    if (!row) return null;
+    const { requested, completed } = toRow(row as Record<string, unknown>);
+    return Object.freeze({ requested, completed });
   });
 }
 
@@ -163,7 +173,7 @@ export async function blockPageSearchWork(crowi: Crowi, claim: ClaimedPageSearch
  * the ticket that owner captured, after a fresh sync of the Page succeeded during the stop.
  */
 export async function resolveHeldPageSearchWork(crowi: Crowi, input: { pageId: Types.ObjectId; token: string; ticket: number }): Promise<boolean> {
-  return ackPageSearchWork(crowi, { pageId: input.pageId, token: input.token, ticket: input.ticket });
+  return (await ackPageSearchWork(crowi, { pageId: input.pageId, token: input.token, ticket: input.ticket })) !== null;
 }
 
 /** Rows a worker could pick up now (owed and unowned), in `_id` order. */

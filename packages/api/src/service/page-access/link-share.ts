@@ -13,9 +13,17 @@ import { appendAuthorizationAuditEvent } from 'src/models/authorization-audit-ev
 import { guarded } from 'src/models/authorization-model-support';
 import { type CanonicalPageAccessBinding, objectIdHex } from 'src/models/page-access-canonical';
 import { readCurrentPolicy } from 'src/models/page-access-policy';
-import { deletePageLinkShare, ensurePageLinkShare, listPageLinkSharePageIds, readPageLinkShare, rotatePageLinkShare } from 'src/models/page-link-share';
+import {
+  deletePageLinkShare,
+  deletePageLinkShares,
+  ensurePageLinkShare,
+  listPageLinkSharePageIds,
+  readPageLinkShare,
+  rotatePageLinkShare,
+} from 'src/models/page-link-share';
 import {
   countUsersWithPageClaimPrimary,
+  findPageClaimHoldersPrimary,
   findUserIdsWithPageClaimPrimary,
   listClaimedPageIdsPrimary,
   readPageLinkClaimSlotPrimary,
@@ -25,6 +33,7 @@ import { createLogger } from 'src/util/logger';
 import { resolveSignedTokenSecret } from 'src/util/signed-token-factory';
 import { loadRawPageVersionEvidence } from '../page-authorization-evaluator';
 import { linkShareOf } from './access-change-impact';
+import type { LeaseRenewer } from './authorization-operation-types';
 import { createAdminAuditAppender } from './admin-operations';
 import { readVerifiedBindings, segmentRegex } from './anchor-resolver';
 import { type AuthorizationOperationPorts, createDefaultAuthorizationPorts } from './authorization-operations';
@@ -188,7 +197,8 @@ export async function revokePageLinkClaim(
 // Retirement
 // ---------------------------------------------------------------------------------------------
 
-export type LinkClaimRetirement = { kind: 'complete' } | { kind: 'incomplete' };
+/** `remaining`: the Pages something was left on; an `incomplete` without it leaves every given Page. */
+export type LinkClaimRetirement = { kind: 'complete' } | { kind: 'incomplete'; remaining?: Types.ObjectId[] };
 
 /** `disabled`: retire only where the Page's effective policy has no link share. `policy-changed`: retire regardless. */
 export type LinkClaimRetirementRule = 'disabled' | 'policy-changed';
@@ -242,15 +252,66 @@ export async function sharesByLink(crowi: Crowi, pageId: Types.ObjectId): Promis
 }
 
 /**
+ * `policy-changed` over many Pages: one delete of the share records and one listing of the claim holders, then each
+ * claim removed as before. The budget stays per Page, so a change one Page at a time could finish is not left pending.
+ */
+async function retirePolicyChangedClaimsOfPages(
+  crowi: Crowi,
+  input: { pageIds: readonly Types.ObjectId[]; actorId: Types.ObjectId; budget?: number; renew?: LeaseRenewer },
+): Promise<LinkClaimRetirement> {
+  const perPage = input.budget ?? RETIREMENT_BUDGET;
+  const spent = new Map<string, number>();
+  const remaining = new Map<string, Types.ObjectId>();
+  const report = (err: unknown, pageId?: Types.ObjectId) =>
+    logger().warn('link claim retirement failed', {
+      errorName: err instanceof Error ? err.name : 'unknown',
+      ...(pageId ? { pageId: objectIdHex(pageId) } : {}),
+    });
+  try {
+    if (input.renew && (await input.renew()) === 'lease-lost') return { kind: 'incomplete' };
+    await deletePageLinkShares(crowi, input.pageIds);
+    let after: Types.ObjectId | null = null;
+    do {
+      const holders: Awaited<ReturnType<typeof findPageClaimHoldersPrimary>> = await findPageClaimHoldersPrimary(crowi, input.pageIds, { after });
+      for (const { userId, pageIds } of holders.items) {
+        for (const pageId of pageIds) {
+          const key = objectIdHex(pageId);
+          const used = spent.get(key) ?? 0;
+          if (used >= perPage) {
+            remaining.set(key, pageId);
+            continue;
+          }
+          spent.set(key, used + 1);
+          if (input.renew && (await input.renew()) === 'lease-lost') return { kind: 'incomplete' };
+          try {
+            if (!(await removeClaim(crowi, { pageId, userId, auditActorId: input.actorId, auditDetail: 'policy-changed' }))) remaining.set(key, pageId);
+          } catch (err) {
+            report(err, pageId);
+            remaining.set(key, pageId);
+          }
+        }
+      }
+      after = holders.nextAfter;
+    } while (after);
+  } catch (err) {
+    report(err);
+    return { kind: 'incomplete' };
+  }
+  return remaining.size === 0 ? { kind: 'complete' } : { kind: 'incomplete', remaining: [...remaining.values()] };
+}
+
+/**
  * Retire the claims of the given Pages: the share record first (so an old key stops working even if this stops
- * part-way), then every claimant, up to `budget` actors in one call. It never throws; anything it could not finish
- * answers `incomplete`.
+ * part-way), then every claimant, up to `budget` actors in one call. Under `policy-changed` over several Pages,
+ * `budget` is per Page instead, and the Pages left unfinished come back in `remaining`. It never throws; anything it
+ * could not finish answers `incomplete`.
  */
 export async function retireLinkClaims(
   crowi: Crowi,
-  input: { pageIds: readonly Types.ObjectId[]; rule: LinkClaimRetirementRule; actorId: Types.ObjectId; budget?: number },
+  input: { pageIds: readonly Types.ObjectId[]; rule: LinkClaimRetirementRule; actorId: Types.ObjectId; budget?: number; renew?: LeaseRenewer },
 ): Promise<LinkClaimRetirement> {
   if (input.pageIds.length === 0) return { kind: 'complete' };
+  if (input.rule === 'policy-changed' && input.pageIds.length > 1) return retirePolicyChangedClaimsOfPages(crowi, input);
   let budget = input.budget ?? RETIREMENT_BUDGET;
   let complete = true;
   const auditDetail = input.rule === 'disabled' ? 'link-share-disabled' : 'policy-changed';
@@ -278,6 +339,7 @@ export async function retireLinkClaims(
         for (const userId of claimants.items) {
           if (budget <= 0) return { kind: 'incomplete' };
           budget -= 1;
+          if (input.renew && (await input.renew()) === 'lease-lost') return { kind: 'incomplete' };
           try {
             if (!(await removeClaim(crowi, { pageId, userId, auditActorId: input.actorId, auditDetail }))) complete = false;
           } catch (err) {

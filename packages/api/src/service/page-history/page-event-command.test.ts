@@ -182,7 +182,7 @@ describe('service/page-history/page-event-command — runPageEventCommand / chan
       expect(Object.keys(noEventWrite?.update.$set ?? {})).not.toEqual(expect.arrayContaining(['historySequence']));
 
       // The marker-pinned predicate is a declared type only: nothing at run time names a fence or a marker-owning command.
-      expect(Object.keys(pageEventCommandModule).sort()).toEqual(['runPageEventCommand', 'toPageHistoryEventSource']);
+      expect(Object.keys(pageEventCommandModule).sort()).toEqual(['runMarkerReleaseEventBatch', 'runPageEventCommand', 'toPageHistoryEventSource']);
     });
   });
 

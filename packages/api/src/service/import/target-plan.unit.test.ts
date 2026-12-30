@@ -245,58 +245,58 @@ const pick = (issues: readonly PlanIssue[]) => issues.map(({ code, reason, field
 
 describe('target plan: decisions (AC-5)', () => {
   const unresolved = '[x](/x)\n';
+  const LINKS = 3;
+  const decidedLinks = { unresolvedLinks: 'text' as const, emptyBodies: 'note' as const };
   let many: Bundle;
+  let pending: PlanResult;
   beforeAll(async () => {
-    many = await bundleOf({ p1: unresolved.repeat(28), p2: '' });
+    many = await bundleOf({ p1: unresolved.repeat(LINKS), p2: '' });
+    pending = await planOf(many);
   });
 
-  const decidedLinks = { unresolvedLinks: 'text' as const, emptyBodies: 'note' as const };
+  const undecidedLinks = () => issuesOf(pending).filter((issue) => issue.decisionKind === 'unresolvedLinks');
+  const firstLink = () =>
+    undecidedLinks()
+      .flatMap((issue) => issue.refs)
+      .sort()[0];
+  const planExcept = (...except: NonNullable<ImportMappingFile['except']>) => planOf(many, { mapping: { accept: decidedLinks, except } });
 
   it('lists every undecided link and accepts them by kind', async () => {
-    const pending = await planOf(many);
     expect(pending.kind).toBe('decisions-missing');
-    const issues = issuesOf(pending);
-    expect(issues.filter((issue) => issue.code === 'link-decision-missing' && issue.decisionKind === 'unresolvedLinks')).toHaveLength(28);
-    expect(issues.filter((issue) => issue.code === 'empty-body-decision')).toHaveLength(1);
-    expect(reportOf(pending).linkItems).toHaveLength(28);
+    expect(undecidedLinks().filter((issue) => issue.code === 'link-decision-missing')).toHaveLength(LINKS);
+    expect(issuesOf(pending).filter((issue) => issue.code === 'empty-body-decision')).toHaveLength(1);
+    expect(reportOf(pending).linkItems).toHaveLength(LINKS);
 
     const plan = readyOf(await planOf(many, { mapping: { accept: decidedLinks } }));
-    expect(plan.decisions.filter((decision) => decision.action === 'inert-link')).toHaveLength(28);
+    expect(plan.decisions.filter((decision) => decision.action === 'inert-link')).toHaveLength(LINKS);
     expect(plan.links.filter((link) => link.revision === 'revision/p1-1').every((link) => link.disposition === 'inert')).toBe(true);
   });
 
-  it('keeps one link pending with an exception, and refuses an exception that decides nothing', async () => {
-    const pending = await planOf(many);
-    const [first] = issuesOf(pending)
-      .filter((issue) => issue.decisionKind === 'unresolvedLinks')
-      .flatMap((issue) => issue.refs)
-      .sort();
-    const stopped = await planOf(many, { mapping: { accept: decidedLinks, except: [{ ref: first, action: 'stop' }] } });
+  it('keeps one link pending with an exception', async () => {
+    const first = firstLink();
+    const stopped = await planExcept({ ref: first, action: 'stop' });
     expect(issuesOf(stopped)).toEqual([expect.objectContaining({ code: 'link-decision-missing', reason: 'stopped', refs: [first] })]);
+  });
 
-    const diagnosticId = issuesOf(pending).find((issue) => issue.decisionKind === 'unresolvedLinks')?.diagnosticId as string;
-    const byDiagnostic = readyOf(
-      await planOf(many, { mapping: { accept: { emptyBodies: 'note' }, except: [{ diagnostic: diagnosticId, action: 'text' }] } }).then(async (result) => {
-        expect(result.kind).toBe('decisions-missing');
-        return planOf(many, { mapping: { accept: decidedLinks, except: [{ diagnostic: diagnosticId, action: 'text' }] } });
-      }),
-    );
-    expect(byDiagnostic.decisions.filter((decision) => decision.action === 'inert-link')).toHaveLength(28);
+  it('decides one link by its diagnostic, leaving the others to their kind', async () => {
+    const exception = { diagnostic: undecidedLinks()[0].diagnosticId as string, action: 'text' } as const;
+    const alone = await planOf(many, { mapping: { accept: { emptyBodies: 'note' }, except: [exception] } });
+    expect(alone.kind).toBe('decisions-missing');
+    const plan = readyOf(await planExcept(exception));
+    expect(plan.decisions.filter((decision) => decision.action === 'inert-link')).toHaveLength(LINKS);
+  });
 
-    const unused = await planOf(many, { mapping: { accept: decidedLinks, except: [{ ref: 'page/p2', action: 'keep' }] } });
+  it('refuses an exception that decides nothing', async () => {
+    const unused = await planExcept({ ref: 'page/p2', action: 'keep' });
     expect(unused.kind).toBe('decisions-missing');
     expect(pick(issuesOf(unused))).toEqual([{ code: 'decision-invalid', reason: 'unused', field: 'except.0' }]);
-    const accessOnly = await planOf(many, { mapping: { accept: decidedLinks, except: [{ diagnostic: 'history-access:p2', action: 'accept' }] } });
+    const accessOnly = await planExcept({ diagnostic: 'history-access:p2', action: 'accept' });
     expect(pick(issuesOf(accessOnly))).toContainEqual({ code: 'decision-invalid', reason: 'access-only', field: 'except.0' });
-    const duplicate = await planOf(many, {
-      mapping: {
-        accept: decidedLinks,
-        except: [
-          { ref: first, action: 'text' },
-          { ref: first, action: 'stop' },
-        ],
-      },
-    });
+  });
+
+  it('refuses two exceptions for one link', async () => {
+    const first = firstLink();
+    const duplicate = await planExcept({ ref: first, action: 'text' }, { ref: first, action: 'stop' });
     expect(pick(issuesOf(duplicate))).toContainEqual({ code: 'decision-invalid', reason: 'duplicate', field: 'except.1' });
   });
 

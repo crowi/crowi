@@ -345,6 +345,7 @@ describe('authorization model boundary', () => {
         'ensureUserAuthorizationStateIndexes',
         'findActiveEveryoneManageWitness',
         'findActiveRoleManageWitness',
+        'findPageClaimHoldersPrimary',
         'findUserIdsWithPageClaimPrimary',
         'hasRoleMembersPrimary',
         'listClaimedPageIdsPrimary',
@@ -392,6 +393,7 @@ describe('authorization model boundary', () => {
     expect(exportsOf(shareModule)).toEqual([
       'capturePageLinkSharePresence',
       'deletePageLinkShare',
+      'deletePageLinkShares',
       'ensurePageLinkShare',
       'ensurePageLinkShareIndexes',
       'listPageLinkSharePageIds',
