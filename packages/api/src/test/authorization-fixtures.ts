@@ -243,6 +243,23 @@ export function captureNativeCalls(methods: readonly string[]): { calls: NativeC
   return { calls, restore: () => spies.forEach((spy) => spy.mockRestore()) };
 }
 
+/** The driver calls a database round trip is counted by; `findOne` goes through `find` and is counted there. */
+const COUNTED_METHODS = ['find', 'updateOne', 'findOneAndUpdate', 'bulkWrite', 'deleteOne', 'deleteMany', 'aggregate', 'countDocuments'] as const;
+
+const isLeaseRenewal = ({ collection, method, args }: NativeCall): boolean =>
+  collection === 'authorizationoperations' && method === 'updateOne' && Array.isArray(args[1]) && 'lease.until' in (args[1][0] as { $set: object }).$set;
+
+/** The number of database calls `run` issues, leaving lease renewals out: those are spaced by time, not by work. */
+export async function countDatabaseCalls<T>(run: () => Promise<T>): Promise<{ result: T; count: number }> {
+  const captured = captureNativeCalls(COUNTED_METHODS);
+  try {
+    const result = await run();
+    return { result, count: captured.calls.filter((call) => !isLeaseRenewal(call)).length };
+  } finally {
+    captured.restore();
+  }
+}
+
 /** What a raw driver failure carries: the collection, a filter and an id, none of which may reach an authorization error. */
 export const DRIVER_FAILURE_TEXT = 'not authorized on crowi_test to execute command { find: "users", filter: { _id: 0123456789abcdef01234567 } }';
 

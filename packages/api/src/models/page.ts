@@ -2608,8 +2608,9 @@ export default (crowi: Crowi) => {
 declare const rawPageRowBrand: unique symbol;
 /**
  * A Page row exactly as BSON stores it — never hydrated, so property presence
- * (absent vs `null` vs a schema default) survives. Only `readRawPageRowForAuthorization`
- * returns one, and only the authorization evaluator's evidence loader consumes it.
+ * (absent vs `null` vs a schema default) survives. Only `readRawPageRowForAuthorization`,
+ * `readRawPageRowsForAuthorization` and `readRawPageRowsByAccessTransition` return one, and
+ * only the authorization evaluator's evidence loader consumes it.
  */
 export type RawPageRow = Readonly<Record<string, unknown>> & { readonly [rawPageRowBrand]: true };
 
@@ -2625,6 +2626,34 @@ export async function readRawPageRowForAuthorization(crowi: Crowi, pageId: Types
   const projection = opt.collabState ? undefined : { yjsState: 0 };
   const row = await guarded('page', () => crowi.model('Page').collection.findOne({ _id: pageId }, { readPreference: 'primary', projection }));
   return (row ?? null) as RawPageRow | null;
+}
+
+/** {@link readRawPageRowForAuthorization} for many Pages in one primary read, without the collaborative-editing state. */
+export async function readRawPageRowsForAuthorization(crowi: Crowi, pageIds: readonly Types.ObjectId[]): Promise<readonly RawPageRow[]> {
+  if (pageIds.length === 0) return [];
+  const rows = await guarded('page', () =>
+    crowi
+      .model('Page')
+      .collection.find({ _id: { $in: [...pageIds] } }, { readPreference: 'primary', projection: { yjsState: 0 } })
+      .toArray(),
+  );
+  return rows as unknown as RawPageRow[];
+}
+
+/** One `_id`-ordered batch of the Pages that carry an authorization marker of `operationId`, after `after`. */
+export async function readRawPageRowsByAccessTransition(
+  crowi: Crowi,
+  input: { operationId: Types.ObjectId; after: Types.ObjectId | null; limit: number },
+): Promise<readonly RawPageRow[]> {
+  const filter: Record<string, unknown> = { 'accessPolicyTransition.operationId': input.operationId };
+  if (input.after) filter._id = { $gt: input.after };
+  const rows = await guarded('page', () =>
+    crowi
+      .model('Page')
+      .collection.find(filter, { readPreference: 'primary', projection: { yjsState: 0 }, sort: { _id: 1 }, limit: input.limit })
+      .toArray(),
+  );
+  return rows as unknown as RawPageRow[];
 }
 
 /**

@@ -108,6 +108,12 @@ export async function deletePageLinkShare(crowi: Crowi, pageId: Types.ObjectId):
   await guarded(MODULE, () => compilePageLinkShare(crowi).collection.deleteOne({ pageId }));
 }
 
+/** {@link deletePageLinkShare} for many Pages in one delete. */
+export async function deletePageLinkShares(crowi: Crowi, pageIds: readonly Types.ObjectId[]): Promise<void> {
+  if (pageIds.length === 0) return;
+  await guarded(MODULE, () => compilePageLinkShare(crowi).collection.deleteMany({ pageId: { $in: [...pageIds] } }));
+}
+
 /** The Pages that have a share record, `pageId`-ascending from the primary with an exclusive cursor. */
 export async function listPageLinkSharePageIds(
   crowi: Crowi,
