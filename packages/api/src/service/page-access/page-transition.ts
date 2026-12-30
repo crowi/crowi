@@ -13,7 +13,13 @@ import {
 import { isLowercaseObjectIdHex, objectIdHex } from 'src/models/page-access-canonical';
 import { isTransitionalPageStatus, STATUSES } from 'src/models/page-visibility';
 import { acquirePageWriteSite, PageWriteBoundaryError } from 'src/models/page-write-site';
-import { loadRawPageVersionEvidence, PageEvidenceMalformedError, type PageVersionEvidence } from 'src/service/page-authorization-evaluator';
+import {
+  loadRawPageVersionEvidence,
+  loadRawPageVersionEvidenceMany,
+  PageEvidenceMalformedError,
+  type PageVersionEvidence,
+} from 'src/service/page-authorization-evaluator';
+import { createLogger } from 'src/util/logger';
 import type { HierarchyFinalResolver, LeaseRenewer, PointerFinalResolver } from './authorization-operation-types';
 
 /**
@@ -378,6 +384,40 @@ export type SetPageAccessTransitionResult =
   /** The Page's source kept changing under the install: nine misses in a row. */
   | { kind: 'source-mismatch-exhausted' };
 
+/** The one conditional write that installs a marker over `source`, shared by the single and the batch install. */
+function markerInstallWrite(input: SetPageAccessTransitionInput, source: PageTransitionSourceDigestInputs) {
+  const fence = computeFence({
+    operationId: input.operationId,
+    kind: input.kind,
+    targetDigest: input.targetDigest,
+    pageId: input.pageId,
+    sourceDigestInputs: source,
+  });
+  return {
+    fence: { fence, sourceDigestInputs: source } satisfies AccessFence,
+    filter: {
+      _id: input.pageId,
+      redirectTo: null,
+      accessPolicyTransition: null,
+      historyTransition: null,
+      ...generationPredicate(source.sourceGeneration),
+      $and: SOURCE_FIELDS.map((field) => sourceFieldPredicate(source, field)),
+    } as Record<string, unknown>,
+    update: {
+      $set: {
+        accessPolicyTransition: { operationId: input.operationId, kind: input.kind, fence, sourceDigestInputs: source },
+        accessGeneration: source.sourceGeneration + 1,
+      },
+    },
+  };
+}
+
+/** Whether the marker a Page carries is the install of this operation, already landed at N + 1. */
+const isInstalledMarker = (evidence: PageVersionEvidence, held: PageAccessTransition, input: SetPageAccessTransitionInput): boolean =>
+  held.operationId.equals(input.operationId) &&
+  markerFenceMatches(held, { kind: input.kind, targetDigest: input.targetDigest, pageId: input.pageId }) &&
+  evidence.accessGeneration === held.sourceDigestInputs.sourceGeneration + 1;
+
 /**
  * Install the marker on one Page, deriving its fence from the Page's own current state. The install is
  * one conditional write that also moves the generation N → N + 1. If the Page changed between the read
@@ -398,43 +438,17 @@ export async function setPageAccessTransition(crowi: Crowi, input: SetPageAccess
 
     const held = evidence.accessPolicyTransition;
     if (held) {
-      const replay =
-        held.operationId.equals(input.operationId) &&
-        markerFenceMatches(held, { kind: input.kind, targetDigest: input.targetDigest, pageId: input.pageId }) &&
-        evidence.accessGeneration === held.sourceDigestInputs.sourceGeneration + 1;
-      return replay
+      return isInstalledMarker(evidence, held, input)
         ? { kind: 'set', fence: { fence: held.fence, sourceDigestInputs: held.sourceDigestInputs }, generation: evidence.accessGeneration, replay: true }
         : { kind: 'busy', heldBy: { operationId: held.operationId } };
     }
     if (evidence.historyTransition != null) return { kind: 'busy', heldBy: 'history' };
     if (evidence.redirectTo !== null) return { kind: 'redirect-stub' };
 
-    const source = sourceFromEvidence(evidence);
-    const fence = computeFence({
-      operationId: input.operationId,
-      kind: input.kind,
-      targetDigest: input.targetDigest,
-      pageId: input.pageId,
-      sourceDigestInputs: source,
-    });
-    const filter: Record<string, unknown> = {
-      _id: input.pageId,
-      redirectTo: null,
-      accessPolicyTransition: null,
-      historyTransition: null,
-      ...generationPredicate(source.sourceGeneration),
-      $and: SOURCE_FIELDS.map((field) => sourceFieldPredicate(source, field)),
-    };
-    const write = await pageWrite(() =>
-      setWriter.updateOne(crowi, filter, {
-        $set: {
-          accessPolicyTransition: { operationId: input.operationId, kind: input.kind, fence, sourceDigestInputs: source },
-          accessGeneration: source.sourceGeneration + 1,
-        },
-      }),
-    );
+    const { fence, filter, update } = markerInstallWrite(input, sourceFromEvidence(evidence));
+    const write = await pageWrite(() => setWriter.updateOne(crowi, filter, update));
     if (write.matchedCount === 1) {
-      return { kind: 'set', fence: { fence, sourceDigestInputs: source }, generation: source.sourceGeneration + 1, replay: false };
+      return { kind: 'set', fence, generation: fence.sourceDigestInputs.sourceGeneration + 1, replay: false };
     }
   }
   return { kind: 'source-mismatch-exhausted' };
@@ -521,6 +535,16 @@ export type WriteUnderAccessTransitionResult =
   | { kind: 'lease-lost' }
   | { kind: 'marker-conflict' };
 
+/** The conditional write of a marked Page's finals, shared by the single and the batch write. */
+function finalWrite(input: { pageId: Types.ObjectId; marker: PageAccessTransition; kind: PageTransitionKind; final: PageTransitionFinal }) {
+  const set: Record<string, unknown> = {};
+  for (const key of PAGE_TRANSITION_OVERWRITES[input.kind]) {
+    if (key in input.final) set[key] = input.final[key as keyof PageTransitionFinal] ?? null;
+  }
+  if (Object.keys(set).length === 0) throw new PageTransitionInputError();
+  return { filter: underMarkerFilter(input.pageId, input.marker, input.kind, input.final, 'source-or-final'), update: { $set: set } };
+}
+
 /**
  * Move a Page to the operation's final values while the marker holds it. The lease is renewed
  * immediately before; a lost lease means no write. The filter pins the marker, the generation N + 1, the
@@ -532,15 +556,8 @@ export async function writePageUnderAccessTransition(crowi: Crowi, input: WriteU
   if (!markerFenceMatches(input.marker, { kind: input.kind, targetDigest: input.targetDigest, pageId: input.pageId })) return { kind: 'marker-conflict' };
   if ((await input.renew()) === 'lease-lost') return { kind: 'lease-lost' };
 
-  const set: Record<string, unknown> = {};
-  for (const key of PAGE_TRANSITION_OVERWRITES[input.kind]) {
-    if (key in input.final) set[key] = input.final[key as keyof PageTransitionFinal] ?? null;
-  }
-  if (Object.keys(set).length === 0) throw new PageTransitionInputError();
-
-  const write = await pageWrite(() =>
-    writeUnderWriter.updateOne(crowi, underMarkerFilter(input.pageId, input.marker, input.kind, input.final, 'source-or-final'), { $set: set }),
-  );
+  const { filter, update } = finalWrite(input);
+  const write = await pageWrite(() => writeUnderWriter.updateOne(crowi, filter, update));
   return write.matchedCount === 1 ? { kind: 'written' } : { kind: 'zero-match' };
 }
 
@@ -561,6 +578,18 @@ export interface ClearPageAccessTransitionInput {
 
 export type ClearPageAccessTransitionResult = { kind: 'cleared' } | { kind: 'zero-match' } | { kind: 'lease-lost' } | { kind: 'marker-conflict' };
 
+/** The conditional write that releases a marker, shared by the single and the batch release. */
+const markerClearWrite = (input: {
+  pageId: Types.ObjectId;
+  marker: PageAccessTransition;
+  kind: PageTransitionKind;
+  mode: 'applied' | 'never-applied';
+  final?: PageTransitionFinal;
+}) => ({
+  filter: underMarkerFilter(input.pageId, input.marker, input.kind, input.final ?? null, input.mode === 'applied' ? 'final' : 'source'),
+  update: { $set: { accessPolicyTransition: null, accessGeneration: input.marker.sourceDigestInputs.sourceGeneration + 2 } },
+});
+
 /**
  * Release the marker and move the generation N + 1 → N + 2 in one literal `$set`. The filter demands the
  * marker's identity and generation, the real-Page condition, and either the final values (`applied`) or
@@ -574,12 +603,8 @@ export async function clearPageAccessTransition(crowi: Crowi, input: ClearPageAc
   if (!markerFenceMatches(input.marker, { kind: input.kind, targetDigest: input.targetDigest, pageId: input.pageId })) return { kind: 'marker-conflict' };
   if (input.renew && (await input.renew()) === 'lease-lost') return { kind: 'lease-lost' };
 
-  const filter = underMarkerFilter(input.pageId, input.marker, input.kind, input.final ?? null, input.mode === 'applied' ? 'final' : 'source');
-  const write = await pageWrite(() =>
-    clearWriter.updateOne(crowi, filter, {
-      $set: { accessPolicyTransition: null, accessGeneration: input.marker.sourceDigestInputs.sourceGeneration + 2 },
-    }),
-  );
+  const { filter, update } = markerClearWrite(input);
+  const write = await pageWrite(() => clearWriter.updateOne(crowi, filter, update));
   return write.matchedCount === 1 ? { kind: 'cleared' } : { kind: 'zero-match' };
 }
 
@@ -597,6 +622,238 @@ export function appliedReleaseExpected(
   assertFinalWithinKind(kind, final);
   const { _id: _pageId, ...expected } = underMarkerFilter(pageId, marker, kind, final, 'final');
   return expected;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Batches
+// ---------------------------------------------------------------------------------------------
+
+/** How one `bulkWrite` of conditional updates ended: `some` matched fewer than were sent, `threw` leaves every one unknown. */
+export type PageBatchSend = 'all' | 'some' | 'threw';
+
+/**
+ * Send one unordered batch. A `bulkWrite` answers no per-element match count and a failure says nothing about what
+ * landed, so anything but a full match is judged by reading the Pages again. Only the error's name is logged.
+ */
+export async function sendPageBatch(size: number, run: () => Promise<{ matchedCount: number }>): Promise<PageBatchSend> {
+  try {
+    return (await run()).matchedCount === size ? 'all' : 'some';
+  } catch (err) {
+    if (err instanceof PageWriteBoundaryError) throw err;
+    createLogger('crowi:authorization:page-transition').warn('a bulk page write failed', { errorName: err instanceof Error ? err.name : 'unknown' });
+    return 'threw';
+  }
+}
+
+export type SetPageAccessTransitionsBatchResult =
+  | { kind: 'done'; placed: number }
+  /** Another operation or a history move holds a member: every member before it is marked, none after it. */
+  | { kind: 'busy' }
+  | { kind: 'malformed'; pageId: Types.ObjectId }
+  | { kind: 'source-mismatch-exhausted'; pageId: Types.ObjectId }
+  /** The write failed twice: what landed is left for a resume to read. */
+  | { kind: 'pending' }
+  | { kind: 'lease-lost' };
+
+/**
+ * {@link setPageAccessTransition} for the `_id`-ordered members of one batch. A busy or malformed member stops at
+ * itself: the members before it are marked, and the answer is the one that member alone would give. A member whose
+ * source moved is read and derived again, up to the same nine attempts.
+ */
+export async function setPageAccessTransitionsBatch(
+  crowi: Crowi,
+  input: { operationId: Types.ObjectId; kind: PageTransitionKind; targetDigest: string; pageIds: readonly Types.ObjectId[]; renew: LeaseRenewer },
+): Promise<SetPageAccessTransitionsBatchResult> {
+  let pending = input.pageIds;
+  let placed = 0;
+  let failures = 0;
+  const sent = new Set<string>();
+  let stopped: SetPageAccessTransitionsBatchResult | null = null;
+
+  for (let attempt = 1; pending.length > 0; attempt++) {
+    const entries = await loadRawPageVersionEvidenceMany(crowi, pending);
+    const writes: { pageId: Types.ObjectId; write: ReturnType<typeof markerInstallWrite> }[] = [];
+    for (const pageId of pending) {
+      const entry = entries.get(String(pageId));
+      if (entry?.kind === 'malformed') {
+        stopped = { kind: 'malformed', pageId };
+        break;
+      }
+      if (entry?.kind !== 'evidence') continue;
+      const { evidence } = entry;
+      const member = { operationId: input.operationId, kind: input.kind, targetDigest: input.targetDigest, pageId };
+      const held = evidence.accessPolicyTransition;
+      if (held) {
+        if (!isInstalledMarker(evidence, held, member)) {
+          stopped = { kind: 'busy' };
+          break;
+        }
+        if (sent.delete(String(pageId))) placed += 1;
+        continue;
+      }
+      if (evidence.historyTransition != null) {
+        stopped = { kind: 'busy' };
+        break;
+      }
+      if (evidence.redirectTo !== null) continue;
+      writes.push({ pageId, write: markerInstallWrite(member, sourceFromEvidence(evidence)) });
+    }
+    if (writes.length === 0) break;
+    if (attempt > PAGE_TRANSITION_MARKER_ATTEMPTS) return { kind: 'source-mismatch-exhausted', pageId: writes[0].pageId };
+    if ((await input.renew()) === 'lease-lost') return { kind: 'lease-lost' };
+    const outcome = await sendPageBatch(writes.length, () =>
+      setWriter.bulkUpdateOne(
+        crowi,
+        writes.map(({ write }) => write),
+      ),
+    );
+    if (outcome === 'all') {
+      placed += writes.length;
+      break;
+    }
+    if (outcome === 'threw' && ++failures > 1) return { kind: 'pending' };
+    pending = writes.map((write) => write.pageId);
+    for (const pageId of pending) sent.add(String(pageId));
+  }
+  return stopped ?? { kind: 'done', placed };
+}
+
+export interface MarkedPageWrite {
+  pageId: Types.ObjectId;
+  marker: PageAccessTransition;
+  final: PageTransitionFinal;
+}
+
+export type WritePagesUnderAccessTransitionBatchResult =
+  | { kind: 'written' }
+  /** A member's marker or values are no longer what the write needs. */
+  | { kind: 'mismatch'; pageId: Types.ObjectId }
+  | { kind: 'pending' }
+  | { kind: 'lease-lost' };
+
+/** {@link writePageUnderAccessTransition} for one batch. A member that did not land is sent once more. */
+export async function writePagesUnderAccessTransitionBatch(
+  crowi: Crowi,
+  input: { kind: PageTransitionKind; targetDigest: string; pages: readonly MarkedPageWrite[]; renew: LeaseRenewer },
+): Promise<WritePagesUnderAccessTransitionBatchResult> {
+  for (const page of input.pages) {
+    assertFinalWithinKind(input.kind, page.final);
+    if (!markerFenceMatches(page.marker, { kind: input.kind, targetDigest: input.targetDigest, pageId: page.pageId })) {
+      return { kind: 'mismatch', pageId: page.pageId };
+    }
+  }
+  let pending = input.pages;
+  let failures = 0;
+  for (let attempt = 1; pending.length > 0; attempt++) {
+    if ((await input.renew()) === 'lease-lost') return { kind: 'lease-lost' };
+    const outcome = await sendPageBatch(pending.length, () =>
+      writeUnderWriter.bulkUpdateOne(
+        crowi,
+        pending.map((page) => finalWrite({ ...page, kind: input.kind })),
+      ),
+    );
+    if (outcome === 'all') break;
+    if (outcome === 'threw' && ++failures > 1) return { kind: 'pending' };
+
+    const entries = await loadRawPageVersionEvidenceMany(
+      crowi,
+      pending.map((page) => page.pageId),
+    );
+    const unwritten: MarkedPageWrite[] = [];
+    for (const page of pending) {
+      const entry = entries.get(String(page.pageId));
+      const held = entry?.kind === 'evidence' ? entry.evidence.accessPolicyTransition : null;
+      if (entry?.kind !== 'evidence' || !markerOwnedBy(held, page.marker.operationId) || held.fence !== page.marker.fence) {
+        return { kind: 'mismatch', pageId: page.pageId };
+      }
+      const state = classifyMarkedPage(entry.evidence, page.marker, input.kind, page.final);
+      if (state === 'diverged') return { kind: 'mismatch', pageId: page.pageId };
+      if (state === 'source') unwritten.push(page);
+    }
+    // A resend that threw says nothing about the Pages, so it waits for a resume instead of asking for recovery.
+    if (unwritten.length > 0 && attempt >= 2) return outcome === 'threw' ? { kind: 'pending' } : { kind: 'mismatch', pageId: unwritten[0].pageId };
+    pending = unwritten;
+  }
+  return { kind: 'written' };
+}
+
+export interface MarkedPageClear {
+  pageId: Types.ObjectId;
+  marker: PageAccessTransition;
+  /** Required in `applied` mode. */
+  final?: PageTransitionFinal;
+}
+
+/** Where the Pages of a release that did not fully land stand. */
+export interface ReleaseStates<T extends MarkedPageClear> {
+  /** Still under this operation's marker at the values the release needs: worth sending again. */
+  remaining: T[];
+  /** A Page under this operation's marker that the release can never match. */
+  mismatched: Types.ObjectId | null;
+}
+
+/** Read the Pages of a release again. One that no longer carries this operation's marker has been released. */
+export async function readReleaseStates<T extends MarkedPageClear>(
+  crowi: Crowi,
+  input: { operationId: Types.ObjectId; kind: PageTransitionKind; mode: 'applied' | 'never-applied'; pages: readonly T[] },
+): Promise<ReleaseStates<T>> {
+  const entries = await loadRawPageVersionEvidenceMany(
+    crowi,
+    input.pages.map((page) => page.pageId),
+  );
+  const wanted = input.mode === 'applied' ? 'final' : 'source';
+  const states: ReleaseStates<T> = { remaining: [], mismatched: null };
+  for (const page of input.pages) {
+    const entry = entries.get(String(page.pageId));
+    if (entry?.kind === 'missing') continue;
+    if (entry?.kind !== 'evidence') {
+      states.mismatched ??= page.pageId;
+      continue;
+    }
+    const held = entry.evidence.accessPolicyTransition;
+    if (!markerOwnedBy(held, input.operationId)) continue;
+    if (held.fence === page.marker.fence && classifyMarkedPage(entry.evidence, page.marker, input.kind, page.final ?? null) === wanted) {
+      states.remaining.push(page);
+    } else {
+      states.mismatched ??= page.pageId;
+    }
+  }
+  return states;
+}
+
+export type ClearPageAccessTransitionsBatchResult<T extends MarkedPageClear> =
+  | ({ kind: 'attempted'; threw: boolean } & ReleaseStates<T>)
+  | { kind: 'lease-lost' };
+
+/** {@link clearPageAccessTransition} for one batch, sent once: the caller decides how often to send what remains. */
+export async function clearPageAccessTransitionsBatch<T extends MarkedPageClear>(
+  crowi: Crowi,
+  input: {
+    operationId: Types.ObjectId;
+    kind: PageTransitionKind;
+    targetDigest: string;
+    mode: 'applied' | 'never-applied';
+    pages: readonly T[];
+    renew: LeaseRenewer;
+  },
+): Promise<ClearPageAccessTransitionsBatchResult<T>> {
+  for (const page of input.pages) {
+    if (input.mode === 'applied' && !page.final) throw new PageTransitionInputError();
+    if (page.final) assertFinalWithinKind(input.kind, page.final);
+    if (!markerFenceMatches(page.marker, { kind: input.kind, targetDigest: input.targetDigest, pageId: page.pageId })) {
+      return { kind: 'attempted', threw: false, remaining: [], mismatched: page.pageId };
+    }
+  }
+  if (input.pages.length === 0) return { kind: 'attempted', threw: false, remaining: [], mismatched: null };
+  if ((await input.renew()) === 'lease-lost') return { kind: 'lease-lost' };
+  const outcome = await sendPageBatch(input.pages.length, () =>
+    clearWriter.bulkUpdateOne(
+      crowi,
+      input.pages.map((page) => markerClearWrite({ ...page, kind: input.kind, mode: input.mode })),
+    ),
+  );
+  if (outcome === 'all') return { kind: 'attempted', threw: false, remaining: [], mismatched: null };
+  return { kind: 'attempted', threw: outcome === 'threw', ...(await readReleaseStates(crowi, input)) };
 }
 
 // ---------------------------------------------------------------------------------------------

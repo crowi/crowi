@@ -153,6 +153,17 @@ describe('Page write boundary', () => {
     expect((await raw.findById(page._id).lean())?.status).toBe('published');
   });
 
+  it('refuses a batch with any element outside the site profile before a query is sent', async () => {
+    const writer = acquirePageWriteSite('service/page-access/page-transition.ts#setPageAccessTransition');
+    const bulkWrite = jest.spyOn(mongoose.mongo.Collection.prototype, 'bulkWrite');
+    const within = { filter: { _id: new Types.ObjectId() }, update: { $set: { accessGeneration: 1 } } };
+    for (const update of [{ $set: { path: '/elsewhere' } }, { $inc: { accessGeneration: 1 } }]) {
+      await expect(writer.bulkUpdateOne(crowi, [within, { filter: within.filter, update: update as never }])).rejects.toBeInstanceOf(PageWriteBoundaryError);
+    }
+    expect(bulkWrite).not.toHaveBeenCalled();
+    bulkWrite.mockRestore();
+  });
+
   it('rejects updatePageProperty and pushRevision through the closed view with PageWriteBoundaryError', () => {
     const { view, controller } = install(['createPage', 'updatePage']);
     controller.setMode('closed');

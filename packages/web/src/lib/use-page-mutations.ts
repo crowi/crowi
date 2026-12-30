@@ -57,6 +57,20 @@ export function invalidatePageContentQueries(queryClient: QueryClient): void {
 }
 
 /**
+ * `invalidatePageContentQueries` for an editor about to open the page view at
+ * `path`. Invalidating keeps the old answer on screen until the refetch lands,
+ * so for a page saved for the first time the lookup that found nothing there
+ * is dropped first; the view then loads instead of reporting a missing page.
+ */
+export function refreshPageQueriesAfterSave(queryClient: QueryClient, path: string): void {
+  const queryKey = pageKeys.detail({ path });
+  if (queryClient.getQueryData<PageDetailData>(queryKey)?.notFound) {
+    queryClient.resetQueries({ queryKey, exact: true });
+  }
+  invalidatePageContentQueries(queryClient);
+}
+
+/**
  * RFC-0006 Phase 4 Batch 4 — switched from `apiClient.page.*` (ts-rest)
  * to `apiClient.pages.*.$method` (`createClient`). The legacy
  * `unwrapResult` helper is replaced with explicit `response.ok` /

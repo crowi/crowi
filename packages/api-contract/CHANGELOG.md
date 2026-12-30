@@ -1,5 +1,11 @@
 # @crowi/api-contract
 
+## 2.0.8
+
+### Patch Changes
+
+- 8e5d68a: `GET /api/auth/providers/identities`, which lists the sign-in providers linked to an account, now answers only a web session. Personal access tokens and OAuth access tokens get `403`, like the other linked-account routes.
+
 ## 2.0.7
 
 No changes in this release.
