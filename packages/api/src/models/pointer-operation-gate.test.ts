@@ -1,6 +1,6 @@
 import { newId } from 'src/test/authorization-fixtures';
 import { crowi } from 'src/test/setup';
-import { acquirePointerOperationGate, readPointerOperationGate, releasePointerOperationGate } from './pointer-operation-gate';
+import { acquirePointerOperationGate, readImportPointerGate, readPointerOperationGate, releasePointerOperationGate } from './pointer-operation-gate';
 
 /** O-1: one global gate with a forward-only epoch; only the holder at its own epoch may release it. */
 describe('pointer operation gate', () => {
@@ -34,5 +34,36 @@ describe('pointer operation gate', () => {
     expect((await acquirePointerOperationGate(crowi, { operationId: second, expectedEpoch: 1 })).kind).toBe('busy');
     expect(await acquirePointerOperationGate(crowi, { operationId: second, expectedEpoch: 2 })).toEqual({ kind: 'acquired', epoch: 3, replay: false });
     expect(await readPointerOperationGate(crowi)).toEqual({ epoch: 3, operationId: second });
+  });
+
+  it('reads for an import the empty gate, a held one and a released one', async () => {
+    expect(await readImportPointerGate(crowi)).toEqual({ epoch: 0, operationId: null });
+    const operationId = newId();
+    await acquirePointerOperationGate(crowi, { operationId });
+    expect(await readImportPointerGate(crowi)).toEqual({ epoch: 1, operationId });
+    await releasePointerOperationGate(crowi, { operationId, epoch: 1 });
+    expect(await readImportPointerGate(crowi)).toEqual({ epoch: 2, operationId: null });
+  });
+
+  it('refuses a damaged row for an import and leaves the ordinary read rounding it', async () => {
+    const gates = () => crowi.model('Page').db.collection<{ _id: string }>('pointeroperationgates');
+    const damaged: Record<string, unknown>[] = [
+      { epoch: -1, operationId: null },
+      { epoch: 1.5, operationId: null },
+      { epoch: 'secret-epoch', operationId: null },
+      { operationId: null },
+      { epoch: 1 },
+      { epoch: 1, operationId: 'secret-operation' },
+    ];
+    for (const fields of damaged) {
+      await gates().deleteMany({});
+      await gates().insertOne({ _id: 'global', ...fields });
+      const error = await readImportPointerGate(crowi).catch((e: unknown) => e);
+      expect(error).toMatchObject({ code: 'validation-failed' });
+      expect((error as Error).message).not.toMatch(/secret/);
+    }
+    await gates().deleteMany({});
+    await gates().insertOne({ _id: 'global', epoch: 'x', operationId: 'y' } as never);
+    expect(await readPointerOperationGate(crowi)).toEqual({ epoch: 0, operationId: null });
   });
 });

@@ -15,6 +15,7 @@ description: crowi-admin のサブコマンド・オプション・終了コー�
 | `migrate status` | 直近の適用結果と未適用の件数を表示する | [v1 からの移行](../operations/upgrading-from-v1) |
 | `rebuild rendered-ast` | 現在のリビジョンに保存されたレンダリング結果を稼働中のレンダラで作り直す | [管理画面](../operations/admin) |
 | `rebuild search` | 有効な検索ドライバでインデックスを再構築する | [検索バックエンドのセットアップ](../operations/search-setup) |
+| `rebuild backlink` | 全ページの被リンクインデックスを再構築する | [管理画面](../operations/admin) |
 | `rebuild storage copy` | 保存済みオブジェクトを別のストレージドライバへコピーする | [ストレージ設定](../operations/storage) |
 | `rebuild attachment-display-derivatives` | 添付画像の表示用コピーを生成・修復・回収する | [ストレージ設定](../operations/storage) |
 | `replace url` | 全ページ本文の URL / ホスト文字列を一括置換する | [v1 からの移行](../operations/upgrading-from-v1) |
@@ -23,6 +24,15 @@ description: crowi-admin のサブコマンド・オプション・終了コー�
 | `mfa disable` | 二要素認証やパスキーから締め出されたアカウントの二要素認証とパスキーを外す | [管理画面](../operations/admin) |
 | `mfa purge-passkeys` | パスキーの無いバージョンに戻す前に、すべてのパスキーを削除する (api をすべて停止して実行) | [管理画面](../operations/admin) |
 | `mfa require-off` | 2 段階認証の必須化を解除する。実行後にすべての api プロセスを再起動する (引数なし。成功は `0`、失敗は `1`) | [管理画面](../operations/admin) |
+| `import sources` | (2.2 以降) 設定した plugin が提供するデータの取り込み元を一覧する | — |
+| `import prepare` | (2.2 以降) 取り込み元を読み、封印した bundle directory を `--out` に作る。移行先の wiki は稼働したままでよい | — |
+| `import check` | (2.2 以降) 封印した bundle を、書き換えずに検査する | — |
+| `import plan` | (2.2 以降) 封印した bundle の取り込みを計画する。移行先の wiki は読むだけで、稼働したままでよい | — |
+| `import status` | (2.2 以降) 取り込みの実行記録を表示する。読むだけで、移行先の wiki は稼働したままでよい | — |
+| `import recover` | (2.2 以降) 終了した取り込みの process が残した占有を解除する | — |
+| `import discard` | (2.2 以降) 書込みを始めていない実行記録を消す | — |
+| `import apply` | (2.2 以降) 承認した計画を適用して取り込みを仕上げる。wiki を停止して実行する | [データの取り込み](#データの取り込み) |
+| `import verify` | (2.2 以降) 仕上げた取り込みをもう一度確かめる。wiki を停止して実行する | [データの取り込み](#データの取り込み) |
 
 ## オプション
 
@@ -39,6 +49,7 @@ description: crowi-admin のサブコマンド・オプション・終了コー�
 | `rebuild rendered-ast` | `--dry-run` | オフ | 書き込まずに対象リビジョン数を数える |
 | `rebuild rendered-ast` | `--concurrency <n>` | `4` | 再レンダリングの並列ワーカー数 |
 | `rebuild search` | `--dry-run` | オフ | 書き込まずに対象を報告する |
+| `rebuild backlink` | `--dry-run` | オフ | 書き込まずに対象を報告する |
 | `rebuild storage copy` | `--from <name>` | (必須) | コピー元のドライバ名 |
 | `rebuild storage copy` | `--to <name>` | (必須) | コピー先のドライバ名 |
 | `rebuild storage copy` | `--dry-run` | オフ | コピーせずに対象キーを列挙する |
@@ -74,10 +85,111 @@ description: crowi-admin のサブコマンド・オプション・終了コー�
 | `mfa disable` | `--json` | オフ | 結果を 1 行の JSON で出力する |
 | `mfa purge-passkeys` | `--yes` | オフ | 確認プロンプトをスキップする |
 | `mfa purge-passkeys` | `--json` | オフ | 結果を 1 行の JSON で出力する |
+| `import` | `--json` | オフ | 標準出力を 1 つの JSON にする (進捗は標準エラー) |
+| `import` | `--lang <en\|ja>` | `en` | 人向けの文の言語 |
+| `import prepare` | `--out <dir>` | (必須) | bundle の directory。新しく取得するときは作成するので、まだ存在しない場所にする。`--resume` と `--recover-seal` では、すでにある directory (自分だけが読める 0700) を指定する。移行先のストレージと入力の外に置く |
+| `import prepare` | `--input-kind <api\|archive\|directory>` | (必須) | 取り込み元の種類。`--recover-seal` では指定しない |
+| `import prepare` | `--input <locator>` | (必須) | 取り込み元の場所。秘密の値を含めない。`--recover-seal` では指定しない |
+| `import prepare` | `--selection <file>` | — | 取り込む範囲の JSON。Markdown の取り込み元では必須 (`instance` と `dataset`) |
+| `import prepare` | `--credentials <file\|->` | — | 資格情報の JSON object。自分だけが読める file (`chmod 600`) か、`-` で標準入力 |
+| `import prepare` | `--decisions <file>` | — | 取得時の損失を受け入れる決定の JSON 配列 |
+| `import prepare` | `--resume` | オフ | 中断した取得を最後の checkpoint から続ける (checkpoint を持つ取り込み元だけ) |
+| `import prepare` | `--recover-seal` | オフ | 封印の途中で止まった bundle を公開する。指定できる他の option は `--out`・`--report-out`・`--json`・`--lang` だけ |
+| `import prepare` | `--report-out <file>` | — | 取得が成功・失敗・中断のどれで終わっても、内容を含まない診断のファイルを書く ([診断のファイル](#診断のファイル)) |
+| `import plan` | `--mapping <file>` | — | 決定を書いた対応付けファイル |
+| `import plan` | `--out <file>` | — | 作る計画の file。まだ存在しない、bundle の外の場所。`--mapping` と一緒に指定する |
+| `import plan` | `--write-mapping <file>` | — | 書くべき項目がすべて `"?"` の対応付けファイルを作る。`--mapping` を併せると記入済みの値を引き継ぐ。`--out` とは併用できない |
+| `import status` | `--run <id>` | — | この実行記録だけを表示する。無ければすべてを表示する |
+| `import recover` / `import discard` | `--run <id>` | (必須) | 対象の実行記録 |
+| `import recover` | `--token <token>` | (必須) | 解除する占有の token。`import status --json` の `claim.oldToken` |
+| `import recover` / `import discard` | `--yes` | オフ | 確認の質問を省く (内容は表示する)。端末でない標準入力と `--json` では必須 |
+| `import apply` / `import verify` | `--plan <file>` | (必須) | `import plan` が作った計画の file。引数の `<dir>` は bundle の directory |
+| `import apply` | `--accept <sha256>` | (必須) | 承認した計画の SHA-256 (`import plan` が表示する、64 桁の小文字の hex)。file と違えば何も変えない |
+| `import apply` | `--yes` | オフ | 確認の質問を省く (内容は表示する)。端末でない標準入力と `--json` では必須 |
 
-グローバルオプションは `--help` と `--version` の 2 つだけです。接続先は環境変数 (`MONGO_URI` / `CROWI_ENCRYPTION_KEY`) から解決されます。すべてのコマンドは内部で api の boot 経路を通るため、`SECRET_TOKEN` も必須です。未設定・空・空白のみ・既知の placeholder のいずれかだと、整形済みの初期化失敗メッセージを出して終了コード `1` で終了します。
+グローバルオプションは `--help` と `--version` の 2 つだけです。接続先は環境変数 (`MONGO_URI` / `CROWI_ENCRYPTION_KEY`) から解決されます。`import sources`・`import prepare`・`import check` を除くコマンドは api の起動に使う環境を読むため、`SECRET_TOKEN` も必須です。未設定・空・空白のみ・既知の placeholder のいずれかだと、整形済みの初期化失敗メッセージを出して終了コード `1` で終了します。`import sources`・`import prepare`・`import check` は MongoDB・Redis・ストレージに接続せず、`SECRET_TOKEN` も要りません。
+
+`import plan` は MongoDB を読むだけで、DB・ストレージ・検索に何も作らず変えません。runner project の directory で実行すると、その `.env` を読みます (設定済みの環境変数が優先)。`.env` が無くても、環境変数があれば動きます。wiki を稼働させたまま試せますが、適用するときは wiki を止めてから `plan` をもう一度実行し、その計画を使ってください。対応付けファイルの `everyone` には、後で有効にするアカウントも入ります。大きい bundle ではメモリを多く使うため、`NODE_OPTIONS=--max-old-space-size=6144` を付けて実行してください。
+
+`import apply` と `import verify` の手順は [データの取り込み](#データの取り込み) にあります。
+
+`import status`・`import recover`・`import discard` は実行記録だけを扱い、plugin を読み込みません。runner project の directory で実行すると、その `.env` を読みます。`status` は何も書きません。`recover` と `discard` は、記録の内容を標準エラーに表示して確認を求めてから、その記録だけを変えます。`recover` は、表示された process が終了し、DB とストレージへの読み書きが残っていないことを確かめてから実行してください。
+
+```bash
+crowi-admin import status --run <id> --json   # claim.oldToken を確かめる
+crowi-admin import recover --run <id> --token <token>
+crowi-admin import discard --run <id>         # 書込みを始めていない記録だけ
+```
 
 `mfa purge-passkeys` の `--json` の行は `{"outcome":"purged"|"failed","affectedAccounts":n,"remainingPasskeys":n|null,"remainingChallenges":n|null}` です。件数を読めなかった場合は `null` になります。終了コード `0` は、残りの件数がともに `0` であることを意味します。`mfa disable` は、パスキーを外した場合に `reset` の行へ `passkeysRemoved` と `passkeyNotice` (`sent` / `unavailable`) を加えます。
+
+## 診断のファイル
+
+`import prepare` に `--report-out <file>` を付けると、取得が成功・失敗・中断のどれで終わっても、整形した JSON の診断ファイルを書きます。取り込みの不具合を知らせるときに、bundle やデータの代わりに渡すためのものです。`--resume`・`--recover-seal` と併せて使えます。
+
+- ファイルは新しく作り、自分だけが読める権限 (`0600`) にします。すでにあるファイルは上書きせず、`--out` と同じか中は指定できません (`-` も指定できません)。書けなかった場合は標準エラーに 1 行出し、取り込みの結果と終了コードは変わりません。
+- 自動では送りません。開いて確かめ、送るかどうかと送り方を決めてください。
+- 入るもの: Crowi と Node.js のバージョン、OS、`@crowi/` の取り込み元の plugin の名前とバージョン、成否とコード、段階と処理の名前ごとの時間、record とファイルの件数、取り込み元の対応状況 (権限と履歴をどこまで読めるか、snapshot の整合性、checkpoint の有無)、診断コードごとの件数、bundle の検査で見つかった問題のコードごとの件数 (一覧を打ち切ったかどうかも)、要求の種類ごとの件数・HTTP status・再試行・時間、応答の形の不一致、変換の件数、plugin の想定外の例外の種類と Crowi のパッケージの中の行番号。
+- 入らないもの: ページの本文・題名・人名・メールアドレス・URL・トークン・ID・ファイル名・path・locator・selection・digest・時刻と日付・エラーの文。
+- 文字列は、Crowi が固定で持つ語、plugin が宣言した語、`@crowi/` のパッケージの名前とバージョンだけです。宣言に無い語は `other` に置き換えて数えます。`@crowi/` でない plugin の名前と宣言は使いません。
+- 件数と時間から、取得元のおおよその規模が分かります。少ないページだけを試した場合は、件数からそのページの部品の構成が分かります。
+- plugin が宣言していないブロックやマクロの名前と、`@crowi/` でない plugin の名前は、ファイルに入れず標準エラーにだけ出します。差し支えないものだけを別に知らせてください。
+
+```bash
+crowi-admin import prepare <source> --out ./bundle --input-kind api --input <locator> --credentials ./credentials.json --report-out ./report.json
+```
+
+## 被リンクの再構築
+
+`rebuild backlink` は、各ページの現在のリビジョンから被リンクをページ単位で計算し直し、そのページがリンク元の記録だけを差し替えます。全件を先に消すことはありません。最後に、リンク元のページがもう無い記録を削除します。本文を書き換えず、何度でも実行できます。
+
+```bash
+crowi-admin rebuild backlink --dry-run   # 書き込まずに件数だけを調べる
+crowi-admin rebuild backlink
+```
+
+- 進行状況として、処理を終えたページ数を標準エラーに表示します。リンク元の無い記録を調べている間は `backlink orphan rows` と表示します。
+- サマリの `pagesScanned` は調べたページ数、`backlinksExpected` は本文から求めた被リンクの件数、`backlinksWritten` は差し替えを終えたページの記録の件数 (`--dry-run` では `0`)、`orphanRows` はリンク元の無い記録の件数です。
+- Ctrl-C を押すと、処理中のページを終えてから停止し、終了コード `130` で終了します。続きからではなく最初から実行し直します。
+- 失敗すると `backlink-read-failed` / `backlink-write-failed` / `backlink-limit` / `backlink-source-changed` とページ ID を表示して停止します。それより後のページは変更しません。原因を直してから再実行してください。`backlink-read-failed` は、ページが指すリビジョンが無い、別のページのものである、本文が文字列でない場合にも出ます。`backlink-limit` は、1 ページについて既存の記録と計算し直したリンクを合わせた件数が上限 (100,000 件) を超えた場合です。
+- 稼働中にも実行できます。実行中にページが保存されたときは、そのページを 1 回だけやり直します。それでも変わった場合は `backlink-source-changed` で停止するので、もう一度実行してください。同じページの保存と重なると、古い記録や重複が残ることがあります。その場合は編集を止めて再実行すれば直ります。確実に揃えるには、ページを書き込む操作を止めてから実行してください。
+- `rebuild rendered-ast` も実行するときは、先に `rebuild rendered-ast` を終えてから `rebuild backlink` を実行してください。
+
+## データの取り込み
+
+別の wiki やフォルダのデータを取り込むときの流れです。最初の `import plan` までは移行先の wiki を稼働させたまま行います。停止してバックアップを取った後に `import plan` をもう一度実行し、その計画を `import apply` で適用します。
+
+1. 次の順に進めます。
+   1. `import prepare` で bundle を作る
+   2. `import check` で検査する
+   3. `import plan` で計画の内容を確かめる
+   4. 移行先の wiki を同じ build に更新し、新規登録 (signup) を閉じる
+   5. すべての API replica、cron / worker、外部の Role の同期、ほかの書き込み元を停止する
+   6. DB と添付の整合したバックアップを取る
+   7. `import plan` をもう一度実行する (`--out` は新しい file 名)
+   8. `import apply`
+   9. `rebuild rendered-ast`
+   10. `rebuild backlink`
+   11. wiki を起動する
+   12. 取り込んだユーザーを管理画面で有効化する
+
+2. 停止は 2 つの rebuild が終わるまで保ちます。`import verify` は、`apply` が最終確認まで終えた (「完了」の) 取り込みを、`rebuild rendered-ast` の前までに確かめ直すときに使います。`rebuild rendered-ast` の後は全ページが違いになります (記録は完了のままです)。仕上げの終わっていない取り込みは、`verify` では完了にならず、バックリンクや検索の違いで止まることもあるので、`apply` で続けます。仕上げ済みの計画の `apply` は何も書かず、完了していることだけを伝えます。`apply` と `verify` は、停止保守の中で一人が実行します。
+3. 承認した内容の一覧は計画の報告が正本です。最後の `plan` の画面か `--json` の出力を保存しておいてください。受理する前に、承認する損失の対象と種類を `--json` の全件の一覧で確かめてください。
+4. `apply`・`verify`・`plan` は、primary を読む接続設定で実行します。接続先の URI の `readPreference` と `directConnection` を確かめてください。
+5. 止めておく時間の目安: 2,000 ページ・100 人・1 万バージョンで、適用が約 7 分半、読み返しの照合が約 1 分半です。仕上げと 2 つの rebuild の時間はこの値に含まれません。機械と本文の長さで変わります。2 万ページ・10 万バージョン・300 人の規模は実測が無く、数時間かかることがあります。
+6. 最終確認のうちユーザーごとのページ一覧の確認は、「(読めるページの組が違う有効なユーザーの種類の数 + 1) × 最大約 13 秒」かかります (2 万ページの場合)。人ごとに読める範囲がすべて違うと、300 人で約 65 分かかります。
+7. `plan`・`apply`・`verify` は、大きい bundle でメモリを多く使います (2 万ページ・10 万バージョンで、計画の保持が約 3.6 GiB、本文の準備が約 1 GiB)。`NODE_OPTIONS=--max-old-space-size=6144` を付けてください。公式の Docker image では `docker compose run --rm -e NODE_OPTIONS=--max-old-space-size=6144 api crowi-admin import …` の形で渡し、bundle と計画を置く directory は volume で渡します。
+8. 公式の full の image は `@crowi/plugin-import-markdown` を含みます。slim は含まないので、runner project の依存と `crowi.config.json` の `plugins` に取り込み元の plugin を足してください ([プラグインの導入手順](../operations/plugins))。Markdown のフォルダを取り込む手順は [Markdown フォルダの取り込み](../operations/import-markdown-folder) にあります。
+9. 取り込みで新しく作るアカウントは、有効にすると、この wiki の全員向けのページも読めるようになります。
+10. 途中で止まったときは、`import status` で状態を確かめます。占有が残っていれば、表示された process の終了を確かめ、`status --json` の `claim.oldToken` を使って `import recover` します。その後、状態が「未開始」「書き込み中」「書き込み済み」なら同じ指定で `apply` します。「完了」の行に占有が残るのは `verify` が途中で止まった場合で、`recover` の後は必要なら `verify` をやり直します。「未開始」なら、`import discard` して計画を作り直すこともできます。書込みを始めた後に別の計画を使うには、バックアップを復元します。
+11. `recover` が「占有を保持しています」と言って解除できないとき (`status` の占有の行が「(実行中)」) は、表示された PID の process が取り込みのコマンドかを `ps` で確かめます。別の process なら、機械を再起動してから `recover` をやり直します (再起動より前の占有は終了済みと判定されます)。コンテナで hostname が変わった場合は、元の process が終わっていることを確かめて `recover` の確認に答えます。
+12. メモリ不足で process が落ちたときは占有が残ります。10 の手順で解除し、`NODE_OPTIONS` を付けて同じ指定でやり直してください。
+13. 資格情報は `--credentials <file|->` で渡し (file は `0600`)、引数や bundle に入れないでください。bundle、対応付けファイル、計画、報告は、移行先の storage の外の、運用者だけが読める directory に置いてください。
+
+```bash
+crowi-admin import apply <dir> --plan <file> --accept <sha256>
+crowi-admin import verify <dir> --plan <file>
+```
 
 ## 終了コード
 
@@ -89,7 +201,12 @@ description: crowi-admin のサブコマンド・オプション・終了コー�
 | `1` | 完了していない (中断を含む)。古いバージョンを起動する前にもう一度実行する | `mfa purge-passkeys` |
 | `1` | 必須化を解除できなかった | `mfa require-off` |
 | `2` | 入力が不正。何も変更していない | `mfa disable` / `mfa purge-passkeys` |
-| `130` | 中断 (Ctrl-C)。片付けと進捗サマリの出力後に終了する | `rebuild attachment-display-derivatives` |
+| `130` | 中断 (Ctrl-C)。片付けと進捗サマリの出力後に終了する | `rebuild attachment-display-derivatives` / `rebuild backlink` |
+| `1` | 取り込み元・file・設定の失敗、実行記録を読めない、解除か破棄の拒否、適用・仕上げ・確認の停止 | `import` |
+| `2` | 引数・入力の file・取り込み元の内容が不正、指定した実行記録が無い、確認されなかった、計画の SHA-256 が `--accept` と違う、`import verify` の計画の実行記録が無い | `import` |
+| `0` | `import apply` / `import verify` は、取り込みの仕上げと確認まで完了したときだけ | `import apply` / `import verify` |
+| `3` | 対応付けファイルに書くべき決定が残っている | `import plan` |
+| `130` | 中断 (Ctrl-C)。`import prepare` は、続けられる場合に `--resume` で再開する | `import` |
 
 ## 関連ページ
 

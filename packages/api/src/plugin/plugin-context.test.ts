@@ -106,6 +106,7 @@ describe('createPluginContext — ctx.model() authorization model deny (RFC-0026
     'AuthorizationAuditEvent',
     'RoleExternalKeyWriteState',
     'RoleExternalKey',
+    'ImportRun',
   ];
 
   it('keeps the accidental use denial for every authority model declared in modelAccess without treating it as in process plugin isolation', () => {

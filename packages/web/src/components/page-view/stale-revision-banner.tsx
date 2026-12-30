@@ -16,9 +16,11 @@ interface StaleRevisionBannerProps {
   pageId: string;
   /** The past revision currently being viewed, i.e. the one to revert TO. */
   revisionId: string;
+  /** `false` when that revision's save date is unknown. */
+  dateKnown?: false;
 }
 
-export function StaleRevisionBanner({ pagePath, pageId, revisionId }: StaleRevisionBannerProps) {
+export function StaleRevisionBanner({ pagePath, pageId, revisionId, dateKnown }: StaleRevisionBannerProps) {
   const router = useRouter();
   const revertMutation = useRevertToRevision();
 
@@ -47,6 +49,7 @@ export function StaleRevisionBanner({ pagePath, pageId, revisionId }: StaleRevis
       <AlertTriangle className="h-4 w-4" />
       <AlertDescription className="flex flex-wrap items-center gap-3">
         <span className="font-medium">{m['page.stale_revision_warning']()}</span>
+        {dateKnown === false && <span title={m['page_history.date_unknown']()}>{m['page_history.date_unknown']()}</span>}
         <Link href={pagePath} className="underline underline-offset-2 hover:no-underline">
           {m['page.stale_revision_show_latest']()}
         </Link>

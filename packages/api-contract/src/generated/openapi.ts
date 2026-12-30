@@ -2900,6 +2900,8 @@ export interface paths {
                                         deleted?: true;
                                     } | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    dateKnown?: false;
                                     rendererVersion?: string;
                                     parentRevisionId?: string | null;
                                     /** @enum {string} */
@@ -7039,6 +7041,8 @@ export interface paths {
                                         deleted?: true;
                                     } | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    dateKnown?: false;
                                     rendererVersion?: string;
                                     parentRevisionId?: string | null;
                                     /** @enum {string} */
@@ -7155,6 +7159,8 @@ export interface paths {
                                             deleted?: true;
                                         } | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        dateKnown?: false;
                                         rendererVersion?: string;
                                         parentRevisionId?: string | null;
                                         /** @enum {string} */
@@ -7397,6 +7403,8 @@ export interface paths {
                                             deleted?: true;
                                         } | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        dateKnown?: false;
                                         rendererVersion?: string;
                                         parentRevisionId?: string | null;
                                         /** @enum {string} */
@@ -7643,6 +7651,8 @@ export interface paths {
                                         deleted?: true;
                                     } | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    dateKnown?: false;
                                     rendererVersion?: string;
                                     parentRevisionId?: string | null;
                                     /** @enum {string} */
@@ -7872,6 +7882,8 @@ export interface paths {
                                         deleted?: true;
                                     } | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    dateKnown?: false;
                                     rendererVersion?: string;
                                     parentRevisionId?: string | null;
                                     /** @enum {string} */
@@ -8304,6 +8316,8 @@ export interface paths {
                                             deleted?: true;
                                         } | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        dateKnown?: false;
                                         rendererVersion?: string;
                                         parentRevisionId?: string | null;
                                         /** @enum {string} */
@@ -8600,6 +8614,8 @@ export interface paths {
                                             deleted?: true;
                                         } | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        dateKnown?: false;
                                         rendererVersion?: string;
                                         parentRevisionId?: string | null;
                                         /** @enum {string} */
@@ -9340,6 +9356,8 @@ export interface paths {
                                 /** @enum {string} */
                                 editVia?: "web" | "oauth" | "pat";
                                 createdAt: string;
+                                /** @enum {boolean} */
+                                dateKnown?: false;
                                 /** @enum {string} */
                                 contentType: "markdown" | "artifact";
                             }[];
@@ -9453,6 +9471,8 @@ export interface paths {
                                     deleted?: true;
                                 } | null;
                                 createdAt: string;
+                                /** @enum {boolean} */
+                                dateKnown?: false;
                                 meta?: {
                                     toc?: {
                                         level: number;
@@ -9610,6 +9630,8 @@ export interface paths {
                                     deleted?: true;
                                 } | null;
                                 createdAt: string;
+                                /** @enum {boolean} */
+                                dateKnown?: false;
                                 meta?: {
                                     toc?: {
                                         level: number;
@@ -9893,6 +9915,8 @@ export interface paths {
                                         deleted?: true;
                                     } | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    dateKnown?: false;
                                     meta?: {
                                         toc?: {
                                             level: number;
@@ -10123,6 +10147,8 @@ export interface paths {
                                         deleted?: true;
                                     } | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    dateKnown?: false;
                                     meta?: {
                                         toc?: {
                                             level: number;
@@ -10478,6 +10504,8 @@ export interface paths {
                                         deleted?: true;
                                     } | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    dateKnown?: false;
                                     meta?: {
                                         toc?: {
                                             level: number;
@@ -10768,6 +10796,8 @@ export interface paths {
                                         deleted?: true;
                                     } | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    dateKnown?: false;
                                     meta?: {
                                         toc?: {
                                             level: number;
@@ -11354,6 +11384,8 @@ export interface paths {
                                         deleted?: true;
                                     } | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    dateKnown?: false;
                                     rendererVersion?: string;
                                     parentRevisionId?: string | null;
                                     /** @enum {string} */
@@ -11474,6 +11506,8 @@ export interface paths {
                                         deleted?: true;
                                     } | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    dateKnown?: false;
                                     meta?: {
                                         toc?: {
                                             level: number;
@@ -11607,6 +11641,8 @@ export interface paths {
                                         deleted?: true;
                                     } | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    dateKnown?: false;
                                     meta?: {
                                         toc?: {
                                             level: number;
@@ -12216,6 +12252,8 @@ export interface paths {
                                         deleted?: true;
                                     } | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    dateKnown?: false;
                                     meta?: {
                                         toc?: {
                                             level: number;
@@ -12660,6 +12698,8 @@ export interface paths {
                                         deleted?: true;
                                     } | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    dateKnown?: false;
                                     meta?: {
                                         toc?: {
                                             level: number;
@@ -12884,6 +12924,8 @@ export interface paths {
                                         deleted?: true;
                                     } | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    dateKnown?: false;
                                     meta?: {
                                         toc?: {
                                             level: number;
@@ -13109,6 +13151,8 @@ export interface paths {
                                         deleted?: true;
                                     } | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    dateKnown?: false;
                                     meta?: {
                                         toc?: {
                                             level: number;
@@ -13568,6 +13612,8 @@ export interface paths {
                                         deleted?: true;
                                     } | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    dateKnown?: false;
                                     meta?: {
                                         toc?: {
                                             level: number;
@@ -13932,6 +13978,8 @@ export interface paths {
                                         deleted?: true;
                                     } | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    dateKnown?: false;
                                     meta?: {
                                         toc?: {
                                             level: number;
@@ -14843,6 +14891,8 @@ export interface paths {
                                         deleted?: true;
                                     } | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    dateKnown?: false;
                                     meta?: {
                                         toc?: {
                                             level: number;
@@ -33129,6 +33179,8 @@ export interface paths {
                                 referencingRevisions: {
                                     revisionId: string;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    dateKnown?: false;
                                     author: {
                                         _id: string;
                                         id?: string;
@@ -34728,6 +34780,8 @@ export interface paths {
                                             deleted?: true;
                                         } | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        dateKnown?: false;
                                         rendererVersion?: string;
                                         parentRevisionId?: string | null;
                                         /** @enum {string} */
@@ -38861,6 +38915,10 @@ export interface paths {
                                     passkeyCount: number;
                                     backupCodesSaved: boolean | null;
                                 };
+                                /** @enum {boolean} */
+                                imported?: true;
+                                /** @enum {boolean} */
+                                hasPlaceholderEmail?: true;
                             }[];
                             pager: {
                                 page: number;
@@ -40005,6 +40063,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description An imported user still has the placeholder address; set a real email address first */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "CONFLICT";
+                                message: string;
+                            };
+                        };
+                    };
+                };
                 /** @description Internal server error */
                 500: {
                     headers: {
@@ -40289,7 +40362,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Refused: the target is the operating admin themself (CANNOT_RESET_SELF), mail is not configured (MAIL_NOT_CONFIGURED), CLIENT_URL is not set (CLIENT_URL_NOT_CONFIGURED), or the user is not active (CONFLICT) */
+                /** @description Refused: the target is the operating admin themself (CANNOT_RESET_SELF), mail is not configured (MAIL_NOT_CONFIGURED), CLIENT_URL is not set (CLIENT_URL_NOT_CONFIGURED), or the user is not active or still has a reserved address (CONFLICT) */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -40808,7 +40881,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Email already in use by another user, or locked by a linked federated identity */
+                /** @description Email already in use by another user, a reserved address, or locked by a linked federated identity */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -45671,9 +45744,9 @@ export interface paths {
                             items: {
                                 id: string;
                                 at: string;
-                                actorId: string;
+                                actorId: string | null;
                                 /** @enum {string} */
-                                kind: "role.create" | "role.update" | "role.delete" | "membership.add" | "membership.remove" | "external-key.set" | "external-key.unset" | "root-policy.replace" | "recovery.repair" | "user.password-reset" | "user.identity-unlink" | "user.email-change" | "page-creation.cancel" | "link-claim.add" | "link-claim.remove" | "link-share.regenerate";
+                                kind: "role.create" | "role.update" | "role.delete" | "membership.add" | "membership.remove" | "external-key.set" | "external-key.unset" | "root-policy.replace" | "recovery.repair" | "user.password-reset" | "user.identity-unlink" | "user.email-change" | "page-creation.cancel" | "link-claim.add" | "link-claim.remove" | "link-share.regenerate" | "user.import" | "page.import";
                                 target: {
                                     roleId?: string;
                                     userId?: string;
@@ -47791,6 +47864,8 @@ export interface components {
                     deleted?: true;
                 } | null;
                 createdAt: string;
+                /** @enum {boolean} */
+                dateKnown?: false;
                 meta?: {
                     toc?: {
                         level: number;
@@ -47934,6 +48009,8 @@ export interface components {
                     deleted?: true;
                 } | null;
                 createdAt: string;
+                /** @enum {boolean} */
+                dateKnown?: false;
                 meta?: {
                     toc?: {
                         level: number;
@@ -48064,6 +48141,8 @@ export interface components {
                 deleted?: true;
             } | null;
             createdAt: string;
+            /** @enum {boolean} */
+            dateKnown?: false;
             meta?: {
                 toc?: {
                     level: number;
@@ -48196,6 +48275,8 @@ export interface components {
                         deleted?: true;
                     } | null;
                     createdAt: string;
+                    /** @enum {boolean} */
+                    dateKnown?: false;
                     rendererVersion?: string;
                     parentRevisionId?: string | null;
                     /** @enum {string} */
@@ -48316,6 +48397,8 @@ export interface components {
                         deleted?: true;
                     } | null;
                     createdAt: string;
+                    /** @enum {boolean} */
+                    dateKnown?: false;
                     meta?: {
                         toc?: {
                             level: number;
@@ -48449,6 +48532,8 @@ export interface components {
                         deleted?: true;
                     } | null;
                     createdAt: string;
+                    /** @enum {boolean} */
+                    dateKnown?: false;
                     meta?: {
                         toc?: {
                             level: number;
@@ -48588,6 +48673,8 @@ export interface components {
                         deleted?: true;
                     } | null;
                     createdAt: string;
+                    /** @enum {boolean} */
+                    dateKnown?: false;
                     meta?: {
                         toc?: {
                             level: number;
@@ -48772,6 +48859,8 @@ export interface components {
                         deleted?: true;
                     } | null;
                     createdAt: string;
+                    /** @enum {boolean} */
+                    dateKnown?: false;
                     rendererVersion?: string;
                     parentRevisionId?: string | null;
                     /** @enum {string} */
@@ -48984,6 +49073,8 @@ export interface components {
             referencingRevisions: {
                 revisionId: string;
                 createdAt: string;
+                /** @enum {boolean} */
+                dateKnown?: false;
                 author: {
                     _id: string;
                     id?: string;
@@ -49063,6 +49154,8 @@ export interface components {
                 referencingRevisions: {
                     revisionId: string;
                     createdAt: string;
+                    /** @enum {boolean} */
+                    dateKnown?: false;
                     author: {
                         _id: string;
                         id?: string;
@@ -49234,6 +49327,10 @@ export interface components {
                     passkeyCount: number;
                     backupCodesSaved: boolean | null;
                 };
+                /** @enum {boolean} */
+                imported?: true;
+                /** @enum {boolean} */
+                hasPlaceholderEmail?: true;
             }[];
             pager: {
                 page: number;
@@ -49750,9 +49847,9 @@ export interface components {
         AuthorizationAuditEvent: {
             id: string;
             at: string;
-            actorId: string;
+            actorId: string | null;
             /** @enum {string} */
-            kind: "role.create" | "role.update" | "role.delete" | "membership.add" | "membership.remove" | "external-key.set" | "external-key.unset" | "root-policy.replace" | "recovery.repair" | "user.password-reset" | "user.identity-unlink" | "user.email-change" | "page-creation.cancel" | "link-claim.add" | "link-claim.remove" | "link-share.regenerate";
+            kind: "role.create" | "role.update" | "role.delete" | "membership.add" | "membership.remove" | "external-key.set" | "external-key.unset" | "root-policy.replace" | "recovery.repair" | "user.password-reset" | "user.identity-unlink" | "user.email-change" | "page-creation.cancel" | "link-claim.add" | "link-claim.remove" | "link-share.regenerate" | "user.import" | "page.import";
             target: {
                 roleId?: string;
                 userId?: string;
@@ -51410,6 +51507,8 @@ export interface components {
              */
             type: "content_revision";
             revisionId: string;
+            /** @enum {boolean} */
+            dateKnown?: false;
             savedBy?: {
                 _id: string;
                 id?: string;

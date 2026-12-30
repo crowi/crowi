@@ -23,6 +23,14 @@ const ReactDiffViewer = dynamic(() => import('react-diff-viewer-continued'), {
   ),
 });
 
+function DateUnknownLabel() {
+  return (
+    <span className="ml-1 text-xs" title={m['page_history.date_unknown']()}>
+      {m['page_history.date_unknown']()}
+    </span>
+  );
+}
+
 interface RevisionDiffProps {
   // 古い側 (oldValue) のリビジョン id。null を渡すと oldValue は空文字列になり、
   // ページ作成時の最初の revision を「全文追加」として表示するときに使う。
@@ -120,10 +128,16 @@ export function RevisionDiff({ fromId, toId }: RevisionDiffProps) {
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="text-sm text-muted-foreground">
-          <span className="font-medium">{m['page_history.diff_from']()}</span> <code className="bg-muted px-1.5 py-0.5 rounded text-xs">{fromLabel}</code>
+          <span className="inline-block">
+            <span className="font-medium">{m['page_history.diff_from']()}</span> <code className="bg-muted px-1.5 py-0.5 rounded text-xs">{fromLabel}</code>
+            {fromRevision?.dateKnown === false && <DateUnknownLabel />}
+          </span>
           <span className="mx-2">→</span>
-          <span className="font-medium">{m['page_history.diff_to']()}</span>{' '}
-          <code className="bg-muted px-1.5 py-0.5 rounded text-xs">{toRevision._id.slice(-8)}</code>
+          <span className="inline-block">
+            <span className="font-medium">{m['page_history.diff_to']()}</span>{' '}
+            <code className="bg-muted px-1.5 py-0.5 rounded text-xs">{toRevision._id.slice(-8)}</code>
+            {toRevision.dateKnown === false && <DateUnknownLabel />}
+          </span>
         </div>
         <div className="flex items-center gap-2">
           <span

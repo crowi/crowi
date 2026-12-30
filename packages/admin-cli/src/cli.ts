@@ -2,6 +2,7 @@ import { Command } from 'commander';
 import { version as ADMIN_CLI_VERSION } from '../package.json';
 import { registerAccess } from './commands/access';
 import { registerAccessRepair } from './commands/access-repair';
+import { registerImport } from './commands/import';
 import { registerMfa } from './commands/mfa';
 import { registerMigrate } from './commands/migrate';
 import { registerPageHistoryRepair } from './commands/page-history-repair';
@@ -60,6 +61,8 @@ export function createProgram(): Command {
   registerAccess(program);
   // RFC-0019 §11.3: the operator's way back into an account locked out of two-factor.
   registerMfa(program);
+  // RFC-0030: the data import commands that leave the target wiki alone.
+  registerImport(program);
 
   return program;
 }

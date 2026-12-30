@@ -304,6 +304,10 @@ export const activateUserRoute = createRoute({
       description: 'User not found',
       content: { 'application/json': { schema: NotFoundErrorSchema } },
     },
+    409: {
+      description: 'An imported user still has the placeholder address; set a real email address first',
+      content: { 'application/json': { schema: ConflictErrorSchema } },
+    },
     500: {
       description: 'Internal server error',
       content: { 'application/json': { schema: InternalServerErrorSchema } },
@@ -382,7 +386,7 @@ export const resetPasswordRoute = createRoute({
     },
     409: {
       description:
-        'Refused: the target is the operating admin themself (CANNOT_RESET_SELF), mail is not configured (MAIL_NOT_CONFIGURED), CLIENT_URL is not set (CLIENT_URL_NOT_CONFIGURED), or the user is not active (CONFLICT)',
+        'Refused: the target is the operating admin themself (CANNOT_RESET_SELF), mail is not configured (MAIL_NOT_CONFIGURED), CLIENT_URL is not set (CLIENT_URL_NOT_CONFIGURED), or the user is not active or still has a reserved address (CONFLICT)',
       content: {
         'application/json': {
           schema: z.union([CannotResetSelfErrorSchema, MailNotConfiguredErrorSchema, ClientUrlNotConfiguredErrorSchema, ConflictErrorSchema]),
@@ -522,7 +526,7 @@ export const updateUserEmailRoute = createRoute({
       content: { 'application/json': { schema: NotFoundErrorSchema } },
     },
     409: {
-      description: 'Email already in use by another user, or locked by a linked federated identity',
+      description: 'Email already in use by another user, a reserved address, or locked by a linked federated identity',
       content: { 'application/json': { schema: z.union([ConflictErrorSchema, EmailLockedByFederatedIdentityErrorSchema]) } },
     },
     500: {

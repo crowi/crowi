@@ -1,5 +1,6 @@
 import { AST_INPUT_LIMIT_BYTES, SIDECAR_KEYS } from '@crowi/api-contract';
-import { applyRevisionAstBudget, REVISION_BSON_BUDGET_BYTES, REVISION_FIXED_HEADROOM_BYTES } from './revision-size-guard';
+import { mongo } from 'mongoose';
+import { applyRevisionAstBudget, REVISION_BSON_BUDGET_BYTES, REVISION_FIXED_HEADROOM_BYTES, validateRevisionBodyMetaBudget } from './revision-size-guard';
 
 /**
  * RFC-0023 §10 — save-time revision size guard. The invariant under
@@ -111,5 +112,51 @@ describe('applyRevisionAstBudget', () => {
     expect(node.data).toEqual({ g: 1 });
     expect(node.value).toBe(value);
     expect(out.renderedAst).toBe(ast);
+  });
+});
+
+describe('validateRevisionBodyMetaBudget', () => {
+  const emptyMeta = () => ({ toc: [], wikiLinks: [], mentions: [], codeBlockLanguages: [], rawSpaceLinks: [], relativeLinks: [] });
+  /** The longest body that still fits next to `meta`. */
+  const maxBodyLength = (meta: ReturnType<typeof emptyMeta>) => REVISION_BSON_BUDGET_BYTES - validateRevisionBodyMetaBudget('', meta).bytes;
+
+  it('adds the fixed headroom to the BSON size of body and empty meta', () => {
+    const meta = emptyMeta();
+
+    expect(validateRevisionBodyMetaBudget('body', meta)).toEqual({
+      withinBudget: true,
+      bytes: mongo.BSON.calculateObjectSize({ body: 'body', meta }) + REVISION_FIXED_HEADROOM_BYTES,
+    });
+  });
+
+  it('accepts exactly the budget and rejects one byte more', () => {
+    const meta = emptyMeta();
+    const length = maxBodyLength(meta);
+
+    expect(validateRevisionBodyMetaBudget('a'.repeat(length), meta)).toEqual({ withinBudget: true, bytes: REVISION_BSON_BUDGET_BYTES });
+    expect(validateRevisionBodyMetaBudget('a'.repeat(length + 1), meta)).toEqual({ withinBudget: false, bytes: REVISION_BSON_BUDGET_BYTES + 1 });
+  });
+
+  it('rejects an oversized body alone and an oversized meta alone', () => {
+    const huge = 'a'.repeat(REVISION_BSON_BUDGET_BYTES);
+
+    expect(validateRevisionBodyMetaBudget(huge, emptyMeta()).withinBudget).toBe(false);
+    expect(validateRevisionBodyMetaBudget('', { ...emptyMeta(), relativeLinks: [huge] }).withinBudget).toBe(false);
+  });
+
+  it('counts the array keys of the meta, not only the values', () => {
+    const relativeLinks = Array.from({ length: 1000 }, () => 'x');
+    const added = validateRevisionBodyMetaBudget('', { ...emptyMeta(), relativeLinks }).bytes - validateRevisionBodyMetaBudget('', emptyMeta()).bytes;
+
+    expect(added).toBeGreaterThan(JSON.stringify(relativeLinks).length);
+  });
+
+  it('does not rewrite its input', () => {
+    const meta = { ...emptyMeta(), relativeLinks: ['./a'] };
+    const before = structuredClone(meta);
+
+    validateRevisionBodyMetaBudget('body', meta);
+
+    expect(meta).toEqual(before);
   });
 });

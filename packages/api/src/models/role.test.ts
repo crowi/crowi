@@ -19,10 +19,13 @@ import {
   createRole,
   deactivateRole,
   ensureEveryoneRoleAtBoot,
+  normalizeImportRoleCandidate,
   normalizeRoleName,
   preflightRoleDeactivation,
   readActiveRoles,
   readEveryoneRole,
+  readImportEveryoneHealth,
+  readImportRolePlanFacts,
   readRoleAdminWriteEvidence,
   readRoleDeactivationState,
   releaseRoleAdminReservation,
@@ -590,6 +593,133 @@ describe('Role', () => {
       }
     });
   });
+
+  describe('import plan reads', () => {
+    const everyoneRow = async () => (await roles().findOne({ normalizedName: 'everyone' })) as Record<string, unknown> & { _id: Types.ObjectId };
+
+    it('reports the everyone id only for one healthy row and never writes one', async () => {
+      const original = await everyoneRow();
+      expect(await readImportEveryoneHealth(crowi)).toBe(hexOf(original._id));
+      try {
+        for (const patch of [{ normalizedName: 'everybody' }, { membership: 'explicit' }, { protected: false }, { status: 'inactive' }]) {
+          await roles().updateOne({ _id: original._id }, { $set: patch });
+          expect(await readImportEveryoneHealth(crowi)).toBeNull();
+          await roles().replaceOne({ _id: original._id }, original as never);
+        }
+        const second = newId();
+        await roles().insertOne({ _id: second, normalizedName: 'other', membership: 'implicit-all' });
+        expect(await readImportEveryoneHealth(crowi)).toBeNull();
+        await roles().deleteOne({ _id: second });
+        await roles().deleteOne({ _id: original._id });
+        expect(await readImportEveryoneHealth(crowi)).toBeNull();
+        expect(await roles().countDocuments({ normalizedName: 'everyone' })).toBe(0);
+      } finally {
+        await roles().replaceOne({ _id: original._id }, original as never, { upsert: true });
+      }
+    });
+
+    it('reports used ids and names, the active count and no released name of a deactivated Role', async () => {
+      const created = await createRole(crowi, { displayName: 'Ｗriters' });
+      const retired = await createRole(crowi, { displayName: 'Retired' });
+      if (created.kind !== 'created' || retired.kind !== 'created') throw new Error('not created');
+      expect(await deactivateRoleAs(crowi, retired.role._id)).toBe('deactivated');
+      const everyone = await everyoneRow();
+      const free = hexOf(newId());
+
+      const facts = await readImportRolePlanFacts(crowi, {
+        ids: [hexOf(retired.role._id), hexOf(created.role._id), free, hexOf(created.role._id)],
+        names: ['writers', 'retired', 'everyone', 'writers', 'absent'],
+      });
+
+      expect(facts).toEqual({
+        occupiedIds: [hexOf(created.role._id), hexOf(retired.role._id)].sort(),
+        occupiedNormalizedNames: ['everyone', 'writers'],
+        activeCount: 2,
+        invalidRoleIds: [],
+      });
+      expect(await readImportRolePlanFacts(crowi, { ids: [hexOf(everyone._id)], names: [] })).toMatchObject({
+        occupiedIds: [hexOf(everyone._id)],
+        occupiedNormalizedNames: [],
+        invalidRoleIds: [],
+      });
+    });
+
+    it('reads past one chunk of ids and names and past the active page size', async () => {
+      await seedRoles(450, 'bulk');
+      const rows = await roles()
+        .find({ normalizedName: /^bulk-/ })
+        .toArray();
+
+      const facts = await readImportRolePlanFacts(crowi, {
+        ids: rows.map((row) => hexOf(row._id as Types.ObjectId)),
+        names: rows.map((row) => row.normalizedName as string),
+      });
+
+      expect(facts.occupiedIds).toHaveLength(450);
+      expect(facts.occupiedNormalizedNames).toHaveLength(450);
+      expect(facts.activeCount).toBe(451);
+      expect(facts.invalidRoleIds).toEqual([]);
+    });
+
+    it('names each damaged stored row and only those', async () => {
+      const healthy = {
+        normalizedName: 'x',
+        displayName: 'x',
+        description: '',
+        color: null,
+        order: 0,
+        membership: 'explicit',
+        protected: false,
+        status: 'active',
+      };
+      const damage: Record<string, unknown>[] = [
+        { status: 'gone' },
+        { membership: 'all' },
+        { protected: 'no' },
+        { displayName: 1 },
+        { normalizedName: null, status: 'inactive' },
+        { description: null },
+        { color: 1 },
+        { order: null },
+        { order: '1' },
+        { order: Number.POSITIVE_INFINITY },
+        { displayName: 'Other' },
+      ];
+      const damaged = damage.map((patch, i) => ({ ...healthy, normalizedName: `d${i}`, displayName: `d${i}`, ...patch, _id: newId() }));
+      const sparse = { normalizedName: 'sparse', displayName: 'Sparse', membership: 'explicit', protected: false, status: 'active', _id: newId() };
+      const tombstone = { ...healthy, normalizedName: 'inactive:x', displayName: 'Old', color: 'red', status: 'inactive', _id: newId() };
+      await roles().insertMany([...damaged, sparse, tombstone]);
+      try {
+        const facts = await readImportRolePlanFacts(crowi, { ids: [...damaged, sparse, tombstone].map((row) => hexOf(row._id)), names: [] });
+        expect(facts.invalidRoleIds).toEqual(damaged.map((row) => hexOf(row._id)).sort());
+        expect(facts.occupiedIds).toHaveLength(damaged.length + 2);
+      } finally {
+        await roles().deleteMany({ _id: { $in: [...damaged, sparse, tombstone].map((row) => row._id) } });
+      }
+    });
+
+    it('rejects an input of the wrong shape without quoting it', async () => {
+      for (const input of [
+        { ids: ['secret-id'], names: [] },
+        { ids: [hexOf(newId()).toUpperCase()], names: [] },
+        { ids: [], names: [42 as never] },
+      ]) {
+        const error = await readImportRolePlanFacts(crowi, input).catch((e: unknown) => e);
+        expect(error).toMatchObject({ code: 'validation-failed' });
+        expect((error as Error).message).not.toMatch(/secret-id|42/);
+      }
+    });
+
+    it('judges a candidate name for reservation, control characters and the byte limit', () => {
+      expect(normalizeImportRoleCandidate(' Ｅｖｅｒｙｏｎｅ ')).toEqual({ normalizedName: 'everyone', reserved: true, validPresentation: true });
+      expect(normalizeImportRoleCandidate('Writers')).toEqual({ normalizedName: 'writers', reserved: false, validPresentation: true });
+      expect(normalizeImportRoleCandidate('')).toMatchObject({ reserved: true, validPresentation: false });
+      for (const displayName of ['a\nb', 'a\u200bb']) expect(normalizeImportRoleCandidate(displayName).validPresentation).toBe(false);
+      expect(normalizeImportRoleCandidate('é'.repeat(128)).validPresentation).toBe(true);
+      expect(normalizeImportRoleCandidate(`${'é'.repeat(128)}a`).validPresentation).toBe(false);
+    });
+  });
+
   describe('stateRevision', () => {
     const operations = () => collectionOf('authorizationoperations');
     const revisionOf = async (roleId: Types.ObjectId) => ((await roles().findOne({ _id: roleId })) as { stateRevision?: Types.ObjectId | null }).stateRevision;

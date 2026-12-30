@@ -18,15 +18,18 @@ import {
   publishPolicy,
   resetNonRootPolicies,
 } from 'src/test/authorization-fixtures';
-import { expireLease } from 'src/test/authorization-operation-fixtures';
+import { beginInput, created, expireLease } from 'src/test/authorization-operation-fixtures';
+import { planImport } from 'src/test/import-creation-fixtures';
 import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
 import { crowi } from 'src/test/setup';
 import * as searchIndexModule from 'src/util/page-search-index';
 import { createAdminAuthorizationDispatcher, runMembershipChange, runRoleWrite } from './admin-operations';
 import { writePageAccessPolicyCommand } from './anchor-ops';
 import * as operationsModule from './authorization-operations';
+import * as hierarchyModule from './hierarchy-creation';
 import { type AuthorizationOperationPorts, PortNotRegisteredError } from './authorization-operations';
 import { setPageAccessTransition } from './page-transition';
+import { buildRecoveryReport } from './recovery-inventory';
 import { previewRecoveryRepair, readRecoveryRepairResult, resumeRecoveryRepair } from './recovery-repair';
 import { openRecoveryMaintenance, resumeMaintenanceRecoveryRepair, runMaintenanceRecoveryRepair } from './recovery-repair-maintenance';
 
@@ -1180,5 +1183,110 @@ describe('recovery repair protocol', () => {
       const present = await collectionOf('rolememberships').find({ userId: user._id, present: true }).toArray();
       expect(present.map((row) => hexOf(row.roleId as Types.ObjectId))).toEqual([hexOf(role)]);
     });
+  });
+});
+
+describe("a data import's unpublished Page and operations in the recovery listing", () => {
+  async function hidden(bindings: Parameters<typeof publishPolicy>[1], managerlessConfirmed = false) {
+    setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+    await enableArmsForTest('page-marker-producers');
+    const creator = await makeUser(crowi);
+    const planned = await planImport({ path: `/imp/${hexOf(newId())}`, creatorId: creator._id, own: bindings, managerlessConfirmed });
+    await planned.prepare();
+    expect((await planned.genesis()).kind).toBe('ready');
+    if (planned.values.policy.kind !== 'own') throw new Error('own plan');
+    return { planned, policyId: planned.values.policy.allocation.policyId, pageId: String(planned.pageId), manager: creator };
+  }
+
+  it.each([
+    ['a manager-less', 'intact'],
+    ['a rowless', 'grants'],
+    ['a manifest-less', 'manifest'],
+  ] as const)('lists %s own head only as the pending creation, and refuses to add a manager to it', async (_name, broken) => {
+    const held = await hidden([binding('user', admin._id, 'read')], true);
+    if (broken === 'grants') await collectionOf('pageaccessgrants').deleteMany({ policyId: oid(held.policyId) });
+    if (broken === 'manifest') await collectionOf('pageaccesssnapshotmanifests').deleteMany({ policyId: oid(held.policyId) });
+
+    const report = await buildRecoveryReport(crowi);
+    expect(report.categories['pending-creation'].items).toEqual([
+      expect.objectContaining({ pageId: held.pageId, code: 'creation-import-unpublished', repairActions: [], repairAvailable: false }),
+    ]);
+    for (const items of [report.categories['manager-less'].items, report.categories['head-without-rows'].items, report.healthIssues.items]) {
+      expect(items.filter((item) => item.policyId === held.policyId)).toEqual([]);
+    }
+    const command = { kind: 'add-manager', policyId: held.policyId, principalType: 'user', principalId: hexOf(admin._id) } as const;
+    expect(await previewRecoveryRepair(crowi, command)).toMatchObject({ executable: false, code: 'REPAIR_MAINTENANCE_REQUIRED' });
+    const head = await readCurrentPolicy(crowi, oid(held.policyId));
+    const outcome = await apply(command, admin._id);
+    expect(outcome.kind === 'result' && outcome.result.outcome).not.toBe('repaired');
+    expect((await readCurrentPolicy(crowi, oid(held.policyId)))?.headRevision).toBe(head?.headRevision);
+  });
+
+  it('refuses the add-manager again when the repair runs, and lists a published own head as any other', async () => {
+    const held = await hidden([binding('user', admin._id, 'read')], true);
+    const command = { kind: 'add-manager', policyId: held.policyId, principalType: 'user', principalId: hexOf(admin._id) } as const;
+    const head = await readCurrentPolicy(crowi, oid(held.policyId));
+    // The preview and the acceptance saw no import; only the run of the repair does.
+    const read = jest.spyOn(hierarchyModule, 'readUnpublishedImportPageIds');
+    read.mockResolvedValueOnce(new Set()).mockResolvedValueOnce(new Set());
+    expect(resultOf(await apply(command, admin._id))).toMatchObject({ outcome: 'pending', code: 'REPAIR_MAINTENANCE_REQUIRED' });
+    expect((await readCurrentPolicy(crowi, oid(held.policyId)))?.headRevision).toBe(head?.headRevision);
+    read.mockRestore();
+
+    expect((await held.planned.publish()).kind).toBe('published');
+    const report = await buildRecoveryReport(crowi);
+    expect(report.categories['manager-less'].items.map((item) => item.policyId)).toContain(held.policyId);
+  });
+
+  it('lists no diverged marker for its operations, so none is offered a repair from that list', async () => {
+    const root = await rootHead();
+    const flagged = async (actorKey: string) => {
+      const pageId = await pageUnder(root, { path: `/rr-imp-${hexOf(newId())}`, status: 'published' });
+      const { operation } = created(await operationsModule.beginAuthorizationOperation(crowi, beginInput()));
+      const transition = { kind: 'lifecycle', status: 'deprecated', targetDigest: 'd'.repeat(64), region: { kind: 'pages', pageIds: [hexOf(pageId)] } };
+      await operations().updateOne(
+        { _id: operation._id },
+        {
+          $set: {
+            actorKey,
+            kind: 'page-transition',
+            intent: { transition, audit: null, invalidation: { kind: 'page', pageId: hexOf(pageId) } },
+            'progress.recovery': 'required',
+            'progress.recoveryCode': 'marker-value-diverged',
+            'progress.recoveryPageId': hexOf(pageId),
+          },
+        },
+      );
+      await setPageAccessTransition(crowi, { operationId: operation._id, kind: 'lifecycle', targetDigest: 'd'.repeat(64), pageId });
+      return hexOf(operation._id);
+    };
+    await enableArmsForTest('page-marker-producers');
+    const ordinary = await flagged(hexOf(admin._id));
+    const imported = await flagged(`system-import:${hexOf(newId())}`);
+
+    const report = await buildRecoveryReport(crowi);
+    expect(report.categories['marker-value-diverged'].items.map((item) => item.operationId)).toEqual([ordinary]);
+    expect(report.categories['recovery-required-operation'].items).toContainEqual(
+      expect.objectContaining({ operationId: imported, code: 'import-marker-value-diverged', repairActions: [] }),
+    );
+  });
+
+  it('lists its operations with an import code and no action', async () => {
+    const stored = async (patch: Record<string, unknown>) => {
+      const { operation } = created(await operationsModule.beginAuthorizationOperation(crowi, beginInput()));
+      await operations().updateOne({ _id: operation._id }, { $set: { actorKey: `system-import:${hexOf(newId())}`, ...patch } });
+      return operation._id;
+    };
+    const expiredId = await stored({});
+    await expireLease(operations() as never, expiredId);
+    const stuckId = await stored({ 'progress.recovery': 'required', 'progress.recoveryCode': 'corrupt-evidence' });
+
+    const report = await buildRecoveryReport(crowi);
+    expect(report.categories['expired-operation'].items).toContainEqual(
+      expect.objectContaining({ operationId: hexOf(expiredId), code: 'import-lease-expired', repairActions: [] }),
+    );
+    expect(report.categories['recovery-required-operation'].items).toContainEqual(
+      expect.objectContaining({ operationId: hexOf(stuckId), code: 'import-corrupt-evidence', repairActions: [] }),
+    );
   });
 });

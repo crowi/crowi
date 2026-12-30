@@ -6,9 +6,9 @@ import {
   ensureCollectionAndIndexes,
   guarded,
   type RelationWriteResult,
+  RUNTIME_BRANDS,
   reconcileRelationRows,
   resolveLimit,
-  RUNTIME_BRANDS,
   writeRelationRow,
 } from './authorization-model-support';
 import type { AcceptedActorCas, AuthoritativeActorSnapshot } from './user-authorization-state';
@@ -53,7 +53,11 @@ export async function ensureRoleMembershipIndexes(crowi: Crowi): Promise<void> {
   ]);
 }
 
-async function writeMembership(crowi: Crowi, input: { roleId: Types.ObjectId; accepted: AcceptedActorCas }, present: boolean): Promise<RelationWriteResult> {
+async function writeMembership(
+  crowi: Crowi,
+  input: { roleId: Types.ObjectId; accepted: AcceptedActorCas; createdAt?: Date },
+  present: boolean,
+): Promise<RelationWriteResult> {
   assertRuntimeBrand(MODULE, input?.accepted, RUNTIME_BRANDS.acceptedActorCas, 'accepted actor capability');
   const { roleId, accepted } = input;
   // The capability binds the exact set that was accepted: a Role CAS for one Role, or the claims set, cannot vouch for this pair.
@@ -62,13 +66,20 @@ async function writeMembership(crowi: Crowi, input: { roleId: Types.ObjectId; ac
 
   return guarded(MODULE, async () => {
     const collection = compileRoleMembership(crowi).collection;
-    const kind = await writeRelationRow(collection, { first: ['roleId', roleId], userId: accepted.userId }, { present, generation: accepted.generation });
+    const kind = await writeRelationRow(
+      collection,
+      { first: ['roleId', roleId], userId: accepted.userId },
+      { present, generation: accepted.generation, createdAt: input.createdAt },
+    );
     return { kind };
   });
 }
 
-/** Materialize `present: true` for a pair the actor CAS accepted into the Role set. */
-export async function addRoleMembership(crowi: Crowi, input: { roleId: Types.ObjectId; accepted: AcceptedActorCas }): Promise<RelationWriteResult> {
+/** Materialize `present: true` for a pair the actor CAS accepted into the Role set. `createdAt` stamps only a new row. */
+export async function addRoleMembership(
+  crowi: Crowi,
+  input: { roleId: Types.ObjectId; accepted: AcceptedActorCas; createdAt?: Date },
+): Promise<RelationWriteResult> {
   return writeMembership(crowi, input, true);
 }
 
@@ -120,6 +131,37 @@ export async function readRoleMemberships(
       next,
     });
   });
+}
+
+/** One pair's row from the primary, or `null`; the data import judges a planned membership against it. */
+export async function readImportRoleMembership(
+  crowi: Crowi,
+  input: { roleId: Types.ObjectId; userId: Types.ObjectId },
+): Promise<Readonly<{ present: boolean; actorGeneration: number; createdAt: Date }> | null> {
+  return guarded(MODULE, async () => {
+    const row = await compileRoleMembership(crowi)
+      .findOne({ roleId: input.roleId, userId: input.userId })
+      .read('primary')
+      .lean<MembershipFields | null>()
+      .exec();
+    return row ? Object.freeze({ present: row.present, actorGeneration: row.actorGeneration, createdAt: row.createdAt }) : null;
+  });
+}
+
+/** Every relation row between these accounts and these Roles, from the primary, in one read. */
+export async function readImportRoleMemberships(
+  crowi: Crowi,
+  input: { userIds: readonly Types.ObjectId[]; roleIds: readonly Types.ObjectId[] },
+): Promise<readonly Readonly<{ roleId: Types.ObjectId; userId: Types.ObjectId; present: boolean; actorGeneration: number }>[]> {
+  if (input.userIds.length === 0 || input.roleIds.length === 0) return [];
+  return guarded(MODULE, async () =>
+    compileRoleMembership(crowi)
+      .find({ userId: { $in: [...input.userIds] }, roleId: { $in: [...input.roleIds] } })
+      .select('roleId userId present actorGeneration')
+      .read('primary')
+      .lean<MembershipFields[]>()
+      .exec(),
+  );
 }
 
 /** Display-only member count over present rows; never an input to an authorization decision. */

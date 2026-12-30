@@ -5,6 +5,7 @@ import { enableModelAuthority, enablePageMarkerProducers, enableRevisionStaging 
 import { authorizationBackfill, authorizationCompare, authorizationCutover, authorizationFreeze, authorizationPrepareCutover } from './authorization-cutover';
 import { collabLifecycleVersion } from './collab-lifecycle-version';
 import { filesUrlToAttachments } from './files-url-to-attachments';
+import { importInstallationId } from './import-installation-id';
 import { oauthClientSourceStatus } from './oauth-client-source-status';
 import { oauthTokenFamilyId } from './oauth-token-family-id';
 import { pageLikerSeenUsersToRelations } from './page-liker-seenusers-to-relations';
@@ -53,4 +54,5 @@ export const allMigrations: MigrationDefinition[] = [
   apiCredentialVersion, // feature-api-credential-version (preflight, blocking) — stamp version 1 on users and API credential rows
   userMfaState, // feature-totp-auth-core (boot) — explicit two-factor counters on users that predate them
   userPasskeyIndexes, // feature-passkey-server (boot) — passkey unique indexes and the challenge TTL index
+  importInstallationId, // feature-import-target-reads (boot) — the installation id of data import
 ];

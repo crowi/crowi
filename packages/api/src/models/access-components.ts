@@ -91,7 +91,7 @@ export const CREATION_INTERNAL_PATH_PREFIX = '/_crowi-internal/creation/';
 
 export const creationInternalPath = (pageId: Types.ObjectId): string => `${CREATION_INTERNAL_PATH_PREFIX}${pageId.toHexString().toLowerCase()}`;
 
-export type CreationCommand = 'pages.create' | 'drafts.create' | 'user-home';
+export type CreationCommand = 'pages.create' | 'drafts.create' | 'user-home' | 'import.page.create';
 export type CreationReceiptState = 'prepared' | 'published' | 'cancelled';
 
 /** The scope a creation was accepted under; the publication refuses when the scope it resolves now differs. */
@@ -102,6 +102,16 @@ export interface CreationReceiptScope {
   headRevision: string | null;
   authorizationEpoch: number | null;
   manifestDigest: string | null;
+}
+
+/** The import step a creation of a data import belongs to. */
+export interface CreationImportOwner {
+  runId: string;
+  stepIndex: number;
+  planDigest: string;
+  creationKey: string;
+  /** Covers every value the step fixed, the final policy and the dates included. */
+  valuesDigest: string;
 }
 
 /**
@@ -124,7 +134,20 @@ export interface CreationReceipt {
   scope: CreationReceiptScope;
   state: CreationReceiptState;
   lastFencedBy: Types.ObjectId | null;
+  /** Present exactly on the creation of a data import. */
+  importOwner?: CreationImportOwner;
 }
+
+const creationImportOwnerSchema = new Schema(
+  {
+    runId: { type: String, required: true },
+    stepIndex: { type: Number, required: true },
+    planDigest: { type: String, required: true },
+    creationKey: { type: String, required: true },
+    valuesDigest: { type: String, required: true },
+  },
+  { _id: false },
+);
 
 const creationScopeSchema = new Schema(
   {
@@ -143,7 +166,7 @@ export const creationReceiptSchema = new Schema(
   {
     creationId: { type: Schema.Types.ObjectId, required: true },
     actorKey: { type: String, required: true },
-    command: { type: String, enum: ['pages.create', 'drafts.create', 'user-home'], required: true },
+    command: { type: String, enum: ['pages.create', 'drafts.create', 'user-home', 'import.page.create'], required: true },
     requestedPath: { type: String, required: true },
     fingerprint: { type: String, required: true },
     seedRevisionId: { type: Schema.Types.ObjectId, required: true },
@@ -154,6 +177,7 @@ export const creationReceiptSchema = new Schema(
     scope: { type: creationScopeSchema, required: true },
     state: { type: String, enum: ['prepared', 'published', 'cancelled'], required: true },
     lastFencedBy: { type: Schema.Types.ObjectId, default: null },
+    importOwner: { type: creationImportOwnerSchema, default: undefined },
   },
   { _id: false },
 );
@@ -161,8 +185,33 @@ export const creationReceiptSchema = new Schema(
 const isId = (value: unknown): value is Types.ObjectId =>
   typeof value === 'object' && value !== null && (value as { _bsontype?: unknown })._bsontype === 'ObjectId';
 const isRecordValue = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
-const CREATION_COMMANDS: readonly CreationCommand[] = ['pages.create', 'drafts.create', 'user-home'];
+const CREATION_COMMANDS: readonly CreationCommand[] = ['pages.create', 'drafts.create', 'user-home', 'import.page.create'];
 const CREATION_STATES: readonly CreationReceiptState[] = ['prepared', 'published', 'cancelled'];
+
+/** The import owner of a receipt: present on an import receipt, naming the run its actor key names, and on no other. */
+function parseImportOwner(raw: Record<string, unknown>): CreationImportOwner | undefined | 'bad' {
+  const owner = raw.importOwner;
+  if (raw.command !== 'import.page.create') return owner === undefined || owner === null ? undefined : 'bad';
+  if (!isRecordValue(owner)) return 'bad';
+  const { runId, stepIndex, planDigest, creationKey, valuesDigest } = owner;
+  if (
+    typeof runId !== 'string' ||
+    !/^[0-9a-f]{24}$/.test(runId) ||
+    raw.actorKey !== `system-import:${runId}` ||
+    typeof stepIndex !== 'number' ||
+    !Number.isSafeInteger(stepIndex) ||
+    stepIndex < 0 ||
+    typeof planDigest !== 'string' ||
+    !/^[0-9a-f]{64}$/.test(planDigest) ||
+    typeof creationKey !== 'string' ||
+    creationKey.length === 0 ||
+    typeof valuesDigest !== 'string' ||
+    !/^[0-9a-f]{64}$/.test(valuesDigest)
+  ) {
+    return 'bad';
+  }
+  return { runId, stepIndex, planDigest, creationKey, valuesDigest };
+}
 
 /**
  * The receipt a raw Page row carries: `null` when the row has none, `'malformed'` when it has one that cannot be
@@ -183,6 +232,7 @@ export function parseCreationReceipt(row: Record<string, unknown>): CreationRece
   const epoch = scope.authorizationEpoch ?? null;
   const lastFencedBy = nullableId(raw.lastFencedBy);
   const users = raw.initialGrantedUsers ?? [];
+  const importOwner = parseImportOwner(raw);
   if (
     !isId(raw.creationId) ||
     typeof raw.actorKey !== 'string' ||
@@ -205,6 +255,7 @@ export function parseCreationReceipt(row: Record<string, unknown>): CreationRece
     headRevision === 'bad' ||
     manifestDigest === 'bad' ||
     lastFencedBy === 'bad' ||
+    importOwner === 'bad' ||
     (epoch !== null && typeof epoch !== 'number')
   ) {
     return 'malformed';
@@ -230,5 +281,6 @@ export function parseCreationReceipt(row: Record<string, unknown>): CreationRece
     },
     state: raw.state as CreationReceiptState,
     lastFencedBy,
+    ...(importOwner ? { importOwner } : {}),
   };
 }

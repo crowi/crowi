@@ -1,9 +1,14 @@
-import type { AccessChangeCommand } from '@crowi/api-contract';
 import { randomBytes } from 'node:crypto';
+import type { AccessChangeCommand } from '@crowi/api-contract';
 import { Types } from 'mongoose';
 import { ROLE_SYNC_PROVIDER_NAME } from 'src/auth/external-roles';
 import type Crowi from 'src/crowi';
-import { type AuthorizationAuditKind, appendAuthorizationAuditEvent } from 'src/models/authorization-audit-event';
+import {
+  type AuthorizationAuditEventEntry,
+  type AuthorizationAuditKind,
+  appendAuthorizationAuditEvent,
+  readAuthorizationAuditEventByOperationId,
+} from 'src/models/authorization-audit-event';
 import { type AuthorizationAuditProposal, isAuthorizationAuditProposal } from 'src/models/authorization-audit-proposal';
 import { AuthorizationModelValidationError, canonicalJson, isRecord, SnapshotIntegrityError, sha256Hex } from 'src/models/authorization-model-support';
 import {
@@ -49,9 +54,29 @@ import {
   reconcileActorRelations,
   replayRoleRemoval,
 } from 'src/models/user-authorization-state';
+import {
+  assertLiveImportStep,
+  IMPORT_ACTOR_KEY_PREFIX,
+  IMPORT_MEMBERSHIP_ADD_COMMAND,
+  IMPORT_ROLE_CREATE_COMMAND,
+  type ImportIntentContext,
+  type ImportStepContext,
+  importIntentContextOf,
+  isImportOperation,
+  matchesImportOperation,
+  SYSTEM_IMPORT_AUDIT_DETAIL,
+} from 'src/service/import/authority';
+import type { PlannedMembership, PlannedRole } from 'src/service/import/people-roles';
 import { readRequestAuthority } from '../page-authorization-evaluator';
+import { runPlanValidationGate, wrapResumerWithPlanSettlement } from './access-change-execution';
 import { readRoleMappingConfirmationFacts } from './admin-role-reads';
-import type { AuditAppender, AuthorizationOperationPorts, DurableIntentEvidence, DurableIntentEvidenceInspector } from './authorization-operation-types';
+import type {
+  AuditAppender,
+  AuthorizationOperationPorts,
+  DurableIntentEvidence,
+  DurableIntentEvidenceInspector,
+  InvalidationPublisher,
+} from './authorization-operation-types';
 import {
   type AuthorizationOperationDispatcher,
   type AuthorizationOperationResumer,
@@ -81,7 +106,6 @@ import {
   settleOperationFromEvidence,
 } from './authorization-operations';
 import { createClaimChangeResumer, createVisibilityResumer } from './mutation-operations';
-import { runPlanValidationGate, wrapResumerWithPlanSettlement } from './access-change-execution';
 import { registerPageAccessOperationResumers } from './operation-registration';
 import {
   type CanonicalBindingDigest,
@@ -119,7 +143,8 @@ export type SuccessKind = 'applied' | 'applied-then-superseded';
 /** What one admin operation's audit row will say. Server-built before begin, stored in the intent, never taken from a client. */
 export type AdminAuditDescriptor = {
   at: string;
-  actorId: string;
+  /** `null` only on a data import's `system-import` row. */
+  actorId: string | null;
   kind: AuthorizationAuditKind;
   target: { roleId?: string; userId?: string; policyId?: string; pageId?: string; provider?: string };
   outcome: 'succeeded';
@@ -145,6 +170,15 @@ const DETAIL_CODE = /^[a-z0-9-]{1,64}$/;
 const CONFIRMATION_DIGEST = /^[0-9a-f]{64}$/;
 export const EXTERNAL_KEY_PROVIDER = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const EXTERNAL_SYNC_DETAIL_PREFIX = 'external-sync-';
+
+/** A null actor is the data import's alone: `system-import`, on a Role creation, a membership addition or a Page. */
+const isImportAuditActor = (audit: Record<string, unknown>): boolean =>
+  audit.actorId === null &&
+  audit.detail === SYSTEM_IMPORT_AUDIT_DETAIL &&
+  (audit.kind === 'role.create' || audit.kind === 'membership.add' || audit.kind === 'page.import');
+
+const hasAuditActor = (audit: Record<string, unknown>): boolean =>
+  isImportAuditActor(audit) || (isLowercaseObjectIdHex(audit.actorId) && audit.detail !== SYSTEM_IMPORT_AUDIT_DETAIL);
 
 const isExternalKeyAction = (action: unknown): action is ExternalKeyAction =>
   action === 'external-key.set' || action === 'external-key.unset' || action === 'external-key.label';
@@ -192,7 +226,8 @@ export function validateAdminAuditDescriptor(kind: AdminOperationKind, intent: u
   if (!expected) return null;
   const allowedKeys = new Set(['at', 'actorId', 'kind', 'target', 'outcome', 'detail', 'proposal']);
   if (Object.keys(audit).some((key) => !allowedKeys.has(key))) return null;
-  if (!isCanonicalIso(audit.at) || !isLowercaseObjectIdHex(audit.actorId)) return null;
+  if (!isCanonicalIso(audit.at) || !hasAuditActor(audit)) return null;
+  if (audit.actorId === null && !('importContext' in intent)) return null;
   if (audit.kind !== AUDIT_KIND_OF[expected.action] || audit.outcome !== 'succeeded') return null;
   if (audit.detail !== undefined && (typeof audit.detail !== 'string' || !DETAIL_CODE.test(audit.detail))) return null;
   if (audit.proposal !== undefined && !isAuthorizationAuditProposal(audit.proposal)) return null;
@@ -210,8 +245,8 @@ const LINK_AUDIT_KINDS: readonly AuthorizationAuditKind[] = ['link-claim.add', '
 /** Whether a stored descriptor is well formed on its own (the appender has no intent to compare it with). */
 function isWellFormedDescriptor(audit: unknown): audit is AdminAuditDescriptor {
   if (!isRecord(audit)) return false;
-  if (!isCanonicalIso(audit.at) || !isLowercaseObjectIdHex(audit.actorId) || audit.outcome !== 'succeeded') return false;
-  if (![...Object.values(AUDIT_KIND_OF), ...LINK_AUDIT_KINDS].includes(audit.kind as AuthorizationAuditKind)) return false;
+  if (!isCanonicalIso(audit.at) || !hasAuditActor(audit) || audit.outcome !== 'succeeded') return false;
+  if (![...Object.values(AUDIT_KIND_OF), ...LINK_AUDIT_KINDS, 'page.import'].includes(audit.kind as AuthorizationAuditKind)) return false;
   if (audit.detail !== undefined && (typeof audit.detail !== 'string' || !DETAIL_CODE.test(audit.detail))) return false;
   if (audit.proposal !== undefined && !isAuthorizationAuditProposal(audit.proposal)) return false;
   if (!isRecord(audit.target)) return false;
@@ -225,34 +260,56 @@ function isWellFormedDescriptor(audit: unknown): audit is AdminAuditDescriptor {
   return true;
 }
 
+/** A stored row's target with its ids as hex strings, the form an expected target is written in. */
+export const auditTargetStrings = (target: AuthorizationAuditEventEntry['target']): Record<string, string> =>
+  Object.fromEntries(Object.entries(target).map(([key, value]) => [key, typeof value === 'string' ? value : value.toHexString()]));
+
 /**
  * The production audit port for the four kinds: it writes the operation's stored descriptor as the
  * administrators-only audit row, keyed by the operation id. A malformed descriptor is refused, so the
- * obligation stays pending instead of writing a row that says something else.
+ * obligation stays pending instead of writing a row that says something else. A null actor is accepted only
+ * by the appender holding the data import's step, which also confirms the stored row is that very one.
  */
-export function createAdminAuditAppender(): AuditAppender {
+export function createAdminAuditAppender(importStep?: ImportStepContext): AuditAppender {
   return async (crowi, payload) => {
     if (!isRecord(payload) || typeof payload.operationId !== 'string' || !isLowercaseObjectIdHex(payload.operationId)) {
       throw new AuthorizationModelValidationError('admin-operations', 'audit payload');
     }
     const audit = payload.audit;
     if (!isWellFormedDescriptor(audit)) throw new AuthorizationModelValidationError('admin-operations', 'audit descriptor');
+    if (audit.actorId === null && !importStep) throw new AuthorizationModelValidationError('admin-operations', 'audit actor');
     const target: { roleId?: Types.ObjectId; userId?: Types.ObjectId; policyId?: Types.ObjectId; pageId?: Types.ObjectId; provider?: string } = {};
     if (audit.target.roleId) target.roleId = new Types.ObjectId(audit.target.roleId);
     if (audit.target.userId) target.userId = new Types.ObjectId(audit.target.userId);
     if (audit.target.policyId) target.policyId = new Types.ObjectId(audit.target.policyId);
     if (audit.target.pageId) target.pageId = new Types.ObjectId(audit.target.pageId);
     if (audit.target.provider) target.provider = audit.target.provider;
-    await appendAuthorizationAuditEvent(crowi, {
-      operationId: payload.operationId,
-      at: new Date(audit.at),
-      actorId: new Types.ObjectId(audit.actorId),
-      kind: audit.kind,
-      target,
-      outcome: audit.outcome,
-      ...(audit.detail ? { detail: audit.detail } : {}),
-      ...(audit.proposal ? { proposal: audit.proposal } : {}),
-    });
+    await appendAuthorizationAuditEvent(
+      crowi,
+      {
+        operationId: payload.operationId,
+        at: new Date(audit.at),
+        actorId: audit.actorId === null ? null : new Types.ObjectId(audit.actorId),
+        kind: audit.kind,
+        target,
+        outcome: audit.outcome,
+        ...(audit.detail ? { detail: audit.detail } : {}),
+        ...(audit.proposal ? { proposal: audit.proposal } : {}),
+      },
+      importStep,
+    );
+    if (audit.actorId !== null) return;
+    // `existing` alone does not prove the row says what this step says.
+    const stored = await readAuthorizationAuditEventByOperationId(crowi, payload.operationId);
+    const matches =
+      stored !== null &&
+      stored.actorId === null &&
+      stored.at.toISOString() === audit.at &&
+      stored.kind === audit.kind &&
+      stored.outcome === audit.outcome &&
+      stored.detail === audit.detail &&
+      canonicalJson(auditTargetStrings(stored.target)) === canonicalJson(audit.target);
+    if (!matches) throw new AuthorizationModelValidationError('admin-operations', 'audit mismatch');
   };
 }
 
@@ -338,7 +395,7 @@ type ExternalKeyCommand =
   | { action: 'external-key.label'; roleId: Types.ObjectId; pair: ExternalKeyPair; label: string | null };
 
 type RoleWriteIntent =
-  | { action: 'create'; roleId: Types.ObjectId; values: RoleWriteValues & { displayName: string } }
+  | { action: 'create'; roleId: Types.ObjectId; values: RoleWriteValues & { displayName: string }; stateRevision?: Types.ObjectId; createdAt?: Date }
   | { action: 'update'; roleId: Types.ObjectId; expectedNormalizedName?: string; expectedStateRevision?: Types.ObjectId | null; values: RoleWriteValues }
   | ExternalKeyCommand;
 
@@ -391,7 +448,10 @@ function readRoleWriteIntent(intent: unknown): RoleWriteIntent | null {
   if (write.action === 'create') {
     const values = readValues(write.values);
     if (!values || typeof values.displayName !== 'string') return null;
-    return { action: 'create', roleId, values: { ...values, displayName: values.displayName } };
+    const create = { action: 'create' as const, roleId, values: { ...values, displayName: values.displayName } };
+    if (intent.importContext === undefined) return create;
+    if (!isLowercaseObjectIdHex(write.stateRevision) || !isCanonicalIso(write.createdAt)) return null;
+    return { ...create, stateRevision: new Types.ObjectId(write.stateRevision), createdAt: new Date(write.createdAt) };
   }
   if (write.action === 'update') {
     const values = readValues(write.values);
@@ -899,7 +959,8 @@ async function executeRoleWrite(exec: Exec): Promise<ExecOutcome> {
       if (!(await markApplied(exec))) return { kind: 'lease-lost' };
       return finishRoleWrite(exec, write, applied.result);
     }
-    const code = ROLE_WRITE_FAILURE[applied.kind];
+    // An import's plan is judged against the reserved name too, so it is recorded as that and not as a validation error.
+    const code = exec.context.importStep && applied.kind === 'reserved-name' ? 'role-reserved' : ROLE_WRITE_FAILURE[applied.kind];
     return code ? fail(exec, code) : { kind: 'pending' };
   }
 
@@ -1129,14 +1190,21 @@ function snapshotResult(exec: Exec, membership: MembershipIntent, success: Succe
  */
 async function materializeAndFinish(exec: Exec, membership: MembershipIntent, accepted: AcceptedActorCas): Promise<ExecOutcome> {
   const crowi = exec.handle.crowi;
+  const importStep = exec.context.importStep;
   const written =
     membership.action === 'add'
-      ? await addRoleMembership(crowi, { roleId: membership.roleId, accepted })
+      ? await addRoleMembership(crowi, {
+          roleId: membership.roleId,
+          accepted,
+          ...(importStep ? { createdAt: importExecutionAt(importStep) } : {}),
+        })
       : await removeRoleMembership(crowi, { roleId: membership.roleId, accepted });
   if (written.kind === 'rejected') return { kind: 'pending' };
   if (accepted.kind !== 'roleIds') return { kind: 'pending' };
   // Another change that moved the actor past this one may not have written its own relation rows yet.
   if ((await readUserAuthorizationState(crowi, membership.userId)).generation !== accepted.generation) {
+    // An import never rebuilds other relation rows: it stops and its step judges what happened.
+    if (importStep) return { kind: 'pending' };
     await reconcileActorRelations(crowi, membership.userId);
   }
   return finish(exec, {
@@ -1184,6 +1252,9 @@ async function membershipPreflight(exec: Exec, membership: MembershipIntent): Pr
   if (refusal) return fail(exec, refusal.code, refusal.details);
   const actor = await readUserAuthorizationState(crowi, membership.userId);
   if (actor.generation !== membership.expectedGeneration) return fail(exec, 'actor-generation-stale');
+  if (exec.context.importStep && membership.expectedRoleIds && sortedUniqueHex(actor.roleIds).join() !== sortedUniqueHex(membership.expectedRoleIds).join()) {
+    return fail(exec, 'actor-generation-stale');
+  }
   const isMember = actor.roleIds.some((id) => id.equals(membership.roleId));
   if (membership.action === 'add' && isMember) return fail(exec, 'already-a-member');
   if (membership.action === 'remove' && !isMember) return fail(exec, 'not-a-member');
@@ -1199,7 +1270,7 @@ async function executeMembership(exec: Exec): Promise<ExecOutcome> {
 
   const evidence = await initialEvidence(exec);
   if (evidence.kind === 'indeterminate') return flagForRecovery(exec, evidence.code);
-  if (evidence.kind === 'applied-superseded') return finishSuperseded(exec, membership);
+  if (evidence.kind === 'applied-superseded') return exec.context.importStep ? { kind: 'pending' } : finishSuperseded(exec, membership);
   if (evidence.kind === 'applied-current') {
     // The same step replayed from this operation's own receipt: the capability it minted, without a new write.
     const replay =
@@ -1218,7 +1289,7 @@ async function executeMembership(exec: Exec): Promise<ExecOutcome> {
             expectedGeneration: membership.expectedGeneration,
           });
     if (replay.kind === 'accepted') return materializeAndFinish(exec, membership, replay.accepted);
-    return finishSuperseded(exec, membership);
+    return exec.context.importStep ? { kind: 'pending' } : finishSuperseded(exec, membership);
   }
 
   // Nothing of this operation has applied, so a resumed one is validated exactly like a new one: a holder that
@@ -1238,9 +1309,11 @@ async function executeMembership(exec: Exec): Promise<ExecOutcome> {
 
   spend(exec);
   if (!(await leaseHeld(exec))) return { kind: 'lease-lost' };
+  const importStep = exec.context.importStep;
   const step = await runActorStateStep(handle, {
     userId: membership.userId,
     expectedGeneration: membership.expectedGeneration,
+    ...(importStep ? { importStep } : {}),
     cas: () =>
       membership.action === 'add'
         ? compareAndSetRoleIds(crowi, {
@@ -1249,6 +1322,7 @@ async function executeMembership(exec: Exec): Promise<ExecOutcome> {
             userId: membership.userId,
             expectedGeneration: membership.expectedGeneration,
             next: membership.nextRoleIds ?? [],
+            ...(importStep ? { executionAt: importExecutionAt(importStep) } : {}),
           })
         : compareAndSetRoleIds(crowi, {
             kind: 'remove',
@@ -1361,6 +1435,10 @@ async function executeHeld(
   context: DispatchContext,
   permit: FreshStartPermit | null,
 ): Promise<ExecOutcome> {
+  // An import operation advances only under the live step it was accepted for; anyone else leaves it pending untouched.
+  if (isImportOperation(operation) && !(context.importStep && matchesImportOperation(context.importStep, operation))) {
+    return { kind: 'pending' };
+  }
   const parsed = readAdminIntent(kind, operation);
   if (!parsed.ok) {
     const failed = await failAuthorizationOperationInvalidIntent(crowi, operation, token, parsed.code);
@@ -1770,6 +1848,120 @@ export async function runRootPolicyEdit(crowi: Crowi, context: AdminOperationCon
   });
   if (retires && outcome.kind === 'succeeded') await retireDisabledLinkClaimsUnder(crowi, { policyId: root._id, actorId: context.actorId });
   return outcome;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Data import
+// ---------------------------------------------------------------------------------------------
+
+const importExecutionAt = (context: ImportStepContext): Date => new Date(assertLiveImportStep(context).session.executionAt);
+
+/** No api replica or client is running during an import, so publishing only checks that the target is this step's own. */
+const importInvalidationPublisher =
+  (step: Extract<PlannedRole, { kind: 'role.create' }> | PlannedMembership): InvalidationPublisher =>
+  async (_crowi, target) => {
+    const expected =
+      isRecord(target) &&
+      (step.kind === 'role.create' ? target.kind === 'role' && target.roleId === step.roleId : target.kind === 'actor' && target.userId === step.userId);
+    if (!expected) throw new AuthorizationModelValidationError('admin-operations', 'import invalidation target');
+  };
+
+/** The command, fingerprint input and intent one planned step is accepted under: the plan's values only. */
+export function buildImportAdminRequest(step: Extract<PlannedRole, { kind: 'role.create' }> | PlannedMembership, importContext: ImportIntentContext) {
+  const audit = (kind: AuthorizationAuditKind, target: AdminAuditDescriptor['target']): AdminAuditDescriptor => ({
+    at: importContext.executionAt,
+    actorId: null,
+    kind,
+    target,
+    outcome: 'succeeded',
+    detail: SYSTEM_IMPORT_AUDIT_DETAIL,
+  });
+  if (step.kind === 'role.create') {
+    const values = { displayName: step.displayName, description: step.description, color: step.color, order: step.order };
+    return {
+      step,
+      kind: 'role-write' as const,
+      command: IMPORT_ROLE_CREATE_COMMAND,
+      request: {
+        importContext,
+        roleId: step.roleId,
+        stateRevision: step.stateRevision,
+        createdAt: importContext.executionAt,
+        values,
+        normalizedName: step.normalizedName,
+      },
+      intent: {
+        importContext,
+        roleWrite: { action: 'create', roleId: step.roleId, values, stateRevision: step.stateRevision, createdAt: importContext.executionAt },
+        audit: audit('role.create', { roleId: step.roleId }),
+        invalidation: { kind: 'role', roleId: step.roleId },
+      },
+    };
+  }
+  return {
+    step,
+    kind: 'membership-change' as const,
+    command: IMPORT_MEMBERSHIP_ADD_COMMAND,
+    request: { importContext, userId: step.userId, roleId: step.roleId, before: step.before, after: step.after, relationBefore: step.relationBefore },
+    intent: {
+      importContext,
+      membership: {
+        action: 'add',
+        userId: step.userId,
+        roleId: step.roleId,
+        expectedGeneration: step.before.generation,
+        nextRoleIds: [...step.after.roleIds],
+        expectedRoleIds: [...step.before.roleIds],
+      },
+      audit: audit('membership.add', { roleId: step.roleId, userId: step.userId }),
+      invalidation: { kind: 'actor', userId: step.userId },
+    },
+  };
+}
+
+/**
+ * Accept or resume the current import step's operation and drive it once. The intent, the idempotency key and the
+ * operation id come from the accepted plan, so a resend after a crash reaches the same operation; its state is judged
+ * by the caller from the store, not from this answer.
+ */
+export async function startImportAdminOperation(crowi: Crowi, context: ImportStepContext): Promise<'ran' | 'busy' | 'conflict'> {
+  const info = assertLiveImportStep(context);
+  const planned = info.step;
+  if (planned.kind !== 'role.create' && planned.kind !== 'membership.add') throw new AuthorizationModelValidationError('admin-operations', 'import step kind');
+  const { kind, step, command, request, intent } = buildImportAdminRequest(planned, importIntentContextOf(info));
+  const begun = await beginAuthorizationOperation(crowi, {
+    kind,
+    actorKey: `${IMPORT_ACTOR_KEY_PREFIX}${info.session.runId}`,
+    command,
+    idempotencyKey: step.idempotencyKey,
+    requestFingerprint: adminRequestFingerprint(command, request),
+    intent,
+    owner: newOwner(),
+    importStep: { context, operationId: new Types.ObjectId(step.operationId), createdAt: new Date(info.session.executionAt) },
+  });
+  switch (begun.kind) {
+    case 'invalid-envelope':
+    case 'idempotency-conflict':
+      return 'conflict';
+    case 'busy':
+      return 'busy';
+    case 'replay':
+      return 'ran';
+    case 'created':
+    case 'resume': {
+      const dispatchContext: DispatchContext = {
+        ports: {
+          ...createDefaultAuthorizationPorts(),
+          auditAppender: createAdminAuditAppender(context),
+          invalidationPublisher: importInvalidationPublisher(step),
+        },
+        portNotRegistered: () => undefined,
+        importStep: context,
+      };
+      await executeHeld(kind, crowi, begun.operation, begun.token, dispatchContext, begun.kind === 'created' ? begun.freshStartPermit : null);
+      return 'ran';
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------------------------

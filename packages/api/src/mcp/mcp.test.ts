@@ -186,6 +186,42 @@ describe('MCP server (/api/mcp)', () => {
     }
   });
 
+  it('shows an unknown revision date as `Date unknown`, keeping the raw values and the fenced body', async () => {
+    // A caller of its own, for the same rate limit as above.
+    const dateUser = await createTestUser({ name: 'MCP Date', username: 'mcpDate', email: 'mcp-date@example.com' });
+    const reader = await patToken(dateUser, ['pages:read']);
+    const current = (await crowi.model('Page').findById(pageId).lean())?.revision as Types.ObjectId;
+    const revisions = crowi.model('Revision').collection;
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const res = await callMcp(reader, { jsonrpc: '2.0', id: 90, method: 'tools/call', params: { name, arguments: args } });
+      return parseRpc(res).result as { content: Array<{ text: string }>; structuredContent: Record<string, any> };
+    };
+    try {
+      const known = await call('crowi_get_page', { page_id: pageId });
+      expect(known.content).toHaveLength(1);
+      expect(known.structuredContent).not.toHaveProperty('dateKnown');
+
+      await revisions.updateOne({ _id: current }, { $set: { dateKnown: false } });
+      const history = await call('crowi_get_page_history', { page_id: pageId });
+      expect(history.content[0].text).toContain(`- ${String(current)} @ Date unknown`);
+      expect(history.structuredContent.revisions[0]).toMatchObject({ _id: String(current), dateKnown: false, createdAt: expect.any(String) });
+
+      for (const [name, args] of [
+        ['crowi_get_revision', { id: String(current) }],
+        ['crowi_get_page', { page_id: pageId }],
+      ] as const) {
+        const result = await call(name, args);
+        expect(result.content.map((block) => block.text).slice(1)).toEqual(['Date unknown']);
+        expect(result.content[0].text).not.toContain('Date unknown');
+        expect(result.content[0].text).toContain(`\n${pageBody}\n</untrusted-data`);
+        expect(result.structuredContent).toMatchObject({ dateKnown: false, createdAt: expect.any(String), body: pageBody });
+      }
+    } finally {
+      await revisions.updateOne({ _id: current }, { $unset: { dateKnown: '' } });
+      await crowi.model('User').deleteMany({ email: 'mcp-date@example.com' });
+    }
+  });
+
   it('serves the PAT of a two-factor account without asking for a second factor', async () => {
     await enrollTotpForTest(crowi, user._id);
     try {

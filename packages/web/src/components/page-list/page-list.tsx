@@ -242,7 +242,12 @@ export function PageList({ initialParams = {}, variant = 'default', disableCreat
         <div>
           {isStalePortalRevision && portalPage.revision?._id && (
             <div className="mb-6">
-              <StaleRevisionBanner pagePath={portalPage.path} pageId={portalPage._id} revisionId={portalPage.revision._id} />
+              <StaleRevisionBanner
+                pagePath={portalPage.path}
+                pageId={portalPage._id}
+                revisionId={portalPage.revision._id}
+                dateKnown={portalPage.revision.dateKnown}
+              />
             </div>
           )}
           <PortalHeader page={portalPage} onEdit={canEditPortalBody ? () => router.push(`/_edit?page_id=${encodeURIComponent(portalPage._id)}`) : undefined} />

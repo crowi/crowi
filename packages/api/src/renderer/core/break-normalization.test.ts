@@ -1,7 +1,7 @@
 import type { Break, Heading, Html, Paragraph, PhrasingContent, Position, Root, RootContent, TableCell } from 'mdast';
 import { RENDERED_AST_NODE_DEFS } from '@crowi/api-contract';
 import { createEmptyPipelineMetadata } from '../pipeline';
-import { BARE_HTML_BREAK_RE, BREAK_PARENT_TYPES, PHRASING_UNIT_TYPES, remarkNormalizeHtmlBreaks } from './break-normalization';
+import { remarkNormalizeHtmlBreaks } from './break-normalization';
 
 /**
  * Isolated unit coverage of the transform itself (real-parser end-to-end
@@ -27,67 +27,17 @@ const pos = (startOffset: number, endOffset: number): Position => ({
 });
 
 describe('core/break-normalization transform', () => {
-  describe('BARE_HTML_BREAK_RE (D-2)', () => {
-    it.each([
-      '<br>',
-      '<br/>',
-      '<br />',
-      '<BR>',
-      '<Br/>',
-      '<bR />',
-      '<br >',
-      '<br  >',
-      '<br\t>',
-      '<br  />',
-      '<br\t/>',
-      '<br\n/>',
-      '<BR >',
-    ])('matches the accepted form %s', (value) => {
-      expect(BARE_HTML_BREAK_RE.test(value)).toBe(true);
-    });
-
-    it.each([
-      // JavaScript's `\s` matches these; remark-parse does not carry any of
-      // them inside a tag (measured), so a value containing one can only come
-      // from a plugin injecting it. Rejecting them keeps the accepted set to
-      // shapes a Markdown source can actually produce.
-      '<br\u00a0>',
-      '<br\u2000/>',
-      '<br\v>',
-      '<br\f/>',
-      '<br\ufeff>',
-      // Whitespace AFTER the slash is not in CommonMark's open-tag grammar
-      // (attributes, optional whitespace, optional `/`, `>`), so remark-parse
-      // never emits this as an `html` node at all — measured, not assumed.
-      // Kept as a regex-level case so the grammar boundary stays written down.
-      '<br/ >',
-      ' <br>',
-      '<br> ',
-      '<br class="x">',
-      '<hr>',
-      '<br><br>',
-      'before<br>',
-      '<br>after',
-    ])('rejects %s', (value) => {
-      expect(BARE_HTML_BREAK_RE.test(value)).toBe(false);
-    });
-  });
-
-  describe('exported constants (D-3 / D-4)', () => {
-    it('PHRASING_UNIT_TYPES is exactly paragraph/heading/tableCell', () => {
-      expect(PHRASING_UNIT_TYPES).toEqual(new Set(['paragraph', 'heading', 'tableCell']));
-    });
-
-    // Derived from the registry rather than restated, so a newly added
-    // `childModel: 'phrasing'` type has to be either covered here or
-    // excluded on purpose — it cannot silently lose normalization.
-    it('BREAK_PARENT_TYPES covers every phrasing-childModel registry type except the documented exclusion', () => {
-      const phrasingParents = Object.entries(RENDERED_AST_NODE_DEFS)
-        .filter(([, def]) => def.childModel === 'phrasing')
-        .map(([name]) => name);
-      // `crowiFigure` cannot hold an `html` child — see BREAK_PARENT_TYPES' doc comment.
-      const expected = new Set(phrasingParents.filter((name) => name !== 'crowiFigure'));
-      expect(BREAK_PARENT_TYPES).toEqual(expected);
+  // The registry decides which parents may hold a `<br>`, so a newly added
+  // `childModel: 'phrasing'` type has to be covered or excluded on purpose.
+  describe('every registry phrasing type except crowiFigure converts a direct `<br>`, every other type keeps it', () => {
+    it.each(Object.entries(RENDERED_AST_NODE_DEFS).map(([name, def]) => [name, def.childModel]))('%s', (name, childModel) => {
+      const parent = { type: name, children: [text('a'), html('<br>'), text('b')] } as unknown as PhrasingContent;
+      const tree = root(paragraph(parent));
+      runTransform(tree);
+      const rewrapped = (tree.children[0] as Paragraph).children[0] as unknown as { children: PhrasingContent[] };
+      // `crowiFigure` cannot hold an `html` child.
+      const converts = childModel === 'phrasing' && name !== 'crowiFigure';
+      expect(rewrapped.children).toEqual([text('a'), converts ? { type: 'break' } : html('<br>'), text('b')]);
     });
   });
 

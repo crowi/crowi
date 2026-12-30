@@ -36,6 +36,7 @@ const toRevisionMetaResponse = (row: RevisionListRow): RevisionMetaJson => ({
   ...(row.contributors !== undefined ? { contributors: row.contributors.map(toNormalizedPageUser) } : {}),
   ...(row.editVia !== undefined ? { editVia: row.editVia } : {}),
   createdAt: toISOStringOrNull(row.createdAt) ?? new Date(0).toISOString(),
+  ...(row.dateKnown === false ? { dateKnown: false as const } : {}),
   contentType: row.contentType ?? 'markdown',
 });
 

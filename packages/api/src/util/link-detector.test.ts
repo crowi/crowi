@@ -1,4 +1,4 @@
-import LinkDetector, { stripFragmentAndQuery } from 'src/util/link-detector';
+import LinkDetector, { getLinkDetectorSettings, searchLinkCandidates, stripFragmentAndQuery } from 'src/util/link-detector';
 import { crowi } from 'src/test/setup';
 
 describe('Url test', () => {
@@ -209,5 +209,76 @@ describe('Url test', () => {
     const results = linkDetector.search('[a](/a b)');
 
     expect(results.paths).not.toContain('/a b');
+  });
+
+  describe('searchLinkCandidates and the factory agree on the same settings', () => {
+    const ID = '58842b9ccf3556baedce2762';
+    const text = [
+      'https://wiki.example.com:443/explicit-port',
+      'https://wiki.example.com/no-port',
+      'https://base.example.com/from-base#frag',
+      'https://base.example.com/query?a=1',
+      `https://base.example.com/${ID}`,
+      'https://base.example.com.evil.test/prefix',
+      'https://base.example.com/bad%',
+      'http://localhost:4302/loopback',
+      '[rel](/relative) </angle b#frag> [/bare]',
+    ].join('\n');
+
+    const relativePaths = ['/angle b', '/bare', '/relative'];
+
+    const withEnv = (env: Record<'CLIENT_URL' | 'NODE_ENV', string>, run: () => void) => {
+      const prev = { CLIENT_URL: process.env.CLIENT_URL, NODE_ENV: process.env.NODE_ENV };
+      Object.assign(process.env, env);
+      try {
+        run();
+      } finally {
+        for (const [key, value] of Object.entries(prev)) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+        }
+      }
+    };
+
+    it.each([
+      { nodeEnv: 'development', base: 'https://base.example.com/', client: 'https://wiki.example.com:443//', includeLoopback: true },
+      { nodeEnv: 'production', base: 'https://base.example.com/', client: 'https://wiki.example.com:443//', includeLoopback: false },
+      { nodeEnv: 'production', base: 'https://wiki.example.com:443', client: 'https://base.example.com', includeLoopback: false },
+      { nodeEnv: 'production', base: 'https://base.example.com', client: 'https://base.example.com/', includeLoopback: false },
+      { nodeEnv: 'production', base: '', client: '', includeLoopback: false },
+    ])('NODE_ENV=$nodeEnv base=$base client=$client', ({ nodeEnv, base, client, includeLoopback }) => {
+      withEnv({ NODE_ENV: nodeEnv, CLIENT_URL: client }, () => {
+        const fakeCrowi = { getBaseUrl: () => base || null } as unknown as Parameters<typeof LinkDetector>[0];
+        const settings = getLinkDetectorSettings(fakeCrowi);
+        const expectedOrigins = [...new Set([base, client].map((origin) => origin.replace(/\/+$/, '')).filter(Boolean))];
+
+        expect(settings).toEqual({ origins: expectedOrigins, includeLoopback });
+        expect(LinkDetector(fakeCrowi).getAppOrigins()).toEqual(expectedOrigins);
+        expect(searchLinkCandidates(text, settings.origins, settings.includeLoopback)).toEqual(LinkDetector(fakeCrowi).search(text));
+      });
+    });
+
+    it('uses the given origins verbatim, without reading the environment', () => {
+      withEnv({ NODE_ENV: 'development', CLIENT_URL: 'https://wiki.example.com' }, () => {
+        const result = searchLinkCandidates(text, ['https://base.example.com'], false);
+
+        expect(result.objectIds).toEqual([ID]);
+        // The origin also matches as a prefix of the look-alike host, which yields an empty path.
+        expect(result.paths.sort()).toEqual(['', '/from-base', '/query', ...relativePaths].sort());
+      });
+    });
+
+    it('keeps an explicit default port as written', () => {
+      const result = searchLinkCandidates(text, ['https://wiki.example.com:443'], false);
+
+      expect(result.paths.sort()).toEqual(['/explicit-port', ...relativePaths].sort());
+    });
+
+    it('still finds relative paths when there is no origin to match', () => {
+      const result = searchLinkCandidates(text, [], false);
+
+      expect(result.objectIds).toEqual([]);
+      expect(result.paths.sort()).toEqual([...relativePaths].sort());
+    });
   });
 });

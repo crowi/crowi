@@ -1,4 +1,12 @@
-import { attachmentDisplayDerivativesExitCode, parseOptionalIsoDate, parsePositiveIntOption, parseSearchWorkOptions, rebuildExitCode } from './rebuild';
+import {
+  attachmentDisplayDerivativesExitCode,
+  backlinkRebuildExitCode,
+  parseOptionalIsoDate,
+  parsePositiveIntOption,
+  parseSearchWorkOptions,
+  printOutcome,
+  rebuildExitCode,
+} from './rebuild';
 
 /**
  * Regression coverage for the storage-copy exit-code convention (RFC-0008
@@ -66,6 +74,26 @@ describe('attachmentDisplayDerivativesExitCode', () => {
 
   it('falls through to `rebuildExitCode` (0) when not interrupted and nothing failed', () => {
     expect(attachmentDisplayDerivativesExitCode(interruptedOutcome(false, { failed: 0 }))).toBe(0);
+  });
+});
+
+describe('rebuild backlink result', () => {
+  const stats = { pagesScanned: 3, backlinksWritten: 4, backlinksExpected: 4, orphanRows: 1, interrupted: false };
+
+  it('exits 130 when interrupted and 0 otherwise', () => {
+    expect(backlinkRebuildExitCode({ id: 'backlink', durationMs: 1, interrupted: true, stats })).toBe(130);
+    expect(backlinkRebuildExitCode({ id: 'backlink', durationMs: 1, interrupted: false, stats })).toBe(0);
+  });
+
+  it('prints every count', () => {
+    const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      printOutcome('backlink', { id: 'backlink', durationMs: 1, interrupted: false, stats });
+      const output = log.mock.calls.map(([line]) => line).join('\n');
+      for (const [key, value] of Object.entries(stats)) expect(output).toMatch(new RegExp(`${key}:\\s*${value}`));
+    } finally {
+      log.mockRestore();
+    }
   });
 });
 

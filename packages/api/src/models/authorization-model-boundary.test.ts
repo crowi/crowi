@@ -13,6 +13,7 @@ import {
   AuthorizationReadBudgetExceededError,
 } from './authorization-model-support';
 import * as operationModule from './authorization-operation';
+import * as gateModule from './pointer-operation-gate';
 import * as grantModule from './page-access-grant';
 import * as policyModule from './page-access-policy';
 import * as manifestModule from './page-access-snapshot-manifest';
@@ -230,6 +231,7 @@ describe('authorization model boundary', () => {
   it('exposes readEveryoneRole cursor based readActiveRoles and countRoleMemberships without exposing authority models', () => {
     expect(exportsOf(roleModule)).toEqual(
       [
+        'MAX_ACTIVE_ROLES',
         'RoleHealthError',
         'applyRoleWrite',
         'checkRoleAdminWriteAvailability',
@@ -237,11 +239,15 @@ describe('authorization model boundary', () => {
         'deactivateRole',
         'ensureEveryoneRoleAtBoot',
         'ensureRoleIndexes',
+        'normalizeImportRoleCandidate',
         'normalizeRoleName',
         'preflightRoleDeactivation',
         'readActiveRoles',
         'readAllActiveRoles',
         'readEveryoneRole',
+        'readImportEveryoneHealth',
+        'readImportRoleCreation',
+        'readImportRolePlanFacts',
         'readRoleAdminWriteEvidence',
         'readRoleDeactivationState',
         'releaseRoleAdminReservation',
@@ -254,6 +260,8 @@ describe('authorization model boundary', () => {
       'addRoleMembership',
       'countRoleMemberships',
       'ensureRoleMembershipIndexes',
+      'readImportRoleMembership',
+      'readImportRoleMemberships',
       'readRoleMemberships',
       'reconcileRoleMembershipsForUser',
       'removeRoleMembership',
@@ -281,6 +289,30 @@ describe('authorization model boundary', () => {
       'scanPolicyHeadsForInventory',
       'swapHead',
     ]);
+  });
+
+  it('hands the import step reads out as plain values, never a model', async () => {
+    const user = await makeUser(crowi);
+    const creation = await roleModule.readImportRoleCreation(crowi, { roleId: newId(), normalizedName: 'everyone' });
+    expect(creation).toMatchObject({ row: null, reservedName: true, nameTaken: true });
+    expect(await membershipModule.readImportRoleMembership(crowi, { roleId: newId(), userId: user._id })).toBeNull();
+    const actor = await stateModule.readImportActorState(crowi, user._id);
+    expect(actor).toEqual({ generation: 0, roleIds: [], createdAt: null });
+  });
+
+  it('answers the import plan reads with plain values without writing a row', async () => {
+    const names = ['roles', 'pointeroperationgates', 'pageaccesssnapshotmanifests'];
+    const countRows = () => Promise.all(names.map((name) => mongoose.connection.collection(name).countDocuments()));
+    const before = await countRows();
+
+    const everyone = await roleModule.readImportEveryoneHealth(crowi);
+    expect(typeof everyone).toBe('string');
+    const facts = await roleModule.readImportRolePlanFacts(crowi, { ids: [everyone as string, newId().toHexString()], names: ['everyone', 'nobody'] });
+    expect(facts).toEqual({ occupiedIds: [everyone], occupiedNormalizedNames: ['everyone'], activeCount: expect.any(Number), invalidRoleIds: [] });
+    expect(await gateModule.readImportPointerGate(crowi)).toEqual({ epoch: 0, operationId: null });
+    expect(await manifestModule.readOccupiedImportManifestIds(crowi, [newId()])).toEqual([]);
+
+    expect(await countRows()).toEqual(before);
   });
 
   it('includes the everyone identity role cursor membership count scope policy and principal policy cursor reads in the exact sanctioned surface', () => {
@@ -317,6 +349,7 @@ describe('authorization model boundary', () => {
         'hasRoleMembersPrimary',
         'listClaimedPageIdsPrimary',
         'promotePageLinkClaimSlot',
+        'readImportActorState',
         'readPageLinkClaimSlotPrimary',
         'readRoleIdsCasEvidence',
         'readUserAuthorizationState',
@@ -342,6 +375,7 @@ describe('authorization model boundary', () => {
       'claimSnapshotManifest',
       'completeSnapshotManifest',
       'ensurePageAccessSnapshotManifestIndexes',
+      'readOccupiedImportManifestIds',
       'readSnapshotManifest',
       'readSnapshotManifests',
       'scanSnapshotManifests',

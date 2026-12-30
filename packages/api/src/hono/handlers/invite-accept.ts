@@ -18,6 +18,7 @@ import type Crowi from 'src/crowi';
 import { canIssueTwoFactorChallenge, completeInteractiveAuth } from 'src/service/interactive-auth';
 import { createMailTokenUtil } from 'src/util/mail-token';
 import { mapDuplicateKeyError } from 'src/util/map-duplicate-key-error';
+import { isReservedAccountEmail } from 'src/util/reserved-account-email';
 
 import type { CrowiRouteApp } from '../app';
 
@@ -43,10 +44,11 @@ export const registerInviteAcceptRoutes = (app: CrowiRouteApp, crowi: Crowi) => 
     .openapi(inviteAcceptRoutes.invitePreviewRoute, async (c) => {
       const { token } = c.req.valid('query');
       const payload = mailTokenUtil.verifyMailToken(token, 'invite');
-      if (!payload) {
+      if (!payload || isReservedAccountEmail(payload.email)) {
         return c.json(INVALID_TOKEN_BODY, 401);
       }
       const user = await User.findById(payload.userId);
+      if (user && isReservedAccountEmail(user.email)) return c.json(INVALID_TOKEN_BODY, 401);
       if (!user || user.status !== User.STATUS_INVITED) {
         return c.json(ALREADY_ACCEPTED_BODY, 409);
       }
@@ -58,7 +60,7 @@ export const registerInviteAcceptRoutes = (app: CrowiRouteApp, crowi: Crowi) => 
 
       try {
         const payload = mailTokenUtil.verifyMailToken(token, 'invite');
-        if (!payload) {
+        if (!payload || isReservedAccountEmail(payload.email)) {
           return c.json(INVALID_TOKEN_BODY, 401);
         }
 
@@ -66,6 +68,8 @@ export const registerInviteAcceptRoutes = (app: CrowiRouteApp, crowi: Crowi) => 
         if (!user) {
           return c.json({ error: { code: 'USER_NOT_FOUND' as const, message: 'Invited user no longer exists' } }, 404);
         }
+        // Before the challenge, the marker or the session.
+        if (isReservedAccountEmail(user.email)) return c.json(INVALID_TOKEN_BODY, 401);
         if (user.status !== User.STATUS_INVITED) {
           return c.json(ALREADY_ACCEPTED_BODY, 409);
         }

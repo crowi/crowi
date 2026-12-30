@@ -4,7 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { UPLOAD_ALLOWED_MIME } from '@crowi/api-contract';
 import { Types } from 'mongoose';
-import { captureQueries } from 'src/test/authorization-fixtures';
+import type { AttachmentPlan } from 'src/service/import/plan-types';
+import { captureQueries, collectionOf } from 'src/test/authorization-fixtures';
+import { TestImportRun, testAttachmentEntry, testBundle, writeTestBlob } from 'src/test/import-fixtures';
 import { app, crowi, uploadRoot } from 'src/test/setup';
 import {
   bearerAuthHeaders as authHeaders,
@@ -316,6 +318,9 @@ describe('Routes /api attachments (Hono)', () => {
       return rev._id.toString() as string;
     };
 
+    const markRevision = (id: string, fields: Record<string, unknown>) =>
+      crowi.model('Revision').collection.updateOne({ _id: new Types.ObjectId(id) }, { $set: fields });
+
     const usageOf = async (pageId: string) => {
       const res = await request(app).get(`/api/pages/${pageId}/attachments/usage`).set(authHeaders(accessToken));
       expect(res.status).toBe(200);
@@ -341,9 +346,13 @@ describe('Routes /api attachments (Hono)', () => {
     describe('returns 404 when the user has no grant on the page', () => {
       it('P-1 のmetadata / usage / raw・original・download streamの認可と応答維持', async () => {
         const page = await createPageViaApi(accessToken, `${PATH_PREFIX}usage-private`, '# secret', 4 /* GRANT_OWNER */);
+        await addPastRevision(page._id, `${PATH_PREFIX}usage-private`, '# older', new Date(Date.now() - 60_000)).then((id) =>
+          markRevision(id, { dateKnown: false }),
+        );
         const res = await request(app).get(`/api/pages/${page._id}/attachments/usage`).set(authHeaders(otherAccessToken));
         expect(res.status).toBe(404);
         expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
+        expect(JSON.stringify(res.body)).not.toContain('dateKnown');
       });
     });
 
@@ -390,6 +399,28 @@ describe('Routes /api attachments (Hono)', () => {
       expect(entry).toBeDefined();
       // Newest-first ordering from the handler's sort.
       expect(entry?.referencingRevisions.map((r) => r.revisionId)).toEqual([newer, older]);
+    });
+
+    it('orders referencing revisions by record number, keeps the current one by the pointer and carries an unknown date', async () => {
+      const path = `${PATH_PREFIX}usage-record-order`;
+      const page = await createPageViaApi(accessToken, path, '# placeholder');
+      const pastOnly = await uploadTo(page._id);
+      const currentOnly = await uploadTo(page._id);
+      await setLatestBody(page._id, `# latest\n\n![p](/files/${currentOnly})\n`);
+      const currentRevisionId = String((await crowi.model('Page').findById(page._id).lean())?.revision);
+      const lower = await addPastRevision(page._id, path, `![p](/files/${pastOnly})`, new Date(Date.now() - 60_000));
+      const higher = await addPastRevision(page._id, path, `![p](/files/${pastOnly})`, new Date(Date.now() - 120_000));
+      await markRevision(lower, { historySequence: 2 });
+      await markRevision(higher, { historySequence: 3, dateKnown: false });
+      await markRevision(currentRevisionId, { historySequence: 4, createdAt: new Date(Date.now() - 180_000) });
+
+      const usage = await usageOf(page._id);
+
+      expect(usage.latest.map((a) => a._id)).toEqual([currentOnly]);
+      const refs = usage.past.find((p) => p.attachment._id === pastOnly)?.referencingRevisions;
+      expect(refs?.map((r) => r.revisionId)).toEqual([higher, lower]);
+      expect(refs?.[0]).toMatchObject({ dateKnown: false });
+      expect(refs?.[1]).not.toHaveProperty('dateKnown');
     });
 
     it('puts an orphan attachment (referenced by no revision) in the past group with empty referencingRevisions', async () => {
@@ -2347,6 +2378,18 @@ describe('Routes /api attachments (Hono)', () => {
       expect(res.body.error.code).toBe('FILE_TOO_LARGE');
     });
 
+    it('a disallowed type that is also over the limit is answered 413: size is judged first', async () => {
+      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}add-too-large-bad-mime`, '# add');
+
+      const res = await request(app)
+        .post(`/api/pages/${page._id}/attachments`)
+        .set(authHeaders(accessToken))
+        .attach('file', Buffer.alloc(UPLOAD_MAX_BYTES_DEFAULT + 1, 0), { filename: 'huge.exe', contentType: 'application/x-msdownload' });
+
+      expect(res.status).toBe(413);
+      expect(res.body.error.code).toBe('FILE_TOO_LARGE');
+    });
+
     it('AC-1/AC-7: the Content-Length precheck runs BEFORE the body is read — the server 413s while only a fraction of the declared body has been sent, proving parseBody()/arrayBuffer() was never invoked', async () => {
       const page = await createPageViaApi(accessToken, `${PATH_PREFIX}add-precheck-no-buffer`, '# add');
 
@@ -2441,6 +2484,89 @@ describe('Routes /api attachments (Hono)', () => {
 
       expect(res.status).toBe(413);
       expect(res.body.error.code).toBe('FILE_TOO_LARGE');
+    });
+  });
+
+  describe('attachments stored by a data import, around the publication of their page', () => {
+    let bundleDir: string;
+    beforeAll(() => {
+      bundleDir = fs.mkdtempSync(path.join(os.tmpdir(), 'import-delivery-bundle-'));
+    });
+    afterAll(() => fs.rmSync(bundleDir, { recursive: true, force: true }));
+
+    /** Store one attachment through the import's own writer, for a page id that may not exist yet. */
+    const importAttachment = async (pageId: string, fileName: string, effectiveMime: string, bytes: Buffer): Promise<AttachmentPlan> => {
+      const entry = testAttachmentEntry(bytes, { pageId, authorId: userId, fileName, originalName: fileName, effectiveMime });
+      writeTestBlob(bundleDir, bytes);
+      const run = new TestImportRun(crowi, undefined, { bundle: testBundle(bundleDir, [entry]), tmpDir: crowi.tmpDir });
+      await expect(run.run(run.attachment(entry))).resolves.toEqual({ kind: 'applied', targetId: entry.attachmentId });
+      return entry;
+    };
+
+    const get = (url: string, token: string) => request(app).get(url).set(authHeaders(token)).buffer(true).parse(bufferParser);
+    const json = (url: string, token: string) => request(app).get(url).set(authHeaders(token));
+
+    async function expectUnreadable(entry: AttachmentPlan, token: string): Promise<void> {
+      for (const suffix of ['', '/original']) {
+        const res = await get(`/api/attachments/${entry.attachmentId}${suffix}`, token);
+        expect(res.status).toBe(200);
+        expect((res.body as Buffer).equals(fileNotFoundImage)).toBe(true);
+        expect(res.headers['content-disposition']).toBeUndefined();
+      }
+      const download = await json(`/api/attachments/${entry.attachmentId}/download`, token);
+      expect(download.status).toBe(404);
+      expect(download.body.error.code).toBe('ATTACHMENT_NOT_FOUND');
+      const meta = await json(`/api/attachments/${entry.attachmentId}/meta`, token);
+      expect(meta.status).toBe(404);
+      expect(meta.body.error.code).toBe('ATTACHMENT_NOT_FOUND');
+      const list = await json(`/api/pages/${entry.pageId}/attachments`, token);
+      expect(list.status).toBe(404);
+      expect(list.body.error.code).toBe('PAGE_NOT_FOUND');
+      const byKey = await json(`/api/attachments/by-key/${encodeURIComponent(entry.blobKey)}`, token);
+      expect(byKey.status).toBe(403);
+    }
+
+    it('nobody reads them before the page exists, and only its readers afterwards', async () => {
+      // A page that only its owner may read is made and set aside, so that the import runs against an id with no page yet.
+      const { _id } = await createPageViaApi(accessToken, `${PATH_PREFIX}imported`, '# imported', 4 /* GRANT_OWNER */);
+      const pageRow = await collectionOf('pages').findOne({ _id: new Types.ObjectId(_id) });
+      if (!pageRow) throw new Error('seeded page not found');
+      await collectionOf('pages').deleteOne({ _id: pageRow._id });
+
+      const image = await importAttachment(_id, 'picture.png', 'image/png', pngBuffer);
+      const html = await importAttachment(_id, 'page.html', 'text/html', Buffer.from('<script>1</script>'));
+      const svg = await importAttachment(_id, 'drawing.svg', 'image/svg+xml', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'));
+      for (const token of [accessToken, otherAccessToken, adminAccessToken]) {
+        for (const entry of [image, html, svg]) await expectUnreadable(entry, token);
+      }
+
+      await collectionOf('pages').insertOne(pageRow);
+
+      for (const token of [otherAccessToken, adminAccessToken]) {
+        for (const entry of [image, html, svg]) await expectUnreadable(entry, token);
+      }
+      for (const suffix of ['', '/original']) {
+        const res = await get(`/api/attachments/${image.attachmentId}${suffix}`, accessToken);
+        expect(res.status).toBe(200);
+        expect((res.body as Buffer).equals(pngBuffer)).toBe(true);
+      }
+      const download = await get(`/api/attachments/${image.attachmentId}/download`, accessToken);
+      expect(download.status).toBe(200);
+      expect((download.body as Buffer).equals(pngBuffer)).toBe(true);
+      const meta = await json(`/api/attachments/${image.attachmentId}/meta`, accessToken);
+      expect(meta.status).toBe(200);
+      const list = await json(`/api/pages/${_id}/attachments`, accessToken);
+      expect(list.status).toBe(200);
+      expect(list.body.attachments.map((a: { _id: string }) => a._id).sort()).toEqual([image, html, svg].map((entry) => entry.attachmentId).sort());
+      const byKey = await json(`/api/attachments/by-key/${encodeURIComponent(image.blobKey)}`, accessToken);
+      expect(byKey.status).toBe(403);
+
+      const served = await get(`/api/attachments/${html.attachmentId}`, accessToken);
+      expect(served.headers['content-type']).toBe('application/octet-stream');
+      expect(served.headers['content-disposition']).toMatch(/^attachment;/);
+      const drawing = await get(`/api/attachments/${svg.attachmentId}`, accessToken);
+      expect(drawing.headers['content-type']).toBe('image/svg+xml');
+      expect(drawing.headers['content-security-policy']).toBe('sandbox');
     });
   });
 });

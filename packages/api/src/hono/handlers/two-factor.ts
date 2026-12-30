@@ -95,7 +95,7 @@ export const registerTwoFactorRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         void crowi
           .getMailer()
           .sendPasswordChangedNotice(consumed.user.email, consumed.user.lang)
-          .catch((err) => debug('failed to send password-changed notice:', err));
+          .catch(() => debug('failed to send password-changed notice: userId=%s', consumed.user._id));
         // A login challenge already carries its verdict; a reset is judged on the account as the reset left it.
         const outcome = await resolveInteractiveSessionOutcome(crowi, consumed.user, firstFactorAmr);
         if (outcome.kind === 'no-session') return c.json({ user: toAuthUser(consumed.user), signInMethodRequired: true as const }, 200);

@@ -22,9 +22,9 @@ import {
   RenderedAstEnvelopeSchema,
   SIDECAR_KEYS,
 } from '@crowi/api-contract';
+import { CROWI_ALERT_VARIANTS as CROWI_ALERT_VARIANT_NAMES } from '@crowi/api-contract/html-sanitizer';
 import { sanitizeSvg } from '@crowi/plugin-api';
 import { SINGLE_ENTRY_REJECT_BYTES } from './cache/mongodb-cache';
-import { GITHUB_ALERT_VARIANTS } from './core/github-alerts';
 
 /**
  * RFC-0023 / feature-rendered-ast-wire-contract §5-§8 — the sanitising
@@ -270,7 +270,7 @@ function sanitizeNode(node: unknown, parentModel: AstChildModel, chain: boolean)
 
 // Shared with the producer so a future sixth variant cannot silently
 // degrade to `crowiOpaque` here (content loss on the v1 wire).
-const CROWI_ALERT_VARIANTS: ReadonlySet<string> = new Set<string>(GITHUB_ALERT_VARIANTS);
+const CROWI_ALERT_VARIANTS: ReadonlySet<string> = new Set<string>(CROWI_ALERT_VARIANT_NAMES);
 
 /**
  * Narrow a well-formed internal `crowiAlert` to the standard

@@ -64,6 +64,10 @@ export const AdminUserListItemSchema = UserPublicSchema.extend({
   linkedProviders: z.array(z.string()),
   home: AdminUserHomeStateSchema,
   twoFactor: AdminUserTwoFactorSchema,
+  /** Present (and `true`) only for a person created by a data import. */
+  imported: z.literal(true).optional(),
+  /** Present only while an imported person still has the placeholder address, so nothing can be mailed to them. */
+  hasPlaceholderEmail: z.literal(true).optional(),
 });
 export type AdminUserListItem = z.infer<typeof AdminUserListItemSchema>;
 

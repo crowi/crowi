@@ -22,6 +22,7 @@ import {
   type MfaChallengePurpose,
 } from 'src/models/user-authentication-state';
 import { decryptMfaSecret, mfaSecretUnavailableReason, type MfaSecretUnavailableReason } from 'src/util/mfa-secret-crypto';
+import { RESERVED_ACCOUNT_EMAIL_PATTERN } from 'src/util/reserved-account-email';
 
 import { CREDENTIAL_FENCE_COUNTERS, credentialFenceUpdate, revokeCredentialRows } from './mfa-reset';
 import { recordPasskeyRecovery } from './passkey-notice';
@@ -203,6 +204,9 @@ function challengeFilter(User: UserModel, { userId, tokenHash, fenceVersion, now
   };
 }
 
+/** A password is only ever set through a mailed link, so a reserved address, which none can reach, completes nothing. */
+const reachableAddress = { email: { $not: RESERVED_ACCOUNT_EMAIL_PATTERN } };
+
 /** Completing a password reset with the second factor. `mfaChallenges` is replaced since a pipeline has no `$pull`. */
 function commitSet(commit: ConsumeCommit) {
   return { ...credentialFenceUpdate(), password: { $literal: commit.passwordHash }, mfaChallenges: [], mfaAttempts: MFA_NO_ATTEMPTS };
@@ -236,7 +240,11 @@ export async function consumeTotpChallenge(crowi: Crowi, input: ConsumeInput & {
   const { tokenHash, matchedStep, commit } = input;
   if (commit) assertPasswordHash(commit.passwordHash);
   const User = crowi.model('User');
-  const filter = { ...challengeFilter(User, input), $or: [{ lastUsedTotpStep: null }, { lastUsedTotpStep: { $lt: matchedStep } }] };
+  const filter = {
+    ...challengeFilter(User, input),
+    ...(commit ? reachableAddress : {}),
+    $or: [{ lastUsedTotpStep: null }, { lastUsedTotpStep: { $lt: matchedStep } }],
+  };
 
   let user: UserDocument | null;
   if (commit) {
@@ -260,7 +268,7 @@ export async function consumeBackupChallenge(crowi: Crowi, input: ConsumeInput &
   const { tokenHash, backupCodeHash, commit } = input;
   if (commit) assertPasswordHash(commit.passwordHash);
   const User = crowi.model('User');
-  const filter = { ...challengeFilter(User, input), 'mfa.totp.backupCodeHashes': backupCodeHash };
+  const filter = { ...challengeFilter(User, input), ...(commit ? reachableAddress : {}), 'mfa.totp.backupCodeHashes': backupCodeHash };
 
   let user: UserDocument | null;
   if (commit) {

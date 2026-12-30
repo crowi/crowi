@@ -25,6 +25,7 @@ import {
   validateEnvelopeField,
 } from 'src/models/authorization-operation';
 import { isLowercaseObjectIdHex } from 'src/models/page-access-canonical';
+import { type ImportStepContext, isImportOperation } from 'src/service/import/authority';
 import { readCurrentPolicy, swapHead } from 'src/models/page-access-policy';
 import { readSnapshotManifest } from 'src/models/page-access-snapshot-manifest';
 import { type AcceptedActorCas, type ActorCasResult, reconcileActorRelations } from 'src/models/user-authorization-state';
@@ -688,6 +689,8 @@ export interface DispatchContext {
   portNotRegistered(port: 'audit' | 'invalidation'): void;
   /** Present only when the stopped-maintenance repair drives an operation correlated with it. */
   readonly repair?: RepairDispatch;
+  /** Present only when a data import step drives its own operation; without it no import operation advances. */
+  readonly importStep?: ImportStepContext;
   /**
    * Epoch milliseconds after which a request's drive stops between Pages, gives its lease back and answers pending.
    * The sweep and the repair give none.
@@ -1124,7 +1127,7 @@ export type ActorStateStepOutcome =
  */
 export async function runActorStateStep(
   handle: OperationHandle,
-  step: { userId: Types.ObjectId; expectedGeneration: number; cas: () => Promise<ActorCasResult> },
+  step: { userId: Types.ObjectId; expectedGeneration: number; cas: () => Promise<ActorCasResult>; importStep?: ImportStepContext },
 ): Promise<ActorStateStepOutcome> {
   const result = await step.cas();
   if (result.kind === 'accepted') {
@@ -1134,6 +1137,8 @@ export async function runActorStateStep(
   if (result.kind !== 'stale') return { kind: 'rejected', reason: result.kind === 'rejected' ? result.reason : 'destructive-confirmation-required' };
 
   const generation = result.generation;
+  // An import never rebuilds another pair's relation rows: it stops and lets its step judge the state.
+  if (step.importStep) return { kind: 'foreign-winner', generation };
   if (generation === step.expectedGeneration + 1) return { kind: 'foreign-winner', generation };
   if (generation >= step.expectedGeneration + 2) {
     await reconcileActorRelations(handle.crowi, step.userId);
@@ -1174,7 +1179,7 @@ export type AuthorizationSweepIssue =
       operationId: string;
       pageId: string;
     }
-  | { code: 'stage-corrupt' | 'stage-conflict'; pageId?: string; revisionId?: string };
+  | { code: 'stage-corrupt' | 'stage-conflict' | 'import-stage-pending'; pageId?: string; revisionId?: string };
 
 export type AuthorizationSweepResult = {
   counts: { resumed: number; completed: number; pending: number; publishedRevisions: number; issues: number };
@@ -1280,8 +1285,12 @@ async function sweepOperationsStage(
           reported.add(id);
           continue;
         }
-        // Flagged for a person, or held by a recovery repair: never reclaimed here.
-        if (readOperationProgress(operation).recovery === 'required' || (operation.kind !== 'recovery-repair' && readRepairCorrelation(operation) !== null)) {
+        // Flagged for a person, held by a recovery repair, or a data import's own (only its run resumes it): never reclaimed here.
+        if (
+          isImportOperation(operation) ||
+          readOperationProgress(operation).recovery === 'required' ||
+          (operation.kind !== 'recovery-repair' && readRepairCorrelation(operation) !== null)
+        ) {
           if (!reported.has(id)) state.counts.pending += 1;
           reported.add(id);
           continue;

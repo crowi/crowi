@@ -1,9 +1,14 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { useMailSettings, idle, usersTable, resetMutate, dialogs } = vi.hoisted(() => ({
+const { useMailSettings, idle, usersTable, resetMutate, statusMutate, dialogs } = vi.hoisted(() => ({
   resetMutate: vi.fn(),
-  dialogs: { confirm: undefined as undefined | { user: unknown; onConfirm: () => void; onOpenChange: (open: boolean) => void } },
+  statusMutate: vi.fn(),
+  dialogs: {
+    confirm: undefined as undefined | { user: unknown; onConfirm: () => void; onOpenChange: (open: boolean) => void },
+    action: undefined as undefined | { onConfirm: () => void },
+    email: null as unknown,
+  },
   useMailSettings: vi.fn(),
   idle: () => ({ mutate: vi.fn(), reset: vi.fn(), isPending: false, error: null, data: undefined }),
   usersTable: vi.fn((_props: { mailUnavailable?: boolean }) => null),
@@ -18,11 +23,14 @@ vi.mock('@/lib/use-admin-users', () => ({
   useResetAdminUserPassword: () => ({ ...idle(), mutate: resetMutate }),
   useRetryUserHome: idle,
   useToggleAdminRole: idle,
-  useToggleAdminStatus: idle,
+  useToggleAdminStatus: () => ({ ...idle(), mutate: statusMutate }),
 }));
 vi.mock('@/components/admin/users-table', () => ({ UsersTable: usersTable }));
 vi.mock('@/components/admin/user-action-dialogs', () => ({
-  ConfirmActionDialog: () => null,
+  ConfirmActionDialog: (props: { onConfirm: () => void }) => {
+    dialogs.action = props;
+    return null;
+  },
   EditUserDialog: () => null,
   InviteUsersDialog: () => null,
   ResetPasswordConfirmDialog: (props: { user: unknown; onConfirm: () => void; onOpenChange: (open: boolean) => void }) => {
@@ -31,7 +39,10 @@ vi.mock('@/components/admin/user-action-dialogs', () => ({
   },
   ResetPasswordResultDialog: () => null,
   UnlinkIdentityDialog: () => null,
-  UpdateEmailDialog: () => null,
+  UpdateEmailDialog: (props: { user: unknown }) => {
+    dialogs.email = props.user;
+    return null;
+  },
   userLabel: () => '',
 }));
 
@@ -86,5 +97,33 @@ describe('AdminUsersPage password reset (AC-17)', () => {
 
     expect(resetMutate).toHaveBeenCalledWith({ id: 'u2' });
     expect(dialogs.confirm?.user).toBeNull();
+  });
+});
+
+describe('AdminUsersPage imported person', () => {
+  const imported = { _id: 'u3', imported: true };
+  const choose = (kind: string, user: object) => {
+    act(() => {
+      (usersTable.mock.lastCall![0] as unknown as { onAction: (a: unknown) => void }).onAction({ kind, user });
+    });
+  };
+
+  it('takes a real address, then activation, then a password reset, all for the same account', () => {
+    statusMutate.mockReset();
+    resetMutate.mockReset();
+    useMailSettings.mockReturnValue({ data: { ready: true } });
+    render(<AdminUsersPage />);
+
+    const placeholder = { ...imported, hasPlaceholderEmail: true };
+    choose('update-email', placeholder);
+    expect(dialogs.email).toBe(placeholder);
+
+    choose('activate', imported);
+    act(() => dialogs.action!.onConfirm());
+    expect(statusMutate).toHaveBeenCalledWith({ id: 'u3', nextStatus: 'active' }, expect.anything());
+
+    choose('reset-password', imported);
+    act(() => dialogs.confirm!.onConfirm());
+    expect(resetMutate).toHaveBeenCalledWith({ id: 'u3' });
   });
 });

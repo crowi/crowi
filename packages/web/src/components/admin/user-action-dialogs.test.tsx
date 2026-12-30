@@ -28,6 +28,7 @@ import {
   ResetPasswordResultDialog,
   UnlinkIdentityDialog,
   type UnlinkIdentityTarget,
+  UpdateEmailDialog,
 } from './user-action-dialogs';
 
 function makeUser(overrides: Partial<AdminUserListItem> = {}): AdminUserListItem {
@@ -284,5 +285,18 @@ describe('passkey notices for administrators (AC-17)', () => {
 
     expect(screen.queryByText(m['passkey.s42']()) !== null).toBe(removed);
     expect(screen.queryByText(m['passkey.s43']()) !== null).toBe(recovery);
+  });
+});
+
+describe('UpdateEmailDialog — imported placeholder', () => {
+  it('starts empty with the hint for a placeholder, and with the address otherwise', () => {
+    render(<UpdateEmailDialog user={makeUser({ email: 'imported-u1@import.invalid', hasPlaceholderEmail: true })} onOpenChange={vi.fn()} />);
+    expect(screen.getByRole('textbox')).toHaveValue('');
+    expect(screen.getByText(m['admin.users.imported_activation_hint']())).toBeInTheDocument();
+    cleanup();
+
+    render(<UpdateEmailDialog user={makeUser()} onOpenChange={vi.fn()} />);
+    expect(screen.getByRole('textbox')).toHaveValue('dave@example.com');
+    expect(screen.queryByText(m['admin.users.imported_activation_hint']())).not.toBeInTheDocument();
   });
 });

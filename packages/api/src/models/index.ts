@@ -5,6 +5,7 @@ import Bookmark from './bookmark';
 import Comment from './comment';
 // import with allow-js flag
 import Config from './config';
+import ImportRun from './import-run';
 import MigrationApplication from './migration-application';
 import Notification from './notification';
 import OAuthAuthorizationCode from './oauth-authorization-code';
@@ -55,6 +56,7 @@ export default {
   Watcher,
   Config,
   MigrationApplication,
+  ImportRun,
   PluginRenderCache,
   PageYjsUpdate,
   PersonalAccessToken,

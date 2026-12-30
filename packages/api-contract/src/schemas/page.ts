@@ -114,6 +114,8 @@ export const RevisionSchema = z.object({
   format: z.string().default('markdown'),
   author: PageUserSchema.nullable().optional(),
   createdAt: z.string(),
+  // Present (`false`) only when the real save date is unknown and `createdAt` is a substitute.
+  dateKnown: z.literal(false).optional(),
   meta: RevisionMetaSchemaShape.optional(),
   // RFC-0002 Phase 3 / RFC-0023: transformed mdast. Requests that
   // declare `X-Crowi-Ast-Version: 1` receive the typed envelope

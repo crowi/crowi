@@ -20,6 +20,7 @@ import { completeInteractiveAuth } from 'src/service/interactive-auth';
 import { mintPasswordResetUrl } from 'src/service/password-reset-link';
 import { isTotpEnabled, MFA_NO_ATTEMPTS, versionMatch } from 'src/models/user-authentication-state';
 import { createMailTokenUtil } from 'src/util/mail-token';
+import { isReservedAccountEmail } from 'src/util/reserved-account-email';
 
 import type { CrowiRouteApp } from '../app';
 
@@ -41,6 +42,8 @@ export const registerPasswordResetRoutes = (app: CrowiRouteApp, crowi: Crowi) =>
   return app
     .openapi(passwordResetRoutes.forgotPasswordRoute, async (c) => {
       const { email } = c.req.valid('json');
+      // No account can be reached at a reserved address, so nothing is looked up or mailed.
+      if (isReservedAccountEmail(email)) return c.json({ ok: true as const }, 200);
 
       try {
         const user = await User.findOne({ email });
@@ -64,12 +67,12 @@ export const registerPasswordResetRoutes = (app: CrowiRouteApp, crowi: Crowi) =>
           // defeats the always-200 anti-enumeration response.
           void mailer
             .send({ to: email, htmlTemplate: 'passwordReset', lang: user.lang, vars: { ...mailer.brandVars(), resetUrl } })
-            .catch((err) => debug('failed to send password-reset email:', err));
+            .catch(() => debug('failed to send password-reset email: userId=%s', user._id));
         }
 
         return c.json({ ok: true as const }, 200);
-      } catch (error) {
-        debug('forgot-password error:', error);
+      } catch {
+        debug('forgot-password failed');
         return c.json(INTERNAL_ERROR_BODY, 500);
       }
     })
@@ -96,7 +99,13 @@ export const registerPasswordResetRoutes = (app: CrowiRouteApp, crowi: Crowi) =>
       // generation is: the POST would reject this link anyway, and there is
       // no point presenting the form first. See the POST for why the token's
       // own `email` claim is the binding.
-      if (!user || (user.passwordResetGeneration ?? 0) !== tokenGeneration || payload.email !== user.email) {
+      if (
+        !user ||
+        user.status !== User.STATUS_ACTIVE ||
+        (user.passwordResetGeneration ?? 0) !== tokenGeneration ||
+        payload.email !== user.email ||
+        isReservedAccountEmail(payload.email)
+      ) {
         return c.json(INVALID_TOKEN_BODY, 401);
       }
       return c.json({ ok: true as const }, 200);
@@ -119,6 +128,10 @@ export const registerPasswordResetRoutes = (app: CrowiRouteApp, crowi: Crowi) =>
         // suspended after the link was minted. login enforces this gate,
         // so the reset endpoint (which also signs the user in) must too.
         if (user.status !== User.STATUS_ACTIVE) {
+          return c.json(INVALID_TOKEN_BODY, 401);
+        }
+        // Before the challenge for two-factor accounts and before any token is revoked.
+        if (isReservedAccountEmail(payload.email) || isReservedAccountEmail(user.email)) {
           return c.json(INVALID_TOKEN_BODY, 401);
         }
 
@@ -200,6 +213,7 @@ export const registerPasswordResetRoutes = (app: CrowiRouteApp, crowi: Crowi) =>
           {
             _id: user._id,
             status: User.STATUS_ACTIVE,
+            email: payload.email,
             passwordResetGeneration: versionMatch(tokenGeneration),
             'mfa.totp.enabledAt': null,
             mfaFenceVersion: versionMatch(user.mfaFenceVersion ?? 0),
@@ -227,7 +241,7 @@ export const registerPasswordResetRoutes = (app: CrowiRouteApp, crowi: Crowi) =>
           void crowi
             .getMailer()
             .sendPasswordChangedNotice(saved.email, saved.lang)
-            .catch((err) => debug('failed to send password-changed notice:', err));
+            .catch(() => debug('failed to send password-changed notice: userId=%s', saved._id));
 
         // Judged on the account as the reset left it: the passkeys are already gone.
         // The password is already changed, so the notice goes out even when the judgement fails.

@@ -385,6 +385,42 @@ function runBootWorker(mode: 'cli' | 'server'): Promise<BootWorkerReport> {
   });
 }
 
+describe('the config step and the import installation id', () => {
+  const rows = () => mongoose.connection.collection('configs');
+  const filter = { ns: 'import', key: 'installationId' };
+
+  afterAll(async () => {
+    await rows().deleteMany(filter);
+  });
+
+  it('stops a server boot on a damaged row with the fixed code and without the stored value', async () => {
+    const damaged: unknown[][] = [
+      ['{"secret-value'],
+      [1234567],
+      [JSON.stringify('secret-value')],
+      [JSON.stringify('a'.repeat(24)), JSON.stringify('b'.repeat(24))],
+    ];
+    for (const values of damaged) {
+      await rows().deleteMany(filter);
+      await rows().insertMany(values.map((value) => ({ ...filter, value })));
+      const failure = await runBootWorker('server').catch((e: unknown) => e);
+      expect(failure).toBeInstanceOf(Error);
+      const { message } = failure as Error;
+      expect(message).toContain('import-installation-id-invalid');
+      expect(message).not.toMatch(/secret-value|1234567|a{24}|b{24}/);
+    }
+  }, 120000);
+
+  it('boots a database that has no row, creating it once, and keeps it across a restart', async () => {
+    await rows().deleteMany(filter);
+    await runBootWorker('server');
+    const created = await rows().find(filter).toArray();
+    expect(created).toHaveLength(1);
+    await runBootWorker('server');
+    expect(await rows().find(filter).toArray()).toEqual(created);
+  }, 120000);
+});
+
 describe('accessPolicyBootstrap boot step (RFC-0026)', () => {
   const RBAC_COLLECTIONS = [
     'roles',
