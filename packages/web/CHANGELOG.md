@@ -1,5 +1,15 @@
 # @crowi/web
 
+## 2.1.0-rc.3
+
+### Patch Changes
+
+- 501f2d4: After an administrator changes the allowed AI services or revokes a connected app, opening the personal settings shows the change without reloading the browser.
+- 27b2a2a: After an admin saves the Artifact settings, pages opened next in the same browser tab use the new setting without a reload. Until now that tab could keep using the previous setting for up to 5 minutes.
+- d6721ad: Muse can connect to the wiki over OAuth. Muse asks for a client ID when it adds a custom connector; enter `crowi-muse`, which the personal settings now show next to Muse. It works while an administrator allows the host `muse.ai`.
+- Updated dependencies [d6721ad]
+  - @crowi/api-contract@2.1.0-rc.3
+
 ## 2.1.0-rc.2
 
 ### Patch Changes
