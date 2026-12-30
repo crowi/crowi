@@ -3,6 +3,7 @@ import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { objectIdHex } from 'src/models/page-access-canonical';
 import {
+  type AckedPageSearchWork,
   ackPageSearchWork,
   blockPageSearchWork,
   type ClaimedPageSearchWork,
@@ -42,7 +43,8 @@ const DRAIN_BATCH = 100;
 const DRAIN_BUDGET_MS = 5_000;
 
 export type PageSearchWorkOutcome =
-  | { kind: 'acked' }
+  /** `tickets`: the row as the acknowledgement left it, when this call wrote it. */
+  | { kind: 'acked'; tickets?: AckedPageSearchWork }
   | { kind: 'idle' }
   | { kind: 'held'; code: string | null }
   | { kind: 'failed'; reason: SearchIndexFailureReason }
@@ -50,13 +52,18 @@ export type PageSearchWorkOutcome =
 
 const toPageId = (id: string | Types.ObjectId): Types.ObjectId => (typeof id === 'string' ? new Types.ObjectId(id) : id);
 
+/** Acknowledge a claim. A row no longer owned was released by maintenance, so this write cannot count as done. */
+async function acknowledge(crowi: Crowi, claim: ClaimedPageSearchWork): Promise<PageSearchWorkOutcome> {
+  const tickets = await ackPageSearchWork(crowi, claim);
+  return tickets ? { kind: 'acked', tickets } : { kind: 'failed', reason: 'SEARCH_INDEX_WRITE_FAILED' };
+}
+
 /** Write the Page's current state to the driver once, under a claim. */
 async function writeOnce(crowi: Crowi, searcher: SearchDriver, claim: ClaimedPageSearchWork): Promise<PageSearchWorkOutcome> {
   const ready = await readiness(searcher);
   if (ready === false) {
     // No index is built yet: nothing to keep in sync. The rebuild that builds one reads every Page.
-    await ackPageSearchWork(crowi, claim);
-    return { kind: 'acked' };
+    return acknowledge(crowi, claim);
   }
   if (ready !== true) {
     await releasePageSearchWork(crowi, claim);
@@ -76,8 +83,7 @@ async function writeOnce(crowi: Crowi, searcher: SearchDriver, claim: ClaimedPag
     await blockPageSearchWork(crowi, claim, reason);
     return { kind: 'blocked', reason };
   }
-  await ackPageSearchWork(crowi, claim);
-  return { kind: 'acked' };
+  return acknowledge(crowi, claim);
 }
 
 /**
@@ -96,7 +102,8 @@ export async function runPageSearchWork(crowi: Crowi, pageId: string | Types.Obj
       return last;
     }
     last = await writeOnce(crowi, searcher, claim);
-    if (last.kind !== 'acked') return last;
+    // Nothing is owed: a ticket taken after this is written by the worker its own requester runs.
+    if (last.kind !== 'acked' || (last.tickets && last.tickets.requested <= last.tickets.completed)) return last;
   }
   return last;
 }
@@ -134,6 +141,7 @@ export async function strictPageSearchSync(crowi: Crowi, pageId: string | Types.
   const deadline = Date.now() + STRICT_BUDGET_MS;
   for (;;) {
     const outcome = await runPageSearchWork(crowi, id, searcher);
+    if (outcome.kind === 'acked' && outcome.tickets && outcome.tickets.completed >= ticket) return { ok: true };
     const row = await readPageSearchWork(crowi, id);
     if (row && row.completed >= ticket) return { ok: true };
     if (outcome.kind === 'failed' || outcome.kind === 'blocked') return { ok: false, reason: outcome.reason };

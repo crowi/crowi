@@ -2,6 +2,7 @@ import type { Types } from 'mongoose';
 import { isDuplicateKeyError } from 'src/util/map-duplicate-key-error';
 
 import Crowi from 'src/crowi';
+import { createLogger } from 'src/util/logger';
 import type { PageDocument, PendingHistoryEntry } from 'src/models/page';
 import { acquirePageWriteSite } from 'src/models/page-write-site';
 import { classifyPendingEventIdentity, isWellFormedPendingEntry, PageHistoryOutboxMalformedError, validatePendingEntryPayload } from './pending-entry-shape';
@@ -283,4 +284,103 @@ export async function materializePendingEntry(crowi: Crowi, pageId: Types.Object
   }
 
   return drainPendingHistoryEntry(crowi, pageId, entry);
+}
+
+/**
+ * {@link materializePendingEntry} for the `page_event` slots of many Pages (D-6): the same checks in bulk. Only the
+ * ordinary shape is handled here; anything else (a malformed entry, another Page's event, a payload the schema
+ * rejects, a bulk write that failed) goes to the single materializer. Never throws: the entries are already durable
+ * on their Pages, and a failure leaves them for the next write or `repairPendingEntries`.
+ */
+export async function materializePendingPageEvents(crowi: Crowi, pageIds: readonly Types.ObjectId[]): Promise<void> {
+  if (pageIds.length === 0) return;
+  const fallback = new Map<string, Types.ObjectId>();
+  const handled = new Map<string, Types.ObjectId>();
+  try {
+    const Page = crowi.model('Page');
+    const PageHistoryEvent = crowi.model('PageHistoryEvent');
+    const pages = (await Page.find({ _id: { $in: [...pageIds] } })
+      .select('pendingHistoryEntry')
+      .exec()) as PageDocument[];
+
+    const staged: { pageId: Types.ObjectId; entry: Extract<PendingHistoryEntry, { type: 'page_event' }> }[] = [];
+    for (const page of pages) {
+      const entry = page.pendingHistoryEntry;
+      if (entry == null) continue;
+      const pageId = page._id as Types.ObjectId;
+      if (isWellFormedPendingEntry(entry) && entry.type === 'page_event' && String(entry.event.page) === String(pageId)) {
+        staged.push({ pageId, entry });
+      } else {
+        fallback.set(String(pageId), pageId);
+      }
+    }
+
+    const eventsById = async (): Promise<Map<string, string>> => {
+      const rows = (await PageHistoryEvent.find({ _id: { $in: staged.map(({ entry }) => entry.event._id) } }, { page: 1 })
+        .read('primary')
+        .lean()
+        .exec()) as unknown as { _id: Types.ObjectId; page: unknown }[];
+      return new Map(rows.map((row) => [String(row._id), String(row.page)]));
+    };
+
+    const upserts: { pageId: Types.ObjectId; eventId: Types.ObjectId; doc: Record<string, unknown> }[] = [];
+    const existing = staged.length > 0 ? await eventsById() : new Map<string, string>();
+    for (const { pageId, entry } of staged) {
+      const owner = existing.get(String(entry.event._id));
+      if (owner !== undefined) {
+        if (owner === String(pageId)) handled.set(String(pageId), pageId);
+        else fallback.set(String(pageId), pageId);
+        continue;
+      }
+      try {
+        await validatePendingEntryPayload(crowi, entry);
+      } catch {
+        fallback.set(String(pageId), pageId);
+        continue;
+      }
+      const doc = new PageHistoryEvent(entry.event).toObject() as unknown as Record<string, unknown>;
+      delete doc._id;
+      upserts.push({ pageId, eventId: entry.event._id as Types.ObjectId, doc: { ...doc, page: pageId } });
+    }
+
+    if (upserts.length > 0) {
+      try {
+        await PageHistoryEvent.bulkWrite(
+          upserts.map(({ pageId, eventId, doc }) => ({
+            updateOne: { filter: { _id: eventId, page: pageId }, update: { $setOnInsert: doc }, upsert: true },
+          })),
+          { ordered: false },
+        );
+      } catch (err) {
+        // What landed is read back below.
+        createLogger('crowi:page-history:materialize').warn('a bulk history write failed', { errorName: err instanceof Error ? err.name : 'unknown' });
+      }
+      const landed = await eventsById();
+      for (const { pageId, eventId } of upserts) {
+        if (landed.get(String(eventId)) === String(pageId)) handled.set(String(pageId), pageId);
+        else fallback.set(String(pageId), pageId);
+      }
+    }
+
+    const drains = staged.filter(({ pageId }) => handled.has(String(pageId)));
+    if (drains.length > 0) {
+      await drainWriter.bulkUpdateOne(
+        crowi,
+        drains.map(({ pageId, entry }) => ({
+          filter: { _id: pageId, 'pendingHistoryEntry.entryId': entry.entryId },
+          update: { $unset: { pendingHistoryEntry: '' } },
+        })),
+      );
+    }
+  } catch (err) {
+    createLogger('crowi:page-history:materialize').warn('bulk materialization failed', { errorName: err instanceof Error ? err.name : 'unknown' });
+    for (const pageId of pageIds) fallback.set(String(pageId), pageId);
+  }
+  for (const pageId of fallback.values()) {
+    try {
+      await materializePendingEntry(crowi, pageId);
+    } catch {
+      // Left in the outbox, as a single release leaves it.
+    }
+  }
 }

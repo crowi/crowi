@@ -1,3 +1,4 @@
+import { materializePendingEntry } from 'src/service/page-history/materialize';
 import type { Types } from 'mongoose';
 import { AuthorizationReadBudgetExceededError, canonicalJson, sha256Hex } from 'src/models/authorization-model-support';
 import { canonicalizeBindings } from 'src/models/page-access-canonical';
@@ -443,10 +444,10 @@ describe('page policy commands (P)', () => {
       const anchor = await pageUnder(root, { path: '/follow-diverged', creator: alice._id, ...tracked() });
       const diverged = await pageUnder(root, { path: '/follow-diverged/a', ...tracked() });
       const events = await import('src/service/page-history/page-event-command');
-      const real = events.runPageEventCommand;
-      jest.spyOn(events, 'runPageEventCommand').mockImplementation(async (c, input) => {
+      const real = events.runMarkerReleaseEventBatch;
+      jest.spyOn(events, 'runMarkerReleaseEventBatch').mockImplementation(async (c, input) => {
         // A field the marker sealed changes under the marker: the release CAS can no longer match.
-        if (input.pageId.equals(diverged)) await pages().updateOne({ _id: diverged }, { $set: { creator: newId() } });
+        if (input.items.some((item) => item.pageId.equals(diverged))) await pages().updateOne({ _id: diverged }, { $set: { creator: newId() } });
         return real(c, input);
       });
       const key = nextKey();
@@ -464,21 +465,25 @@ describe('page policy commands (P)', () => {
       const first = await pageUnder(root, { path: '/follow-crash/a', ...tracked() });
       const second = await pageUnder(root, { path: '/follow-crash/b', ...tracked() });
       const events = await import('src/service/page-history/page-event-command');
-      const real = events.runPageEventCommand;
-      jest.spyOn(events, 'runPageEventCommand').mockImplementation(async (c, input) => {
-        if (input.pageId.equals(second)) throw new Error('stopped');
-        return real(c, input);
+      const real = events.runMarkerReleaseEventBatch;
+      jest.spyOn(events, 'runMarkerReleaseEventBatch').mockImplementation(async (c, input) => {
+        // The release lands for the first Page only, and the process stops before anything after it.
+        await real(c, { ...input, items: input.items.filter((item) => !item.pageId.equals(second)) });
+        throw new Error('stopped');
       });
       const key = nextKey();
       const action = { kind: 'put', bindings: [binding('user', alice._id, 'manage')], expectedRevision: null, expectedInheritedSource: sourceOf(root) };
       await command(alice._id, anchor, action as PageAccessPolicyAction, key).catch(() => undefined);
       jest.restoreAllMocks();
       expect(await markerOn(second)).not.toBeNull();
-      expect(await entriesOf(first)).toHaveLength(1);
+      expect(await markerOn(first)).toBeNull();
+      // The released Page's entry still waits in its outbox, which a resume does not visit; a repair finishes it.
+      expect(await entriesOf(first)).toHaveLength(0);
 
       const operation = await operations().findOne({ command: 'pages.access.policy.put', idempotencyKey: key });
       await operations().updateOne({ _id: operation?._id }, { $set: { 'lease.until': new Date(0) } });
       expect(await command(alice._id, anchor, action as PageAccessPolicyAction, key)).toMatchObject({ outcome: 'applied' });
+      await materializePendingEntry(crowi, first);
       const [firstEntry, ...firstRest] = await entriesOf(first);
       const [secondEntry, ...secondRest] = await entriesOf(second);
       expect(firstRest).toEqual([]);
