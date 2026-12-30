@@ -42,6 +42,18 @@ describe('source references', () => {
     expect(() => decodeBundleRef(text)).toThrow(code('import.ref.invalid'));
   });
 
+  it('bounds a field by its decoded bytes, escaped or not', () => {
+    for (const [unit, encoded] of [
+      ['a', 'a'],
+      ['/', '%2F'],
+    ]) {
+      const longest = unit.repeat(IMPORT_LIMITS.refFieldBytes);
+      expect(decodeBundleRef(`page/${encoded.repeat(IMPORT_LIMITS.refFieldBytes)}`).sourceId).toBe(longest);
+      expect(() => decodeBundleRef(`page/${encoded.repeat(IMPORT_LIMITS.refFieldBytes + 1)}`)).toThrow(code('import.bound.exceeded'));
+      expect(() => encodeBundleRef('page', `${longest}${unit}`)).toThrow(code('import.bound.exceeded'));
+    }
+  });
+
   it('rejects lone surrogates and empty fields', () => {
     expect(() => encodeBundleRef('page', '\ud800')).toThrow(code('import.ref.invalid'));
     expect(() => encodeBundleRef('page', '')).toThrow(code('import.ref.invalid'));
