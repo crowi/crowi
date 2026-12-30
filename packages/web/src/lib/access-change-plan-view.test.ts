@@ -335,7 +335,9 @@ describe('words', () => {
     ['ja', ja],
     ['en', en],
   ])('keeps internal words out of the %s messages of the screen', (_locale, messages) => {
-    const values = Object.entries(messages as Record<string, string>).filter(([key]) => key.startsWith('access_plan.'));
+    const values = Object.entries(messages as Record<string, string>).filter(
+      ([key]) => key.startsWith('access_plan.') || key.startsWith('notifications.access_plan_'),
+    );
     expect(values.length).toBeGreaterThan(100);
     for (const [key, value] of values) {
       const words = value.replace(/\{[^}]*\}/g, '');

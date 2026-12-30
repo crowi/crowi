@@ -11,7 +11,7 @@ import { NotificationAvatar } from '@/components/notification-list/notification-
 import { NotificationMessage } from '@/components/notification-list/notification-message';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { formatRelativeTime, isUnopenedNotification } from '@/lib/notification-format';
+import { isUnopenedNotification, notificationMeta } from '@/lib/notification-format';
 import { resolveNotificationHref } from '@/lib/notification-href';
 import { SCROLL_TARGETS, scrollToSectionWhenReady } from '@/lib/scroll-to-section';
 import { useMarkAllAsRead, useNotifications, useOpenNotification, useUnreadCount } from '@/lib/use-notifications';
@@ -42,7 +42,7 @@ function NotificationRow({ notification, onOpen }: NotificationRowProps) {
         <div className="line-clamp-2 break-words text-muted-foreground">
           <NotificationMessage notification={notification} />
         </div>
-        <div className="text-xs text-muted-foreground">{formatRelativeTime(notification.createdAt)}</div>
+        <div className="text-xs text-muted-foreground">{notificationMeta(notification)}</div>
       </div>
       {isUnread ? <span className="mt-2 h-2 w-2 shrink-0 rounded-full bg-red-500" aria-hidden /> : null}
     </button>
@@ -94,7 +94,8 @@ export function NotificationBell() {
     // `scroll: false` so Next.js doesn't jump-to-top while the target
     // heading is still being rendered; page-content's hash-watching
     // MutationObserver does the in-page scroll once the AST lands.
-    router.push(href, { scroll: false });
+    // The review screen is read from its top, so it does not keep the scroll position.
+    router.push(href, { scroll: opened.accessChange !== undefined });
     // page-content's hash-watch effect only re-runs when the URL hash
     // actually changes — same-pathname/same-hash navigations (e.g.
     // re-clicking the same notification, or opening a comment

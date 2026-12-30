@@ -2,7 +2,7 @@
 
 import type { Notification } from '@crowi/api-contract';
 import * as m from '@paraglide/messages.js';
-import { formatRelativeTime, isUnopenedNotification } from '@/lib/notification-format';
+import { isUnopenedNotification, notificationMeta } from '@/lib/notification-format';
 import { cn } from '@/lib/utils';
 import { NotificationAvatar } from './notification-avatar';
 import { NotificationMessage } from './notification-message';
@@ -43,7 +43,7 @@ export function NotificationItem({ notification, onOpen }: NotificationItemProps
         <div className="text-sm break-words text-foreground/80">
           <NotificationMessage notification={notification} />
         </div>
-        <div className="text-xs text-muted-foreground">{formatRelativeTime(notification.createdAt)}</div>
+        <div className="text-xs text-muted-foreground">{notificationMeta(notification)}</div>
       </div>
     </button>
   );
