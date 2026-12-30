@@ -42,7 +42,7 @@ import {
 import { z } from 'zod';
 
 import { ApiToolError } from '../dispatch';
-import { okResult, okResultWithBody } from '../result';
+import { generateNonce, okResult, okResultWithBody, wrapUntrusted } from '../result';
 import type { ToolDescriptor } from '../server';
 import { PLAN_TOOL_SENTENCE } from './access-plans';
 
@@ -196,12 +196,12 @@ const routeRevertPreview: NonNullable<ToolDescriptor['routeFrom']> = (args) =>
 // --- result mappers (RFC-0011 §9) ----------------------------------------
 
 /**
- * A path operation's answer: a preview as it came, an accepted operation that did not finish (not a success — it says
+ * A path operation's answer: a preview as it came (fenced, as it names wiki paths), an accepted operation that did not finish (not a success — it says
  * how to continue), or the page as every other write returns it.
  */
 const mapHierarchyResult = (body: unknown, args: Record<string, unknown>) => {
   const record = (body ?? {}) as Json;
-  if (args.preview === true) return okResult(JSON.stringify(record, null, 2), { preview: record });
+  if (args.preview === true) return okResult(wrapUntrusted(JSON.stringify(record, null, 2), generateNonce()), { preview: record });
   if (record.outcome === 'pending' && typeof record.operationId === 'string') {
     const key = typeof args.idempotencyKey === 'string' ? args.idempotencyKey : '';
     return okResult(
@@ -287,7 +287,8 @@ const pageIdentityWithAccess = (value: unknown): Json | null => {
 /**
  * Build a list result mapper: extract `field` from the envelope, render a
  * compact `count noun(s):` text summary (one `formatLine` per item, or
- * `empty` when none), and echo the full array plus any `extra` structured
+ * `empty` when none; the lines carry user-chosen paths, so they are fenced as
+ * untrusted), and echo the full array plus any `extra` structured
  * fields. All the `{ pages } / { children } / { revisions } / …` listings
  * share this shape (RFC-0011 §9), so each is one config row, not a copy.
  */
@@ -296,7 +297,7 @@ const listMapper =
     const env = (body as Json) ?? {};
     const items = (env[opts.field] as Array<Json> | undefined) ?? [];
     const lines = items.map(opts.formatLine);
-    const text = items.length ? `${items.length} ${opts.noun}(s):\n${lines.join('\n')}` : opts.empty;
+    const text = items.length ? `${items.length} ${opts.noun}(s):\n${wrapUntrusted(lines.join('\n'), generateNonce())}` : opts.empty;
     return okResult(text, { [opts.field]: items, ...(opts.extra?.(env) ?? {}) });
   };
 

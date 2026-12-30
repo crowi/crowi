@@ -113,7 +113,7 @@ const SERVER_MADE_META = ['page_id', 'revision_id', 'content_type', 'access'] as
  *    on notice (documented residual risk).
  *
  * The small duplication is acceptable: read tools are single, non-streamed
- * calls. List/search mappers keep using `okResult`.
+ * calls. List/search mappers use `okResult` with their lines in one fence.
  */
 export const okResultWithBody = (body: string, meta: Structured): McpToolResult => {
   const nonce = generateNonce();

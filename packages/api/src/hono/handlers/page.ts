@@ -31,6 +31,7 @@ import {
   getPageRoute,
   getSeenUsersRoute,
   getWatchStatusRoute,
+  hasControlCharOrLoneSurrogate,
   IDEMPOTENCY_KEY_PATTERN,
   LIST_PAGES_PREFIX_LIMIT,
   LIST_PAGES_PREFIX_OFFSET,
@@ -1119,7 +1120,7 @@ export const registerPageRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         // `decodePagePathFromUrl`) means such a page is unreachable by
         // URL for anyone but its creator.
         const normalizedCreatePath = Page.normalizePath(path);
-        if (!Page.isCreatableName(normalizedCreatePath)) {
+        if (!Page.isCreatableName(normalizedCreatePath) || hasControlCharOrLoneSurrogate(normalizedCreatePath)) {
           return c.json(pageBadRequestBody('PAGE_INVALID_NAME', `Cannot create a page at this path (${normalizedCreatePath})`), 400);
         }
 
@@ -2297,7 +2298,7 @@ export const registerPageRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         // Destination must be a creatable name and must not be a user
         // home page (`/user/<name>`) — that path is username-bound and
         // can't be hijacked by renaming another page onto it.
-        if (!Page.isCreatableName(newPagePath) || !Page.isRenamableName(newPagePath)) {
+        if (!Page.isCreatableName(newPagePath) || !Page.isRenamableName(newPagePath) || hasControlCharOrLoneSurrogate(newPagePath)) {
           return c.json(pageBadRequestBody('PAGE_INVALID_NAME', `Cannot rename to this page name (${newPagePath})`), 400);
         }
 
@@ -2796,7 +2797,7 @@ export const registerPageRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
 
         // Refuse a destination that normalises to the root portal — every
         // descendant would be rewritten with an empty base.
-        if (newBase === '' || !Page.isCreatableName(newBase)) {
+        if (newBase === '' || !Page.isCreatableName(newBase) || hasControlCharOrLoneSurrogate(newBase)) {
           return c.json(pageBadRequestBody('PAGE_INVALID_NAME', `Cannot move the subtree to this path (${newPagePath})`), 400);
         }
 

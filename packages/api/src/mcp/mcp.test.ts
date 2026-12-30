@@ -471,6 +471,26 @@ describe('MCP server (/api/mcp)', () => {
     });
   });
 
+  it('keeps page paths inside the untrusted fence of a listing, a completion and a preview', async () => {
+    const Page = crowi.model('Page');
+    const path = `${PATH_PREFIX}fenced-path`;
+    const page = await Page.createPage(path, 'fenced', user, { creation: creationFor(user), grant: Page.GRANT_PUBLIC });
+    const token = await patToken(otherUser, ['write']);
+    const calls: Array<[string, Record<string, unknown>, string]> = [
+      ['crowi_list_pages', { path: PATH_PREFIX }, path],
+      ['crowi_list_child_pages', { path: PATH_PREFIX }, path],
+      ['crowi_autocomplete_pages', { q: 'fenced-path' }, path],
+      ['crowi_rename_page', { page_id: String(page._id), new_path: `${path}-b`, preview: true }, '"visiblePageCount"'],
+    ];
+    for (const [name, args, inside] of calls) {
+      const res = await callMcp(token, { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name, arguments: args } });
+      const text = (parseRpc(res).result as { content: Array<{ text: string }> }).content[0].text;
+      const fenced = /<untrusted-data id="([0-9a-f]+)">\n([\s\S]*)\n<\/untrusted-data id="\1">/.exec(text);
+      expect(fenced?.[2]).toContain(inside);
+      expect(text.replace(fenced?.[0] ?? '', '')).not.toContain(inside);
+    }
+  });
+
   it('advertises Crowi path conventions via the initialize `instructions`', async () => {
     const res = await callMcp(fullPatToken, {
       jsonrpc: '2.0',
