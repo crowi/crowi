@@ -1,6 +1,7 @@
-import type { BrowserContext, Page } from '@playwright/test';
+import type { BrowserContext, Locator, Page } from '@playwright/test';
 import { accessTokenFromContext, createPageViaApi, currentUserIdFromContext, installOwnPolicyViaApi, readAuthorityMode } from '../src/api';
 import { E2E_API_URL } from '../src/config';
+import { markUserDeleted } from '../src/db';
 import { expect, test } from '../src/fixtures';
 
 /**
@@ -19,6 +20,11 @@ const STALE = /(Things changed after this was proposed|提案の後で状況が�
 const STALE_REASON = /(Related settings changed after it was proposed|提案の後で、関連する設定が変わりました)/;
 const MINIMAL_STATUS = /(do not have permission to see the content of this proposal|この提案の内容を見る権限がありません)/;
 const DENIED = /(cannot be shown|この権限変更は表示できません)/;
+const REJECT = /^(Reject|拒否)$/;
+const REJECTED = /(Rejected\. Nothing was changed|拒否しました。何も変更していません)/;
+const BELL = /^(Notifications|通知)$/;
+const WAITING = /(Waiting for approval|承認待ち): /;
+const DELETED_USER = /(Deleted user|削除されたユーザー)/;
 const LINK_WARNING_TITLE = /(This change affects link sharing|リンク共有に影響する変更です)/;
 
 type Binding = { principalType: 'role' | 'user' | 'linkClaimant'; principalId: string; level: string };
@@ -34,12 +40,12 @@ function uniquePath(label: string): string {
 }
 
 /** A personal access token that may propose page changes, issued from a Web session (the only place one can be issued). */
-async function issueProposerToken(context: BrowserContext): Promise<string> {
+async function issueProposerToken(context: BrowserContext, scopes: string[] = ['page-access:propose', 'pages:read']): Promise<string> {
   const accessToken = await accessTokenFromContext(context);
   const response = await fetch(`${E2E_API_URL}/api/me/access-tokens`, {
     method: 'POST',
     headers: { authorization: `Bearer ${accessToken}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ name: `e2e-propose-${Date.now()}`, scopes: ['page-access:propose', 'pages:read'] }),
+    body: JSON.stringify({ name: `e2e-propose-${Date.now()}`, scopes }),
   });
   if (response.status !== 201) throw new Error(`Failed to issue the proposer token: HTTP ${response.status} ${await response.text()}`);
   const body = (await response.json()) as { token?: string };
@@ -49,6 +55,10 @@ async function issueProposerToken(context: BrowserContext): Promise<string> {
 
 /** Propose a page-policy replacement with a token, and return the plan id and the URL the Web review lives at. */
 async function proposeReplace(token: string, pageId: string, bindings: Binding[]): Promise<{ planId: string; reviewPath: string }> {
+  return propose(token, { kind: 'page-policy.replace', pageId, bindings });
+}
+
+async function propose(token: string, command: Record<string, unknown>): Promise<{ planId: string; reviewPath: string }> {
   const response = await fetch(`${E2E_API_URL}/api/access-change-plans`, {
     method: 'POST',
     headers: {
@@ -56,7 +66,7 @@ async function proposeReplace(token: string, pageId: string, bindings: Binding[]
       'content-type': 'application/json',
       'idempotency-key': `e2e-plan-${Date.now()}-${Math.floor(Math.random() * 1e9)}`,
     },
-    body: JSON.stringify({ command: { kind: 'page-policy.replace', pageId, bindings } }),
+    body: JSON.stringify({ command }),
   });
   if (response.status !== 201) throw new Error(`Failed to propose the plan: HTTP ${response.status} ${await response.text()}`);
   const plan = (await response.json()) as { planId: string; reviewUrl: string | null };
@@ -105,6 +115,26 @@ async function reviewAndApprove(page: Page): Promise<void> {
   if ((await box.count()) > 0) await box.check();
   await expect(approve).toBeEnabled();
   await approve.click();
+}
+
+/** Move the focus with Tab alone until it reaches `target`. */
+async function tabTo(page: Page, target: Locator): Promise<void> {
+  await expect(target).toBeVisible();
+  for (let presses = 0; presses < 100; presses++) {
+    if (await target.evaluate((element) => element === document.activeElement)) return;
+    await page.keyboard.press('Tab');
+  }
+  throw new Error('Tab never reached the target');
+}
+
+/** Nothing inside `<main>` reaches past the viewport, and the document does not scroll sideways. */
+async function expectNoHorizontalOverflow(page: Page): Promise<void> {
+  const overflow = await page.evaluate(() => {
+    const width = document.documentElement.clientWidth;
+    const outside = [...document.querySelectorAll('main *')].filter((element) => element.getBoundingClientRect().right > width + 1);
+    return { scroll: document.documentElement.scrollWidth - width, outside: outside.slice(0, 5).map((element) => element.outerHTML.slice(0, 120)) };
+  });
+  expect(overflow).toEqual({ scroll: 0, outside: [] });
 }
 
 test.describe('access change plans', () => {
@@ -242,9 +272,113 @@ test.describe('access change plans', () => {
 
     const dialog = userAPage.getByRole('alertdialog');
     await expect(dialog.getByText(LINK_WARNING_TITLE)).toBeVisible();
-    await dialog.getByRole('button', { name: APPROVE }).click();
+    // The dialog is answered from the keyboard.
+    await tabTo(userAPage, dialog.getByRole('button', { name: APPROVE }));
+    await userAPage.keyboard.press('Enter');
     await expect(userAPage.getByTestId('access-plan-status')).toContainText(COMPLETED, { timeout: 30_000 });
     const policy = await readPolicy(userAPage.context(), pageId);
     expect(policy.bindings.map((entry) => entry.principalType)).toEqual(['user']);
+  });
+
+  test('a token proposal shows on the bell, opens from there, and leaves the count once approved', async ({ userAPage, userBPage }) => {
+    const aId = await currentUserIdFromContext(userAPage.context());
+    const bId = await currentUserIdFromContext(userBPage.context());
+    const path = uniquePath('bell');
+    const pageId = await createPageViaApi(userAPage.context(), { path, body: '# Plan\n\nbody' });
+    await installOwnPolicyViaApi(userAPage.context(), pageId, [
+      { principalType: 'user', principalId: aId, level: 'manage' },
+      { principalType: 'user', principalId: bId, level: 'read' },
+    ]);
+    const accessToken = await accessTokenFromContext(userAPage.context());
+    const cleared = await fetch(`${E2E_API_URL}/api/notifications/read`, { method: 'POST', headers: { authorization: `Bearer ${accessToken}` } });
+    expect(cleared.status).toBe(200);
+    const token = await issueProposerToken(userAPage.context());
+    const { reviewPath } = await proposeReplace(token, pageId, [{ principalType: 'user', principalId: aId, level: 'manage' }]);
+
+    await userAPage.goto('/');
+    const bell = userAPage.getByRole('button', { name: BELL });
+    await expect(bell).toContainText('1');
+    await bell.click();
+    await userAPage.getByRole('button', { name: WAITING }).filter({ hasText: path }).click();
+    await expect(userAPage).toHaveURL(new RegExp(`${reviewPath}$`));
+    await reviewAndApprove(userAPage);
+
+    await expect(userAPage.getByTestId('access-plan-status')).toContainText(COMPLETED, { timeout: 30_000 });
+    await expect(bell).not.toContainText('1');
+  });
+
+  test('folders, the confirmation, approval and rejection all work from the keyboard', async ({ userBPage, userAPage }) => {
+    const aId = await currentUserIdFromContext(userAPage.context());
+    const bId = await currentUserIdFromContext(userBPage.context());
+    const path = uniquePath('keyboard');
+    const pageId = await createPageViaApi(userBPage.context(), { path, body: '# Plan\n\nbody' });
+    await installOwnPolicyViaApi(userBPage.context(), pageId, [
+      { principalType: 'user', principalId: bId, level: 'manage' },
+      { principalType: 'user', principalId: aId, level: 'read' },
+    ]);
+    // Three pages in one folder, so that the folder starts closed.
+    for (const child of ['sub/one', 'sub/two', 'sub/three']) await createPageViaApi(userBPage.context(), { path: `${path}/${child}`, body: '# child' });
+    const token = await issueProposerToken(userBPage.context());
+    const bindings: Binding[] = [{ principalType: 'user', principalId: bId, level: 'manage' }];
+
+    const rejected = await proposeReplace(token, pageId, bindings);
+    await openReview(userBPage, rejected.reviewPath);
+    await tabTo(userBPage, userBPage.getByRole('button', { name: REJECT }));
+    await userBPage.keyboard.press('Enter');
+    await expect(userBPage.getByTestId('access-plan-status')).toContainText(REJECTED);
+
+    const approved = await proposeReplace(token, pageId, bindings);
+    await openReview(userBPage, approved.reviewPath);
+    const child = userBPage.getByRole('link', { name: 'three' });
+    await expect(child).toBeHidden();
+    await tabTo(userBPage, userBPage.locator('summary').filter({ hasText: 'sub/' }));
+    await userBPage.keyboard.press('Enter');
+    await expect(child).toBeVisible();
+    const box = userBPage.getByRole('checkbox');
+    await tabTo(userBPage, box);
+    await userBPage.keyboard.press('Space');
+    await expect(box).toBeChecked();
+    await tabTo(userBPage, userBPage.getByRole('button', { name: APPROVE }));
+    await userBPage.keyboard.press('Enter');
+    await expect(userBPage.getByTestId('access-plan-status')).toContainText(COMPLETED, { timeout: 30_000 });
+  });
+
+  test('a long Role name, a long path and a deleted user stay within 320px in the dark', async ({ adminPage }) => {
+    const adminId = await currentUserIdFromContext(adminPage.context());
+    const email = `access-plan-deleted-${Date.now()}@example.com`;
+    const accessToken = await accessTokenFromContext(adminPage.context());
+    const headers = { authorization: `Bearer ${accessToken}`, 'content-type': 'application/json' };
+    const invited = await fetch(`${E2E_API_URL}/api/admin/users/invite`, { method: 'POST', headers, body: JSON.stringify({ emailList: [email] }) });
+    const goneId = ((await invited.json()) as { results: Array<{ userId?: string }> }).results[0]?.userId;
+    if (!goneId) throw new Error(`Failed to invite the user to delete: HTTP ${invited.status}`);
+    const activated = await fetch(`${E2E_API_URL}/api/admin/users/${goneId}/status/active`, { method: 'PUT', headers });
+    expect(activated.status).toBe(200);
+
+    const pageId = await createPageViaApi(adminPage.context(), { path: uniquePath(`narrow-${'x'.repeat(180)}`), body: '# Plan' });
+    await installOwnPolicyViaApi(adminPage.context(), pageId, [
+      { principalType: 'user', principalId: adminId, level: 'manage' },
+      { principalType: 'user', principalId: goneId, level: 'read' },
+    ]);
+    await markUserDeleted(goneId);
+
+    const token = await issueProposerToken(adminPage.context(), ['page-access:propose', 'pages:read', 'roles:propose', 'roles:read']);
+    const page = await proposeReplace(token, pageId, [{ principalType: 'user', principalId: adminId, level: 'manage' }]);
+    const role = await propose(token, { kind: 'role.create', values: { displayName: `${Date.now()}`.padEnd(256, 'r') } });
+
+    await adminPage.setViewportSize({ width: 320, height: 700 });
+    await adminPage.emulateMedia({ colorScheme: 'dark' });
+    await openReview(adminPage, page.reviewPath);
+    await expect(adminPage.locator('html')).toHaveClass(/dark/);
+    await expect(adminPage.getByRole('button', { name: APPROVE })).toBeVisible();
+    await expect(adminPage.getByText(DELETED_USER).first()).toBeVisible();
+    await expectNoHorizontalOverflow(adminPage);
+
+    await openReview(adminPage, role.reviewPath);
+    await expect(adminPage.getByRole('button', { name: APPROVE })).toBeVisible();
+    await expectNoHorizontalOverflow(adminPage);
+
+    await adminPage.goto('/_notifications');
+    await expect(adminPage.getByRole('button', { name: WAITING }).first()).toBeVisible();
+    await expectNoHorizontalOverflow(adminPage);
   });
 });
