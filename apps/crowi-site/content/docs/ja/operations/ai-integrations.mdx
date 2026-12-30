@@ -38,6 +38,7 @@ ChatGPT や Claude.ai の custom connector は、OAuth で Crowi の MCP サー�
 許可した host のサービスは、管理者のほかの操作を待たずに、管理者も一般の利用者もすぐに接続できます。利用者に出るのは、Crowi のサインインと同意の画面だけです。host の許可が、外部のサービスに対するただ 1 つの許可です。
 
 - ChatGPT の `client_id` は固定の URL (`https://chatgpt.com/oauth/client.json`) か、callback ごとに path が変わる URL です。どちらも host は `chatgpt.com` なので、host を許可するだけで通ります。
+- Muse は接続のときに、利用者にクライアント ID の入力を求めます。Crowi が用意した `crowi-muse` を入れます。この ID も、`muse.ai` を許可している間だけ使えます。
 - 表に無いサービスも、Client ID Metadata Document に対応していれば host を書いて許可できます。戻り先の URL は、文書と同じ host の `https` のものだけを使います。手元の PC に戻るアプリ (VS Code など) は、この方法ではつながりません。
 - サービスが名前や redirect を変えると、Crowi が次に文書を取得した後の接続から新しい値が使われます。Crowi は文書をサービスが示す期間だけ cache するので、その間は前の値のままです。
 - 1 つのクライアントだけを止めるときは、下の「OAuth クライアント」の一覧で取り消します。サービス全体を止めるときは、その host を一覧から外します。
@@ -147,6 +148,13 @@ Crowi はクライアントの文書を相手の host の 443 番ポートへ直
 3. Crowi のサインインと同意の画面が開くので、アカウントと host (`claude.ai`) を確かめて許可します。
 
 接続に失敗するときは、まず外部の接続の許可がオンになっているかと、許可する host を確かめてください。
+
+## Muse からつなぐ
+
+1. 管理者が外部の接続を許可し、許可する host に `muse.ai` を足します。
+2. 利用者が Muse の custom connector の追加で、個人設定の「MCP 設定」に表示される MCP の URL を入力します。
+3. クライアント ID を聞かれたら `crowi-muse` を入れます。個人設定の「MCP 設定」の Muse の行からコピーできます。
+4. Crowi のサインインと同意の画面が開くので、アカウントと host (`muse.ai`) を確かめて許可します。
 
 ## 手元のツールの接続
 

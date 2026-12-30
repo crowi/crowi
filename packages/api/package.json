@@ -79,7 +79,7 @@
     "jiti": "^2.7.0",
     "jsonwebtoken": "^9.0.2",
     "mdast-util-to-string": "^4.0.0",
-    "mongoose": "^9.13.2",
+    "mongoose": "^9.13.6",
     "mongoose-paginate-v2": "^1.9.1",
     "openid-client": "^6.8.4",
     "parse5": "8.1.1",

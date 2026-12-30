@@ -179,6 +179,18 @@ describe('McpSetupSection', () => {
     expect(screen.getByLabelText('MCP の URL')).toHaveValue(ENDPOINT);
   });
 
+  it('gives the client ID Muse asks for, and only on the row of Muse', async () => {
+    answerConnection({ scopeCap: 'read_write', externalHosts: ['claude.ai', 'muse.ai'] });
+    renderSection();
+
+    await screen.findByText(EXTERNAL_TITLE);
+    const [claude, muse] = screen.getAllByRole('listitem');
+    expect(within(muse).getByText('crowi-muse')).toBeInTheDocument();
+    expect(within(muse).getByText(/クライアント ID/)).toBeInTheDocument();
+    expect(within(muse).getByRole('button', { name: 'クリップボードにコピー' })).toBeInTheDocument();
+    expect(claude.textContent).toBe('Claude claude.ai');
+  });
+
   it('shows no AI services part when none are allowed or the read fails', async () => {
     renderSection();
     await screen.findByText('手元のツールから接続する');

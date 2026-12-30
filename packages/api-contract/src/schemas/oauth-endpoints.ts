@@ -23,6 +23,13 @@ import { ISSUABLE_SCOPES } from './oauth';
 export const CROWI_MCP_CLIENT_ID = 'crowi-mcp';
 
 /**
+ * The client ID a user types into Muse. Muse asks for one and refuses its own
+ * metadata document URL, so Crowi names it. Allowed with the host `muse.ai`.
+ */
+export const MUSE_CLIENT_ID = 'crowi-muse';
+export const MUSE_CLIENT_HOST = 'muse.ai';
+
+/**
  * RFC 6749 §5.2 OAuth error codes the token / authorize endpoints emit, plus
  * the RFC 8628 §3.5 device-grant polling codes (`authorization_pending`,
  * `slow_down`, `expired_token`; `access_denied` is shared with §5.2). Kept as
