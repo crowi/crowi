@@ -30,6 +30,8 @@ export const RevisionMetaSchema = z.object({
   // history UI shows an "app" chip for the token paths.
   editVia: z.enum(['web', 'oauth', 'pat']).optional(),
   createdAt: z.string(),
+  // Present (`false`) only when the real save date is unknown and `createdAt` is a substitute.
+  dateKnown: z.literal(false).optional(),
   // RFC-0020 — this Revision's own content discriminator (missing stored
   // value normalizes to 'markdown'). See `PageContentTypeSchema`.
   contentType: PageContentTypeSchema,

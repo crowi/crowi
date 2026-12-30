@@ -63,6 +63,7 @@ export * from './schemas/user-public';
 export * from './schemas/username';
 export * from './util/artifact-link';
 export * from './util/artifact-navigation';
+export * from './util/attachment-url';
 export * from './util/embedded-artifact';
 export * from './util/generated-html';
 export * from './util/html-elements';

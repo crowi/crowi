@@ -3,7 +3,7 @@ import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { PropsWithChildren } from 'react';
 import { createElement } from 'react';
-import type { AttachmentMeta } from '@crowi/api-contract';
+import { type AttachmentMeta, extractAttachmentId as sharedExtractAttachmentId } from '@crowi/api-contract';
 import { extractAttachmentId, InlineAttachmentLink, InlineAttachmentProvider } from './inline-attachment-link';
 
 // Mock `apiClient` so the modal's `useAttachment` fetch hits our
@@ -57,6 +57,16 @@ afterEach(() => {
 });
 
 describe('extractAttachmentId', () => {
+  it('is the shared helper', () => {
+    expect(extractAttachmentId).toBe(sharedExtractAttachmentId);
+  });
+
+  it('matches by suffix, whatever precedes /files/<id>', () => {
+    const id = '0123456789abcdef01234567';
+    expect(extractAttachmentId(`/imports/files/${id}`)).toBe(id);
+    expect(extractAttachmentId(`https://example.org/files/${id}`)).toBe(id);
+  });
+
   it('extracts the id from a /api/attachments/<id> URL', () => {
     expect(extractAttachmentId(`/api/attachments/${HEX}`)).toBe(HEX);
   });

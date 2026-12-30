@@ -6,27 +6,36 @@
  * and restricted, generated HTML (marked at render time) is composed as-is.
  */
 import type { Root } from 'hast';
-import { escapeUnknownRawHtml as escapeUnknownRawHtmlImpl } from './html-sanitizer/raw-classify';
 import type { LNode } from './html-sanitizer/model';
+import { escapeUnknownRawHtml as escapeUnknownRawHtmlImpl } from './html-sanitizer/raw-classify';
 
-export { CLOBBERING_NAMES, filterAuthorAnchorAttributes, isReservedChromeId } from './html-sanitizer/anchors';
 export type { AnchorProvenance } from './html-sanitizer/anchors';
+export { CLOBBERING_NAMES, filterAuthorAnchorAttributes, isReservedChromeId } from './html-sanitizer/anchors';
+export type { CrowiAlertVariant, HastLike, MdastToHastObserver, RenderMdastToHastOptions } from './html-sanitizer/mdast-to-hast';
+export { CROWI_ALERT_VARIANTS, isCrowiAlertVariant, renderMdastToHast, wrapSections } from './html-sanitizer/mdast-to-hast';
 export type { SanitizeFailure } from './html-sanitizer/model';
-export { sanitizeDisplayUrl, sanitizeIframeSrc, safeDecodeFragment, validateImageDisplayProps } from './html-sanitizer/url';
-export { sanitizeRelaxedStyle } from './relaxed-html-style';
-export type { ImageDisplayProps } from './html-sanitizer/url';
-export { validateWebRenderInput } from './html-sanitizer/validate';
+export type {
+  HtmlIframeOrigins,
+  HtmlSanitizationPolicy,
+  PreparedParse,
+  SanitizeContext,
+  SanitizeObserver,
+  SanitizeWebHastResult,
+} from './html-sanitizer/sanitize';
 export {
-  RELAXED_HTML_SCHEMA,
-  STRICT_HTML_SCHEMA,
-  sanitizeRelaxedClassName,
   composeGeneratedFragments,
   parseAuthoredHast,
   prepareAuthoredTree,
+  RELAXED_HTML_SCHEMA,
+  STRICT_HTML_SCHEMA,
   sanitizeAuthoredTree,
+  sanitizeRelaxedClassName,
   sanitizeWebHast,
 } from './html-sanitizer/sanitize';
-export type { HtmlIframeOrigins, HtmlSanitizationPolicy, PreparedParse, SanitizeContext, SanitizeWebHastResult } from './html-sanitizer/sanitize';
+export type { ImageDisplayProps } from './html-sanitizer/url';
+export { safeDecodeFragment, sanitizeDisplayUrl, sanitizeIframeSrc, validateImageDisplayProps } from './html-sanitizer/url';
+export { validateWebRenderInput } from './html-sanitizer/validate';
+export { sanitizeRelaxedStyle } from './relaxed-html-style';
 
 /** Demotes raw chunks whose leading tag is unknown to text, in place. */
 export function escapeUnknownRawHtml(tree: Root): void {

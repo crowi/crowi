@@ -216,6 +216,13 @@ describe('signed-URL attachment upload (Hono)', () => {
       expect(res.body.error.code).toBe('FILE_TOO_LARGE');
     });
 
+    it('AC-2: a disallowed type that is also over the limit is answered 413: size is judged first', async () => {
+      const page = await newPage();
+      const res = await begin(ownerToken, page._id, { filename: 'tool.exe', mime_type: 'application/x-msdownload', size_bytes: UPLOAD_MAX_BYTES_DEFAULT + 1 });
+      expect(res.status).toBe(413);
+      expect(res.body.error.code).toBe('FILE_TOO_LARGE');
+    });
+
     it('AC-2: 415 DISALLOWED_MIME for a type outside the allow-list', async () => {
       const page = await newPage();
       const res = await begin(ownerToken, page._id, { filename: 'tool.exe', mime_type: 'application/x-msdownload', size_bytes: 10 });
@@ -525,6 +532,23 @@ describe('signed-URL attachment upload (Hono)', () => {
         filename: 'tool.exe',
         mime: 'application/x-msdownload',
         size: pngBuffer.length,
+      });
+
+      const res = await rawRequest({ method: 'PUT', path: `/api/attachment-uploads/${token}`, body: pngBuffer });
+      expect(res.status).toBe(415);
+      expect((res.json().error as { code: string }).code).toBe('DISALLOWED_MIME');
+      expect(await attachmentCount(page._id)).toBe(0);
+    });
+
+    it('judges the signed MIME before the body length: a disallowed type with a mismatched Content-Length is 415', async () => {
+      const page = await newPage();
+      const { token } = createAttachmentUploadTokenUtil().signUploadToken({
+        apiCredentialVersion: 1,
+        sub: owner._id.toString(),
+        pageId: page._id,
+        filename: 'pixel.png',
+        mime: 'application/x-msdownload',
+        size: pngBuffer.length + 1,
       });
 
       const res = await rawRequest({ method: 'PUT', path: `/api/attachment-uploads/${token}`, body: pngBuffer });

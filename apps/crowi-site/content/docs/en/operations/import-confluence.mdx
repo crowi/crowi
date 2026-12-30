@@ -1,0 +1,124 @@
+---
+title: Import from Confluence Cloud
+description: How to bring the current content of Confluence Cloud spaces and pages into the wiki, and what to watch for
+---
+
+From 2.2, the Confluence Cloud source reads the current published content of the spaces and pages you select through the REST API, and `crowi-admin import` brings it into the wiki. This page covers the extraction. The mapping, plan and apply steps that follow are those of [Data import in the admin CLI reference](../reference/admin-cli#importing-data).
+
+The source is built from Atlassian's published descriptions. It has not yet been checked against a real Confluence Cloud site, so try it before you migrate and look at the differences in the `--report-out` diagnostic file.
+
+## What is and is not imported
+
+Imported:
+
+- The current content of the selected spaces and pages (bodies, hierarchy, the space homepage). A folder becomes a portal page with its title; a whiteboard, database or embed becomes a page that says it was not imported
+- Creator and last editor, creation and update times, the current version number
+- Every current attachment of every page, including those no body refers to
+- Links to pages and attachments that can be matched by ID
+
+Not imported:
+
+- Past versions, permissions and restrictions, groups
+- Blog posts, comments, labels, drafts, archived content, trash
+- The internal data of whiteboards, databases and embeds, and the execution of dynamic macros
+- Confluence Data Center and Server, export files, continuous synchronisation
+
+Only what the authenticated account can see is read. **Restricted pages may be included.** The access rules of the source are not read, so decide in the access plan who may read and manage the imported pages.
+
+## Create an API token
+
+Create a token **without scopes** in [Manage API tokens](https://support.atlassian.com/atlassian-account/docs/manage-api-tokens-for-your-atlassian-account/). Scoped tokens and OAuth are not supported.
+
+- A token lasts 1 to 365 days (one year by default) and expires after 90 days without use ([expiry](https://support.atlassian.com/atlassian-account/docs/what-happens-to-inactive-api-tokens/)). Revoke it when you are done.
+- The authentication policy of your organisation may forbid API tokens.
+
+## Where the plugin is available
+
+`@crowi/plugin-import-confluence` is not published to npm, so it is available only in the official full image and in a build from the repository. The slim image and your own runner project cannot use it. The `crowi.config.json` of the full image already lists it. If you replace that file with your own, add it to `plugins`.
+
+```json
+{ "plugins": ["@crowi/plugin-import-confluence"] }
+```
+
+## Write the selection and the credentials
+
+The range to import is given in JSON.
+
+```json
+{ "instance": "example-wiki", "dataset": "handbook", "email": "migration@example.com", "roots": [{ "kind": "space", "id": "10" }] }
+```
+
+- `instance` and `dataset` are required names of the source. Use the same names for the same source. If the site hostname changes, keep the names once you have confirmed that it is the same site.
+- `email` is the address of the account that created the token.
+- `roots` are pairs of `space` or `page` and a numeric ID. A space takes all its pages; a page takes itself and the pages below it. The space ID is a number, not the key in the address bar.
+
+Pass the token as `token`, in a file only you can read (`chmod 600`) or on standard input.
+
+```json
+{ "token": "<API token>" }
+```
+
+## Extract
+
+Run this in the directory of your runner project. `--input` is `https://<site>.atlassian.net`, optionally with `/wiki`.
+
+```bash
+crowi-admin import sources
+crowi-admin import prepare @crowi/plugin-import-confluence --input-kind api --input https://example.atlassian.net/wiki --selection selection.json --credentials credentials.json --out bundle --report-out report.json
+crowi-admin import check bundle
+```
+
+**Stop editing and changing sharing settings in Confluence during the extraction.** At the end, pages, hierarchy, bodies, attachment listings and people are read again and compared, and the run stops if anything differs. A change that is reverted in between cannot be seen.
+
+Requests are sent one at a time, 500 ms apart. 1,000 pages with 1,000 attachments is about 9,000 requests, roughly 75 minutes plus the transfer time.
+
+When `check` ends with exit code `0`, read the following on a machine with restricted access to see what cannot be imported.
+
+```bash
+jq -c 'select(.code == "import.confluence.missing_history" or .code == "import.confluence.omitted_data" or .code == "import.confluence.unavailable_page_data") | {code,sourceRef,omittedDataKind,message}' bundle/records/diagnostic.ndjson
+```
+
+`Current version: 7` in `missing_history` means the current version of the page is 7 and the earlier ones are not imported. `omitted_data` is a confirmed count; `unavailable_page_data` covers kinds whose count is unknown. **Treat the bundle as confidential.** When you report a problem, send only `report.json`.
+
+Then write the mapping file and run `plan`, `apply` and `verify`. Stop the wiki and take a backup before applying ([Data import](../reference/admin-cli#importing-data)). On the target, check body formatting, links, attachments, authors and dates, hierarchy and search. Compare the page tree with the one in Confluence (a folder directly below a space that holds no page may not be found).
+
+## Body conversion
+
+The Confluence storage format is converted to Markdown. Formatting and macros that cannot be carried over become visible substitute text and a diagnostic. URLs carrying credentials (user info or an authentication query) are removed from bodies, titles and people's names, and the import goes on.
+
+## Diagnostic codes
+
+The meaning of `import.confluence.<name>`:
+
+| Name | Meaning |
+| --- | --- |
+| `coverage_limit` | only what the account can see was read |
+| `snapshot_limit` | not one atomic snapshot |
+| `missing_permission` / `missing_permissions_scope` | the access rules of the source were not read |
+| `missing_history` | only the current version was imported |
+| `missing_author` / `missing_dates` / `date_precision` | no author or date, or a time rounded down to milliseconds |
+| `person_attributes` | an attribute of some people is missing (the reason is on each person) |
+| `missing_parent` / `missing_homepage` | a parent or homepage cannot be read |
+| `hierarchy_projection` / `path_shortened` | placed under the homepage, or a path shortened or a title filled in |
+| `body_conversion` | part of a body was written in another form or removed |
+| `oversized_file` / `unavailable_file` | an attachment is not imported (over 50 MiB, or not downloadable) |
+| `omitted_data` | a confirmed item (such as an archived child) is not imported |
+| `unavailable_page_data` | a kind of data that is not read (count unknown) |
+| `empty_space` | a selected space has no current page |
+
+## When the run stops
+
+A stopped run makes no bundle. Fix the cause and run `prepare` again with a **new `--out`** (resuming is not supported).
+
+| Code (`import.source.`) | Common cause |
+| --- | --- |
+| `access_denied` | wrong email or token, expired token, API tokens forbidden |
+| `unavailable` | a selected space or page cannot be read |
+| `no_pages` | no page in the selected range |
+| `changed` | the source changed during the extraction |
+| `result_limit` | the selection is too large for the memory limit of the run, or a response is over its size limit. Select a narrower range |
+| `read_failed` | a communication or download failure. The run also stops when three or more confirmed attachments all fail to download |
+| `invalid_response` / `invalid_selection` | an unexpected response, or a wrong selection or `--input` |
+| `credential_in_content` | the token of this run, or a similar secret, is in the content |
+
+When the run stops with `read_failed` or `invalid_response`, attach `report.json` to your report. It holds only the differences in the shape of requests and responses, no content.

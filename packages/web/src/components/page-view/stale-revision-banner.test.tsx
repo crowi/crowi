@@ -36,10 +36,10 @@ const rejection = {
   },
 };
 
-function renderBanner() {
+function renderBanner(dateKnown?: false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   const wrapper = ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client }, children);
-  return render(createElement(StaleRevisionBanner, { pagePath: '/team/artifact-page', pageId: 'page-1', revisionId: 'rev-old' }), { wrapper });
+  return render(createElement(StaleRevisionBanner, { pagePath: '/team/artifact-page', pageId: 'page-1', revisionId: 'rev-old', dateKnown }), { wrapper });
 }
 
 const restoreButton = () => screen.getByRole('button', { name: m['page.revert_to_this_version']() });
@@ -105,5 +105,20 @@ describe('StaleRevisionBanner — restoring an artifact version (AC-04)', () => 
   it('links back to the latest version', () => {
     renderBanner();
     expect(screen.getByRole('link', { name: m['page.stale_revision_show_latest']() }).getAttribute('href')).toBe('/team/artifact-page');
+  });
+});
+
+describe('StaleRevisionBanner — unknown date', () => {
+  it('adds the label and title only when the date is unknown, keeping the link and restore', () => {
+    renderBanner(false);
+    const label = screen.getByText(m['page_history.date_unknown']());
+    expect(label.getAttribute('title')).toBe(m['page_history.date_unknown']());
+    expect(screen.getByRole('link', { name: m['page.stale_revision_show_latest']() })).toBeDefined();
+    expect(restoreButton()).toBeDefined();
+  });
+
+  it('says nothing about the date when it is known', () => {
+    renderBanner();
+    expect(screen.queryByText(m['page_history.date_unknown']())).toBeNull();
   });
 });

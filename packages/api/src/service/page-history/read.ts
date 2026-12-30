@@ -148,7 +148,7 @@ interface PageLean {
 
 type EventLean = Pick<PageHistoryEventDocument, '_id' | 'page' | 'sequence' | 'kind' | 'actor' | 'occurredAt' | 'operationId' | 'source' | 'payload'>;
 
-type RevisionLean = Pick<RevisionDocument, '_id' | 'createdAt' | 'author' | 'historySequence' | 'savedBy' | 'contributors' | 'editVia'>;
+type RevisionLean = Pick<RevisionDocument, '_id' | 'createdAt' | 'dateKnown' | 'author' | 'historySequence' | 'savedBy' | 'contributors' | 'editVia'>;
 type UserLean = Pick<UserDocument, '_id' | 'username' | 'name' | 'email' | 'image' | 'createdAt' | 'status'>;
 
 /**
@@ -344,7 +344,7 @@ export async function readPageHistory(crowi: Crowi, options: ReadPageHistoryOpti
         .exec() as Promise<EventLean[]>,
       Revision.find(revisionFilter)
         .read('primary')
-        .select('_id createdAt author historySequence savedBy contributors editVia')
+        .select('_id createdAt dateKnown author historySequence savedBy contributors editVia')
         .sort({ historySequence: -1, _id: -1 })
         .limit(fetchLimit)
         .lean()
@@ -372,7 +372,7 @@ export async function readPageHistory(crowi: Crowi, options: ReadPageHistoryOpti
   if (options.cursor?.region === 'unsequenced') Object.assign(unsequencedFilter, unsequencedAfter(options.cursor));
   const revisions = (await Revision.find(unsequencedFilter)
     .read('primary')
-    .select('_id createdAt author savedBy contributors editVia')
+    .select('_id createdAt dateKnown author savedBy contributors editVia')
     .sort({ createdAt: -1, _id: -1 })
     .limit(fetchLimit)
     .lean()
@@ -488,6 +488,7 @@ function contentRow(revision: RevisionLean, sequence: number | null): MergeRow {
       id,
       sequence,
       occurredAt: createdAt.toISOString(),
+      ...(revision.dateKnown === false ? { dateKnown: false as const } : {}),
       actor: null,
       revisionId: id,
       ...(revision.editVia !== undefined ? { editVia: revision.editVia } : {}),

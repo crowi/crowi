@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { PageContentType, PageWriteRefusalDetails } from '@crowi/api-contract';
 import { Types } from 'mongoose';
 import { ArtifactInternalError } from 'src/artifact/ingest';
@@ -224,6 +225,8 @@ export type CreationPublicationContentWrite = Readonly<{
   contentType: PageContentType;
   pointer: Readonly<{ effectiveAccessPolicyId: Types.ObjectId | null; authorizationPath: string | null }>;
   reauthorize: () => Promise<boolean>;
+  /** The `updatedAt` the publication writes; the time of the write when absent. */
+  updatedAt?: Date;
 }>;
 
 /** The only way to name a content pointer write: the context says whose write it is and what it was derived from. */
@@ -591,6 +594,9 @@ async function classifyCreationPublicationReadback(
   if (!row) return 'unknown';
   const receipt = parseCreationReceipt(row);
   if (receipt === 'malformed' || receipt === null || !receipt.creationId.equals(identity.creationId)) return 'unknown';
+  // A receipt whose seed or import step is not the captured one says nothing about this write.
+  const owner = identity.receipt.importOwner;
+  if (owner && (!receipt.seedRevisionId.equals(identity.seedRevisionId) || !isDeepStrictEqual(receipt.importOwner, owner))) return 'unknown';
   if (receipt.state === 'published') {
     const outcome = await classifyPageCasReadback(crowi, {
       pageId: identity.pageId,
@@ -630,7 +636,11 @@ async function commitCreationPublicationPointer(
   const validation = await revalidateCreationPublicationWrite(crowi, { base: context.base, reauthorize: context.reauthorize });
   if (validation.kind === 'denied') throw new ProtectedPageWriteDeniedError('deny-hidden');
   if (validation.kind === 'conflict') throw new ProtectedPageWriteConflictError({ code: 'page-write-conflict' });
-  const commandSet = buildCreationPublicationCommandSet(context.base, { pointer: context.pointer, actorId: context.actorId, updatedAt: new Date() });
+  const commandSet = buildCreationPublicationCommandSet(context.base, {
+    pointer: context.pointer,
+    actorId: context.actorId,
+    updatedAt: context.updatedAt ?? new Date(),
+  });
 
   try {
     await commitCreationPublication(crowi, { validation, commandSet, write: input.write });

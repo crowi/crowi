@@ -190,10 +190,13 @@ export function PageHistory({ pageId, pagePath }: PageHistoryProps) {
                           />
                         </td>
                         <td className="px-3 py-2">
-                          <div className="flex items-center gap-2">
+                          <div className="flex min-w-36 flex-wrap items-center gap-2 wrap-anywhere">
                             {savedBy ? (
                               <>
-                                <PageDisplayUserBadge user={savedBy} size="sm" />
+                                {/* Grouped so a long name wraps beside its avatar instead of dropping below it. */}
+                                <span className="flex items-center gap-2">
+                                  <PageDisplayUserBadge user={savedBy} size="sm" />
+                                </span>
                                 {(entry.editVia === 'oauth' || entry.editVia === 'pat') && <ApiEditChip />}
                               </>
                             ) : (
@@ -205,7 +208,13 @@ export function PageHistory({ pageId, pagePath }: PageHistoryProps) {
                           </div>
                         </td>
                         <td className="px-3 py-2">
-                          <span title={formatDateTime(entry.occurredAt)}>{formatHistoryDate(entry.occurredAt)}</span>
+                          {entry.dateKnown === false ? (
+                            <span className="whitespace-nowrap" title={m['page_history.date_unknown']()}>
+                              {m['page_history.date_unknown']()}
+                            </span>
+                          ) : (
+                            <span title={formatDateTime(entry.occurredAt)}>{formatHistoryDate(entry.occurredAt)}</span>
+                          )}
                         </td>
                         <td className="px-3 py-2 font-mono text-xs">
                           <Link

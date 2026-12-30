@@ -1,6 +1,7 @@
 import { isKnownTag } from '../util/known-tags';
 import type { HtmlSanitizationPolicy, LNode } from './model';
 import { CODE_CONTENT_TAGS } from './model';
+import type { SanitizeObserver } from './sanitize';
 
 /**
  * Pre-parse lexical classification of author raw HTML (spec R-3).
@@ -265,16 +266,18 @@ function collectEvents(root: LNode): Event[] {
   return events;
 }
 
-function segmentChunk(chunk: Chunk, run: Run, edits: Edit[]): LNode[] {
+function segmentChunk(chunk: Chunk, run: Run, edits: Edit[], observer?: SanitizeObserver): LNode[] {
   const out: LNode[] = [];
   const value = chunk.node.value as string;
   let pos = chunk.s;
-  const pushRaw = (s: number, e: number): void => {
-    if (e > s) out.push({ type: 'raw', value: run.text.slice(s, e) });
+  const push = (type: 'raw' | 'text', s: number, e: number): void => {
+    if (e <= s) return;
+    const node: LNode = { type, value: run.text.slice(s, e) };
+    observer?.rawSegment?.(chunk.node, node, s - chunk.s, e - chunk.s);
+    out.push(node);
   };
-  const pushText = (s: number, e: number): void => {
-    if (e > s) out.push({ type: 'text', value: run.text.slice(s, e) });
-  };
+  const pushRaw = (s: number, e: number): void => push('raw', s, e);
+  const pushText = (s: number, e: number): void => push('text', s, e);
   for (const edit of edits) {
     const s = Math.max(edit.s, chunk.s);
     const e = Math.min(edit.e, chunk.e);
@@ -303,7 +306,7 @@ function segmentChunk(chunk: Chunk, run: Run, edits: Edit[]): LNode[] {
  * unclosed code-content/select tokens, a leading `<col>` and a trailing
  * unfinished tag/attribute/comment become literal text.
  */
-export function classifyAuthoredRaw(root: LNode, policy: HtmlSanitizationPolicy = 'strict'): void {
+export function classifyAuthoredRaw(root: LNode, policy: HtmlSanitizationPolicy = 'strict', observer?: SanitizeObserver): void {
   const events = collectEvents(root);
 
   // Group consecutive raw events into runs: the tokenizer carries state
@@ -382,7 +385,7 @@ export function classifyAuthoredRaw(root: LNode, policy: HtmlSanitizationPolicy 
       edits.push(edit);
     }
     for (const chunk of run.chunks) {
-      const segments = segmentChunk(chunk, run, edits);
+      const segments = segmentChunk(chunk, run, edits, observer);
       if (segments.length !== 1 || segments[0] !== chunk.node) replacements.set(chunk.node, segments);
     }
   }

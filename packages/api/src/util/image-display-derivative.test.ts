@@ -19,6 +19,7 @@ import {
   displayDerivativeKeyCandidates,
   type GenerateAndPublishResult,
   generateAndPublishDisplayDerivative,
+  generateAndStoreDisplayDerivative,
   generateDisplayDerivativeBuffer,
   generateDisplayDerivativeForUpload,
   resolveAdmissionConcurrency,
@@ -622,6 +623,34 @@ describe('generateAndPublishDisplayDerivative', () => {
     await expect(driver.get(expectedKey)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
+  it('a failed storage put is recorded on the row as storage-write-failed and still drops the old key', async () => {
+    const { page, attachment } = await makeAttachment('store-fails-publish');
+    const src = await writeFixture(await rasterBuffer(2000, 1000, 'jpeg'), 'jpg');
+    const driver = crowi.getPlugins().active.storage;
+    if (!driver) throw new Error('storage driver missing in test env');
+    const oldKey = `attachment/${page._id}/derivatives/${attachment._id.toString()}/old.jpg`;
+    await driver.put(oldKey, Buffer.from('stale derivative bytes'), { contentType: 'image/jpeg' });
+
+    const putSpy = jest.spyOn(driver, 'put').mockRejectedValueOnce(new Error('simulated storage outage'));
+    try {
+      const { derivative, published } = await generateAndPublishDisplayDerivative({
+        crowi,
+        attachmentId: attachment._id,
+        pageId: new Types.ObjectId(page._id),
+        sourcePath: src,
+        oldFilePath: oldKey,
+      });
+      expect(published).toBe(true);
+      expect(derivative).toMatchObject({ mode: 'failed', reason: 'storage-write-failed' });
+    } finally {
+      putSpy.mockRestore();
+    }
+
+    const stored = await crowi.model('Attachment').findById(attachment._id);
+    expect(stored?.derivatives?.display?.reason).toBe('storage-write-failed');
+    await expect(driver.get(oldKey)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
   // AC7: old-key cleanup does NOT look at the new record's mode — it must
   // fire on EVERY resized -> {passthrough, unsupported, failed} transition,
   // not just the one covered by an earlier revision of this test
@@ -792,6 +821,68 @@ describe('generateAndPublishDisplayDerivative', () => {
     const stored = await Attachment.findById(attachment._id);
     expect(stored?.derivatives?.display?.mode).toBe('failed');
     expect(stored?.derivatives?.display?.reason).toBe('unknown-error');
+  });
+});
+
+describe('generateAndStoreDisplayDerivative', () => {
+  let updateOneSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    updateOneSpy = jest.spyOn(crowi.model('Attachment'), 'updateOne');
+  });
+
+  afterEach(() => {
+    updateOneSpy.mockRestore();
+  });
+
+  // Ids with no Page or Attachment row behind them: the function must not need one.
+  const store = async (width: number) => {
+    const pageId = new Types.ObjectId();
+    const attachmentId = new Types.ObjectId();
+    const sourcePath = await writeFixture(await rasterBuffer(width, 1000, 'jpeg'), 'jpg');
+    const derivative = await generateAndStoreDisplayDerivative({ crowi, pageId, attachmentId, sourcePath });
+    return { derivative, key: buildDisplayDerivativeKey(pageId, attachmentId, 'jpg') };
+  };
+
+  const activeDriver = () => {
+    const driver = crowi.getPlugins().active.storage;
+    if (!driver) throw new Error('storage driver missing in test env');
+    return driver;
+  };
+
+  it('stores a resized derivative and returns its key and fields', async () => {
+    const { derivative, key } = await store(2000);
+
+    expect(derivative).toMatchObject({ mode: 'resized', filePath: key, format: 'image/jpeg', width: TARGET_MAX_WIDTH });
+    expect((await toBuffer(await activeDriver().get(key))).length).toBe(derivative.size);
+    expect(updateOneSpy).not.toHaveBeenCalled();
+  });
+
+  it('writes nothing to storage for a non-resized classification', async () => {
+    const putSpy = jest.spyOn(activeDriver(), 'put');
+    try {
+      const { derivative } = await store(100);
+
+      expect(derivative).toMatchObject({ mode: 'passthrough', reason: 'within-target-width' });
+      expect(derivative.filePath).toBeUndefined();
+      expect(putSpy).not.toHaveBeenCalled();
+      expect(updateOneSpy).not.toHaveBeenCalled();
+    } finally {
+      putSpy.mockRestore();
+    }
+  });
+
+  it('returns storage-write-failed instead of throwing when the put fails', async () => {
+    const putSpy = jest.spyOn(activeDriver(), 'put').mockRejectedValueOnce(new Error('simulated storage outage'));
+    try {
+      const { derivative } = await store(2000);
+
+      expect(derivative).toMatchObject({ mode: 'failed', reason: 'storage-write-failed' });
+      expect(derivative.filePath).toBeUndefined();
+      expect(updateOneSpy).not.toHaveBeenCalled();
+    } finally {
+      putSpy.mockRestore();
+    }
   });
 });
 

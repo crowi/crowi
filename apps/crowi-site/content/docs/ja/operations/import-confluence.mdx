@@ -1,0 +1,124 @@
+---
+title: Confluence Cloud からの取り込み
+description: Confluence Cloud の space とページの現在の内容を wiki に取り込む手順と注意
+---
+
+2.2 以降では、Confluence Cloud の REST API から、選んだ space とページの現在の公開済みの内容を取り出して `crowi-admin import` で取り込めます。このページは取り出しまでを説明します。その後の対応付け、計画、適用は [admin CLI リファレンスの「データの取り込み」](../reference/admin-cli#データの取り込み) と同じです。
+
+この取得元は Atlassian の公式の説明を根拠に作っています。実際の Confluence Cloud ではまだ確かめていないので、移行の前に試し、`--report-out` の診断ファイルで違いを確かめてください。
+
+## 取り込むものと取り込まないもの
+
+取り込むものは次のとおりです。
+
+- 選んだ space・ページ以下の現在の内容 (本文と階層、space の homepage)。folder はタイトルだけのポータルページ、whiteboard・database・embed は「取り込まれていません」と書いたページになります
+- 作成者と最終編集者、作成日時と更新日時、現在のバージョン番号
+- すべてのページの現在の添付 (本文から参照されていないものを含みます)
+- ページと添付へのリンク (ID で照合できるもの)
+
+次のものは取り込みません。
+
+- 過去のバージョン、権限と閲覧制限、グループ
+- blog post、comment、label、下書き、アーカイブ、ゴミ箱
+- whiteboard・database・embed の内部のデータ、動的なマクロの実行
+- Confluence Data Center と Server、export file、継続的な同期
+
+取得できるのは、認証したアカウントが閲覧できるものだけです。**閲覧制限のあるページが含まれることがあります。** 元の閲覧権限は取得しないので、移行先で誰が読めて誰が管理するかは、権限の計画で決めてください。
+
+## API token を作る
+
+[API token の管理](https://support.atlassian.com/atlassian-account/docs/manage-api-tokens-for-your-atlassian-account/) から、**scope を付けない** token を作ります。scope 付きの token と OAuth には対応していません。
+
+- 期限は 1〜365 日で、既定は 1 年です。90 日使わないと失効します ([失効](https://support.atlassian.com/atlassian-account/docs/what-happens-to-inactive-api-tokens/))。使い終わったら revoke してください。
+- 組織の認証 policy で API token の使用が禁止されている場合があります。
+
+## plugin を使える環境
+
+`@crowi/plugin-import-confluence` は npm に公開していないため、公式の full の image と、repository から build した環境でだけ使えます。slim の image と自分の runner project では使えません。full の image の `crowi.config.json` には最初から入っています。独自の `crowi.config.json` に差し替えている場合は、`plugins` に加えてください。
+
+```json
+{ "plugins": ["@crowi/plugin-import-confluence"] }
+```
+
+## selection と資格情報を書く
+
+取り込む範囲は JSON で指定します。
+
+```json
+{ "instance": "example-wiki", "dataset": "handbook", "email": "migration@example.com", "roots": [{ "kind": "space", "id": "10" }] }
+```
+
+- `instance` と `dataset` は必須で、取り込み元を表す名前です。同じ取り込み元には同じ名前を使ってください。site の hostname が変わったときは、同じ site と確かめてから名前を引き継ぎます。
+- `email` は token を作ったアカウントのメールアドレスです。
+- `roots` は `space` か `page` と、数字の ID の組です。space はその全ページ、page はそのページと下のページです。space の ID は画面の URL の key とは別の数字です。
+
+token は `token` の 1 件として、自分だけが読める file (`chmod 600`) か標準入力で渡します。
+
+```json
+{ "token": "<API token>" }
+```
+
+## 取り出す
+
+runner project の directory で実行します。`--input` は `https://<site>.atlassian.net` か、末尾に `/wiki` を付けた URL です。
+
+```bash
+crowi-admin import sources
+crowi-admin import prepare @crowi/plugin-import-confluence --input-kind api --input https://example.atlassian.net/wiki --selection selection.json --credentials credentials.json --out bundle --report-out report.json
+crowi-admin import check bundle
+```
+
+**取得の間は、Confluence の編集と共有の設定の変更を止めてください。** 取得の終わりに、ページ、階層、本文、添付の一覧、人物を読み直して比べ、違いがあれば停止します。元に戻る変更は見つけられません。
+
+要求は 500ms の間隔で 1 件ずつ送ります。1,000 ページと添付 1,000 件で、約 9,000 要求、75 分と転送の時間が目安です。
+
+`check` が終了コード `0` で終わったら、アクセスを制限した端末で次を読み、取り込めないものを確かめます。
+
+```bash
+jq -c 'select(.code == "import.confluence.missing_history" or .code == "import.confluence.omitted_data" or .code == "import.confluence.unavailable_page_data") | {code,sourceRef,omittedDataKind,message}' bundle/records/diagnostic.ndjson
+```
+
+`missing_history` の `Current version: 7` は、そのページの現在のバージョンが 7 で、過去のバージョンは取り込まないことを示します。`omitted_data` は確かめられた件数で、`unavailable_page_data` は件数が分からないものです。**bundle は機密として扱ってください。** 不具合を知らせるときに渡すのは `report.json` だけにしてください。
+
+その後は、対応付けファイルを書き、`plan`・`apply`・`verify` の順に進めます。適用するときは、wiki を止め、backup を取ってください ([データの取り込み](../reference/admin-cli#データの取り込み))。移行先では、本文の書式、リンク、添付、作者と日時、階層、検索を確かめます。画面の page tree と移行後の tree も見比べてください (space の直下にあるページの無い folder などは、見つけられないことがあります)。
+
+## 本文の変換
+
+Confluence の storage 形式は Markdown に変換します。移せない書式やマクロは、見える代わりの文と診断になります。認証情報 (URL の user 情報や認証のクエリ) を含む URL は、本文、タイトル、人の名前から取り除いて取り込みを続けます。
+
+## 診断の code
+
+`import.confluence.<名前>` の意味は次のとおりです。
+
+| 名前 | 意味 |
+| --- | --- |
+| `coverage_limit` | アカウントから見える範囲だけを読んだ |
+| `snapshot_limit` | 一度の snapshot ではない |
+| `missing_permission` / `missing_permissions_scope` | 取り込み元の閲覧権限を取得していない |
+| `missing_history` | 現在のバージョンだけを取り込んだ |
+| `missing_author` / `missing_dates` / `date_precision` | 作者か日時が無い、または日時をミリ秒に丸めた |
+| `person_attributes` | 一部の人の属性が無い (理由は人の記録にある) |
+| `missing_parent` / `missing_homepage` | 親か homepage が読めない |
+| `hierarchy_projection` / `path_shortened` | homepage の下に置いた、またはパスを短くした・タイトルを補った |
+| `body_conversion` | 本文の一部を別の形にした、または取り除いた |
+| `oversized_file` / `unavailable_file` | 添付を取り込まない (50 MiB 超、または取得できない) |
+| `omitted_data` | 確かめられた項目 (アーカイブ済みの子など) を取り込まない |
+| `unavailable_page_data` | 読まない種類のデータ (件数は不明) |
+| `empty_space` | 選んだ space に現在のページが無い |
+
+## 停止したとき
+
+停止すると bundle は作られません。原因を直してから、**新しい `--out`** で `prepare` をやり直してください (途中からの再開はできません)。
+
+| code (`import.source.`) | 主な原因 |
+| --- | --- |
+| `access_denied` | email か token が違う、token が失効している、API token が禁止されている |
+| `unavailable` | 指定した space かページが読めない |
+| `no_pages` | 選んだ範囲にページが無い |
+| `changed` | 取得の間に取り込み元が変わった |
+| `result_limit` | 選んだ範囲が実行のメモリの上限を超える、または応答が大きさの上限を超える。範囲を狭めてください |
+| `read_failed` | 通信の失敗、添付の download の失敗。確かめた添付が 3 件以上あって 1 件も取れないときも停止します |
+| `invalid_response` / `invalid_selection` | 応答が想定と違う、selection か `--input` が正しくない |
+| `credential_in_content` | この実行の token などが、取り込む内容に含まれている |
+
+`read_failed` や `invalid_response` で停止したときは、`report.json` を添えて知らせてください。要求と応答の形の違いだけが残り、内容は含まれません。

@@ -58,6 +58,7 @@ export interface PopulatedRevision {
   format?: string;
   author?: PopulatedUser | null;
   createdAt?: Date;
+  dateKnown?: boolean;
   meta?: RevisionMetaContent;
   /** RFC-0002 Phase 3 — transformed mdast persisted verbatim. */
   renderedAst?: unknown;
@@ -202,6 +203,7 @@ const toRevisionResponseSource = (revision: PopulatedRevisionListRow): RevisionR
   author: revision.author ? toPlainPageUserSource(revision.author) : null,
   editVia: revision.editVia,
   createdAt: revision.createdAt,
+  ...(revision.dateKnown === false ? { dateKnown: false as const } : {}),
   contentType: revision.contentType,
 });
 

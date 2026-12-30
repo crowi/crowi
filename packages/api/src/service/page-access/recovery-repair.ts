@@ -31,6 +31,7 @@ import { readCurrentPolicy } from 'src/models/page-access-policy';
 import { readSnapshotManifest } from 'src/models/page-access-snapshot-manifest';
 import { acquirePointerOperationGate, readPointerOperationGate, releasePointerOperationGate } from 'src/models/pointer-operation-gate';
 import { reconcileActorRelations } from 'src/models/user-authorization-state';
+import { isImportOperation } from 'src/service/import/authority';
 import { loadRawPageVersionEvidence, type PageVersionEvidence, readRequestAuthority } from 'src/service/page-authorization-evaluator';
 import { indexPageInSearchByIdStrict } from 'src/util/page-search-index';
 import { getActivationSnapshot } from './activation-snapshot';
@@ -77,6 +78,7 @@ import {
   releaseMarkerWithHistory,
   retirePolicyChangedLinkClaims,
 } from './pointer-operation';
+import { readUnpublishedImportPageIds } from './hierarchy-creation';
 import { createSnapshot, type DestructiveReason, isLegacyPublicGrant, validateRecoveryManagerAddition } from './policy-bindings';
 import { accessPolicyFollowedEvent, createPolicySideReader, pointerChangeOf } from './policy-history-sides';
 import {
@@ -313,10 +315,17 @@ async function classifyCommand(crowi: Crowi, command: RecoveryRepairCommand): Pr
   }
 }
 
+/** The own policy of a Page an import has not published belongs to that import alone, whatever state its rows are in. */
+async function isUnpublishedImportPolicy(crowi: Crowi, head: { anchorPageId: Types.ObjectId | null } | null): Promise<boolean> {
+  if (!head?.anchorPageId) return false;
+  return (await readUnpublishedImportPageIds(crowi, [head.anchorPageId])).size > 0;
+}
+
 async function classifyAddManager(crowi: Crowi, command: Extract<RecoveryRepairCommand, { kind: 'add-manager' }>): Promise<ClassifiedRepair> {
   const consequence = 'grant-manage' as const;
   const head = await readCurrentPolicy(crowi, id(command.policyId)).catch(() => null);
   const expected = { policyRevision: head?.headRevision ?? null, policyEpoch: head?.authorizationEpoch ?? 1 };
+  if (await isUnpublishedImportPolicy(crowi, head)) return notExecutable(command, consequence, 'REPAIR_MAINTENANCE_REQUIRED', expected);
   const result = await validateRecoveryManagerAddition(crowi, {
     policyId: id(command.policyId),
     principalType: command.principalType,
@@ -404,7 +413,7 @@ async function classifyResume(crowi: Crowi, command: Extract<RecoveryRepairComma
   const expected = { operationId: command.operationId };
   const target = await readTargetOperation(crowi, command.operationId);
   if (!target || target.state !== 'pending') return notExecutable(command, consequence, 'REPAIR_TARGET_MISSING', expected);
-  if (target.kind === 'recovery-repair') return notExecutable(command, consequence, 'REPAIR_MAINTENANCE_REQUIRED', expected);
+  if (target.kind === 'recovery-repair' || isImportOperation(target)) return notExecutable(command, consequence, 'REPAIR_MAINTENANCE_REQUIRED', expected);
   const progress = readRepairProgress(target);
   if (!(AUTHORIZATION_KINDS as readonly string[]).includes(String(target.kind)) || progress.repairRegionAdoptedAway === true)
     return notExecutable(command, consequence, 'REPAIR_EVIDENCE_UNPROVEN', expected);
@@ -530,7 +539,7 @@ async function classifyClose(crowi: Crowi, command: Extract<RecoveryRepairComman
   const expected = { operationId: command.operationId };
   const target = await readTargetOperation(crowi, command.operationId);
   if (!target || target.state !== 'pending') return notExecutable(command, consequence, 'REPAIR_TARGET_MISSING', expected);
-  if (target.kind === 'recovery-repair') return notExecutable(command, consequence, 'REPAIR_MAINTENANCE_REQUIRED', expected);
+  if (target.kind === 'recovery-repair' || isImportOperation(target)) return notExecutable(command, consequence, 'REPAIR_MAINTENANCE_REQUIRED', expected);
   if (await hasOwnMarkers(crowi, target._id)) return notExecutable(command, consequence, 'REPAIR_CHILD_PENDING', expected);
   const gate = await readPointerOperationGate(crowi);
   if (gate.operationId?.equals(target._id)) return notExecutable(command, consequence, 'REPAIR_CHILD_PENDING', expected);
@@ -648,7 +657,8 @@ export function buildRecoveryRepairIntent(input: {
 /** An audit descriptor as it is compared: ids lowercase hex, the time an ISO string, a missing detail as null. */
 export type ComparableAuditDescriptor = {
   at: string;
-  actorId: string;
+  /** `null` only on a data import's system row. */
+  actorId: string | null;
   kind: string;
   target: Record<string, string>;
   outcome: string;
@@ -683,7 +693,7 @@ export async function ensureRecoveryAuditEvidence(
   const matches = (row: Awaited<ReturnType<typeof readAuthorizationAuditEventByOperationId>>): boolean =>
     !!row &&
     row.at.toISOString() === descriptor.at &&
-    objectIdHex(row.actorId) === descriptor.actorId &&
+    (row.actorId === null ? descriptor.actorId === null : objectIdHex(row.actorId) === descriptor.actorId) &&
     row.kind === descriptor.kind &&
     sameTarget(normalizeTarget(row.target as Record<string, unknown>), normalizeTarget(descriptor.target)) &&
     row.outcome === descriptor.outcome &&
@@ -723,7 +733,7 @@ const appendRepairAudit = (crowi: Crowi, operationId: string, descriptor: Compar
   await appendAuthorizationAuditEvent(crowi, {
     operationId,
     at: new Date(descriptor.at),
-    actorId: id(descriptor.actorId),
+    actorId: descriptor.actorId === null ? null : id(descriptor.actorId),
     kind: descriptor.kind as AuthorizationAuditKind,
     target,
     outcome: descriptor.outcome as 'succeeded' | 'failed',
@@ -733,7 +743,8 @@ const appendRepairAudit = (crowi: Crowi, operationId: string, descriptor: Compar
 
 /** An admin descriptor as stored in an intent or a candidate, in comparable form; null when it is not one. */
 export function comparableDescriptorOf(raw: unknown): ComparableAuditDescriptor | null {
-  if (!isRecord(raw) || typeof raw.at !== 'string' || typeof raw.actorId !== 'string' || typeof raw.kind !== 'string' || !isRecord(raw.target)) return null;
+  if (!isRecord(raw) || typeof raw.at !== 'string' || (raw.actorId !== null && typeof raw.actorId !== 'string') || typeof raw.kind !== 'string') return null;
+  if (!isRecord(raw.target)) return null;
   if (typeof raw.outcome !== 'string') return null;
   const target: Record<string, string> = {};
   for (const [key, value] of Object.entries(raw.target)) if (typeof value === 'string') target[key] = value;
@@ -1048,6 +1059,7 @@ export async function claimTargetForRepair(repair: OperationHandle, deps: Repair
   const current = await readAuthorizationOperationPrimary(crowi, targetId);
   if (!current) return { kind: 'missing' };
   if (current.state !== 'pending') return { kind: 'terminal', operation: current };
+  if (isImportOperation(current)) return { kind: 'busy' };
   const correlation = readRepairCorrelation(current);
   let replace: Types.ObjectId | undefined;
   if (correlation && !correlation.repairOperationId.equals(repair.id)) {
@@ -1146,6 +1158,8 @@ async function addManager(repair: OperationHandle, fixed: Extract<FixedRepair, {
     if (history === 'pending') return pending('REPAIR_CHILD_PENDING');
     return settled({ outcome: 'repaired', resolution });
   };
+
+  if (await isUnpublishedImportPolicy(crowi, await readCurrentPolicy(crowi, policyId))) return pending('REPAIR_MAINTENANCE_REQUIRED');
 
   // Own evidence first: an applied snapshot of this repair is never published again, whatever the head reads now.
   const own = await inspectRecoveryPolicyEvidence(crowi, repair.operation);

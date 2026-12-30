@@ -53,7 +53,7 @@ const logger = () => createLogger('crowi:hono:handlers:admin:access');
 const auditToWire = (entry: AuthorizationAuditEventEntry) => ({
   id: objectIdHex(entry.id),
   at: entry.at.toISOString(),
-  actorId: objectIdHex(entry.actorId),
+  actorId: entry.actorId ? objectIdHex(entry.actorId) : null,
   kind: entry.kind,
   target: {
     ...(entry.target.roleId ? { roleId: objectIdHex(entry.target.roleId) } : {}),
@@ -140,7 +140,7 @@ export const registerAdminAccessRoutes = (
           throw err;
         }
         const page = await readAuthorizationAuditEvents(crowi, { after, limit, ...(roleId ? { roleId } : {}) });
-        const userIds = page.items.flatMap((entry) => [entry.actorId, ...(entry.target.userId ? [entry.target.userId] : [])]);
+        const userIds = page.items.flatMap((entry) => [...(entry.actorId ? [entry.actorId] : []), ...(entry.target.userId ? [entry.target.userId] : [])]);
         const items = page.items.map(auditToWire);
         const userNames = await readUserNames(crowi, userIds, { includeDeleted: false });
         return reply(c, { items, next: page.next ? encodeAuthorizationAuditCursor(page.next) : null, userNames }, 200);

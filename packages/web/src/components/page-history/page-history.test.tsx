@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createElement, type PropsWithChildren } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { formatHistoryDate } from '@/lib/date-utils';
 import { PageHistory } from './page-history';
 
 const usePageHistoryMock = vi.fn();
@@ -48,6 +49,7 @@ const baseContentRow = (overrides: Partial<ContentRowFixture> = {}): ContentRowF
   revisionId: overrides.revisionId ?? 'rev-1',
   sequence: overrides.sequence === undefined ? 1 : overrides.sequence,
   occurredAt: overrides.occurredAt ?? '2026-08-20T00:00:00.000Z',
+  ...(overrides.dateKnown === false ? { dateKnown: false as const } : {}),
   actor: overrides.actor ?? null,
   savedBy: overrides.savedBy,
   contributors: overrides.contributors,
@@ -284,5 +286,29 @@ describe('PageHistory merged timeline', () => {
     fireEvent.click(screen.getByRole('button', { name: '履歴をさらに読み込む' }));
 
     expect(fetchNextPage).toHaveBeenCalledOnce();
+  });
+});
+
+describe('PageHistory unknown dates', () => {
+  it('shows Date unknown in place of the date and its title, keeping author, link and selection, while known rows keep theirs', () => {
+    mockHistory([
+      baseContentRow({ id: 'content-new', revisionId: 'revision-new', savedBy: baseUser('alice-id', 'Alice'), dateKnown: false }),
+      baseEventRow({ id: 'event-between', kind: 'visibility_changed', occurredAt: '2026-08-19T00:00:00.000Z' }),
+      baseContentRow({ id: 'content-old', revisionId: 'revision-old', occurredAt: '2026-08-18T00:00:00.000Z' }),
+    ]);
+
+    const { container } = render(createElement(PageHistory, { pageId: 'page-1', pagePath: '/some/page' }), { wrapper: makeWrapper() });
+
+    const label = m['page_history.date_unknown']();
+    const unknown = screen.getByText(label);
+    expect(unknown.getAttribute('title')).toBe(label);
+    const row = unknown.closest('tr') as HTMLTableRowElement;
+    expect(row.textContent).toContain('Alice');
+    expect(row.textContent).not.toContain('2026');
+    expect(row.querySelector('[datetime]')).toBeNull();
+    expect(screen.getByTitle(m['page_history.open_revision']({ revision: 'revision-new' })).getAttribute('href')).toBe('/some/page?revision_id=revision-new');
+    expect(screen.getByRole('radio', { name: m['page_history.select_to']({ revision: 'revision-new'.slice(-8) }) })).toBeChecked();
+    expect(screen.getAllByText(label)).toHaveLength(1);
+    expect(container.textContent).toContain(formatHistoryDate('2026-08-18T00:00:00.000Z'));
   });
 });

@@ -1,29 +1,40 @@
 import type Crowi from 'src/crowi';
+import type { BacklinkModel } from 'src/models/backlink';
 
 /**
  * RFC-0008 §8.5 — `crowi-admin rebuild backlink`.
  *
- * Rebuild the backlink index across all pages (the `Backlink` collection,
- * which maps fromPage/fromRevision → toPage by scanning page bodies). This is
- * a derived-data rebuild: version-independent, runnable any time (§3).
- *
- * NOT YET IMPLEMENTED (planner-confirmed: no legacy implementation exists as a
- * CLI command). Phase 4 only registers the dispatcher entry so `rebuild --help`
- * lists the full surface; the actual rebuild is left as explicit work.
- *
- * TODO(rfc-0008): implement. The primitive already exists on the model —
- * `Backlink.createByAllPages()` (models/backlink.ts) drops + recreates the
- * whole index. The rebuild wrapper should:
- *   - iterate published pages through `runner.mapBounded` rather than the
- *     model's all-at-once helper, so progress + SIGINT + concurrency are
- *     honoured on large installs,
- *   - report a candidate count and write nothing when `ctx.dryRun` is true.
+ * Recompute every Page's outbound Backlink rows from its current Revision, one source Page at a time, then drop rows whose
+ * source Page no longer exists. Derived data: safe to run any time and to re-run after an interruption or a failure.
+ * The work itself lives on the Backlink model (`rebuildAllPages`).
  */
-export interface BacklinkRebuildSummary {
+export type BacklinkRebuildOptions = Readonly<{
+  dryRun: boolean;
+  shouldStop?: () => boolean;
+  onProgress?: (event: { stage: 'pages' | 'orphans'; pagesScanned: number }) => void;
+}>;
+
+export type BacklinkRebuildSummary = {
   pagesScanned: number;
   backlinksWritten: number;
+  backlinksExpected: number;
+  orphanRows: number;
+  interrupted: boolean;
+};
+
+export type BacklinkRebuildErrorCode = 'backlink-source-changed' | 'backlink-limit' | 'backlink-read-failed' | 'backlink-write-failed';
+
+/** The message carries the fixed code and the Page id only, never anything read from a document. */
+export class BacklinkRebuildError extends Error {
+  constructor(
+    readonly code: BacklinkRebuildErrorCode,
+    readonly pageId: string | null,
+  ) {
+    super(pageId === null ? code : `${code} (page ${pageId})`);
+    this.name = 'BacklinkRebuildError';
+  }
 }
 
-export async function runBacklinkRebuild(_crowi: Crowi): Promise<BacklinkRebuildSummary> {
-  throw new Error('rebuild backlink is not implemented yet (RFC-0008 §8.5). No legacy implementation exists to port; see util/rebuild-backlink.ts TODO.');
+export async function runBacklinkRebuild(crowi: Crowi, options: BacklinkRebuildOptions): Promise<BacklinkRebuildSummary> {
+  return (crowi.model('Backlink') as unknown as BacklinkModel).rebuildAllPages(options);
 }

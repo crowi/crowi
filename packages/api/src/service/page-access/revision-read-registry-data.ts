@@ -13,6 +13,8 @@ const PHASE4 = 'feature-rbac-phase4-hierarchy-operations';
 const PHASE5 = 'feature-rbac-phase5-realtime-revocation';
 const PHASE6 = 'feature-rbac-phase6-migration-and-cutover';
 const ADMIN = 'feature-rbac-phase1-admin-and-recovery';
+const IMPORT_PUBLICATION = 'feature-import-page-publication';
+const IMPORT_HISTORY = 'feature-import-ordered-history';
 
 const site = (
   kind: RevisionReadSite['kind'],
@@ -424,7 +426,7 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
   ),
   site(
     'terminal-read',
-    'packages/api/src/models/backlink.ts#createByAllPages:find',
+    'packages/api/src/models/backlink.ts#rebuildAllPages:findById',
     'B',
     'backlink-rebuild',
     PHASE3,
@@ -434,7 +436,7 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
   ),
   site(
     'model-access',
-    'packages/api/src/models/backlink.ts#createByAllPages:model-access',
+    'packages/api/src/models/backlink.ts#rebuildAllPages:model-access',
     'B',
     'backlink-rebuild',
     PHASE3,
@@ -1098,6 +1100,16 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
   ),
   site(
     'model-access',
+    'packages/api/src/models/page.ts#makeImportedRevisionDocument:model-access',
+    'D',
+    'revision-authoring',
+    'feature-import-page-publication',
+    'maintenance',
+    "builds the staged seed of a data import's Page from its prepared values; reads nothing",
+    true,
+  ),
+  site(
+    'model-access',
     'packages/api/src/models/page.ts#prepareCreationSeed:model-access',
     'D',
     'revision-authoring',
@@ -1474,6 +1486,76 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
     ADMIN,
     'maintenance',
     'tracking-start lookup only',
+    true,
+  ),
+  site(
+    'model-access',
+    'packages/api/src/repository/mongoose/import-plan-target-repository.ts#checkImportAllocatedIds:model-access',
+    'D',
+    'data-import-plan',
+    ADMIN,
+    'maintenance',
+    'the collision check of the ids an import plan reserves; no body is read',
+    true,
+  ),
+  site(
+    'native-collection',
+    'packages/api/src/repository/mongoose/import-plan-target-repository.ts#checkImportAllocatedIds:native-find',
+    'D',
+    'data-import-plan',
+    ADMIN,
+    'maintenance',
+    'the collision check of the ids an import plan reserves; no body is read',
+    true,
+  ),
+  site(
+    'model-access',
+    'packages/api/src/repository/mongoose/import-page-creation-repository.ts#readRevisionRow:model-access',
+    'A',
+    'import-page-creation',
+    IMPORT_PUBLICATION,
+    'maintenance',
+    'the reserved seed of one planned creation and the planned versions its later steps compare; the result reaches no reader',
+    true,
+  ),
+  site(
+    'native-collection',
+    'packages/api/src/repository/mongoose/import-page-creation-repository.ts#readRevisionRow:native-findOne',
+    'A',
+    'import-page-creation',
+    IMPORT_PUBLICATION,
+    'maintenance',
+    'the reserved seed of one planned creation and the planned versions its later steps compare; the result reaches no reader',
+    true,
+  ),
+  site(
+    'model-access',
+    'packages/api/src/repository/mongoose/import-page-creation-repository.ts#followsProgress:model-access',
+    'A',
+    'import-page-creation',
+    IMPORT_PUBLICATION,
+    'maintenance',
+    "the sequence numbers of the Page's planned later versions; no body is read",
+    true,
+  ),
+  site(
+    'model-access',
+    'packages/api/src/repository/mongoose/import-ordered-history-repository.ts#makeAppendedRevisionDocument:model-access',
+    'D',
+    'revision-authoring',
+    IMPORT_HISTORY,
+    'maintenance',
+    "builds the staged later version of a data import's Page from its prepared values; reads nothing",
+    true,
+  ),
+  site(
+    'native-collection',
+    'packages/api/src/repository/mongoose/import-page-creation-repository.ts#followsProgress:native-find',
+    'A',
+    'import-page-creation',
+    IMPORT_PUBLICATION,
+    'maintenance',
+    "the sequence numbers of the Page's planned later versions; no body is read",
     true,
   ),
 ];
