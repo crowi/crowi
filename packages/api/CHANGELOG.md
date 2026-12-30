@@ -1,5 +1,17 @@
 # @crowi/api
 
+## 2.1.0-rc.3
+
+### Patch Changes
+
+- 65365c4: Update the mongoose dependency to 9.13.6, which fixes a reported vulnerability in how it copies query and aggregate options (GHSA-5cx5-32j5-vrmm). Crowi never passes request data as those options.
+- d6721ad: Muse can connect to the wiki over OAuth. Muse asks for a client ID when it adds a custom connector; enter `crowi-muse`, which the personal settings now show next to Muse. It works while an administrator allows the host `muse.ai`.
+- Updated dependencies [65365c4]
+- Updated dependencies [d6721ad]
+  - @crowi/collab@0.2.0-rc.1
+  - @crowi/api-contract@2.1.0-rc.3
+  - @crowi/plugin-api@2.1.0-rc.3
+
 ## 2.1.0-rc.2
 
 ### Patch Changes
