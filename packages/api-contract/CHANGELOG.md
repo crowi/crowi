@@ -1,5 +1,11 @@
 # @crowi/api-contract
 
+## 2.1.0-rc.3
+
+### Patch Changes
+
+- d6721ad: Muse can connect to the wiki over OAuth. Muse asks for a client ID when it adds a custom connector; enter `crowi-muse`, which the personal settings now show next to Muse. It works while an administrator allows the host `muse.ai`.
+
 ## 2.1.0-rc.2
 
 ### Patch Changes
