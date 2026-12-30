@@ -685,6 +685,9 @@ export const registerPageRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         if (!path && !page_id) {
           return c.json(PAGE_NOT_FOUND_BODY, 404);
         }
+        if (page_id && !Types.ObjectId.isValid(page_id)) {
+          return c.json(PAGE_NOT_FOUND_BODY, 404);
+        }
         // Answering with the latest body instead would pass it off as the requested revision.
         if (revision_id && !Types.ObjectId.isValid(revision_id)) {
           return c.json(PAGE_NOT_FOUND_BODY, 404);
@@ -833,7 +836,7 @@ export const registerPageRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
 
           if (userParam) {
             // List pages by creator.
-            const targetUser = await User.findById(userParam);
+            const targetUser = Types.ObjectId.isValid(userParam) ? await User.findById(userParam) : null;
             if (!targetUser) {
               return c.json(
                 {
