@@ -1409,6 +1409,25 @@ describe('ingestHtmlArtifact', () => {
       expectRejected(overLimit, 'AI-R20a', 'CSS_VALUE_NODE_LIMIT_EXCEEDED');
     }, 30_000);
 
+    it.each([
+      ['empty rules', '{}'],
+      ['comments', '/**/'],
+    ])('CSS: %s count toward the node limit, summed across every <style> block', async (_label, statement) => {
+      const half = statement.repeat(50_000);
+      expectAccepted(await ingestValid({ style: half, body: `<style>${half}</style>` }));
+
+      const overLimit = await ingestValid({ style: half, body: `<style>${half}${statement}</style>` });
+      expectRejected(overLimit, 'AI-R20a', 'CSS_VALUE_NODE_LIMIT_EXCEEDED');
+    });
+
+    it('CSS: the violation reported is the first one in document order, including inside nested rules', async () => {
+      const nestedFirst = await ingestValid({ style: '@media print{a{color:red}b{color:foo(1)}}@bar x;' });
+      expectRejected(nestedFirst, 'AI-R17');
+
+      const atRuleFirst = await ingestValid({ style: '@bar x;@media print{b{color:foo(1)}}' });
+      expectRejected(atRuleFirst, 'AI-R16');
+    });
+
     it('CSS: source size boundary — exactly 1 MiB is accepted, 1 byte over rejects before PostCSS runs', async () => {
       const parseStylesheetSpy = jest.spyOn(artifactParserSeam, 'parseStylesheet');
       try {

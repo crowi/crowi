@@ -55,7 +55,7 @@ import type { Context } from 'hono';
 import type { Types } from 'mongoose';
 
 import type Crowi from 'src/crowi';
-import { createJwtUtil } from 'src/util/jwt';
+import { createJwtUtil, isCurrentAuthVersion } from 'src/util/jwt';
 import { buildAuthorizationResponseUri, isRedirectUriAllowed } from 'src/util/oauth-redirect-uri';
 import { isWithinReuseGrace } from 'src/util/oauth-refresh-grace';
 import { verifyPkceS256 } from 'src/util/pkce';
@@ -150,6 +150,12 @@ export const registerOAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const User = crowi.model('User');
   const jwtUtil = createJwtUtil(crowi);
 
+  // Set before the handlers run so every answer carries it, including the ones the auth middleware gives.
+  app.use('/oauth/*', async (c, next) => {
+    c.header('Cache-Control', 'no-store');
+    await next();
+  });
+
   // `/oauth/authorize`, `/oauth/authorize/deny` and `/oauth/device/verify` all require an
   // authenticated web session. The other routes are public, so we install
   // jwtAuth on each literal path only (same per-path install as `tokenAuth`'s
@@ -236,6 +242,7 @@ export const registerOAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
           codeHash,
           clientId: client_id,
           userId: user._id,
+          authVersion: user.authVersion ?? 0,
           scopes: granted,
           codeChallenge: code_challenge,
           codeChallengeMethod: 'S256',
@@ -297,6 +304,8 @@ export const registerOAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
           if (!user || user.status !== User.STATUS_ACTIVE) {
             return c.json(oauthError('invalid_grant', 'User is no longer active'), 400);
           }
+
+          if (!isCurrentAuthVersion(record.authVersion ?? 0, user)) return c.json(INVALID_GRANT_BODY, 400);
 
           const issued = await issueTokens(user, record.clientId, record.scopes, crypto.randomUUID());
           if (!issued) return c.json(INVALID_GRANT_BODY, 400);
@@ -424,6 +433,8 @@ export const registerOAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
           if (!user || user.status !== User.STATUS_ACTIVE) {
             return c.json(oauthError('invalid_grant', 'User is no longer active'), 400);
           }
+
+          if (!isCurrentAuthVersion(consumed.authVersion ?? 0, user)) return c.json(INVALID_GRANT_BODY, 400);
 
           const issued = await issueTokens(user, consumed.clientId, consumed.grantedScopes, crypto.randomUUID());
           if (!issued) return c.json(INVALID_GRANT_BODY, 400);
@@ -561,6 +572,7 @@ export const registerOAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
           // become the granted set, matching the authorize-code consent.
           record.status = 'approved';
           record.userId = user._id;
+          record.authVersion = user.authVersion ?? 0;
           record.grantedScopes = record.requestedScopes;
         } else {
           record.status = 'denied';

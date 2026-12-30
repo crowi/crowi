@@ -78,6 +78,7 @@ import { registerSelfAccessRoutes } from './handlers/self-access';
 import { registerTokenAuthRoutes } from './handlers/token-auth';
 import { registerUserRoutes } from './handlers/user';
 import { createAstNegotiation } from './middleware/ast-negotiation';
+import { installBodyLimits } from './middleware/body-limit';
 import { createCors } from './middleware/cors';
 import { createRequestScope, REQUEST_ID_HEADER } from './middleware/request-scope';
 import { createSecurityHeaders } from './middleware/security-headers';
@@ -176,6 +177,8 @@ export const buildHonoApp = (crowi: Crowi) => {
   // preflights. Outside-in, this one still sets its header on the way back out.
   base.use('*', createSecurityHeaders());
   base.use('*', createCors(crowi));
+  // After CORS so a split-origin web app can read the 413, and before every route that reads a body.
+  installBodyLimits(base);
   // RFC-0023 §9 — read `X-Crowi-Ast-Version` once, app-wide, into a
   // typed context variable. Installed right after CORS (not on a path
   // prefix) so the 4 `renderedAst` emitting handlers all see it without

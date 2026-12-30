@@ -97,14 +97,14 @@ describe('mapAccessChangeResult', () => {
     const previewBody = { ...evaluation(), previewDigest: 'dg-9' };
     const p = mapAccessChangeResult('preview')(previewBody, {});
     expect(p.isError).toBeUndefined();
-    expect(p.structuredContent).toEqual(previewBody);
+    expect(p.structuredContent).toEqual({ ...previewBody, trust: 'untrusted' });
     expect(text(p)).toContain('previewDigest: dg-9');
     expect(text(p)).toContain('blockers: NO_CHANGES');
     for (const kind of ['propose', 'get'] as const) {
       const body = plan({ replay: true, state: 'executing', execution: execution({ outcome: 'pending', pendingReason: 'in-progress' }) });
       const r = mapAccessChangeResult(kind)(body, { idempotencyKey: KEY });
       expect(r.isError).toBeUndefined();
-      expect(r.structuredContent).toEqual(body);
+      expect(r.structuredContent).toEqual({ ...body, trust: 'untrusted' });
       expect(text(r)).toContain('replay: true');
     }
   });

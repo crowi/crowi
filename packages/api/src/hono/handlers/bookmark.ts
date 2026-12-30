@@ -36,7 +36,7 @@ import type { CrowiRouteApp } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
 
-import { type BookmarkLike, bookmarkToListRowResponse, bookmarksToResponseList } from './_helpers/bookmark-response';
+import { type BookmarkLike, bookmarksToResponseList, bookmarkToListRowResponse } from './_helpers/bookmark-response';
 import { INTERNAL_ERROR_BODY, INVALID_PAGE_ID_BODY } from './_helpers/errors';
 
 const debug = Debug('crowi:hono:handlers:bookmark');
@@ -57,6 +57,9 @@ export const registerBookmarkRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   applyScope(app, listMyBookmarksRoute, 'bookmarks:read');
   applyScope(app, addBookmarkRoute, 'bookmarks:write');
   applyScope(app, removeBookmarkRoute, 'bookmarks:write');
+  // These two answer with page rows (path, author, ...), so the token must also be able to read pages.
+  applyScope(app, listMyBookmarksRoute, 'pages:read');
+  applyScope(app, addBookmarkRoute, 'pages:read');
 
   return app
     .openapi(getBookmarkRoute, async (c) => {
