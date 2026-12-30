@@ -3,16 +3,15 @@ import { setLocale } from '@paraglide/runtime.js';
 import { afterAll, describe, expect, it } from 'vitest';
 import en from '../../messages/en.json';
 import ja from '../../messages/ja.json';
+import { type PlanKind, planTitle } from './access-change-plan-title';
 import {
   acknowledgementSentence,
   groupPagesByFolder,
   mergeBindingRows,
-  type PlanKind,
   type PlanView,
   pagesSection,
   planConclusion,
   planSubject,
-  planTitle,
   refusalText,
   reviewFingerprint,
 } from './access-change-plan-view';

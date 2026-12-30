@@ -1,7 +1,6 @@
 import type {
   AccessChangeAcknowledgement,
   AccessChangeBlocker,
-  AccessChangeCommand,
   AccessChangeDiff,
   AccessChangeExecution,
   AccessChangePlan,
@@ -10,6 +9,7 @@ import type {
 } from '@crowi/api-contract';
 import * as m from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
+import { formatPlanTime, type PlanKind, type PlanSubject, planTitle } from './access-change-plan-title';
 import { levelLabel } from './page-access-labels';
 import { displayUserName, isDeletedDisplayUser } from './page-display-user';
 
@@ -19,33 +19,15 @@ import { displayUserName, isDeletedDisplayUser } from './page-display-user';
  * re-taken review still says what the reader was shown.
  */
 
-export type PlanKind = AccessChangeCommand['kind'];
 export type PlanView = Pick<AccessChangePlanDetails, 'hasChanges' | 'approvable' | 'diff' | 'impact' | 'risk' | 'everyoneRoleId' | 'roleNames' | 'userNames'>;
 export type Tone = 'success' | 'warning' | 'danger' | 'neutral';
 
 type Names = PrincipalNames;
 type LinkShare = Extract<AccessChangeDiff, { kind: 'page-policy' }>['linkShare'];
 
-const dateLocale = (): string => (getLocale() === 'ja' ? 'ja-JP' : 'en-US');
-
 // ---------------------------------------------------------------------------------------------
 // Times
 // ---------------------------------------------------------------------------------------------
-
-/** The reader's local time: "today 1:18" for the current calendar day, else date and time (with the year when it differs). */
-export function formatPlanTime(iso: string, now: Date = new Date()): string {
-  const date = new Date(iso);
-  const locale = dateLocale();
-  const sameDay = date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
-  if (sameDay) return m['access_plan.time_today']({ time: date.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' }) });
-  return date.toLocaleString(locale, {
-    year: date.getFullYear() === now.getFullYear() ? undefined : 'numeric',
-    month: 'long',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
-}
 
 /** The time left until `expiresAt`, rounded down, with the local deadline. */
 export function formatExpiry(expiresAt: string, now: Date = new Date()): string {
@@ -88,14 +70,6 @@ export function userWithHandle(id: string, names: Names): string {
 // Title (table T)
 // ---------------------------------------------------------------------------------------------
 
-export interface PlanSubject {
-  kind: PlanKind;
-  /** `null` for a page the reader may not read. */
-  path: string | null;
-  roleName: string | null;
-  userName: string | null;
-}
-
 export function planSubject(kind: PlanKind, view: Pick<PlanView, 'diff' | 'everyoneRoleId' | 'roleNames' | 'userNames'>): PlanSubject {
   const { diff } = view;
   if (diff.kind === 'page-policy') return { kind, path: diff.path, roleName: null, userName: null };
@@ -110,30 +84,6 @@ export function planSubject(kind: PlanKind, view: Pick<PlanView, 'diff' | 'every
     roleName: diff.roleId === view.everyoneRoleId ? m['access_plan.everyone']() : (view.roleNames[diff.roleId] ?? null),
     userName: user ? displayUserName(user) || null : null,
   };
-}
-
-export function planTitle(subject: PlanSubject | null, tense: 'title' | 'done' = 'title'): string {
-  if (!subject) return m['access_plan.title_generic']();
-  const path = subject.path ?? m['access_plan.unreadable_page']();
-  const role = subject.roleName ?? m['access_plan.unknown_role']();
-  const user = subject.userName ?? m['access_plan.unknown_user']();
-  const done = tense === 'done';
-  switch (subject.kind) {
-    case 'page-policy.replace':
-      return done ? m['access_plan.done_page_replace']({ path }) : m['access_plan.title_page_replace']({ path });
-    case 'page-policy.inherit':
-      return done ? m['access_plan.done_page_inherit']({ path }) : m['access_plan.title_page_inherit']({ path });
-    case 'role.create':
-      return done ? m['access_plan.done_role_create']({ role }) : m['access_plan.title_role_create']({ role });
-    case 'role.update':
-      return done ? m['access_plan.done_role_update']({ role }) : m['access_plan.title_role_update']({ role });
-    case 'role.delete':
-      return done ? m['access_plan.done_role_delete']({ role }) : m['access_plan.title_role_delete']({ role });
-    case 'membership.add':
-      return done ? m['access_plan.done_membership_add']({ user, role }) : m['access_plan.title_membership_add']({ user, role });
-    case 'membership.remove':
-      return done ? m['access_plan.done_membership_remove']({ user, role }) : m['access_plan.title_membership_remove']({ user, role });
-  }
 }
 
 // ---------------------------------------------------------------------------------------------

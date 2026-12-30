@@ -16,23 +16,21 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
+import { formatPlanTime, type PlanKind, planTitle } from '@/lib/access-change-plan-title';
 import {
   acknowledgementSentence,
   type Conclusion,
   claimsRetire,
   everyoneReads,
   formatExpiry,
-  formatPlanTime,
   mergeBindingRows,
   opLabel,
   type PagesSection,
-  type PlanKind,
   type PlanView,
   pagesCount,
   pagesSection,
   planConclusion,
   planSubject,
-  planTitle,
   proposerLabel,
   refusalText,
   roleLabelOf,
