@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import Debug from 'debug';
 import { Document, Model, model, Schema, Types } from 'mongoose';
 import Crowi from 'src/crowi';
+import { attachmentFileUrl } from 'src/util/attachment-file-url';
 import FileUploader from 'src/util/file-uploader';
 import {
   type AttachmentDerivatives,
@@ -126,7 +127,7 @@ export default (crowi: Crowi) => {
     // Streamed via the Hono handler at `packages/api/src/hono/handlers/attachment.ts`.
     // The legacy `/files/:id` route now 302-redirects here for back-compat
     // with body URLs persisted before the migration.
-    return `/api/attachments/${this._id}`;
+    return attachmentFileUrl(String(this._id));
   });
 
   attachmentSchema.statics.getListByPageId = function (id) {

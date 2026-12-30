@@ -43,14 +43,21 @@ afterEach(() => {
   setRefreshHook(undefined);
 });
 
-async function run(body: string, extra: string[] = [], page: Record<string, unknown> = {}, command = 'get'): Promise<string> {
-  fetchMock.mockResolvedValueOnce(jsonResponse(200, { page: { _id: 'p1', path: '/a', revision: { _id: 'r1', body }, ...page } }));
+async function run(
+  body: string,
+  extra: string[] = [],
+  page: Record<string, unknown> = {},
+  command = 'get',
+  revision: Record<string, unknown> = {},
+  args: string[] = [],
+): Promise<string> {
+  fetchMock.mockResolvedValueOnce(jsonResponse(200, { page: { _id: 'p1', path: '/a', revision: { _id: 'r1', body, ...revision }, ...page } }));
   const program = new Command();
   program.exitOverride();
   program.option('-p, --profile <alias>').option('--url <baseUrl>').option('--token <accessToken>').option('--json').option('-q, --quiet');
   registerGet(program);
   registerCat(program);
-  await program.parseAsync([...extra, command, '/a'], { from: 'user' });
+  await program.parseAsync([...extra, command, '/a', ...args], { from: 'user' });
   const out = stdout.mock.calls.map(([chunk]) => String(chunk)).join('');
   stdout.mockClear();
   return out;
@@ -90,5 +97,41 @@ describe('crowi get — caller access', () => {
     expect(JSON.parse(await run('a\n', ['--json']))).not.toHaveProperty('access');
     expect(await run('a\n', [], { access: ACCESS })).toBe('a\n');
     expect(await run('<html></html>', [], { access: ACCESS, contentType: 'artifact' }, 'cat')).toBe('<html></html>\n');
+  });
+});
+
+describe('crowi get — unknown revision date', () => {
+  const UNKNOWN = { createdAt: '2026-01-01T00:00:00.000Z', dateKnown: false };
+  const PAGE = { updatedAt: '2026-02-02T00:00:00.000Z' };
+  let stderr: jest.SpyInstance;
+  const stderrText = () => stderr.mock.calls.map(([chunk]) => String(chunk)).join('');
+
+  beforeEach(() => {
+    stderr = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
+  });
+  afterEach(() => {
+    stderr.mockRestore();
+  });
+
+  it.each(['get', 'cat'])('%s --revision --json carries dateKnown and the revision date, keeping the page updatedAt', async (command) => {
+    const out = JSON.parse(await run('a\n', ['--json'], PAGE, command, UNKNOWN, ['--revision', 'r1']));
+    expect(out).toMatchObject({ dateKnown: false, createdAt: UNKNOWN.createdAt, updatedAt: PAGE.updatedAt });
+    expect(stderrText()).toBe('');
+  });
+
+  it('human mode keeps stdout as the body and says so on stderr, silent under --quiet', async () => {
+    expect(await run('a\n', [], PAGE, 'get', UNKNOWN)).toBe('a\n');
+    expect(stderrText()).toBe('Date unknown\n');
+    stderr.mockClear();
+    expect(await run('a\n', ['--quiet'], PAGE, 'cat', UNKNOWN)).toBe('a\n');
+    expect(stderrText()).toBe('');
+  });
+
+  it('adds nothing when the date is known', async () => {
+    const out = JSON.parse(await run('a\n', ['--json'], PAGE, 'get', { createdAt: UNKNOWN.createdAt }));
+    expect(out).not.toHaveProperty('dateKnown');
+    expect(out).not.toHaveProperty('createdAt');
+    await run('a\n', [], PAGE);
+    expect(stderrText()).toBe('');
   });
 });

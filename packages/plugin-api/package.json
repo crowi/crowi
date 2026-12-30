@@ -47,6 +47,7 @@
     "zod": "catalog:"
   },
   "dependencies": {
+    "@crowi/import-contract": "workspace:^",
     "@xmldom/xmldom": "^0.9.12",
     "openid-client": "^6.8.4"
   }

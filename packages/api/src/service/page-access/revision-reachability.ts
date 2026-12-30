@@ -34,7 +34,7 @@ export function requireRevisionReaderSnapshot(crowi: Crowi): void {
   getActivationSnapshot(crowi);
 }
 
-export type RevisionStageShape = { id: Types.ObjectId; pageId: Types.ObjectId; accessVectorDigest: string };
+export type RevisionStageShape = { id: Types.ObjectId; pageId: Types.ObjectId; accessVectorDigest: string; importCreationId?: Types.ObjectId };
 
 /** The stage of a row: absent, well formed, or corrupt (null, wrong types, missing parts). */
 export function revisionStageOf(row: { authorizationStage?: unknown }): { kind: 'absent' } | { kind: 'ok'; stage: RevisionStageShape } | { kind: 'corrupt' } {

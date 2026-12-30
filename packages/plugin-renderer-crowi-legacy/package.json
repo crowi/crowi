@@ -31,9 +31,11 @@
     "test": "jest --passWithNoTests"
   },
   "dependencies": {
+    "@crowi/import-contract": "workspace:^",
     "@crowi/plugin-api": "workspace:^"
   },
   "devDependencies": {
+    "@crowi/api-contract": "workspace:*",
     "@crowi/plugin-api": "workspace:*",
     "@crowi/tsconfig": "workspace:*",
     "@types/jest": "catalog:",

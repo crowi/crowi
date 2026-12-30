@@ -1,7 +1,7 @@
 import type { RenderContext } from '@crowi/plugin-api';
 import type { Root } from 'mdast';
 import type { MongoCacheStorage } from '../cache';
-import type { PipelineEsmDeps } from '../pipeline';
+import type { CoreMetadataEsmDeps, PipelineEsmDeps } from '../pipeline';
 import type { RendererRegistryImpl } from '../registry';
 import { remarkNormalizeHtmlBreaks } from './break-normalization';
 import { makeCodeBlockDispatch } from './code-block-dispatch';
@@ -117,6 +117,16 @@ export { makeUrlInlineExpandDispatch } from './url-inline-expand';
  * per-run) so `raw-space-links.ts` can bind it via its own factory.
  */
 export function buildCorePlugins(deps: PipelineEsmDeps, body: string): UnifiedTransformPlugin[] {
+  const plugins = buildCoreMetadataPlugins(deps, body);
+  plugins.splice(plugins.indexOf(remarkNormalizeHtmlBreaks), 0, makeRemarkSyntaxHighlight(deps));
+  return plugins;
+}
+
+/**
+ * The core transforms that determine `PipelineMetadata`: the list of
+ * `buildCorePlugins` without syntax highlighting, so it needs no shiki.
+ */
+export function buildCoreMetadataPlugins(deps: CoreMetadataEsmDeps, body: string): UnifiedTransformPlugin[] {
   return [
     makeFrontmatterPlugin,
     makeGithubAlertsPlugin(body),
@@ -126,7 +136,6 @@ export function buildCorePlugins(deps: PipelineEsmDeps, body: string): UnifiedTr
     remarkWikiLinks,
     remarkMentions,
     remarkCodeBlockLanguages,
-    makeRemarkSyntaxHighlight(deps),
     remarkNormalizeHtmlBreaks,
   ];
 }

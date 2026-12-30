@@ -16,7 +16,9 @@ import { countGrantsForHead, readCurrentPolicyGrants } from 'src/models/page-acc
 import { readCurrentPolicy, scanPolicyHeadsForInventory } from 'src/models/page-access-policy';
 import { listHeldPageSearchWork } from 'src/models/page-search-work';
 import { readPointerOperationGate } from 'src/models/pointer-operation-gate';
+import { isImportOperation } from 'src/service/import/authority';
 import { loadRawPageVersionEvidence, PageEvidenceMalformedError } from 'src/service/page-authorization-evaluator';
+import { readUnpublishedImportPageIds } from './hierarchy-creation';
 import { isCreationMarker, readRecoveryPageMetadata } from './recovery-repair-page';
 import { AUTHORIZATION_OPERATION_KINDS, readOperationProgress } from './authorization-operations';
 import { markerFenceMatches, markerOwnedBy, readPageTransitionIntent } from './page-transition';
@@ -94,11 +96,15 @@ type Collector<T> = { add(item: T, actions: RecoveryAction[]): void; done(): Rec
 type ItemOf<K extends keyof RecoveryReport['categories']> = Omit<RecoveryReport['categories'][K]['items'][number], keyof Responsible>;
 type HealthItem = Omit<RecoveryReport['healthIssues']['items'][number], keyof Responsible>;
 
-function collector<T>(): Collector<T> {
+/** Rows a resuming import already verified as its own: not counted, before the display cut. */
+export type RecoveryExclusion = (category: 'pending-creation' | 'expired-operation', id: string) => boolean;
+
+function collector<T>(excluded?: (item: T) => boolean): Collector<T> {
   const items: (T & Responsible)[] = [];
   let total = 0;
   return {
     add(item, actions) {
+      if (excluded?.(item)) return;
       total += 1;
       if (items.length < OUTPUT_LIMIT)
         items.push({ ...item, repairOwner: RECOVERY_REPAIR_OWNER, repairAvailable: actions.some((action) => action.available), repairActions: actions });
@@ -123,6 +129,9 @@ const online = (kind: RecoveryActionKind, available = true, extra: Partial<Recov
 const CODE = /^[a-z0-9-]{1,64}$/;
 const sanitizedCode = (value: unknown): string => (typeof value === 'string' && CODE.test(value) ? value : 'unspecified');
 
+/** An import's operation says so in its code, which is how the listing shows the import's own instruction. */
+const operationCode = (operation: AuthorizationOperationDocument, code: string): string => (isImportOperation(operation) ? `import-${code}` : code);
+
 const kindLabel = (kind: unknown): OperationKindLabel =>
   (AUTHORIZATION_OPERATION_KINDS as readonly string[]).includes(String(kind)) ? (kind as OperationKindLabel) : 'unknown';
 
@@ -143,6 +152,8 @@ const isRecordValue = (value: unknown): value is Record<string, unknown> => type
 
 /** The actions of a pending operation of a known kind, an unknown one, or one a repair adopted part of. */
 async function operationActions(crowi: Crowi, operation: AuthorizationOperationDocument): Promise<RecoveryAction[]> {
+  // An import's operation is resumed by the import's own maintenance procedure, never from this listing.
+  if (isImportOperation(operation)) return [];
   if (operation.kind === 'recovery-repair') return repairOperationActions(operation);
   const progress = readOperationProgress(operation);
   const correlation = readRepairCorrelation(operation);
@@ -196,7 +207,13 @@ async function collectPolicies(
   let after: Types.ObjectId | undefined;
   do {
     const page = await scanPolicyHeadsForInventory(crowi, { after, limit: HEAD_BATCH });
+    // The own policy of a Page an import has not published is listed with that Page, as a pending creation.
+    const hidden = await readUnpublishedImportPageIds(
+      crowi,
+      page.items.flatMap((head) => (head.anchorPageId ? [head.anchorPageId] : [])),
+    );
     for (const head of page.items) {
+      if (head.anchorPageId && hidden.has(objectIdHex(head.anchorPageId))) continue;
       const policyId = objectIdHex(head._id);
       const anchorPageId = head.anchorPageId ? objectIdHex(head.anchorPageId) : null;
       // Every revision reported for a policy comes from this one captured head.
@@ -333,7 +350,7 @@ async function collectExpiredOperations(crowi: Crowi, expired: Collector<ItemOf<
     const page = await findExpiredPendingOperations(crowi, { after, limit: OPERATION_BATCH, now });
     for (const operation of page.items)
       expired.add(
-        { operationId: objectIdHex(operation._id), kind: kindLabel(operation.kind), code: 'lease-expired' },
+        { operationId: objectIdHex(operation._id), kind: kindLabel(operation.kind), code: operationCode(operation, 'lease-expired') },
         await operationActions(crowi, operation),
       );
     after = page.next;
@@ -376,10 +393,15 @@ async function collectRecoveryRequired(
       const progress = readOperationProgress(operation);
       const code = sanitizedCode(progress.recoveryCode);
       required.add(
-        { operationId: objectIdHex(operation._id), kind: kindLabel(operation.kind), code, ...operationTargets(operation) },
+        { operationId: objectIdHex(operation._id), kind: kindLabel(operation.kind), code: operationCode(operation, code), ...operationTargets(operation) },
         await operationActions(crowi, operation),
       );
-      if (code === 'marker-value-diverged' && operation.kind === 'page-transition' && isLowercaseObjectIdHex(progress.recoveryPageId)) {
+      if (
+        code === 'marker-value-diverged' &&
+        !isImportOperation(operation) &&
+        operation.kind === 'page-transition' &&
+        isLowercaseObjectIdHex(progress.recoveryPageId)
+      ) {
         const pageId = new Types.ObjectId(progress.recoveryPageId);
         const intent = readPageTransitionIntent(operation);
         let marker: PageAccessTransition | null = null;
@@ -422,20 +444,34 @@ async function collectPendingCreations(crowi: Crowi, pending: Collector<ItemOf<'
       crowi
         .model('Page')
         .collection.find(filter, {
-          projection: { _id: 1, 'creationReceipt.lastFencedBy': 1, 'creationReceipt.seedRevisionId': 1, 'creationReceipt.seedStageId': 1 },
+          projection: {
+            _id: 1,
+            'creationReceipt.command': 1,
+            'creationReceipt.lastFencedBy': 1,
+            'creationReceipt.seedRevisionId': 1,
+            'creationReceipt.seedStageId': 1,
+          },
           sort: { 'creationReceipt.state': 1, _id: 1 },
           limit: PAGE_BATCH + 1,
           readPreference: 'primary',
         })
         .toArray(),
-    )) as unknown as { _id: Types.ObjectId; creationReceipt?: { lastFencedBy?: unknown; seedRevisionId?: unknown; seedStageId?: unknown } }[];
+    )) as unknown as {
+      _id: Types.ObjectId;
+      creationReceipt?: { command?: unknown; lastFencedBy?: unknown; seedRevisionId?: unknown; seedStageId?: unknown };
+    }[];
     const items = rows.slice(0, PAGE_BATCH);
     // A creation is its own owner's to publish or cancel (the admin creation routes): never a generic repair.
-    for (const row of items)
+    for (const row of items) {
+      if (row.creationReceipt?.command === 'import.page.create') {
+        pending.add({ pageId: objectIdHex(row._id), code: 'creation-import-unpublished' }, []);
+        continue;
+      }
       pending.add({ pageId: objectIdHex(row._id), code: await pendingCreationCode(crowi, row._id, row.creationReceipt ?? {}) }, [
         online('creation-resume'),
         online('creation-cancel'),
       ]);
+    }
     after = rows.length > PAGE_BATCH ? items[items.length - 1]._id : null;
   } while (after);
 }
@@ -472,16 +508,17 @@ async function collectGateHolder(crowi: Crowi, gate: Collector<ItemOf<'pointer-g
  * Build the whole listing. A policy whose scope pair is not canonical cannot be captured and fails the
  * listing as a whole: no partial categories and no totals are returned for a walk that could not finish.
  */
-export async function buildRecoveryReport(crowi: Crowi): Promise<RecoveryReport> {
+export async function buildRecoveryReport(crowi: Crowi, options: { exclude?: RecoveryExclusion } = {}): Promise<RecoveryReport> {
   const dangling = collector<ItemOf<'dangling-pointer'>>();
   const headWithoutRows = collector<ItemOf<'head-without-rows'>>();
   const managerLess = collector<ItemOf<'manager-less'>>();
   const stale = collector<ItemOf<'stale-marker'>>();
-  const expired = collector<ItemOf<'expired-operation'>>();
+  const { exclude } = options;
+  const expired = collector<ItemOf<'expired-operation'>>(exclude && ((item) => exclude('expired-operation', item.operationId)));
   const diverged = collector<ItemOf<'marker-value-diverged'>>();
   const required = collector<ItemOf<'recovery-required-operation'>>();
   const health = collector<HealthItem>();
-  const pendingCreations = collector<ItemOf<'pending-creation'>>();
+  const pendingCreations = collector<ItemOf<'pending-creation'>>(exclude && ((item) => exclude('pending-creation', item.pageId)));
   const heldSearchWork = collector<ItemOf<'held-search-work'>>();
   const gate = collector<ItemOf<'pointer-gate'>>();
   const malformed = collector<ItemOf<'malformed-marker-evidence'>>();

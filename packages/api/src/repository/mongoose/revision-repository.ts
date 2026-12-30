@@ -3,6 +3,7 @@ import { Types } from 'mongoose';
 import type { RevisionDocument, RevisionModel } from 'src/models/revision';
 import { guarded, isObjectId } from 'src/models/authorization-model-support';
 import { revisionReachabilityClauseFor } from 'src/service/page-access/revision-reachability';
+import { REVISION_HISTORY_SORT } from 'src/util/revision-order';
 import { isPopulatedUserRef, type PopulatedUserRef, resolvePageUserSource, toPlainPageUserSource } from 'src/util/ts-rest-helpers';
 
 import type {
@@ -36,6 +37,7 @@ const toRevisionListRow = (revision: RevisionDocument): RevisionListRow => {
     ...(contributors !== undefined ? { contributors } : {}),
     ...(revision.editVia !== undefined ? { editVia: revision.editVia } : {}),
     createdAt: revision.createdAt,
+    ...(revision.dateKnown === false ? { dateKnown: false as const } : {}),
     contentType: revision.contentType,
   };
 };
@@ -48,8 +50,8 @@ const listReachableRevisions = async (revisionModel: RevisionModel, scope: Revis
   const canonical = scope.canonicalRevisionIds.map((id) => new Types.ObjectId(id));
   const found = await revisionModel
     .find({ $and: [{ page }, revisionReachabilityClauseFor(page, canonical)] })
-    .select('_id path author savedBy contributors editVia createdAt contentType')
-    .sort({ createdAt: -1, _id: -1 })
+    .select('_id path author savedBy contributors editVia createdAt dateKnown contentType')
+    .sort(REVISION_HISTORY_SORT)
     .read('primary')
     .skip(window.offset)
     .limit(window.limit + 1)
@@ -105,6 +107,7 @@ const toRevisionDetailRow = (revision: RevisionDocument): RevisionDetailRow => {
     author: isPopulatedUserRef(obj.author) ? toPlainPageUserSource(obj.author as PopulatedUserRef) : null,
     editVia: obj.editVia,
     createdAt: obj.createdAt,
+    ...(revision.dateKnown === false ? { dateKnown: false as const } : {}),
     contentType: obj.contentType,
     meta: obj.meta,
     renderedAst: obj.renderedAst,
@@ -126,7 +129,7 @@ const readReachableRevisions = async (
   const unique = uniqueIds(ids);
   if (unique.length === 0) return [];
   const filter = readReachableFilter(scope, { _id: { $in: unique.map((id) => new Types.ObjectId(id)) } });
-  const found = await guarded('revision', () => revisionModel.find(filter).read('primary').sort({ createdAt: -1, _id: -1 }).populate('author').exec());
+  const found = await guarded('revision', () => revisionModel.find(filter).read('primary').sort(REVISION_HISTORY_SORT).populate('author').exec());
   return found.length === unique.length ? found.map(toRevisionDetailRow) : null;
 };
 

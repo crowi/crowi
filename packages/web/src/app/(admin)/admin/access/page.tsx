@@ -318,6 +318,8 @@ const AUDIT_KIND_LABELS: Record<AuthorizationAuditEvent['kind'], () => string> =
   'link-claim.add': () => m['admin.access.audit_kind_link_claim_add'](),
   'link-claim.remove': () => m['admin.access.audit_kind_link_claim_remove'](),
   'link-share.regenerate': () => m['admin.access.audit_kind_link_share_regenerate'](),
+  'user.import': () => m['admin.access.audit_kind_user_import'](),
+  'page.import': () => m['admin.access.audit_kind_page_import'](),
 };
 
 /** The audit detail a membership change made by a provider's role sync carries. */
@@ -419,7 +421,11 @@ function AuditRow({ event, roleName, userNames }: { event: AuthorizationAuditEve
         <span className={event.outcome === 'succeeded' ? 'text-muted-foreground' : 'text-destructive'}>{AUDIT_OUTCOME_LABELS[event.outcome]()}</span>
       </span>
       <span className="text-muted-foreground flex flex-wrap gap-x-2 text-xs break-all">
-        <AuditUser id={event.actorId} userNames={userNames} label={(name) => m['admin.access.audit_actor']({ name })} />
+        {event.actorId ? (
+          <AuditUser id={event.actorId} userNames={userNames} label={(name) => m['admin.access.audit_actor']({ name })} />
+        ) : (
+          <span>{m['admin.access.audit_actor']({ name: m['admin.access.audit_actor_import']() })}</span>
+        )}
         {event.target.userId && <AuditUser id={event.target.userId} userNames={userNames} label={(name) => m['admin.access.audit_target_user']({ name })} />}
         {ids.length > 0 && <span className="font-mono">{ids.join(' · ')}</span>}
       </span>
@@ -478,16 +484,20 @@ function RepairResultText({ result }: { result: RecoveryRepairResult }) {
   );
 }
 
+/** A row an import left behind: the import's maintenance procedure resumes it, or a backup is restored. */
+const isImportCode = (code: string): boolean => code === 'creation-import-unpublished' || code.startsWith('import-');
+
 /**
  * The actions of one listed row. A maintenance action is shown as the CLI line to run (with the identifiers it needs);
  * the only button is the retry of a repair's own notifications. A creation is resumed or cancelled from its own
  * routes. Nothing here selects a manager, a pointer or a target.
  */
-function RowActions({ actions, pageId }: { actions: RecoveryAction[]; pageId?: string }) {
+function RowActions({ actions, pageId, code }: { actions: RecoveryAction[]; pageId?: string; code?: string }) {
   const resume = useResumeRecoveryRepair();
   const [checked, setChecked] = useState<string | null>(null);
   const stored = useRecoveryRepairResult(checked);
   const result = resume.data ?? stored.data;
+  if (code && isImportCode(code)) return <p className="text-muted-foreground">{m['admin.access.repair_import_resume']()}</p>;
   if (actions.length === 0) return <p className="text-muted-foreground">{m['admin.access.repair_restore_metadata']()}</p>;
   return (
     <ul className="space-y-1 pl-4" data-testid="repair-actions">
@@ -585,7 +595,11 @@ function RecoverySection() {
                         <p className="font-mono break-all">
                           {describeRow(row)} — {m['admin.access.repair_owner']({ owner: row.repairOwner })}
                         </p>
-                        <RowActions actions={row.repairActions ?? []} pageId={typeof row.pageId === 'string' ? row.pageId : undefined} />
+                        <RowActions
+                          actions={row.repairActions ?? []}
+                          pageId={typeof row.pageId === 'string' ? row.pageId : undefined}
+                          code={typeof row.code === 'string' ? row.code : undefined}
+                        />
                       </li>
                     ))}
                   </ul>

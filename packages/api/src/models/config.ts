@@ -1,8 +1,9 @@
-import Crowi from 'src/crowi';
-import { Types, Document, Model, Schema, model } from 'mongoose';
 import Debug from 'debug';
+import { Document, Model, model, Schema, Types } from 'mongoose';
 import { ARTIFACT_CONFIG_SEED } from 'src/artifact/config';
+import Crowi from 'src/crowi';
 import { decrypt, encrypt, isEncrypted, isEncryptionConfigured } from 'src/util/crypto';
+import { ImportInstallationIdError, INSTALLATION_ID_ROW, parseInstallationIdRows } from 'src/util/import-installation-id';
 import { isSensitiveConfig } from './config-sensitive';
 
 const SECURITY_REGISTRATION_MODE_OPEN = 'Open';
@@ -41,6 +42,23 @@ export function atomicConfigGroupKey(pluginName: string, groupName: string): str
 
 /** The stored shape of an atomic group — every declared key, together, as one value. */
 export type AtomicConfigGroupValue = Record<string, string>;
+
+/** The installation id as the primary holds it; `null` when no row exists. A malformed or duplicated row throws. */
+export async function readImportInstallationId(crowi: Crowi): Promise<string | null> {
+  let rows: { value?: unknown }[];
+  try {
+    rows = await crowi
+      .model('Config')
+      .find({ ...INSTALLATION_ID_ROW }, { value: 1 })
+      .limit(2)
+      .read('primary')
+      .lean<{ value?: unknown }[]>()
+      .exec();
+  } catch {
+    throw new ImportInstallationIdError('import-installation-id-unavailable');
+  }
+  return parseInstallationIdRows(rows);
+}
 
 const ATOMIC_CONFIG_KEY_RE = /^plugin:(.+):__atomic:([^:]+)$/;
 
@@ -233,7 +251,13 @@ export default (crowi: Crowi) => {
 
     const doc = await Config.find().sort({ ns: 1, key: 1 }).exec();
 
-    doc.forEach(({ ns, key, value }) => {
+    // Checked before the loop, so a damaged row fails with a fixed error instead of a parse error quoting its value.
+    const isInstallationId = ({ ns, key }: { ns: string; key: string }) => ns === INSTALLATION_ID_ROW.ns && key === INSTALLATION_ID_ROW.key;
+    const installationId = parseInstallationIdRows(doc.filter(isInstallationId));
+
+    doc.forEach((row) => {
+      if (isInstallationId(row)) return;
+      const { ns, key, value } = row;
       if (!config[ns]) {
         config[ns] = {};
       }
@@ -268,6 +292,10 @@ export default (crowi: Crowi) => {
 
       config[ns][key] = parsed;
     });
+
+    if (installationId !== null) {
+      config[INSTALLATION_ID_ROW.ns] = { ...config[INSTALLATION_ID_ROW.ns], [INSTALLATION_ID_ROW.key]: installationId };
+    }
 
     return config;
   };

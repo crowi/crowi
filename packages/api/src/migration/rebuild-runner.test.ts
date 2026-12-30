@@ -19,8 +19,8 @@ import { defineRebuild, RebuildRunner } from './rebuild-runner';
  * Verifies the four registered targets dispatch correctly, dry-run flows
  * through the shared runner into the task ctx, and — critically — a rebuild
  * NEVER appends to the `migrationApplications` audit log (rebuilds have no
- * pending/applied concept). search/storage-copy ride the shared runner; the
- * not-yet-implemented renderer/backlink surface a clear error.
+ * pending/applied concept). search/storage-copy/backlink ride the shared runner;
+ * the not-yet-implemented renderer surfaces a clear error.
  */
 
 const MigrationApplication = () => crowi.model('MigrationApplication') as MigrationApplicationModel;
@@ -176,9 +176,35 @@ describe('RebuildCliApi — dispatch (§8.5)', () => {
     expect(await MigrationApplication().countDocuments({})).toBe(0);
   });
 
-  it('rebuildBacklink is not implemented yet (clear error, no record)', async () => {
+  it('rebuildBacklink writes, previews and stops through the runner, recording nothing', async () => {
+    const Page = crowi.model('Page');
+    const Revision = crowi.model('Revision');
+    const Backlink = crowi.model('Backlink');
+    await Promise.all([Page.deleteMany({}), Revision.deleteMany({}), Backlink.deleteMany({})]);
+    const insert = async (pagePath: string, body: string) => {
+      const [pageId, revisionId] = [new Types.ObjectId(), new Types.ObjectId()];
+      await Page.collection.insertOne({ _id: pageId, path: pagePath, status: 'published', grant: 1, redirectTo: null, revision: revisionId });
+      await Revision.collection.insertOne({ _id: revisionId, page: pageId, path: pagePath, body });
+    };
+    await insert('/rebuild-bl/target', '# t');
+    await insert('/rebuild-bl/source', '</rebuild-bl/target>');
     const api = createRebuildCliApi(crowi);
-    await expect(api.rebuildBacklink()).rejects.toThrow(/not implemented yet/i);
+
+    const dry = await api.rebuildBacklink({ dryRun: true });
+    expect(dry.stats).toMatchObject({ pagesScanned: 2, backlinksExpected: 1, backlinksWritten: 0 });
+    expect(await Backlink.countDocuments({})).toBe(0);
+
+    const labels: string[] = [];
+    const counts: number[] = [];
+    const run = await api.rebuildBacklink({ progress: { onLabel: (label) => labels.push(label), onIncrement: (count) => counts.push(count) } });
+    expect(run).toMatchObject({ interrupted: false, stats: { backlinksWritten: 1 } });
+    expect(counts).toEqual([1, 2]);
+    expect(labels).toEqual(expect.arrayContaining(['backlink pages 2', 'backlink orphan rows']));
+
+    const stopped = await api.rebuildBacklink({
+      progress: { onLabel: (label) => void (label === 'backlink pages 1' && process.emit('SIGINT')) },
+    });
+    expect(stopped).toMatchObject({ interrupted: true, stats: { pagesScanned: 1, interrupted: true } });
     expect(await MigrationApplication().countDocuments({})).toBe(0);
   });
 

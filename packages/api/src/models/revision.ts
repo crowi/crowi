@@ -2,6 +2,7 @@ import type { MentionResponse, PageContentType, RevisionMetaShape, RevisionType,
 import { Document, Model, model, Schema, Types } from 'mongoose';
 import { ArtifactInternalError } from 'src/artifact/ingest';
 import Crowi from 'src/crowi';
+import { metadataToRevisionMeta } from 'src/renderer/revision-meta';
 import { RENDERER_PIPELINE_VERSION } from 'src/renderer/version';
 import { type ArtifactPreWriteAccepted, getRawRevisionPointer, PageContentTypeConflictError, resolveCurrentPageBodyKind } from 'src/service/page-body-write';
 import { applyRevisionAstBudget } from 'src/util/revision-size-guard';
@@ -26,6 +27,8 @@ export type RevisionMetaContent = RevisionMetaShape;
 // `packages/api-contract/src/schemas/collab.ts` — Mongoose and the
 // HTTP contract both narrow against the same literal set.
 export type { RevisionType };
+
+export { metadataToRevisionMeta };
 
 export interface RevisionDocument extends Document {
   _id: Types.ObjectId;
@@ -59,6 +62,11 @@ export interface RevisionDocument extends Document {
   format: string;
   author: Types.ObjectId;
   createdAt: Date;
+  /**
+   * `false` only when the real save date is unknown and `createdAt` holds a substitute (data import). Never stored as
+   * `true`: an absent field means the date is real.
+   */
+  dateKnown?: boolean;
   meta?: RevisionMetaContent;
   /**
    * Phase 3 (RFC-0002): JSON-serialised mdast tree produced by the
@@ -244,6 +252,7 @@ export default (crowi: Crowi) => {
     editVia: { type: String },
     liveWriteBase: { type: String },
     createdAt: { type: Date, default: Date.now },
+    dateKnown: { type: Boolean, default: undefined, set: (value: unknown) => (value === true ? undefined : value) },
     // Older revisions without `meta` fall back to on-the-fly metadata
     // generation in pageToResponse / resolveRevisionMeta.
     meta: {
@@ -405,6 +414,7 @@ export default (crowi: Crowi) => {
           id: { type: Schema.Types.ObjectId, required: true },
           pageId: { type: Schema.Types.ObjectId, required: true },
           accessVectorDigest: { type: String, required: true },
+          importCreationId: { type: Schema.Types.ObjectId, default: undefined },
         },
         { _id: false },
       ),
@@ -412,11 +422,9 @@ export default (crowi: Crowi) => {
     },
   });
 
-  // DC-5: every `page`-keyed read sorts or scans by recency — the history
-  // list (`find({page}).sort({createdAt:-1})` + skip/limit), the attachment
-  // usage scan, and mention-dispatch's previous-revision `findOne` (which
-  // runs on every save). A compound index makes those pure index walks
-  // instead of fetch-all + in-memory sort; the `page` prefix still serves
+  // DC-5: `page`-keyed reads that sort or scan by date (the merged timeline's
+  // unsequenced rows below the tracking boundary) walk this index instead of
+  // fetching all and sorting in memory; the `page` prefix also serves
   // the equality-only queries (`removeRevisionsByPageId`,
   // `findAuthorsByPage`) and the backfill's `{ page: { $exists: false } }`
   // probe, and it ports directly to a Postgres `(page_id, created_at)`
@@ -427,6 +435,9 @@ export default (crowi: Crowi) => {
   // stays: it still serves the unsequenced rows below the tracking boundary,
   // which have no sequence to sort by.
   revisionSchema.index({ page: 1, historySequence: -1, _id: -1 });
+  // The version list, batch read, attachment usage scan and mention-dispatch's previous-revision `findOne` read in
+  // record order (`REVISION_HISTORY_SORT`).
+  revisionSchema.index({ page: 1, historySequence: -1, createdAt: -1, _id: -1 });
   // RFC-0026 — the staged-Revision sweep walks staged rows per Page in id order. Partial and non-unique: only a
   // staged row enters it, so committed history pays nothing for it.
   revisionSchema.index({ 'authorizationStage.pageId': 1, _id: 1 }, { partialFilterExpression: { 'authorizationStage.pageId': { $exists: true } } });
@@ -583,38 +594,3 @@ export default (crowi: Crowi) => {
 
   return Revision;
 };
-
-interface PipelineMetadataLike {
-  toc?: RevisionTocEntry[];
-  wikiLinks?: RevisionWikiLink[];
-  mentions?: RevisionMention[];
-  codeBlockLanguages?: string[];
-  /** feature-backlink-raw-space-metadata — see `PipelineMetadata.rawSpaceLinks`. */
-  rawSpaceLinks?: string[];
-  /** See `PipelineMetadata.relativeLinks`. */
-  relativeLinks?: string[];
-}
-
-/**
- * Persist every sub-field verbatim (including empty arrays). The
- * presence of `wikiLinks` / `mentions` / `codeBlockLanguages` is what
- * `computeRevisionRenderArtifactsAsync` uses to skip the on-the-fly run
- * for revisions written under Phase 2 — collapsing empty arrays to
- * `undefined` would defeat that fast-path on every "no mentions, no
- * embeds" page. `rawSpaceLinks` (feature-backlink-raw-space-metadata)
- * is additive and deliberately NOT part of that fast-path gate (see
- * `pickStoredMeta`/`computeRevisionRenderArtifactsAsync` in
- * `util/page-response.ts`) — revisions written before this field
- * existed still count as "complete" so they don't all get forced
- * through an on-the-fly recompute on next read.
- */
-export function metadataToRevisionMeta(metadata: PipelineMetadataLike): RevisionMetaContent {
-  return {
-    toc: metadata.toc ?? [],
-    wikiLinks: metadata.wikiLinks ?? [],
-    mentions: metadata.mentions ?? [],
-    codeBlockLanguages: metadata.codeBlockLanguages ?? [],
-    rawSpaceLinks: metadata.rawSpaceLinks ?? [],
-    relativeLinks: metadata.relativeLinks ?? [],
-  };
-}

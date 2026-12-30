@@ -1,0 +1,405 @@
+---
+title: Import a Markdown folder
+description: How to import a folder of Markdown files into the wiki, and how to let only some roles read part of it
+---
+
+Since 2.2 you can import a folder of Markdown files into the wiki with `crowi-admin import`. This page goes through preparing the folder, the mapping file, checking the plan and applying it. For stopping the wiki, backups, resuming, memory and claims, see [Importing data in the admin CLI reference](../reference/admin-cli#importing-data).
+
+The examples on this page use the made-up folder below. `図.png` and `資料 図.png` are PNG files with different content, and no page refers to `メモ.txt`. `部門/共有/` has neither `index.md` nor `README.md`.
+
+```text
+手引き/
+├── index.md
+├── 図.png
+├── メモ.txt
+├── 案内/
+│   ├── index.md
+│   ├── README.md
+│   └── 連絡 先.markdown
+└── 部門/
+    ├── index.md
+    └── 共有/
+        ├── 手順.md
+        └── 資料 図.png
+```
+
+`index.md`:
+
+```markdown
+# 社内手引き
+[勤務案内](案内/index.md)
+![案内図](図.png)
+```
+
+`案内/index.md`:
+
+```markdown
+# 勤務案内
+[連絡先](連絡%20先.markdown#連絡先)
+```
+
+`案内/README.md`:
+
+```markdown
+# 補足
+```
+
+`案内/連絡 先.markdown`:
+
+```markdown
+# 連絡先
+![案内図][図]
+
+[図]: ../図.png
+```
+
+`部門/index.md`:
+
+```markdown
+# 部門
+[手順](共有/手順.md)
+```
+
+`部門/共有/手順.md`:
+
+```markdown
+# 手順
+[部門の案内](../index.md)
+![資料図](資料%20図.png)
+```
+
+## Before you start
+
+- The target wiki must decide permissions from page access policies. With the old permission check, `import plan` stops. See [Migrating existing permissions and switching the authority](../operations/upgrade#migrating-existing-permissions-and-switching-the-authority). A newly created wiki is already in this state.
+- Create the role that manages the import and the reader roles beforehand on the admin screens, and put an active user in the managing role. The example uses three roles: `取り込みの管理` (the administrator), `資料閲覧者` (`reader` and `member`) and `部門` (`member`). `outsider` is in none of them.
+
+## What is imported and what is not
+
+Imported:
+
+- `.md` and `.markdown` files (they become pages)
+- A folder's `index.md`, or else its `README.md` (that folder's portal page)
+- Relative links and images that point to a file in the selection
+- Files that pages refer to (attachments of those pages)
+
+Not imported:
+
+- Authors, creation and update times, past versions and permissions
+- Comments and other data attached to pages
+- Front matter metadata (it stays in the body as written, but is not interpreted)
+- Wikilinks and aliases
+- Files nothing refers to
+
+## Add the plugin
+
+The official full image includes `@crowi/plugin-import-markdown`. With the slim image or your own runner project, add `@crowi/plugin-import-markdown` to the dependencies of the runner project and to `plugins` in `crowi.config.json` ([installing plugins](../operations/plugins)).
+
+```json
+{ "plugins": ["@crowi/plugin-import-markdown"] }
+```
+
+## Prepare the folder
+
+Import from a copy that nobody is editing. A file system copy is not an atomic snapshot, so the result is reported as `best-effort`, and a change seen while reading fails the run.
+
+Once `import prepare` has finished, the later commands no longer use the original folder.
+
+## Write the selection
+
+A JSON file names what to import.
+
+```json
+{ "instance": "社内資料", "dataset": "手引き" }
+```
+
+- `instance` and `dataset` are required and name the source. Together with each file's relative path they identify it.
+- `include` and `exclude` are optional lists of relative globs (`*`, `**`, `?`). Without `include`, every regular file is selected, dotfiles included. `.git` is always left out.
+- Keep `instance`, `dataset` and the file paths stable: renaming a file makes it a new page. Do not put a URL, an absolute path, a credential or a time in `instance` or `dataset`.
+
+## prepare and check
+
+Run these in the directory of the runner project. `--out` must not exist yet.
+
+```bash
+crowi-admin import prepare @crowi/plugin-import-markdown --out ./bundle --input-kind directory --input ./手引き --selection ./selection.json
+```
+
+The output for the example folder (progress goes to standard error):
+
+```text
+crowi-admin: import prepare
+Created the import data (bundle).
+bundleDigest: 4c346a6cb36659b381baebae94e6ce37bc33e9c8fd5842d233ef3834191dca63
+Counts: people: 0, roles: 0, memberships: 0, pages: 6, versions: 6, access records: 9, attachments: 3, links: 7, stored files: 2
+What was read from the source:
+  page access rules: not in the source
+  page history: current versions only
+  attachment access rules: not in the source
+  resuming an interrupted read: not supported
+Diagnostics: 36 (34 of them are decided in the target plan)
+Problems you can fix:
+  A folder above the page has no index.md or README.md: 1 (import.markdown.missing_parent)
+  A file no page refers to (not imported): 1 (import.markdown.unused_asset)
+To fix them, change the source and run prepare again with a new --out.
+Things to check:
+  Both index.md and README.md exist; index.md is the folder's page: 1 (import.markdown.index_wins)
+Information this source does not have. You decide how to handle it when you make the import plan:
+  No author is recorded: 15 (import.markdown.missing_author)
+  No creation or update time is recorded: 1 (import.markdown.missing_dates)
+  No past versions, only the current content: 6 (import.markdown.missing_history)
+  No access rules on each page or attachment: 9 (import.markdown.missing_permission)
+  Changing the folder while it is read can leave the content inconsistent (changes are compared): 1 (import.markdown.snapshot_limit)
+  Comments and other data attached to pages cannot be read: 1 (import.markdown.unavailable_page_data)
+Next: Check it any time with `crowi-admin import check <the --out directory>`. Keep the directory readable by operators only.
+```
+
+A sealed bundle can be checked at any time without changing it.
+
+```bash
+crowi-admin import check ./bundle
+```
+
+```text
+crowi-admin: import check
+The import data (bundle) has no problems.
+bundleDigest: 4c346a6cb36659b381baebae94e6ce37bc33e9c8fd5842d233ef3834191dca63
+Counts: people: 0, roles: 0, memberships: 0, pages: 6, versions: 6, access records: 9, attachments: 3, links: 7, stored files: 2
+What was read from the source:
+  page access rules: not in the source
+  page history: current versions only
+  attachment access rules: not in the source
+  resuming an interrupted read: not supported
+Diagnostics: 36 (34 of them are decided in the target plan)
+Problems you can fix:
+  A folder above the page has no index.md or README.md: 1 (import.markdown.missing_parent)
+  A file no page refers to (not imported): 1 (import.markdown.unused_asset)
+To fix them, change the source and run `crowi-admin import prepare` with a new --out.
+Things to check:
+  Both index.md and README.md exist; index.md is the folder's page: 1 (import.markdown.index_wins)
+Information this source does not have. You decide how to handle it when you make the import plan:
+  No author is recorded: 15 (import.markdown.missing_author)
+  No creation or update time is recorded: 1 (import.markdown.missing_dates)
+  No past versions, only the current content: 6 (import.markdown.missing_history)
+  No access rules on each page or attachment: 9 (import.markdown.missing_permission)
+  Changing the folder while it is read can leave the content inconsistent (changes are compared): 1 (import.markdown.snapshot_limit)
+  Comments and other data attached to pages cannot be read: 1 (import.markdown.unavailable_page_data)
+```
+
+How to read it:
+
+- **Counts**: how many pages, attachments, links and so on were read. This folder has 6 pages and 3 attachments. Two pages attach the same `図.png`, so there are 2 stored files.
+- **Problems you can fix**: fix the source, then run `prepare` again with a new `--out`.
+- **Things to check**: confirm that they are what you intend.
+- **Information this source does not have**: you decide how to handle it in the mapping file.
+
+## Write the mapping file
+
+`--write-mapping` makes a file in which every field you have to decide is `"?"`. The exit code is `3` while a `?` remains.
+
+```bash
+crowi-admin import plan ./bundle --write-mapping ./mapping.json
+```
+
+```text
+crowi-admin: import plan
+Wrote the mapping file. Replace every "?". The same help is in "_help" of the file.
+  prefix: Where the imported pages go. A path that does not exist yet (example: "/imported")
+  rolePrefix: The word before the names of roles the import creates. Any word (example: "Imported")
+  rootPage: The page placed at that path itself. "page/index.md" (the usual choice) / null (a page that only lists the others)
+  accept.missingAuthors: The author of 15 records without one. "missing-person" (creates a user that stands for an unknown author)
+  accept.conversionLosses: "accept" to import without 13 pieces of information the source does not have (creation times, comments and so on). See `import check` for the breakdown
+  accept.missingParents: Where 1 page without a parent goes. "root" (under the destination) / "preserve-path" (keep the folders)
+  access.steward: The role that reads and manages every imported page.
+    6b31d1f3c7a26c3bf70f38c0 取り込みの管理 (1 member)
+    6b31d1f3c7a26c3bf70f38c3 資料閲覧者 (2 members)
+    6b31d1f3c7a26c3bf70f38c7 部門 (1 member)
+    6b31d1f1d1463140b9e89395 everyone (if chosen, every user can manage the imported pages)
+  access.unknownPages: Who reads pages with no known access besides the managing role ("everyone" includes accounts you activate later).
+    {"everyone":"read"} (everyone reads)
+    {"everyone":"edit"} (everyone edits)
+    {} (the managing role only)
+  access.differentFiles: Files whose access differs from their page. "like-page" (follow the page) / "narrow-page" (narrow the page)
+  access.differentHistory: already set to "current-only" (the source has no past versions)
+Next: after editing, run `crowi-admin import plan <bundle> --mapping <mapping file> --out <plan file>`.
+```
+
+The `_help` of the file explains each field and lists the candidates. Read it and replace every `"?"`. No plan file is written while any `"?"` remains.
+
+For the example folder, write the following. Replace `<...>` with the value of your bundle and the role IDs shown on the screen. `access.except` is not in the generated file, so add it by hand.
+
+```json
+{
+  "version": "1.0",
+  "bundleDigest": "<bundleDigest>",
+  "prefix": "/資料",
+  "rolePrefix": "Imported",
+  "targetOrigins": [],
+  "rootPage": "page/index.md",
+  "accept": {
+    "missingAuthors": "missing-person",
+    "conversionLosses": "accept",
+    "missingParents": "preserve-path"
+  },
+  "access": {
+    "steward": "<ID of 取り込みの管理>",
+    "unknownPages": { "roles": [{ "id": "<ID of 資料閲覧者>", "level": "read" }] },
+    "differentFiles": "like-page",
+    "differentHistory": "current-only",
+    "except": [
+      {
+        "page": "page/%E9%83%A8%E9%96%80%2Findex.md",
+        "scope": "subtree",
+        "unknownPages": { "roles": [{ "id": "<ID of 部門>", "level": "read" }] }
+      }
+    ]
+  }
+}
+```
+
+| Field | Meaning | In the example |
+| --- | --- | --- |
+| `prefix` | Where the imported pages go. A path that does not exist yet | `/資料` |
+| `rolePrefix` | The word before the names of roles the import creates | `Imported` |
+| `rootPage` | The page placed at `prefix` itself. Usually the top `index.md` | `page/index.md` |
+| `access.steward` | The role that reads and manages every imported page | 取り込みの管理 |
+| `access.unknownPages` | Who, besides the managing role, reads pages with no known access. In a Markdown folder this is every page | 資料閲覧者 can read |
+| `access.differentFiles` | How to treat attachments whose access differs from their page. Markdown attachments carry no access record, so you must decide when there are attachments. `like-page` follows the page; `narrow-page` narrows the page | `like-page` |
+| `accept.missingAuthors` | Records without an author. `missing-person` creates a user that stands for an unknown author | `missing-person` |
+| `accept.conversionLosses` | Accept importing without information the source does not have (creation times and so on) | `accept` |
+| `accept.missingParents` | Where to put a page whose folders above have neither `index.md` nor `README.md`. `preserve-path` keeps the folders; `root` puts it right under `prefix` | `preserve-path` |
+
+`differentHistory` is already filled in because the source has no past versions. `targetOrigins` can stay `[]` when the public URL of the wiki is configured.
+
+**Warning:** everyone in the `access.steward` role can read and manage every imported page, including the pages you narrowed with `except`. If you choose the candidate "everyone", all users get that, and `unknownPages` and `except` can no longer narrow who reads.
+
+## Let only some roles read part of the folder
+
+`access.except` chooses differently from the default for one page, or for a page and everything below it.
+
+- With `scope` `page`, it applies to that page only.
+- With `scope` `subtree`, it applies to that page and every page below it. Given on `部門/index.md` in the example, it also reaches `手順`, which is under `部門/共有/`, a folder with no page of its own.
+- A page's choice **replaces** the default of that kind; the two are not added together. In the example, besides the managing role only `部門` reads the pages under `部門/`, and `資料閲覧者` does not.
+
+The ref to write in `page` is `page/` followed by the file's path relative to the folder, with every UTF-8 byte except `A-Za-z0-9-._~` written as an uppercase `%XX`. Do not build it by hand: look it up by path in `report.pages` of the `import plan --json` report. `report.pages` lists only pages whose name or access changes. If a page is not there, look it up by `path` in `pages[]` of the plan file.
+
+First make a plan without `except` to find the ref, then add `except` and make the plan again with another `--out`.
+
+```bash
+crowi-admin import plan ./bundle --mapping ./mapping.json --out ./plan-1.json --json
+# after adding except
+crowi-admin import plan ./bundle --mapping ./mapping.json --out ./plan-2.json
+```
+
+## Check the plan report
+
+The plan report for the example folder:
+
+```text
+crowi-admin: import plan
+The import plan is ready. Nothing has been written yet.
+
+What is created (destination /資料)
+  6 pages (3 portals), 6 revisions, 3 attachments
+  1 user, 0 roles, 0 memberships
+
+Effect on your existing wiki
+  None
+
+Who can read
+  Members of the role 取り込みの管理 can read and manage every imported page
+  2 current members of the role 資料閲覧者 can read 4 imported pages
+    Members: reader and member
+    Pages: /資料/案内/連絡 先 (連絡 先), /資料/案内/README (README), /資料/案内/ (案内) and /資料/ (index)
+  1 current member of the role 部門 can read 2 imported pages
+    Members: member
+    Pages: /資料/部門/共有/手順 (手順) and /資料/部門/ (部門)
+  The same access applies to attachments and imported earlier revisions
+  4 pages: the role 資料閲覧者 can read
+  2 pages: the role 部門 can read
+  6 pages had unknown access in the source; they get the range below
+  Imported with access that differs from the source (9)
+    attachments follow their page, replaced by the readers you named, the managing role is added (2 items): attachment of /資料/ (index) and attachment of /資料/案内/連絡 先 (連絡 先)
+      Source: unknown
+      After import: everyone cannot read, the role 取り込みの管理 can manage, the role 資料閲覧者 can read
+    attachments follow their page, replaced by the readers you named, the managing role is added (1 item): attachment of /資料/部門/共有/手順 (手順)
+      Source: unknown
+      After import: everyone cannot read, the role 取り込みの管理 can manage, the role 部門 can read
+    replaced by the readers you named, the managing role is added (4 pages): /資料/ (index), /資料/案内/ (案内), /資料/案内/README (README) and /資料/案内/連絡 先 (連絡 先)
+      Source: unknown
+      After import: everyone cannot read, the role 取り込みの管理 can manage, the role 資料閲覧者 can read
+    replaced by the readers you named, the managing role is added (2 pages): /資料/部門/ (部門) and /資料/部門/共有/手順 (手順)
+      Source: unknown
+      After import: everyone cannot read, the role 取り込みの管理 can manage, the role 部門 can read
+
+Filled in or lost
+  19 items are imported missing or changed by conversion: /資料/部門/共有/手順 (手順) (4), /資料/案内/連絡 先 (連絡 先) (3), /資料/ (index) (3), /資料/案内/README (README) (2), /資料/案内/ (案内) (2) and /資料/部門/ (部門) (2)
+  1 page without a parent keeps its folders: /資料/部門/共有/手順 (手順)
+  15 records without an author get an unknown author: /資料/案内/連絡 先 (連絡 先) (3), /資料/部門/共有/手順 (手順) (3), /資料/ (index) (3), /資料/案内/README (README) (2), /資料/案内/ (案内) (2) and /資料/部門/ (部門) (2)
+
+This covers the access of the imported pages as planned. If you change memberships, roles or permissions after the import, who can read changes too.
+See the --json report for every item.
+To import exactly this, give the SHA-256 below.
+Plan SHA-256: 012a6931c6973f53336b813ab210c8752af2743443d4abfd9c9e4d62b900e4f2
+Wrote the plan file.
+Next: review it and keep the plan SHA-256. The wiki may stay up, but before applying, stop it, run plan again and use that plan.
+```
+
+Check the following.
+
+- **What is created and renamed**: how many pages are created and where. A page renamed because of a path conflict shows up here.
+- **Who can read**: which role reads how many pages, and how attachments are treated.
+- **Losses**: what is imported missing, and what is filled in.
+- **Refused attachments**: attachments that the upload rules do not allow are listed here.
+- **Plan SHA-256**: pass it to `--accept` of `apply`.
+
+To apply, follow the order in [Importing data](../reference/admin-cli#importing-data): stop the wiki, then run `plan` again.
+
+```bash
+crowi-admin import plan ./bundle --mapping ./mapping.json --out ./plan.json
+```
+
+If the members of a role changed after the first plan, who can read changes too. Check "Who can read" and the members of the roles again in the new report, and pass the SHA-256 that this report shows to `--accept`. The SHA-256 of the earlier plan cannot be used.
+
+```bash
+crowi-admin import apply ./bundle --plan ./plan.json --accept <sha256>
+```
+
+Go on only when `apply` says "The import and its final checks are complete." and exits with `0`. If it stops partway, do not run the two `rebuild` commands: follow the steps for resuming in [Importing data](../reference/admin-cli#importing-data). `verify` is for checking once more.
+
+```bash
+crowi-admin import verify ./bundle --plan ./plan.json &&
+  crowi-admin rebuild rendered-ast &&
+  crowi-admin rebuild backlink
+```
+
+## The result of the example
+
+| Relative file | Path | Parent |
+| --- | --- | --- |
+| `index.md` | `/資料/` | none |
+| `案内/index.md` | `/資料/案内/` | `index.md` |
+| `案内/README.md` | `/資料/案内/README` | `案内/index.md` |
+| `案内/連絡 先.markdown` | `/資料/案内/連絡 先` | `案内/index.md` |
+| `部門/index.md` | `/資料/部門/` | `index.md` |
+| `部門/共有/手順.md` | `/資料/部門/共有/手順` | `部門/index.md` |
+
+- No page is created at `/資料/部門/共有/`.
+- Links to pages point to the paths above, and images point to attachments of their page. `図.png` is attached once to each of its two pages.
+
+Who can read what:
+
+| User | Readable pages | Unreadable pages |
+| --- | --- | --- |
+| `reader` | The 4 pages outside `部門/` | `/資料/部門/`, `/資料/部門/共有/手順` |
+| `member` | All 6 | None |
+| `outsider` | None | All 6 |
+
+Attachments, versions and page history are readable to the same people as their page.
+
+## Limits
+
+- The run stops on symlinks that are not excluded, special files, names that are not UTF-8 or contain a backslash, and Markdown files without a stem.
+- A URL with user information, or with a known authentication parameter in its query, stops the run. Remove it from the source. Other secrets in text or attachments are not detected.
+- Bodies, attachments, paths and the memory kept about the file list have the limits of the bundle format. Split a large folder into several selections with `include` and `exclude`. `prefix` must be a path that does not exist yet, so give each selection its own `prefix`.
+- Links are resolved only against files in the same selection, so put files and images that refer to each other into the same selection.
+- Comments, tags, Git history, operating system permissions, front matter metadata, wikilinks and aliases, site generator templates, MDX, zip archives and resuming from a checkpoint are not supported.

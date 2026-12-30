@@ -4,8 +4,10 @@ import mongoose, { type Types } from 'mongoose';
 import { AuthorizationModelOperationalError } from 'src/models/authorization-model-support';
 import type { LowercaseObjectIdHex } from 'src/models/page-access-canonical';
 import * as policyModel from 'src/models/page-access-policy';
+import { acquirePageWriteSite } from 'src/models/page-write-site';
 import type { UserDocument } from 'src/models/user';
 import * as actorStateModel from 'src/models/user-authorization-state';
+import { assertImportStep, ImportAuthorityError } from 'src/service/import/authority';
 import { AuthorizationUnstableError, getPageAuthorizationService } from 'src/service/page-authorization';
 import * as evaluator from 'src/service/page-authorization-evaluator';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
@@ -25,6 +27,8 @@ import {
   resetNonRootPolicies,
   withPointerGateHeld,
 } from 'src/test/authorization-fixtures';
+import { TestImportRun } from 'src/test/import-fixtures';
+import { oid, type PageCreationActors, raw, registerPageCreationHooks } from 'src/test/import-page-helpers';
 import { creationFor, enableArmsForTest, pushRevisionForTest, resetArmsForTest } from 'src/test/page-write-helpers';
 import { assertRevisionReadRegistryBijection, createFixtureProgram, scanRevisionReadSites } from 'src/test/page-write-source-scan';
 import { crowi, Fixture } from 'src/test/setup';
@@ -46,6 +50,7 @@ import {
   assertProtectedWriteArmComplete,
   beginCreationPageWrite,
   beginCreationPublicationWrite,
+  beginImportedRevisionWrite,
   beginMaintenancePageWrite,
   beginProtectedPageWrite,
   buildContentCommandSet,
@@ -66,6 +71,7 @@ import {
   type RevisionStageBoundaryOutcome,
   type RevisionStageReadback,
   revalidateCreationPublicationWrite,
+  revalidateImportedRevisionWrite,
   revalidateMaintenancePageWrite,
   revalidateProtectedPageWrite,
   runLineageCleanup,
@@ -1158,6 +1164,12 @@ describe('protected Page write gateway', () => {
       // maintenance-rewrite command and its profile is exactly that command's.
       const quietKey = 'service/page-access/maintenance-page-write.ts#commitQuietMaintenancePage';
       expect([...setFieldsOf(quietKey)].sort()).toEqual([...PAGE_CONTENT_COMMAND_PROFILES['maintenance-rewrite'].always].sort());
+      expect(setFieldsOf('repository/mongoose/import-ordered-history-repository.ts#moveImportedRevisionPointer')).toEqual([
+        'revision',
+        'contentType',
+        'lastUpdateUser',
+        'updatedAt',
+      ]);
       // Besides those lifecycle owners only the history claim touches a content field: a trash or restore drops the
       // checkpoint in the write that advances the epoch.
       const lifecycleOwners: readonly string[] = [quietKey, 'collab/persistence.ts#commitCollabCheckpoint', 'collab/persistence.ts#commitCollabPointer'];
@@ -1173,7 +1185,10 @@ describe('protected Page write gateway', () => {
               : // A creation's publication writes its seed pointer and kind, and nothing of an existing Page's content.
                 key === 'service/page-access/hierarchy-creation.ts#publishHierarchyCreation'
                 ? ['revision', 'contentType']
-                : [],
+                : // A data import's later version moves the pointer and its attribution, never an epoch or a Yjs field.
+                  key === 'repository/mongoose/import-ordered-history-repository.ts#moveImportedRevisionPointer'
+                  ? ['revision', 'contentType']
+                  : [],
         });
       }
     });
@@ -1449,7 +1464,7 @@ describe('protected Page write gateway', () => {
           });
         }
       };
-      expectSymbol('models/backlink.ts#createByAllPages', 'backlink-rebuild', 'user', true);
+      expectSymbol('models/backlink.ts#rebuildAllPages', 'backlink-rebuild', 'user', true);
       expectSymbol('util/rebuild-rendered-ast.ts#runRenderedAstRebuild', 'rendered-ast-rebuild', 'maintenance', true);
       expectSymbol('collab/persistence.ts#createCollabPersistenceAdapter.readCanonicalRevision', 'collab-load', 'user', true);
       expectSymbol('util/replace-url.ts#scan', 'replace-url', 'maintenance', true);
@@ -1653,3 +1668,94 @@ describe('creation publication (RFC-0026 C-2(e), AC-24)', () => {
   });
 });
 void Fixture;
+
+describe('a data import later version at the protected boundary', () => {
+  const actors = {} as PageCreationActors;
+  registerPageCreationHooks(actors);
+
+  /** A published imported Page and the live context of the step that appends its next version. */
+  const appending = async () => {
+    const run = new TestImportRun(crowi);
+    const page = await run.page({ path: '/import/boundary', creatorId: actors.creator._id, own: [binding('user', actors.reader._id, 'manage')] });
+    expect((await run.run(page)).kind).toBe('applied');
+    const step = run.revision(page, { authorId: actors.reader._id });
+    const context = await assertImportStep(run.open(), step, 'apply');
+    const pageId = oid(step.pageId);
+    const commandSet = buildContentCommandSet({
+      revisionId: oid(step.revision.revisionId),
+      contentType: 'markdown',
+      actorId: oid(step.revision.authorId),
+      updatedAt: new Date(step.revision.createdAt),
+    });
+    return { run, page, step, context, pageId, commandSet };
+  };
+  const rowOf = (pageId: Types.ObjectId) => raw('pages').findOne({ _id: pageId });
+  const write = (filter: Record<string, unknown>, update: { $set: Record<string, unknown> }) =>
+    acquirePageWriteSite('repository/mongoose/import-ordered-history-repository.ts#moveImportedRevisionPointer').updateOne(crowi, filter, update);
+
+  it('opens a base only for the live step of that Page', async () => {
+    const { run, page, context, pageId } = await appending();
+    await expect(beginImportedRevisionWrite(crowi, context, new mongoose.Types.ObjectId())).rejects.toBeInstanceOf(ImportAuthorityError);
+    const creating = await assertImportStep(run.open(), page, 'verify');
+    await expect(beginImportedRevisionWrite(crowi, creating, pageId)).rejects.toBeInstanceOf(ImportAuthorityError);
+    const begun = await beginImportedRevisionWrite(crowi, context, pageId);
+    expect(begun.kind === 'ok' && getProtectedPageWriteBaseKind(begun.base)).toBe('import-revision');
+  });
+
+  it('commits only its own exact command set on its own base, and misses when any pin does', async () => {
+    const { context, pageId, commandSet } = await appending();
+    const begun = await beginImportedRevisionWrite(crowi, context, pageId);
+    const maintenance = await beginMaintenancePageWrite(crowi, pageId);
+    if (begun.kind !== 'ok' || maintenance.kind !== 'ok') throw new Error('begin');
+    const current = (await rowOf(pageId))!;
+    const pins = { revision: current.revision, historySequence: 1, pendingHistoryEntry: null };
+    const validate = async (extra: Record<string, unknown> = {}) => {
+      const validation = await revalidateImportedRevisionWrite(crowi, begun.base, { ...pins, ...extra });
+      if (validation.kind !== 'ok') throw new Error(validation.kind);
+      return validation;
+    };
+    const validation = await validate();
+
+    await expect(revalidateImportedRevisionWrite(crowi, maintenance.base, {})).rejects.toBeInstanceOf(ProtectedPageWriteInputError);
+    const otherBase = await revalidateMaintenancePageWrite(crowi, maintenance.base);
+    if (otherBase.kind !== 'ok') throw new Error('revalidate');
+    await expect(commitProtectedPageUpdate(crowi, { validation: otherBase, command: 'import-revision-append', commandSet, write })).rejects.toBeInstanceOf(
+      ProtectedPageWriteInputError,
+    );
+    await expect(commitProtectedPageUpdate(crowi, { validation, command: 'update-page', commandSet, write })).rejects.toBeInstanceOf(
+      ProtectedPageWriteInputError,
+    );
+    for (const changed of [
+      { ...commandSet, historySequence: 2 },
+      { revision: commandSet.revision, contentType: commandSet.contentType },
+    ]) {
+      await expect(
+        commitProtectedPageUpdate(crowi, { validation, command: 'import-revision-append', commandSet: changed as never, write }),
+      ).rejects.toBeInstanceOf(ProtectedPageWriteInputError);
+    }
+    for (const miss of [
+      { revision: new mongoose.Types.ObjectId() },
+      { 'creationReceipt.creationId': new mongoose.Types.ObjectId() },
+      { 'creationReceipt.state': 'prepared' },
+      { 'creationReceipt.importOwner.runId': 'f'.repeat(24) },
+      { 'creationReceipt.importOwner.planDigest': 'f'.repeat(64) },
+      { 'historyTracking.state': 'untracked' },
+      { historySequence: 2 },
+      { lastUpdateUser: new mongoose.Types.ObjectId() },
+      { updatedAt: new Date(0) },
+    ]) {
+      await expect(
+        commitProtectedPageUpdate(crowi, { validation: await validate(miss), command: 'import-revision-append', commandSet, write }),
+      ).rejects.toBeInstanceOf(ProtectedPageWriteConflictError);
+    }
+    expect(await rowOf(pageId)).toEqual(current);
+
+    await commitProtectedPageUpdate(crowi, { validation, command: 'import-revision-append', commandSet, write });
+    const moved = (await rowOf(pageId))!;
+    expect(
+      Object.keys(moved)
+        .filter((key) => String(moved[key]) !== String(current[key]))
+        .sort(),
+    ).toEqual(['lastUpdateUser', 'revision', 'updatedAt']);
+  });
+});

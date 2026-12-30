@@ -276,7 +276,7 @@ export function EditUserDialog({ user, onOpenChange }: EditUserDialogProps) {
 }
 
 interface UpdateEmailDialogProps {
-  user: UserPublic | null;
+  user: (UserPublic & { hasPlaceholderEmail?: true }) | null;
   onOpenChange: (open: boolean) => void;
 }
 
@@ -288,8 +288,9 @@ export function UpdateEmailDialog({ user, onOpenChange }: UpdateEmailDialogProps
 
   useEffect(() => {
     if (user) {
+      // An imported person's placeholder is not an address to edit from.
       // eslint-disable-next-line react-hooks/set-state-in-effect -- Resets the inputs when the dialog opens or the target user changes.
-      setEmail(user.email ?? '');
+      setEmail(user.hasPlaceholderEmail ? '' : (user.email ?? ''));
       setEmailFieldError(null);
       update.reset();
     }
@@ -316,6 +317,7 @@ export function UpdateEmailDialog({ user, onOpenChange }: UpdateEmailDialogProps
         <DialogHeader>
           <DialogTitle>{m['admin.users.action.update_email_dialog_title']()}</DialogTitle>
           <DialogDescription>{m['admin.users.action.update_email_dialog_description']()}</DialogDescription>
+          {user?.hasPlaceholderEmail && <p className="text-sm text-muted-foreground">{m['admin.users.imported_activation_hint']()}</p>}
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4" noValidate>
           <div className="space-y-1.5">

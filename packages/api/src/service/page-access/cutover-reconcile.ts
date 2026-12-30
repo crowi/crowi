@@ -3,8 +3,8 @@ import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { parseCreationReceipt } from 'src/models/access-components';
 import { type CutoverEvidence, readActivationAndCutover } from 'src/models/authorization-activation-state';
-import { findExpiredPendingOperations } from 'src/models/authorization-operation';
 import { isObjectId, SnapshotIntegrityError } from 'src/models/authorization-model-support';
+import { findExpiredPendingOperations } from 'src/models/authorization-operation';
 import { canonicalizeBindings, objectIdHex as hex } from 'src/models/page-access-canonical';
 import { type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope, scanPolicyHeadsForInventory } from 'src/models/page-access-policy';
 import { readSnapshotManifest, scanSnapshotManifests } from 'src/models/page-access-snapshot-manifest';
@@ -13,10 +13,12 @@ import { STATUS_DELETED } from 'src/models/page-visibility';
 import { readEveryoneRole } from 'src/models/role';
 import { findActiveUserIdsPrimary } from 'src/models/user';
 import { readUserAuthorizationState, scanUserAuthorizationStates, type UserAuthorizationSnapshot } from 'src/models/user-authorization-state';
+import { type ImportResumeReadContext, readImportResumeReadContext } from 'src/service/import/authority';
+import type { ImportResumeOwnedRows } from 'src/service/import/page-publication';
 import { readRequestAuthority } from 'src/service/page-authorization-evaluator';
 import { isTopPagePath, readVerifiedBindings, resolveNearestAnchor } from './anchor-resolver';
-import { computeActionableManagers, deriveLegacyAccessTarget, isLegacyPublicGrant, type LegacyAccessTarget, type RawLegacyAcl } from './policy-bindings';
 import { inspectCutoverSearchConfiguration, matchesSearchReceipt } from './cutover-search';
+import { computeActionableManagers, deriveLegacyAccessTarget, isLegacyPublicGrant, type LegacyAccessTarget, type RawLegacyAcl } from './policy-bindings';
 import { buildRecoveryReport } from './recovery-inventory';
 
 /**
@@ -528,7 +530,24 @@ export type CutoverPendingReport = Readonly<{
  * history operation and every claim reservation. Read-only.
  */
 export async function inspectCutoverPending(crowi: Crowi, differences: DifferenceCollector = new DifferenceCollector()): Promise<CutoverPendingReport> {
-  const report = await buildRecoveryReport(crowi);
+  return inspectPending(crowi, differences);
+}
+
+/**
+ * The same inventory for a resuming data import, leaving out only the rows its current step verified as its own
+ * half-finished creation, by exact id. Every other pending, failed or broken row still counts.
+ */
+export async function inspectImportResumePending(crowi: Crowi, context: ImportResumeReadContext, owned: ImportResumeOwnedRows): Promise<CutoverPendingReport> {
+  await readImportResumeReadContext(context);
+  return inspectPending(crowi, new DifferenceCollector(), owned);
+}
+
+async function inspectPending(crowi: Crowi, differences: DifferenceCollector, owned?: ImportResumeOwnedRows): Promise<CutoverPendingReport> {
+  const pages = new Set(owned?.pageIds ?? []);
+  const operations = new Set(owned?.operationIds ?? []);
+  const report = await buildRecoveryReport(crowi, {
+    exclude: (category, id) => (category === 'pending-creation' ? pages.has(id) : operations.has(id)),
+  });
   const counts: Record<string, number> = {};
   let total = 0;
   for (const category of PENDING_CATEGORIES) {
@@ -542,8 +561,9 @@ export async function inspectCutoverPending(crowi: Crowi, differences: Differenc
   let after: Parameters<typeof findExpiredPendingOperations>[1]['after'] = null;
   do {
     const page = await findExpiredPendingOperations(crowi, { after, limit: MIGRATION_BATCH, now: new Date(8.64e15) });
-    pendingOperations += page.items.length;
-    for (const operation of page.items) differences.add('pending', hex(operation._id));
+    const counted = page.items.filter((operation) => !operations.has(hex(operation._id)));
+    pendingOperations += counted.length;
+    for (const operation of counted) differences.add('pending', hex(operation._id));
     after = page.next;
   } while (after);
   counts['pending-operation'] = pendingOperations;

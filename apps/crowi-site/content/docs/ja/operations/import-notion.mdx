@@ -1,0 +1,214 @@
+---
+title: Notion からの取り込み
+description: Notion の指定したページと database を API で読み、wiki に取り込む手順と、移行できないもの
+---
+
+2.2 以降では、Notion の指定したページと database を `crowi-admin import` で wiki に取り込めます。取り込み元の plugin は Notion の API で読んで bundle を作り、その後の検査・計画・適用は、Notion に接続せずに行います。
+
+**この取り込み元は、実データでの確認中の機能です。** Notion の公式ドキュメントに基づいて作られていて、実際の Notion に接続して確かめてはいません。公式ドキュメントで決まらない点 ([確認できていない点](#確認できていない点)) は、実際の動きが違う可能性があります。適用する前に、取り込んだ内容を Notion の画面と比べてください。うまく動かないときは、[診断のファイル](../reference/admin-cli#診断のファイル) を添えて知らせてください。
+
+停止・バックアップ・再開・メモリ・占有の手順は、[admin CLI リファレンスの「データの取り込み」](../reference/admin-cli#データの取り込み) にまとめてあります。
+
+## 始める前の条件
+
+- 取り込み先の wiki が、ページのアクセスポリシーで権限を判定する状態になっていること。古い判定のままだと `import plan` が止まります。切り替えの手順は [既存の権限を移行して判定を切り替える](../operations/upgrade#既存の権限を移行して判定を切り替える) にあります。新しく作った wiki は最初からこの状態です。
+- 取り込みの管理に使うロールと、閲覧者のロールを先に管理画面で作り、管理のロールには有効なユーザーを入れておくこと。
+- 取得している間は、Notion の編集を止められること。
+
+## plugin を使える環境
+
+`@crowi/plugin-import-notion` は npm に公開していないため、公式の full の image と、repository から build した環境でだけ使えます。slim の image と自分の runner project では使えません。full の image の `crowi.config.json` には最初から入っています。独自の `crowi.config.json` に差し替えている場合は、`plugins` に加えてください。
+
+```json
+{ "plugins": ["@crowi/plugin-import-notion"] }
+```
+
+```console
+$ crowi-admin import sources
+@crowi/plugin-import-notion (notion) input-kind: api; contract: 1.0
+```
+
+## Notion の接続を用意する
+
+使えるのは、internal connection の token か、personal access token です。作り方は、Notion の [Connections and tokens](https://developers.notion.com/guides/connections-and-tokens/overview) に従ってください。
+
+| capability | 必要か | 無いとき |
+| --- | --- | --- |
+| Read content | 必須 | 取得できません |
+| Read comments | 任意 | コメントがあるかを確かめられず、その旨を報告します |
+| ユーザー情報 | 任意 | 人の名前が `Notion user <ID>` になり、欠けた属性を報告します |
+| ユーザーのメールアドレス | 任意 | メールアドレスが入りません |
+
+取り込む root のページと database には、その接続を追加してください。**接続から見えないものは取り込みません。** 共有していないページがいくつあるかは、Notion からは分かりません。同じ接続を使うほかの処理は、取得の間は止めてください。
+
+## selection と credential を書く
+
+作業用の directory は、自分だけが読めるようにします (`chmod 700`)。credential の file は `0600` にします。
+
+架空の workspace「総務」の例です。`社内手引き` のページ (workspace の直下) に画像 1 件と child database `備品台帳` (data source `備品`、property は `名称` と `状態`) があり、行 `会議室の鍵` の本文は `受付で借りる。`、状態は `貸出可` です。ユーザーは 2 人でメールアドレスは非公開、コメントが 1 件以上あります。
+
+`work/selection.json`:
+
+```json
+{ "instance": "soumu-notion", "dataset": "guide", "roots": [{ "kind": "page", "id": "00000000-0000-4000-8000-000000000001" }] }
+```
+
+`work/credentials.json`:
+
+```json
+{ "token": "<read 用の接続の秘密>" }
+```
+
+- `instance` と `dataset` は必須で、取り込み元を表す名前です。同じ workspace と同じ選び方には、同じ値を使います。URL、資格情報、日時は入れないでください。
+- `roots` は 1 件以上です。`kind` は `page`・`database`・`data_source`、`id` はその UUID (ハイフン付きか 32 桁の 16 進数) です。指定した root の下を走査します。root の外のページへのリンクや relation は、取得する範囲を広げません。
+- `workspaceId` は任意です。指定すると、token が属する workspace と一致するかを確かめ、違えば停止します。
+
+## prepare と check
+
+取得している間は、Notion の編集を止めてください。runner project の directory で実行します。`--out` は、まだ存在しない場所にします。
+
+```bash
+crowi-admin import prepare @crowi/plugin-import-notion --input-kind api --input https://api.notion.com/v1 \
+  --selection ./work/selection.json --credentials ./work/credentials.json --out ./work/bundle --lang ja
+crowi-admin import check ./work/bundle --lang ja
+```
+
+`--input` は、この値だけを受け付けます。`check` の出力の抜粋は次のとおりです (例の内容を手で作った応答で実行したもので、数は取り込み元によって変わります)。
+
+```text
+crowi-admin: import check
+取り込みデータ (bundle) に問題はありません。
+件数: 人 2、ロール 0、所属 0、ページ 3、バージョン 3、閲覧権限の記録 4、添付 1、リンク 3、ファイルの実体 1
+取り込み元から読めた範囲:
+  ページの閲覧権限: 取り込み元に無い
+  ページの履歴: 現在のバージョンだけ
+  添付の閲覧権限: 取り込み元に無い
+  中断した取得の再開: できない
+診断: 20 件
+確かめること:
+  変換で本文の一部の形が変わるか失われる: 2 件 (import.notion.body_conversion)
+```
+
+元の閲覧者は分からないこと、取り込むのは現在のバージョンだけであること、損失と範囲の件数を確認してください。封印した後は token を使いません。bundle と credential は、秘密として扱ってください。
+
+## 取り込むものと取り込まないもの
+
+取り込むものは次のとおりです。
+
+- ページと、その子のページ・database
+- database の行 (アーカイブ済みの行を含み、印を付けます) と property
+- ページの作成者・最終編集者と日時
+- 本文と、Notion にアップロードされた添付
+- 取り込むページの間のリンク
+
+database は、行へのリンクを持つテーブルになり、行のページの冒頭には property のテーブルが入ります。データソースが 1 つの database は database のページにテーブルを置き、2 つ以上ならデータソースごとのページに分けます。例では `/資料/` (`社内手引き`)、`/資料/備品台帳/`、`/資料/備品台帳/会議室の鍵` の 3 ページができます。
+
+次のものは取り込みません。失われたものや表せなかったものは、本文の代替の行か診断に残ります。
+
+- ページと添付の閲覧権限 (取り込みの計画で決めます) と、過去のバージョン
+- コメントの本文、ページの icon と cover
+- database の view・filter・sort・formula・relation・rollup・automation の動き (値はその時点のテキストになります)
+- 接続から共有されていない relation の先。値から黙って省かれることがあり、欠けを確実には見分けられません
+- 外部の URL の file (リンクは残り、file は取得しません)、アップロードした file の embed (署名 URL の embed は代替の行になります)
+- Notion の file だと確かめられない host の file (代替の行になります)
+- folder の中のページ、ゴミ箱の中身
+- 50 MiB を超える添付 (本文に記録し、診断を出します)
+- 認証情報を含む URL (取り除いて、診断を出します。文章中の URL は置き換えの文になります。文字や mention に付いたリンクは、本文に注記を残さずリンクだけを外します。bookmark や embed などの block は代替の行になります)
+
+取り込み元が返さない作成者や日時は、不明のままにします。Notion のユーザーには username が無いので、取り込みでは名前を作り、新しいユーザーは管理画面で有効化するまでログインできません。メールアドレスは移行データとして bundle に残ります。診断のファイルや log には出ません。
+
+## 対応付けから適用まで
+
+対応付けファイルのひな形を作ります。決める項目が `"?"` のままだと終了コード `3` です。
+
+```bash
+crowi-admin import plan ./work/bundle --write-mapping ./work/mapping.json --lang ja
+```
+
+例のように、閲覧者のロールに読み取りを、管理のロールを steward にし、添付はページと同じ範囲、履歴は現在のバージョンだけ、静的な変換とコメントの喪失を承認します。`bundleDigest`、ロールの ID、`rootPage` は実際の値に置き換えてください。必要な項目は取り込み元によって変わり、ひな形の `_help` に出ます。
+
+```json
+{
+  "version": "1.0",
+  "bundleDigest": "<bundleDigest>",
+  "prefix": "/資料",
+  "rolePrefix": "Imported",
+  "targetOrigins": ["https://wiki.example.test"],
+  "rootPage": "page/00000000-0000-4000-8000-000000000001",
+  "accept": {
+    "missingAuthors": "missing-person",
+    "conversionLosses": "accept",
+    "omittedData": "accept",
+    "unresolvedLinks": "text",
+    "lostFragments": "drop"
+  },
+  "access": {
+    "steward": "<管理のロールの ID>",
+    "unknownPages": { "roles": [{ "id": "<閲覧者のロールの ID>", "level": "read" }] },
+    "differentFiles": "like-page",
+    "differentHistory": "current-only"
+  }
+}
+```
+
+```bash
+crowi-admin import plan ./work/bundle --mapping ./work/mapping.json --out ./work/plan.json --lang ja
+```
+
+報告の「作るもの」(ページの置き場所)、「読める人」、「補うもの・失われるもの」と、表示された SHA-256 を確認してください。適用するときは、[データの取り込み](../reference/admin-cli#データの取り込み) の順に、全 API replica・worker・cron・Role sync とほかの書き込みを止め、新規登録を閉じ、DB と添付の整合した backup を取ってから、同じ build の CLI で `plan` をもう一度実行し、順に進めます。
+
+```bash
+crowi-admin import apply ./work/bundle --plan ./work/plan.json --accept <sha256> --lang ja
+crowi-admin import status --lang ja
+crowi-admin import verify ./work/bundle --plan ./work/plan.json --lang ja &&
+  crowi-admin rebuild rendered-ast &&
+  crowi-admin rebuild backlink
+```
+
+2 つの `rebuild` が成功したら、同じ build で全 replica を起動します。閲覧者のロールのユーザーで、ページ、添付、著者と日時、検索、台帳の行のリンクを確かめ、権限の無いユーザーが読めないことも確かめてください。
+
+## 停止したとき
+
+`import prepare` は、取得が完全でなければ bundle を封印しません。中断した取得は再開できないので、原因を直してから、**新しい `--out`** で取り直してください。封印の途中で止まった場合だけ `--recover-seal` を使えます。
+
+| コード | 意味と直し方 |
+| --- | --- |
+| `import.source.invalid_selection` | selection の書き方か、`workspaceId` が token の workspace と違います |
+| `import.source.access_denied` | token が無いか、認証されません |
+| `import.source.unavailable` | 指定した root が読めません。接続をそのページに追加したか、`kind` と `id` を確かめてください |
+| `import.source.read_failed` | 取得の途中の要求が失敗しました。時間をおいてやり直してください |
+| `import.source.invalid_response` | Notion の応答が想定と違います。診断のファイルを添えて知らせてください |
+| `import.source.changed` | 取得の間に内容が変わりました。編集を止めてやり直してください |
+| `import.source.credential_in_content` | token か取得中の署名 URL が本文や metadata にあります。取り込み元から取り除いてください |
+| `import.source.result_limit` | 1 つのデータソースの行が 10,000 件を超えるなど、取得できる上限を超えています |
+
+## 取得にかかる時間と上限
+
+要求は 1 件ずつ、0.334 秒以上の間隔を空けて送ります (接続ごとの制限は 180 回/分、Business と Enterprise は 600 回/分で、ほかの利用と上限を共有します)。
+
+- 子を持つ block が少ないページは、1 ページあたり 7〜13 回です。1,000 ページは 7,000〜13,000 回で、180 回/分なら約 40〜70 分です (file の取得を除きます)。
+- formula と rollup が 5 列ある 1,000 行の database は、さらに約 5,000 回 (約 30 分) 増えます。
+- 完了時間は保証しません。メモリの上限に収まらないときは、root を分けて別の `dataset` にしてください。分けた bundle の間のリンクは解決できないことがあります。
+- 429 や 529 の応答は、`Retry-After` に従って数回再試行します。Notion は `public_api_request_blocked` の 429 を再試行しないよう求めていますが、この取り込み元は status で再試行を決めるため、5 回再試行してから失敗します。
+
+取得の結果は `best-effort` です。取得の終わりに、一覧・metadata・block・property をもう一度読んで照合し、変化があれば封印しません。2 回の読み取りの間に行って戻した編集、file の中身、コメントと権限の変化は分かりません。
+
+## 確認できていない点
+
+次の点は公式ドキュメントで決まらないため、実際の Notion で確かめるまで仮の扱いをしています。
+
+| 対象 | 今の扱い |
+| --- | --- |
+| folder | 本文の末尾に代替の行を足し、中のページは取り込みません |
+| Notion の file の host | 既知の host だけから取得し、それ以外は代替の行にします |
+| アップロードした file の embed | 認証情報を含む URL の embed は、すべて代替の行にします |
+| 複製の synced block | 子が返らなければ、元の block の子を読みます |
+| linked database の view | 読めなければ代替の行にします |
+| wiki の子 database | 辿った経路の子にします |
+| folder・meeting notes・custom page の中のページの親 | 応答の親を解決できなければ、辿った経路の親にします |
+| custom page | 題名を残した代替の行にします |
+| meeting notes | 読めなければ代替の行にします |
+| 一部だけが返るユーザー | 名前の代わりに `Notion user <ID>` を使います |
+| 応答の型の違い | 一覧の枠が違えば停止し、block や property の中身が違えば代替の行にします |
+
+取り込んだ後は、これらを含むページを Notion の画面と比べてください。

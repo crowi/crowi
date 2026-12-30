@@ -93,9 +93,9 @@ describe('mongoose revision list query', () => {
       expect(first.op).toBe('find');
       expect(JSON.stringify(first.filter)).toContain('authorizationStage');
       expect(readPreferenceMode(first)).toBe('primary');
-      expect(first.options).toMatchObject({ skip: 1, limit: 3, sort: { createdAt: -1, _id: -1 } });
+      expect(first.options).toMatchObject({ skip: 1, limit: 3, sort: { historySequence: -1, createdAt: -1, _id: -1 } });
       expect(Object.keys(first.fields as Record<string, unknown>).sort()).toEqual(
-        ['_id', 'author', 'contributors', 'contentType', 'createdAt', 'editVia', 'path', 'savedBy'].sort(),
+        ['_id', 'author', 'contributors', 'contentType', 'createdAt', 'dateKnown', 'editVia', 'path', 'savedBy'].sort(),
       );
       // Nothing reads a Page, with related users populated or not.
       const boundary = native.calls.length;
@@ -118,6 +118,50 @@ describe('mongoose revision list query', () => {
     } finally {
       capture.restore();
     }
+  });
+});
+
+describe('mongoose revision record order', () => {
+  const pageId = new Types.ObjectId();
+  const revisions = () => crowi.model('Revision').collection;
+  const at = (seconds: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, seconds));
+  // Ids are built so that the same-date rows have a known id order.
+  const id = (n: number) => new Types.ObjectId(n.toString(16).padStart(24, '0'));
+  const rows = [
+    { _id: id(0xa1), historySequence: 3, createdAt: at(1) },
+    { _id: id(0xa2), historySequence: 2, createdAt: at(9), dateKnown: false },
+    { _id: id(0xa3), historySequence: 1, createdAt: at(9) },
+    { _id: id(0xa4), createdAt: at(20) },
+    { _id: id(0xa5), historySequence: null, createdAt: at(20) },
+    { _id: id(0xa6), createdAt: at(5) },
+  ];
+  // Numbered rows by number (whatever their dates), then the unnumbered ones by date and id.
+  const expected = [0xa1, 0xa2, 0xa3, 0xa5, 0xa4, 0xa6].map((n) => String(id(n)));
+  const scope = { pageId: String(pageId), canonicalRevisionIds: [] };
+
+  beforeAll(async () => {
+    await revisions().insertMany(rows.map((row) => ({ ...row, page: pageId, path: '/record-order', body: 'b' })) as never);
+  });
+  afterAll(async () => {
+    await revisions().deleteMany({ page: pageId });
+  });
+
+  it('lists by number before date and pages through the same order', async () => {
+    const repository = repositoryFor();
+    const first = await repository.listReachable(scope, { offset: 0, limit: 4 });
+    const second = await repository.listReachable(scope, { offset: 4, limit: 4 });
+    expect([...first.rows, ...second.rows].map((row) => row.id)).toEqual(expected);
+    expect([first.hasNext, second.hasNext]).toEqual([true, false]);
+    expect(first.rows.map((row) => row.dateKnown)).toEqual([undefined, false, undefined, undefined]);
+  });
+
+  it('returns a batch of ids in record order, deduplicated and complete', async () => {
+    const repository = repositoryFor();
+    const asked = [expected[5], expected[2], expected[0], expected[1], expected[2]];
+    const found = await repository.findManyReachable(scope, asked);
+    expect(found?.map((row) => row.id)).toEqual([expected[0], expected[1], expected[2], expected[5]]);
+    expect(found?.map((row) => row.dateKnown)).toEqual([undefined, false, undefined, undefined]);
+    expect(await repository.findManyReachable(scope, [expected[0], String(new Types.ObjectId())])).toBeNull();
   });
 });
 
@@ -362,7 +406,7 @@ describe('mongoose revision detail queries', () => {
         expect(JSON.stringify(read.filter)).toContain(pageId);
         expect(JSON.stringify(read.filter)).toContain('authorizationStage');
       }
-      expect(reads[1].options).toMatchObject({ sort: { createdAt: -1, _id: -1 } });
+      expect(reads[1].options).toMatchObject({ sort: { historySequence: -1, createdAt: -1, _id: -1 } });
       expect(JSON.stringify(reads[1].filter)).toContain(ids.tieLow);
       expect(native.calls.filter((call) => call.collection === 'pages')).toEqual([]);
     } finally {

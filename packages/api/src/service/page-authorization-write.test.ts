@@ -41,10 +41,10 @@ import { CreationNotPublishedError, finishHierarchyCreation } from './page-acces
 import { runClaimChangeOperation, runLegacyVisibilityOperation } from './page-access/mutation-operations';
 import { areUserPinnedWritersInterlocked, isMutationWriteClosureReady } from './page-access/mutation-write-readiness';
 import * as protectedPageWrite from './page-access/protected-page-write';
-import { getProtectedPageWriteBaseEvidence } from './page-access/protected-page-write';
+import { beginCreationPublicationWrite, getProtectedPageWriteBaseEvidence } from './page-access/protected-page-write';
 import { findReachableRevision, findReachableRevisions } from './page-access/revision-reachability';
 import * as revisionStagingModule from './page-access/revision-staging';
-import { stageProtectedRevision, sweepStagedRevisions } from './page-access/revision-staging';
+import { loadStagedCreationSeed, stageProtectedRevision, sweepStagedRevisions } from './page-access/revision-staging';
 import { snapshotOfEvidence } from './page-authorization';
 import * as pageAuthorizationEvaluator from './page-authorization-evaluator';
 import { loadRawPageVersionEvidence, setRequestAuthorityForTests } from './page-authorization-evaluator';
@@ -55,6 +55,7 @@ import {
   authorizePageMutation,
   commitContentPointerWrite,
   isIssuedPageContentWriteContext,
+  issueCreationPublicationContentWrite,
   PageWriteIndeterminateError,
   ProtectedPageWriteDeniedError,
   userPageCreation,
@@ -1435,6 +1436,40 @@ describe('creation publication pointer write (RFC-0026 C-2(e), AC-24)', () => {
     }
     throw new Error('expected a pending creation');
   }
+
+  async function publishWith(path: string, updatedAt: Date | undefined) {
+    const pageId = await pending(path);
+    // An old date on the pending row, so a current `updatedAt` afterwards can only come from the publication.
+    await pages().updateOne({ _id: pageId }, { $set: { updatedAt: new Date('2000-01-01T00:00:00.000Z') } });
+    const receipt = (await pages().findOne({ _id: pageId }))?.creationReceipt;
+    const begun = await beginCreationPublicationWrite(crowi, pageId);
+    if (begun.kind !== 'ok') throw new Error(begun.kind);
+    const seed = await loadStagedCreationSeed(crowi, { revisionId: receipt.seedRevisionId, pageId, stageId: receipt.seedStageId });
+    if (seed.kind !== 'ok') throw new Error(seed.kind);
+    await commitContentPointerWrite(crowi, {
+      context: issueCreationPublicationContentWrite({
+        actorId: actor._id,
+        base: begun.base,
+        contentType: receipt.contentType,
+        pointer: { effectiveAccessPolicyId: null, authorizationPath: path },
+        reauthorize: async () => true,
+        updatedAt,
+      }),
+      revision: seed.revision,
+      write: (filter, update) => pages().updateOne(filter, update),
+    });
+    return pages().findOne({ _id: pageId });
+  }
+
+  it('publishes with the updatedAt the context names, and with the time of the write when it names none', async () => {
+    const named = new Date('2019-04-05T06:07:08.000Z');
+    expect((await publishWith('/ac24w/updated-at', named))?.updatedAt).toEqual(named);
+
+    const before = Date.now();
+    const row = await publishWith('/ac24w/updated-now', undefined);
+    expect(row?.updatedAt.getTime()).toBeGreaterThanOrEqual(before);
+    expect(row?.lastUpdateUser).toEqual(actor._id);
+  });
 
   it('reuses the fixed stage of a prepared creation on resend: no second seed is staged', async () => {
     const pageId = await pending('/ac24w/reuse');

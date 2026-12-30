@@ -6,6 +6,7 @@ import type Crowi from 'src/crowi';
 import { mailBodySource } from 'src/mail/html-body';
 import { type MailCatalog, getMailCatalog } from 'src/mail/i18n';
 import { createLogger } from 'src/util/logger';
+import { isReservedAccountEmail } from 'src/util/reserved-account-email';
 
 const debug = Debug('crowi:service:mail');
 
@@ -21,6 +22,32 @@ export class MailFromNotConfiguredError extends Error {
     super('mail:from is not configured. Set it from the admin mail settings.');
     this.name = 'MailFromNotConfiguredError';
   }
+}
+
+/** Every recipient was a reserved address, so nothing was handed to the sender. The message names no address. */
+export class NoDeliverableRecipientsError extends Error {
+  readonly code = 'NO_DELIVERABLE_RECIPIENTS';
+
+  constructor() {
+    super('no recipient can receive this mail');
+    this.name = 'NoDeliverableRecipientsError';
+  }
+}
+
+/** Drop the addresses no mail can reach; `to`, `cc` and `bcc` keep what is left of them as they were. */
+function deliverableRecipients(options: SendMailOptions): Pick<EmailMessage, 'to' | 'cc' | 'bcc'> {
+  let dropped = 0;
+  const keep = (value: string | string[] | undefined): string[] | undefined =>
+    toArray(value)?.filter((address) => {
+      if (!isReservedAccountEmail(address)) return true;
+      dropped += 1;
+      return false;
+    });
+  const to = keep(options.to) ?? [];
+  const cc = keep(options.cc);
+  const bcc = keep(options.bcc);
+  if (dropped > 0 && to.length + (cc?.length ?? 0) + (bcc?.length ?? 0) === 0) throw new NoDeliverableRecipientsError();
+  return { to, cc, bcc };
 }
 
 /**
@@ -221,6 +248,8 @@ export class MailService {
   }
 
   private async deliver(options: SendMailOptions): Promise<void> {
+    // Before anything is rendered or handed to the sender.
+    const recipients = deliverableRecipients(options);
     const from = this.getFrom();
 
     let subject = options.subject;
@@ -243,17 +272,18 @@ export class MailService {
     }
 
     const message: EmailMessage = {
-      to: toArray(options.to) ?? [],
+      to: recipients.to,
       from,
       subject: subject || this.defaultSubject(),
       text,
       html,
       replyTo: options.replyTo,
-      cc: toArray(options.cc),
-      bcc: toArray(options.bcc),
+      cc: recipients.cc,
+      bcc: recipients.bcc,
     };
 
-    debug('sending mail to %o (subject=%s)', message.to, message.subject);
+    // No address or subject: this line runs for every account, imported ones included.
+    debug('sending mail to %d recipient(s)', [message.to].flat().length);
     await this.activeSender().send(message);
   }
 

@@ -1,3 +1,4 @@
+import * as m from '@paraglide/messages.js';
 import type { AdminUserListItem } from '@crowi/api-contract';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -20,7 +21,14 @@ vi.mock('@/lib/use-admin-users', async () => {
   return { ...actual, useEditAdminUser, useInviteAdminUsers, useUpdateAdminUserEmail, useUnlinkAdminUserIdentity };
 });
 
-import { EditUserDialog, InviteUsersDialog, ResetPasswordResultDialog, UnlinkIdentityDialog, type UnlinkIdentityTarget } from './user-action-dialogs';
+import {
+  EditUserDialog,
+  InviteUsersDialog,
+  ResetPasswordResultDialog,
+  UnlinkIdentityDialog,
+  type UnlinkIdentityTarget,
+  UpdateEmailDialog,
+} from './user-action-dialogs';
 
 function makeUser(overrides: Partial<AdminUserListItem> = {}): AdminUserListItem {
   return {
@@ -215,5 +223,18 @@ describe('InviteUsersDialog', () => {
 
     expect(screen.getByText(/招待メールを送ります/)).toBeInTheDocument();
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+  });
+});
+
+describe('UpdateEmailDialog — imported placeholder', () => {
+  it('starts empty with the hint for a placeholder, and with the address otherwise', () => {
+    render(<UpdateEmailDialog user={makeUser({ email: 'imported-u1@import.invalid', hasPlaceholderEmail: true })} onOpenChange={vi.fn()} />);
+    expect(screen.getByRole('textbox')).toHaveValue('');
+    expect(screen.getByText(m['admin.users.imported_activation_hint']())).toBeInTheDocument();
+    cleanup();
+
+    render(<UpdateEmailDialog user={makeUser()} onOpenChange={vi.fn()} />);
+    expect(screen.getByRole('textbox')).toHaveValue('dave@example.com');
+    expect(screen.queryByText(m['admin.users.imported_activation_hint']())).not.toBeInTheDocument();
   });
 });

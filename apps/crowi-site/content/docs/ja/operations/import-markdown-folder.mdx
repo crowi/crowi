@@ -1,0 +1,405 @@
+---
+title: Markdown フォルダの取り込み
+description: Markdown ファイルのフォルダを wiki に取り込む手順と、一部だけを限られたロールに読ませる書き方
+---
+
+2.2 以降では、Markdown ファイルのフォルダを `crowi-admin import` で wiki に取り込めます。このページは、フォルダの準備から対応付けファイル、計画の確認、適用までを順に説明します。停止・バックアップ・再開・メモリ・占有の手順は、[admin CLI リファレンスの「データの取り込み」](../reference/admin-cli#データの取り込み) にまとめてあります。
+
+このページの例は、次の架空のフォルダです。`図.png` と `資料 図.png` は内容の違う PNG で、`メモ.txt` はどのページからも参照されていません。`部門/共有/` には `index.md` も `README.md` もありません。
+
+```text
+手引き/
+├── index.md
+├── 図.png
+├── メモ.txt
+├── 案内/
+│   ├── index.md
+│   ├── README.md
+│   └── 連絡 先.markdown
+└── 部門/
+    ├── index.md
+    └── 共有/
+        ├── 手順.md
+        └── 資料 図.png
+```
+
+`index.md`:
+
+```markdown
+# 社内手引き
+[勤務案内](案内/index.md)
+![案内図](図.png)
+```
+
+`案内/index.md`:
+
+```markdown
+# 勤務案内
+[連絡先](連絡%20先.markdown#連絡先)
+```
+
+`案内/README.md`:
+
+```markdown
+# 補足
+```
+
+`案内/連絡 先.markdown`:
+
+```markdown
+# 連絡先
+![案内図][図]
+
+[図]: ../図.png
+```
+
+`部門/index.md`:
+
+```markdown
+# 部門
+[手順](共有/手順.md)
+```
+
+`部門/共有/手順.md`:
+
+```markdown
+# 手順
+[部門の案内](../index.md)
+![資料図](資料%20図.png)
+```
+
+## 始める前の条件
+
+- 取り込み先の wiki が、ページのアクセスポリシーで権限を判定する状態になっていること。古い判定のままだと `import plan` が止まります。切り替えの手順は [既存の権限を移行して判定を切り替える](../operations/upgrade#既存の権限を移行して判定を切り替える) にあります。新しく作った wiki は最初からこの状態です。
+- 取り込みの管理に使うロールと、閲覧者のロールを先に管理画面で作り、管理のロールには有効なユーザーを入れておくこと。この例では「取り込みの管理」(管理者が所属)、「資料閲覧者」(`reader` と `member`)、「部門」(`member`) の 3 つです。`outsider` はどれにも入りません。
+
+## 取り込むものと取り込まないもの
+
+取り込むものは次のとおりです。
+
+- `.md` と `.markdown` のファイル (ページになります)
+- フォルダの `index.md`、無ければ `README.md` (そのフォルダのポータルページになります)
+- 相対リンクと画像 (取り込む範囲の中のファイルを指すもの)
+- ページが参照しているファイル (そのページの添付になります)
+
+次のものは取り込みません。
+
+- 作成者、作成日時と更新日時、過去のバージョン、権限
+- コメントなど、ページに付くデータ
+- front matter の metadata (本文としてはそのまま残りますが、解釈しません)
+- wikilink とエイリアスの解釈
+- どこからも参照されていないファイル
+
+## plugin を追加する
+
+公式の full の image は `@crowi/plugin-import-markdown` を含みます。slim の image と自分の runner project では、runner project の依存に `@crowi/plugin-import-markdown` を足し、`crowi.config.json` の `plugins` に加えてください ([プラグインの導入手順](../operations/plugins))。
+
+```json
+{ "plugins": ["@crowi/plugin-import-markdown"] }
+```
+
+## フォルダを用意する
+
+取り込むときは、誰も編集していないコピーを使ってください。コピーはある時点の状態をそのまま写すとは限らないため、読み取りの結果は `best-effort` と報告されます。読み取りの間に変化が見つかると失敗します。
+
+`import prepare` が終わると、その後のコマンドは元のフォルダを使いません。
+
+## selection を書く
+
+取り込む範囲は JSON で指定します。
+
+```json
+{ "instance": "社内資料", "dataset": "手引き" }
+```
+
+- `instance` と `dataset` は必須で、取り込み元を表す名前です。ファイルの相対パスと合わせて、そのファイルの識別子になります。
+- `include` と `exclude` は、任意の相対 glob の一覧です (`*`、`**`、`?`)。`include` が無ければ、ドットファイルを含むすべての通常のファイルが対象です。`.git` は常に除きます。
+- `instance`、`dataset`、ファイルのパスは変えないでください。ファイル名を変えると別のページとして扱われます。`instance` と `dataset` には、URL、絶対パス、資格情報、日時を入れないでください。
+
+## prepare と check
+
+runner project の directory で実行します。`--out` は、まだ存在しない場所にします。
+
+```bash
+crowi-admin import prepare @crowi/plugin-import-markdown --out ./bundle --input-kind directory --input ./手引き --selection ./selection.json --lang ja
+```
+
+例のフォルダでの出力は次のとおりです (進捗は標準エラーに出ます)。
+
+```text
+crowi-admin: import prepare
+取り込みデータ (bundle) を作りました。
+bundleDigest: 5bcc9efa445fe6f7238f4d83a0e624cc6e75f4629933cb95287f8a346155661b
+件数: 人 0、ロール 0、所属 0、ページ 6、バージョン 6、閲覧権限の記録 9、添付 3、リンク 7、ファイルの実体 2
+取り込み元から読めた範囲:
+  ページの閲覧権限: 取り込み元に無い
+  ページの履歴: 現在のバージョンだけ
+  添付の閲覧権限: 取り込み元に無い
+  中断した取得の再開: できない
+診断: 36 件 (うち移行先の計画で決めるもの 34 件)
+直せる問題:
+  上のフォルダに index.md か README.md が無い: 1 件 (import.markdown.missing_parent)
+  どのページからも参照されていない file (取り込まない): 1 件 (import.markdown.unused_asset)
+直す場合は、取り込み元を直してから、新しい --out で prepare をやり直してください。
+確かめること:
+  index.md と README.md があり、index.md をフォルダのページにする: 1 件 (import.markdown.index_wins)
+この取り込み元には無い情報です。取り込む計画を作るときに、扱いを決めます:
+  著者が記録されていない: 15 件 (import.markdown.missing_author)
+  作成日時と更新日時が記録されていない: 1 件 (import.markdown.missing_dates)
+  過去のバージョンが無く、現在の内容だけ: 6 件 (import.markdown.missing_history)
+  ページや添付ごとの閲覧権限の指定が無い: 9 件 (import.markdown.missing_permission)
+  読み取っている間にフォルダを変えると、内容が揃わないことがある (変化は照合する): 1 件 (import.markdown.snapshot_limit)
+  コメントなど、ページに付くデータは読めない: 1 件 (import.markdown.unavailable_page_data)
+次に行うこと: `crowi-admin import check <--out の directory>` でいつでも検査できます。directory は運用者だけが読めるようにしておいてください。
+```
+
+封印した bundle は、いつでも書き換えずに検査できます。
+
+```bash
+crowi-admin import check ./bundle --lang ja
+```
+
+```text
+crowi-admin: import check
+取り込みデータ (bundle) に問題はありません。
+bundleDigest: 5bcc9efa445fe6f7238f4d83a0e624cc6e75f4629933cb95287f8a346155661b
+件数: 人 0、ロール 0、所属 0、ページ 6、バージョン 6、閲覧権限の記録 9、添付 3、リンク 7、ファイルの実体 2
+取り込み元から読めた範囲:
+  ページの閲覧権限: 取り込み元に無い
+  ページの履歴: 現在のバージョンだけ
+  添付の閲覧権限: 取り込み元に無い
+  中断した取得の再開: できない
+診断: 36 件 (うち移行先の計画で決めるもの 34 件)
+直せる問題:
+  上のフォルダに index.md か README.md が無い: 1 件 (import.markdown.missing_parent)
+  どのページからも参照されていない file (取り込まない): 1 件 (import.markdown.unused_asset)
+直す場合は、取り込み元を直してから `crowi-admin import prepare` を新しい --out で実行してください。
+確かめること:
+  index.md と README.md があり、index.md をフォルダのページにする: 1 件 (import.markdown.index_wins)
+この取り込み元には無い情報です。取り込む計画を作るときに、扱いを決めます:
+  著者が記録されていない: 15 件 (import.markdown.missing_author)
+  作成日時と更新日時が記録されていない: 1 件 (import.markdown.missing_dates)
+  過去のバージョンが無く、現在の内容だけ: 6 件 (import.markdown.missing_history)
+  ページや添付ごとの閲覧権限の指定が無い: 9 件 (import.markdown.missing_permission)
+  読み取っている間にフォルダを変えると、内容が揃わないことがある (変化は照合する): 1 件 (import.markdown.snapshot_limit)
+  コメントなど、ページに付くデータは読めない: 1 件 (import.markdown.unavailable_page_data)
+```
+
+読み方は次のとおりです。
+
+- **件数**: 読み取れたページ、添付、リンクなどの数です。このフォルダはページ 6、添付 3 で、同じ内容の `図.png` は 2 つのページがそれぞれ添付するので、ファイルの実体は 2 つです。
+- **直せる問題**: 取り込み元を直せば解消するものです。直したら、新しい `--out` で `prepare` をやり直します。
+- **確かめること**: 意図どおりかを確かめるものです。
+- **取り込み元に無い情報**: 対応付けファイルで扱いを決めます。
+
+## 対応付けファイルを書く
+
+`--write-mapping` で、決める必要のある項目が `"?"` になったファイルを作ります。`?` が残っている間は終了コード `3` です。
+
+```bash
+crowi-admin import plan ./bundle --write-mapping ./mapping.json --lang ja
+```
+
+```text
+crowi-admin: import plan
+対応付けファイルを作りました。"?" を書き換えてください。同じ説明は file の "_help" にもあります。
+  prefix: 取り込むページを置く階層。まだ無い階層 (例: "/imported")
+  rolePrefix: 取り込みで作るロール名の先頭に付ける語。自由な語 (例: "Imported")
+  rootPage: 上の階層そのものに置くページ。"page/index.md" (通常はこれ) / null (案内だけのページを作る)
+  accept.missingAuthors: 著者の無い記録 15 件の著者。"missing-person" (「不明な著者」のユーザーを作る)
+  accept.conversionLosses: 取り込み元に無い情報 13 件 (作成日時、コメントなど) を、欠けたまま取り込むなら "accept"。内訳は `import check` で見られる
+  accept.missingParents: 親の無いページ 1 件の置き場所。"root" (作成先の直下) / "preserve-path" (フォルダの階層を保つ)
+  access.steward: 取り込むページをすべて読んで管理するロール。
+    6b31d1f3c7a26c3bf70f38c0 取り込みの管理 (所属 1 人)
+    6b31d1f3c7a26c3bf70f38c3 資料閲覧者 (所属 2 人)
+    6b31d1f3c7a26c3bf70f38c7 部門 (所属 1 人)
+    6b31d1f1d1463140b9e89395 全員 (選ぶと、全員が取り込んだページを管理できる)
+  access.unknownPages: 閲覧範囲が分からないページを、管理ロールのほかに誰が読めるか ("everyone" には後で有効にする新しいアカウントも入る)。
+    {"everyone":"read"} (全員が読める)
+    {"everyone":"edit"} (全員が編集できる)
+    {} (管理ロールだけ)
+  access.differentFiles: ページと閲覧範囲が違う添付の扱い。"like-page" (ページに合わせる) / "narrow-page" (ページを狭める)
+  access.differentHistory: 記入済み "current-only" (取り込み元に過去のバージョンが無い)
+次に行うこと: 書き換えてから `crowi-admin import plan <bundle> --mapping <対応付けファイル> --out <計画の file>` を実行してください。
+```
+
+ファイルの `_help` に、項目ごとの説明と候補があります。これを読んで `"?"` を埋めます。`"?"` が 1 つでも残っていると計画の file はできません。
+
+例のフォルダでは、次のように書きます。`<...>` は、実際の bundle の値と、画面に表示されたロールの ID に置き換えてください。`access.except` はひな形に出ないので、手で足します。
+
+```json
+{
+  "version": "1.0",
+  "bundleDigest": "<bundleDigest>",
+  "prefix": "/資料",
+  "rolePrefix": "Imported",
+  "targetOrigins": [],
+  "rootPage": "page/index.md",
+  "accept": {
+    "missingAuthors": "missing-person",
+    "conversionLosses": "accept",
+    "missingParents": "preserve-path"
+  },
+  "access": {
+    "steward": "<取り込みの管理の ID>",
+    "unknownPages": { "roles": [{ "id": "<資料閲覧者の ID>", "level": "read" }] },
+    "differentFiles": "like-page",
+    "differentHistory": "current-only",
+    "except": [
+      {
+        "page": "page/%E9%83%A8%E9%96%80%2Findex.md",
+        "scope": "subtree",
+        "unknownPages": { "roles": [{ "id": "<部門の ID>", "level": "read" }] }
+      }
+    ]
+  }
+}
+```
+
+| 項目 | 意味 | 例での値 |
+| --- | --- | --- |
+| `prefix` | 取り込むページを置く階層。まだ無い階層にします | `/資料` |
+| `rolePrefix` | 取り込みで作るロール名の先頭に付ける語 | `Imported` |
+| `rootPage` | `prefix` の場所そのものに置くページ。通常は先頭の `index.md` です | `page/index.md` |
+| `access.steward` | 取り込んだすべてのページを読んで管理するロール | 取り込みの管理 |
+| `access.unknownPages` | 閲覧範囲が分からないページを、管理のロールのほかに誰が読めるか。Markdown のフォルダでは全ページがこれに当たります | 資料閲覧者が読める |
+| `access.differentFiles` | ページと閲覧範囲が違う添付の扱い。Markdown の添付は権限の記録を持たないので、添付があると決定が必要です。`like-page` はページに合わせ、`narrow-page` はページの閲覧範囲を狭めます | `like-page` |
+| `accept.missingAuthors` | 作成者の無い記録の扱い。`missing-person` は「不明な著者」のユーザーを作ります | `missing-person` |
+| `accept.conversionLosses` | 取り込み元に無い情報 (作成日時など) を欠けたまま取り込むことの承認 | `accept` |
+| `accept.missingParents` | 上のフォルダに `index.md` も `README.md` も無いページの置き場所。`preserve-path` はフォルダの階層を保ち、`root` は `prefix` の直下に置きます | `preserve-path` |
+
+`differentHistory` は、取り込み元に過去のバージョンが無いので記入済みです。`targetOrigins` は、wiki の公開 URL が設定されていれば `[]` のままでかまいません。
+
+**注意:** `access.steward` のロールに入っている人は、`except` で絞ったページも含めて、取り込んだすべてのページを読んで管理できます。候補の「全員」を選ぶと全ユーザーがそうなり、`unknownPages` や `except` で読む人を絞れなくなります。
+
+## 一部のフォルダを限られたロールに読ませる
+
+`access.except` で、ページごと、またはそのページから下の階層ごとに、既定と違う選び方をします。
+
+- `scope` が `page` なら、そのページだけに適用します。
+- `scope` が `subtree` なら、そのページと、下にあるすべてのページに適用します。例の `部門/index.md` に指定すると、`部門/共有/` のように上に代表ページの無いフォルダの下にある `手順` にも届きます。
+- そのページで選んだ値は、その種類の既定を**置き換えます**。足し合わせません。例では `部門/` の下のページは、管理のロールのほかは「部門」だけが読め、「資料閲覧者」は読めません。
+
+`page` に書く ref は、`page/` の後に、フォルダからの相対パスの UTF-8 のバイトを `A-Za-z0-9-._~` 以外すべて大文字の `%XX` にしたものです。自分で組み立てずに、`import plan --json` の報告の `report.pages` をパスで引いてください。`report.pages` に載るのは、名前か権限に変化があるページだけです。無いときは、計画の file の `pages[]` を `path` で引きます。
+
+まず `except` を書かずに計画を作り、ref を確かめてから `except` を足し、別の `--out` に計画を作り直します。
+
+```bash
+crowi-admin import plan ./bundle --mapping ./mapping.json --out ./plan-1.json --json
+# except を足した後
+crowi-admin import plan ./bundle --mapping ./mapping.json --out ./plan-2.json --lang ja
+```
+
+## 計画の報告を確かめる
+
+例のフォルダの計画の報告は次のとおりです。
+
+```text
+crowi-admin: import plan
+取り込む計画ができました。まだ何も書き込んでいません。
+
+作るもの (取り込み先 /資料)
+  ページ 6 (うちポータル 3)、バージョン 6、添付 3
+  ユーザー 1、ロール 0、所属 0
+
+既にある wiki への影響
+  ありません
+
+読める人
+  ロール 取り込みの管理 のメンバーは、取り込むすべてのページを読んで管理できます
+  今あるロール 資料閲覧者 のメンバー 2 人が、取り込む 4 ページを読めます
+    メンバー: reader と member
+    ページ: /資料/案内/連絡 先 (連絡 先)、/資料/案内/README (README)、/資料/案内/ (案内) と /資料/ (index)
+  今あるロール 部門 のメンバー 1 人が、取り込む 2 ページを読めます
+    メンバー: member
+    ページ: /資料/部門/共有/手順 (手順) と /資料/部門/ (部門)
+  添付と、一緒に移す過去のバージョンにも同じ権限が及びます
+  4 ページ: ロール 資料閲覧者は読めます
+  2 ページ: ロール 部門は読めます
+  元の閲覧範囲が分からなかった 6 ページは、下の範囲にします
+  元の閲覧範囲と違う形で取り込むもの (9 件)
+    添付をページに合わせる・指定した読み手にする・管理ロールを加える (2 件): /資料/ (index) の添付と /資料/案内/連絡 先 (連絡 先) の添付
+      元の範囲: 分からない
+      取り込み後: 全員は読めない、ロール 取り込みの管理は管理できる、ロール 資料閲覧者は読める
+    添付をページに合わせる・指定した読み手にする・管理ロールを加える (1 件): /資料/部門/共有/手順 (手順) の添付
+      元の範囲: 分からない
+      取り込み後: 全員は読めない、ロール 取り込みの管理は管理できる、ロール 部門は読める
+    指定した読み手にする・管理ロールを加える (4 ページ): /資料/ (index)、/資料/案内/ (案内)、/資料/案内/README (README) と /資料/案内/連絡 先 (連絡 先)
+      元の範囲: 分からない
+      取り込み後: 全員は読めない、ロール 取り込みの管理は管理できる、ロール 資料閲覧者は読める
+    指定した読み手にする・管理ロールを加える (2 ページ): /資料/部門/ (部門) と /資料/部門/共有/手順 (手順)
+      元の範囲: 分からない
+      取り込み後: 全員は読めない、ロール 取り込みの管理は管理できる、ロール 部門は読める
+
+補うもの・失われるもの
+  変換で欠けるか形が変わる情報 19 件を、そのまま取り込みます: /資料/部門/共有/手順 (手順) 4 件、/資料/案内/連絡 先 (連絡 先) 3 件、/資料/ (index) 3 件、/資料/案内/README (README) 2 件、/資料/案内/ (案内) 2 件と /資料/部門/ (部門) 2 件
+  親の無い 1 ページは、フォルダの階層を保って置きます: /資料/部門/共有/手順 (手順)
+  著者の無い 15 件の著者を「不明な著者」にします: /資料/案内/連絡 先 (連絡 先) 3 件、/資料/部門/共有/手順 (手順) 3 件、/資料/ (index) 3 件、/資料/案内/README (README) 2 件、/資料/案内/ (案内) 2 件と /資料/部門/ (部門) 2 件
+
+ここで確かめたのは、計画した時点での、取り込むページの権限です。取り込んだ後に所属・ロール・権限を変えると、読める人も変わります。
+1 件ずつの一覧は --json の報告で確かめられます。
+この内容で取り込むときは、次の SHA-256 を指定します。
+計画の SHA-256: 4744a70fb77a86311d4ecd6bca34d4d12c1aeda7a5effcb96c22a40f8ba43207
+計画の file を作りました。
+次に行うこと: 内容を確かめ、計画の SHA-256 を控えてください。wiki は動かしたままでかまいませんが、適用するときは wiki を止めてから plan をもう一度実行し、その計画を使ってください。
+```
+
+次の点を確かめます。
+
+- **作るものと名前の変化**: 作るページの数と置き場所です。パスが衝突して名前が変わるページがあれば、ここに出ます。
+- **読める人**: どのロールが何ページ読めるかと、添付の扱いです。
+- **損失**: 欠けたまま取り込むもの、補うものです。
+- **拒否される添付**: アップロードの規則に合わない添付があれば、ここに出ます。
+- **計画の SHA-256**: `apply` の `--accept` に指定します。
+
+適用するときは、[データの取り込み](../reference/admin-cli#データの取り込み) の順に、wiki を止めてから `plan` をもう一度実行します。
+
+```bash
+crowi-admin import plan ./bundle --mapping ./mapping.json --out ./plan.json --lang ja
+```
+
+最初の計画の後にロールの所属が変わっていると、読める人も変わります。新しい報告の「読める人」とロールのメンバーをもう一度確かめ、この報告に表示された SHA-256 を `--accept` に指定してください。前の計画の SHA-256 は使えません。
+
+```bash
+crowi-admin import apply ./bundle --plan ./plan.json --accept <sha256> --lang ja
+```
+
+`apply` が「取り込みと最終確認が完了しました」と表示して終了コード `0` で終わったときだけ、次に進みます。途中で止まったら、2 つの `rebuild` は実行せずに、[データの取り込み](../reference/admin-cli#データの取り込み) の再開の手順に従ってください。`verify` は、続けてもう一度確かめたいときに使います。
+
+```bash
+crowi-admin import verify ./bundle --plan ./plan.json --lang ja &&
+  crowi-admin rebuild rendered-ast &&
+  crowi-admin rebuild backlink
+```
+
+## 取り込んだ後の結果の例
+
+| 相対ファイル | パス | 親 |
+| --- | --- | --- |
+| `index.md` | `/資料/` | なし |
+| `案内/index.md` | `/資料/案内/` | `index.md` |
+| `案内/README.md` | `/資料/案内/README` | `案内/index.md` |
+| `案内/連絡 先.markdown` | `/資料/案内/連絡 先` | `案内/index.md` |
+| `部門/index.md` | `/資料/部門/` | `index.md` |
+| `部門/共有/手順.md` | `/資料/部門/共有/手順` | `部門/index.md` |
+
+- `/資料/部門/共有/` にページはできません。
+- ページへのリンクは上のパスを指し、画像は、そのページの添付を指します。`図.png` は 2 つのページにそれぞれ添付ができます。
+
+閲覧できる範囲は次のとおりです。
+
+| ユーザー | 読めるページ | 読めないページ |
+| --- | --- | --- |
+| `reader` | `部門/` の下を除く 4 つ | `/資料/部門/`、`/資料/部門/共有/手順` |
+| `member` | 6 つすべて | なし |
+| `outsider` | なし | 6 つすべて |
+
+添付、バージョン、ページの履歴も、そのページと同じ範囲で読めます。
+
+## 制限
+
+- 除いていないシンボリックリンク、特殊ファイル、UTF-8 でない名前やバックスラッシュを含む名前、名前の無い (拡張子だけの) Markdown ファイルがあると停止します。
+- ユーザー情報を含む URL や、クエリに認証のパラメータを含む URL があると停止します。取り込み元から取り除いてください。本文や添付に含まれるほかの秘密の値は検出しません。
+- 本文、添付、パス、ファイルの一覧に使うメモリには、bundle の形式の上限があります。大きいフォルダは、`include` と `exclude` でいくつかの selection に分けてください。`prefix` はまだ無い階層に限られるので、分けた selection ごとに別の `prefix` を指定します。
+- リンクは、同じ selection の中のファイルとだけ照合します。参照し合うファイルと画像は、同じ selection に入れてください。
+- コメント、タグ、Git の履歴、OS のファイル権限、front matter の metadata、wikilink とエイリアス、静的サイトジェネレータのテンプレート、MDX、zip の読み込み、checkpoint からの再開には対応していません。

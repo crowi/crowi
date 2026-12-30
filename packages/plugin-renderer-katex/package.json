@@ -34,9 +34,11 @@
     "@crowi/plugin-api": "workspace:^",
     "jiti": "^2.7.0",
     "katex": "^0.18.11",
-    "remark-math": "^6.0.0"
+    "remark-math": "catalog:"
   },
   "devDependencies": {
+    "@crowi/api-contract": "workspace:*",
+    "@crowi/import-contract": "workspace:*",
     "@crowi/plugin-api": "workspace:*",
     "@crowi/tsconfig": "workspace:*",
     "@types/jest": "catalog:",
@@ -45,10 +47,10 @@
     "@types/node": "catalog:",
     "hono": "^4.13.28",
     "jest": "catalog:",
-    "remark-parse": "^11.0.0",
+    "remark-parse": "catalog:",
     "ts-jest": "catalog:",
     "tsup": "catalog:",
     "typescript": "catalog:",
-    "unified": "^11.0.5"
+    "unified": "catalog:"
   }
 }

@@ -51,3 +51,48 @@ describe('createProgram — --version', () => {
     expect(createProgram().version()).toBe(pkgVersion);
   });
 });
+
+describe('createProgram — import', () => {
+  const sub = (name: string) =>
+    createProgram()
+      .commands.find((c) => c.name() === 'import')
+      ?.commands.find((c) => c.name() === name);
+
+  it('registers plan with its options', () => {
+    expect(sub('plan')?.options.map((option) => option.long)).toEqual(['--json', '--lang', '--mapping', '--out', '--write-mapping']);
+    expect(sub('plan')?.registeredArguments.map((argument) => argument.name())).toEqual(['dir']);
+  });
+
+  it('registers apply and verify with their options', () => {
+    expect(sub('apply')?.options.map((option) => option.long)).toEqual(['--json', '--lang', '--plan', '--accept', '--yes']);
+    expect(sub('verify')?.options.map((option) => option.long)).toEqual(['--json', '--lang', '--plan']);
+    expect(sub('apply')?.registeredArguments.map((argument) => argument.name())).toEqual(['dir']);
+    expect(sub('verify')?.registeredArguments.map((argument) => argument.name())).toEqual(['dir']);
+  });
+
+  it('registers the commands on run records with their options', () => {
+    const long = (name: string) => sub(name)?.options.map((option) => option.long);
+    expect(long('status')).toEqual(['--json', '--lang', '--run']);
+    expect(long('recover')).toEqual(['--json', '--lang', '--run', '--token', '--yes']);
+    expect(long('discard')).toEqual(['--json', '--lang', '--run', '--yes']);
+  });
+
+  it('registers sources, prepare and check with their options', () => {
+    const long = (name: string) => sub(name)?.options.map((option) => option.long);
+    expect(long('sources')).toEqual(['--json', '--lang']);
+    expect(long('check')).toEqual(['--json', '--lang']);
+    expect(long('prepare')).toEqual([
+      '--json',
+      '--lang',
+      '--out',
+      '--input-kind',
+      '--input',
+      '--selection',
+      '--credentials',
+      '--decisions',
+      '--resume',
+      '--recover-seal',
+      '--report-out',
+    ]);
+  });
+});
