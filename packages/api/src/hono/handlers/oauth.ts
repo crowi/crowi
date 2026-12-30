@@ -37,6 +37,7 @@ import {
   authorizeDenyRoute,
   authorizeRoute,
   clientInfoRoute,
+  DeviceAuthorizeRequestSchema,
   DISCOVERY_SCOPES_SUPPORTED,
   deviceAuthorizeRoute,
   deviceInfoRoute,
@@ -122,7 +123,7 @@ const errorClass = (err: unknown): string => (err instanceof Error ? err.name : 
 
 /**
  * Read a request body as a plain record from either JSON or
- * `application/x-www-form-urlencoded` (RFC 6749 / 7009). Returns `{}` on a
+ * `application/x-www-form-urlencoded` (RFC 6749 / 7009 / 8628). Returns `{}` on a
  * malformed / empty body so the schema validation downstream produces the
  * domain error rather than a thrown 400.
  */
@@ -504,7 +505,11 @@ export const registerOAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
     })
     .openapi(deviceAuthorizeRoute, async (c) => {
       // Public (RFC 8628 §3.1) — a headless client starts the device flow.
-      const { client_id, scope } = c.req.valid('json');
+      const parsed = DeviceAuthorizeRequestSchema.safeParse(await readBody(c));
+      if (!parsed.success) {
+        return c.json(oauthError('invalid_request', 'Malformed device authorization request'), 400);
+      }
+      const { client_id, scope } = parsed.data;
       try {
         const scopeCheck = await validateClientAndScopes(client_id, scope);
         if ('error' in scopeCheck) {
