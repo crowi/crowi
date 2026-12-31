@@ -54,6 +54,8 @@ const MESSAGES: Record<string, string> = {
 /** The public code of a stored lowercase failure code. Anything this surface does not name is a generic conflict. */
 export function publicCodeOf(code: string): string {
   if (code === 'stale-prepared') return 'POLICY_REVISION_STALE';
+  // A Page in the change's region cannot be verified. (`region-busy`, another change in the way, is a plain conflict.)
+  if (code === 'region-unusable') return 'POLICY_UNUSABLE';
   const upper = code.toUpperCase().replace(/-/g, '_');
   return upper in MESSAGES ? upper : 'CONFLICT';
 }

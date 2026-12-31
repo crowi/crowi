@@ -24,23 +24,23 @@ import { readPrimaryServerTime } from 'src/models/authorization-operation';
 import { canonicalizeBindings, objectIdHex } from 'src/models/page-access-canonical';
 import { readPolicyByScope } from 'src/models/page-access-policy';
 import { readPointerOperationGate } from 'src/models/pointer-operation-gate';
+import { hmacHex, peopleKeyOf } from './access-change-digest';
+import { readExecutionOperation, readPlanCommand, readPlanIntent, reevaluateAccessChange, settlePlanFromOperation } from './access-change-execution';
+import type { AccessChangeEvaluation, AccessChangeEvidence } from './access-change-impact';
+import { comparisonKey, isPageIntent, ownedBindings } from './access-change-impact';
+import { touchProposalNotification } from './access-change-notification';
+import type { AccessChangePrincipal } from './access-change-plans';
 import {
-  type AccessChangeRefusal as Refusal,
   AccessChangeRefusal,
   asRecord,
   authorizeAccessChangeView,
   hex,
   projectAccessChangePlan,
   projectEvaluation,
+  type AccessChangeRefusal as Refusal,
   viewOfEvaluation,
   witnessRuleOf,
 } from './access-change-plans';
-import { hmacHex, peopleKeyOf } from './access-change-digest';
-import { touchProposalNotification } from './access-change-notification';
-import type { AccessChangePrincipal } from './access-change-plans';
-import { readExecutionOperation, readPlanCommand, readPlanIntent, reevaluateAccessChange, settlePlanFromOperation } from './access-change-execution';
-import { comparisonKey, isPageIntent } from './access-change-impact';
-import type { AccessChangeEvaluation, AccessChangeEvidence } from './access-change-impact';
 import {
   type AdminAction,
   type AdminOperationKind,
@@ -50,6 +50,7 @@ import {
   startAdminOperation,
 } from './admin-operations';
 import {
+  decidingBindingsOfIntent,
   PAGE_POLICY_DELETE,
   PAGE_POLICY_PUT,
   type PageAccessPolicyAction,
@@ -57,6 +58,7 @@ import {
   writePageAccessPolicyCommand,
 } from './anchor-ops';
 import type { AuthorizationOperationDispatcher } from './authorization-operations';
+import { composeWithDefault } from './default-overlay';
 import { linkClaimConfirmationDigestOf, linkClaimRetirementTargetOf, requireLinkClaimRetirementConfirmation } from './link-claim-retirement-confirmation';
 import { findOverlappingPendingTopology, pointerTargetDigest, resumeExpiredHierarchyHolder } from './pointer-operation';
 
@@ -344,9 +346,39 @@ async function buildPageDomain(
   if (!governing) return refuse('PLAN_STALE', { planId: hex(plan._id) });
   const pageHex = target.pageId;
   const confirmation = (digest: string) => (confirm ? { destructive: true, digest, reason: 'caller-loses-manage' } : { destructive: false });
+  const ownerPolicy = target.homeOwnerId ? { ownerId: target.homeOwnerId } : {};
+  const root = evidence.defaultPolicy;
+  const expectedDefault = root ? { policyId: root.policyId, headRevision: root.headRevision } : null;
+  /** A rewrite of the Page's own policy that re-points nothing. */
+  const edit = (command: string, bindings: ReturnType<typeof storedBinding>[], policy: Record<string, unknown>, digest: string): PageDomain => ({
+    kind: 'policy-edit',
+    command,
+    intent: {
+      version: 1,
+      mode: 'replace',
+      policy: {
+        policyId: governing.policyId,
+        policyRevision: objectIdHex(new Types.ObjectId()),
+        expectedHeadRevision: governing.headRevision,
+        ...policy,
+      },
+      bindings,
+      confirmation: confirmation(digest),
+      anchor: { pageId: pageHex, actorId: objectIdHex(approverId), source: SYSTEM_SOURCE },
+      audit: null,
+      invalidation: { kind: 'policy', policyId: governing.policyId },
+      ...shared,
+    },
+  });
 
   if (intent.kind === 'page-policy.replace') {
-    const bindings = intent.bindings.map(storedBinding);
+    const after = ownedBindings(intent.bindings, target.homeOwnerId);
+    const bindings = after.map(storedBinding);
+    if (target.mode === 'individualize') {
+      if (!expectedDefault) return refuse('PLAN_STALE', { planId: hex(plan._id) });
+      const built = edit(PAGE_POLICY_PUT, bindings, ownerPolicy, canonicalizeBindings(after).digest);
+      return { ...built, intent: { ...built.intent, expectedDefault } };
+    }
     if (target.mode === 'replace') {
       return {
         kind: 'policy-edit',
@@ -354,9 +386,14 @@ async function buildPageDomain(
         intent: {
           version: 1,
           mode: 'replace',
-          policy: { policyId: governing.policyId, policyRevision: objectIdHex(new Types.ObjectId()), expectedHeadRevision: governing.headRevision },
+          policy: {
+            policyId: governing.policyId,
+            policyRevision: objectIdHex(new Types.ObjectId()),
+            expectedHeadRevision: governing.headRevision,
+            ...ownerPolicy,
+          },
           bindings,
-          confirmation: confirmation(canonicalizeBindings(intent.bindings).digest),
+          confirmation: confirmation(canonicalizeBindings(after).digest),
           anchor: { pageId: pageHex, actorId: objectIdHex(approverId), source: SYSTEM_SOURCE },
           audit: null,
           invalidation: { kind: 'policy', policyId: governing.policyId },
@@ -398,6 +435,9 @@ async function buildPageDomain(
             anchorHeadRevision: null,
             inheritedPolicyId: governing.policyId,
             inheritedHeadRevision: governing.headRevision,
+            ...(governing.followsDefault && expectedDefault
+              ? { defaultPolicyId: expectedDefault.policyId, defaultHeadRevision: expectedDefault.headRevision }
+              : {}),
           },
           removalDigest: null,
           actorId: objectIdHex(approverId),
@@ -405,9 +445,9 @@ async function buildPageDomain(
           historyAction: 'install',
           linkClaimRetirement: 'policy-changed',
         },
-        policy: { policyId: objectIdHex(policyId), policyRevision, expectedHeadRevision },
+        policy: { policyId: objectIdHex(policyId), policyRevision, expectedHeadRevision, ...ownerPolicy },
         bindings,
-        confirmation: confirmation(canonicalizeBindings(intent.bindings).digest),
+        confirmation: confirmation(canonicalizeBindings(after).digest),
         audit: null,
         invalidation: { kind: 'policy', policyId: objectIdHex(policyId) },
         ...shared,
@@ -418,6 +458,22 @@ async function buildPageDomain(
   // Inherit: drop the Page's own policy and land on its nearest ancestor's.
   const parent = policyOf(target.parentPolicyId);
   if (!parent || parent.bindings === null) return refuse('PLAN_STALE', { planId: hex(plan._id) });
+  if (target.mode === 'restore-default' && target.homeOwnerId) {
+    const owner = target.homeOwnerId;
+    if (parent.anchorPageId === null) {
+      // The user page goes back to following the default: it stores its owner alone, confirmed on what that decides.
+      const stored = [{ principalType: 'user', principalId: owner, level: 'manage' }];
+      const built = edit(
+        PAGE_POLICY_DELETE,
+        stored,
+        { ownerId: owner, followsDefault: true },
+        canonicalizeBindings(composeWithDefault(parent.bindings, owner)).digest,
+      );
+      return { ...built, intent: { ...built.intent, expectedDefault: { policyId: parent.policyId, headRevision: parent.headRevision } } };
+    }
+    const copied = ownedBindings(parent.bindings, owner);
+    return edit(PAGE_POLICY_DELETE, copied.map(storedBinding), { ownerId: owner, preserve: true }, canonicalizeBindings(copied).digest);
+  }
   const removalDigest = canonicalizeBindings(parent.bindings).digest;
   const mode = 'remove';
   return {
@@ -447,6 +503,7 @@ async function buildPageDomain(
           anchorHeadRevision: governing.headRevision,
           inheritedPolicyId: parent.policyId,
           inheritedHeadRevision: parent.headRevision,
+          ...(parent.followsDefault && expectedDefault ? { defaultPolicyId: expectedDefault.policyId, defaultHeadRevision: expectedDefault.headRevision } : {}),
         },
         removalDigest,
         actorId: objectIdHex(approverId),
@@ -714,7 +771,11 @@ export async function approveAccessChange(
   let acceptedAt = now;
   const planCommand = readPlanCommand(plan);
   if (planCommand.kind === 'page-policy.replace' || planCommand.kind === 'page-policy.inherit') {
-    const target = linkClaimRetirementTargetOf({ command: execution.domainCommand, intent: execution.domainIntent });
+    const target = linkClaimRetirementTargetOf({
+      command: execution.domainCommand,
+      intent: execution.domainIntent,
+      decidingBindings: await decidingBindingsOfIntent(crowi, execution.domainIntent),
+    });
     const warning = target
       ? await requireLinkClaimRetirementConfirmation(crowi, {
           target,

@@ -377,6 +377,7 @@ describe('authorization model boundary', () => {
       'findRepairCorrelatedOperations',
       'isRecoveryMaintenanceCapability',
       'latchRepairRegionAdoptedAway',
+      'listPendingOperationsOfCommand',
       'listPendingPathPrefixOperations',
       'markRecoveryRequired',
       'mintRecoveryMaintenanceCapability',

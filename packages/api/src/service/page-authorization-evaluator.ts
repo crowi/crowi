@@ -9,9 +9,9 @@ import {
   readRawPageRowsByAccessTransition,
   readRawPageRowsForAuthorization,
 } from 'src/models/page';
-import { type CanonicalPageAccessBinding, objectIdHex as hex, principalKeyOf } from 'src/models/page-access-canonical';
+import { type CanonicalPageAccessBinding, FOLLOWS_DEFAULT_KEY, objectIdHex as hex, type PrincipalKey, principalKeyOf } from 'src/models/page-access-canonical';
 import { readCurrentPolicyGrants, readCurrentPolicyGrantsForHeads } from 'src/models/page-access-grant';
-import { type PolicySnapshotHead, readCurrentPolicy, readPolicyHeadsByPrincipals } from 'src/models/page-access-policy';
+import { type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope, readPolicyHeadsByPrincipals } from 'src/models/page-access-policy';
 import { compareLevel, type PagePermissionLevel } from 'src/models/page-permission-level';
 import {
   buildReadEvidenceClause,
@@ -25,10 +25,11 @@ import {
 import { isDraftStatusHiddenFrom, isTransitionalPageStatus } from 'src/models/page-visibility';
 import { readAllActiveRoles, readEveryoneRole } from 'src/models/role';
 import { readUserAuthorizationState, type UserAuthorizationSnapshot } from 'src/models/user-authorization-state';
-import type { AccessScope, Decision, PageDecisionOptions, ReadLifecycle } from './page-authorization';
 import { getCutoverSnapshot } from './page-access/cutover-state';
+import { composeWithDefault, followsDefaultOwnerOf, isFollowsDefaultHead } from './page-access/default-overlay';
 import { evaluateBindingLevel } from './page-access/effective-binding-level';
 import { readVerifiedBindings, rememberVerifiedBindings } from './page-access/verified-bindings-cache';
+import type { AccessScope, Decision, PageDecisionOptions, ReadLifecycle } from './page-authorization';
 import type { PageOperationEligibility } from './page-caller-access';
 
 export { normalizeDecisionPageEvidence };
@@ -462,6 +463,35 @@ async function resolveHeads(crowi: Crowi, heads: readonly PolicySnapshotHead[], 
   });
 }
 
+/** The root's policy hex in `policies`, loading it when the direct discovery did not already return it. */
+async function loadDefaultPolicy(crowi: Crowi, policies: Map<string, PolicyEntry>, withGrants: boolean): Promise<string | null> {
+  for (const [key, entry] of policies) if (entry.head?.scopeKey === 'root') return key;
+  let head: PolicySnapshotHead | null;
+  try {
+    head = await readPolicyByScope(crowi, { kind: 'root' });
+  } catch (err) {
+    if (err instanceof SnapshotIntegrityError) return null;
+    throw err;
+  }
+  if (!head) return null;
+  policies.set(hex(head._id), await resolveHead(crowi, head, withGrants));
+  return hex(head._id);
+}
+
+/**
+ * Replace each marked entry of this handle with the default composed for its owner. The entries are the handle's own:
+ * the verified-bindings cache keeps what the snapshot stores, so a narrowed root is read again by the next handle.
+ */
+function composeDefaultPolicies(policies: Map<string, PolicyEntry>, defaultKey: string | null): void {
+  const root = defaultKey === null ? undefined : policies.get(defaultKey);
+  for (const [key, entry] of policies) {
+    if (entry.kind !== 'ok' || !isFollowsDefaultHead(entry.head)) continue;
+    const owner = followsDefaultOwnerOf(entry.head);
+    if (root?.kind === 'ok' && owner) policies.set(key, { kind: 'ok', head: entry.head, bindings: composeWithDefault(root.bindings, owner) });
+    else policies.set(key, { kind: 'unresolved', code: root?.kind === 'unresolved' ? root.code : 'policy-missing', head: entry.head });
+  }
+}
+
 type ScopePages = { pages: Map<string, PageEntry>; redirectTargets: Map<string, PageEntry> };
 
 /**
@@ -531,6 +561,8 @@ interface HandleData {
   pages: Map<string, PageEntry>;
   redirectTargets: Map<string, PageEntry>;
   policies: Map<string, PolicyEntry>;
+  /** The root head the marked policies were composed from. */
+  defaultHead: PolicySnapshotHead | null;
   directPolicyHexes: readonly string[];
   claimPairs: readonly { pageHex: string; policyHex: string }[];
   fingerprint: string;
@@ -593,7 +625,9 @@ async function gather(input: GatherInput): Promise<HandleData | 'inactive'> {
     for (const entry of scopePages.redirectTargets.values()) collectPolicy(entry);
   } else {
     scopeData = { kind: 'query' };
-    const principalKeys = [
+    const principalKeys: PrincipalKey[] = [
+      // Every actor reads the marked heads: who they admit is the root's answer, known only once composed.
+      FOLLOWS_DEFAULT_KEY,
       principalKeyOf({ principalType: 'user', principalId: hex(actorId) }),
       ...[...roleHexes].map((principalId) => principalKeyOf({ principalType: 'role', principalId })),
     ];
@@ -627,6 +661,10 @@ async function gather(input: GatherInput): Promise<HandleData | 'inactive'> {
     if (!policies.has(key)) policies.set(key, await loadPolicyEntry(crowi, id, input.withGrants));
   }
 
+  // The root is a version owner of every marked policy, and of a query (which can gain one between two reads).
+  const needsDefault = scopeData.kind === 'query' || [...policies.values()].some((entry) => entry.head !== null && isFollowsDefaultHead(entry.head));
+  const defaultKey = needsDefault ? await loadDefaultPolicy(crowi, policies, input.withGrants) : null;
+
   const fingerprint = JSON.stringify([
     hex(actorId),
     everyone ? [hex(everyone._id), everyone.membership, everyone.protected, everyone.normalizedName] : null,
@@ -637,6 +675,7 @@ async function gather(input: GatherInput): Promise<HandleData | 'inactive'> {
     [...policies.entries()].sort(byKey).map(([key, entry]) => [key, entry.head ? headTuple(entry.head) : [entry.kind === 'unresolved' ? entry.code : null]]),
     directPolicyHexes,
   ]);
+  composeDefaultPolicies(policies, defaultKey);
 
   return {
     actorId,
@@ -651,6 +690,7 @@ async function gather(input: GatherInput): Promise<HandleData | 'inactive'> {
     pages: scopePages.pages,
     redirectTargets: scopePages.redirectTargets,
     policies,
+    defaultHead: (defaultKey === null ? null : policies.get(defaultKey)?.head) ?? null,
     directPolicyHexes,
     claimPairs,
     fingerprint,
@@ -863,7 +903,11 @@ export function describeModelPage(handle: ModelAccessHandle, pageId: Types.Objec
     pageId: evidence.pageId,
     pageAccessGeneration: evidence.accessGeneration,
     effectivePolicyId: evidence.effectiveAccessPolicyId,
-    policyAuthorizationEpoch: policy.head.authorizationEpoch,
+    // A marked policy decides by the root too, so a root change has to move the vector.
+    policyAuthorizationEpoch:
+      isFollowsDefaultHead(policy.head) && data.defaultHead
+        ? policy.head.authorizationEpoch * 2 ** 32 + data.defaultHead.authorizationEpoch
+        : policy.head.authorizationEpoch,
     status: evidence.status,
     creator: evidence.creator,
     head: policy.head,

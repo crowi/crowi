@@ -70,7 +70,7 @@ async function pageWrite<T>(run: () => Promise<T>): Promise<T> {
 // ---------------------------------------------------------------------------------------------
 
 /** The fields a repair reads off a Page row: the authorization inputs, the content pointers and the receipts. Never a body. */
-const METADATA_PROJECTION = {
+export const RECOVERY_METADATA_PROJECTION = {
   _id: 1,
   path: 1,
   status: 1,
@@ -119,9 +119,13 @@ const isWellFormedMarker = (raw: unknown): raw is PageAccessTransition => {
  */
 export async function readRecoveryPageMetadata(crowi: Crowi, pageId: Types.ObjectId): Promise<RecoveryPageMetadata> {
   const row = (await guarded('page', () =>
-    crowi.model('Page').collection.findOne({ _id: pageId }, { projection: METADATA_PROJECTION, readPreference: 'primary' }),
+    crowi.model('Page').collection.findOne({ _id: pageId }, { projection: RECOVERY_METADATA_PROJECTION, readPreference: 'primary' }),
   )) as Record<string, unknown> | null;
-  if (!row) return { kind: 'missing' };
+  return row ? judgeRecoveryPageRow(row) : { kind: 'missing' };
+}
+
+/** {@link readRecoveryPageMetadata} for a row already read with {@link RECOVERY_METADATA_PROJECTION}. */
+export function judgeRecoveryPageRow(row: Record<string, unknown>): Exclude<RecoveryPageMetadata, { kind: 'missing' }> {
   const rawMarker = row.accessPolicyTransition;
   const markerOperationId = isRecord(rawMarker) && isObjectId(rawMarker.operationId) ? (rawMarker.operationId as Types.ObjectId) : null;
   const hasMarker = rawMarker !== undefined && rawMarker !== null;

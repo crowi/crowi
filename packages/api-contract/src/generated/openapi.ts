@@ -37619,7 +37619,7 @@ export interface paths {
                                 "dangling-pointer": {
                                     items: {
                                         pageId: string;
-                                        policyId: string;
+                                        policyId: string | null;
                                         /** @enum {string} */
                                         repairOwner: "feature-rbac-phase5-recovery-repair";
                                         repairAvailable: boolean;
@@ -41306,7 +41306,7 @@ export interface components {
                 "dangling-pointer": {
                     items: {
                         pageId: string;
-                        policyId: string;
+                        policyId: string | null;
                         /** @enum {string} */
                         repairOwner: "feature-rbac-phase5-recovery-repair";
                         repairAvailable: boolean;

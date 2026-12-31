@@ -3,13 +3,13 @@ import type Crowi from 'src/crowi';
 import { CREATION_MARKER_KIND } from 'src/models/access-components';
 import { type AuthorizationReadBudget, guarded, isObjectId, readBudgetMaxTimeMs, SnapshotIntegrityError } from 'src/models/authorization-model-support';
 import { type CanonicalPageAccessBinding, objectIdHex } from 'src/models/page-access-canonical';
-import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
 import { type PolicySnapshotHead, readCurrentPolicy, readPageScopePoliciesByAnchors, readPolicyByScope } from 'src/models/page-access-policy';
 import { readSnapshotManifest } from 'src/models/page-access-snapshot-manifest';
 import { isLegacyPageGrantedFor, STATUS_DELETED } from 'src/models/page-visibility';
 import { escapeRegExp } from 'src/util/regex';
 import { type AccessContext, AuthorizationUnstableError, type Decision, getPageAuthorizationService } from '../page-authorization';
 import { readRequestAuthority } from '../page-authorization-evaluator';
+import { readEffectiveBindings } from './default-overlay';
 
 /**
  * Where an authorization pointer comes from (R-1), which Pages an anchor governs (R-2), and the structural check an
@@ -65,6 +65,16 @@ export function anchorCovers(path: string, coverPath: string, anchorPaths: Reado
   if (segmentBase(path) === segmentBase(coverPath) || !isWithinSegment(path, coverPath)) return false;
   return coverPath.endsWith('/') || !anchorPaths.has(`${coverPath}/`);
 }
+
+/**
+ * The same region as a query condition on `field` that an index on it can bound. MongoDB derives no bounds from the
+ * alternation in `segmentRegex`, so that reads the whole index. `0` is the character after `/`.
+ */
+export const segmentFilter = (field: string, root: string): Record<string, unknown> => {
+  const base = segmentBase(root);
+  if (base === '') return { [field]: { $regex: '^/' } };
+  return { $or: [{ [field]: base }, { [field]: { $gte: `${base}/`, $lt: `${base}0` } }] };
+};
 
 /** The regular expression of the same region, for a primary query. */
 export const segmentRegex = (root: string): string => {
@@ -227,7 +237,7 @@ export async function nestedAnchors(crowi: Crowi, rootPath: string, rootPageId: 
     crowi
       .model('Page')
       .collection.find(
-        { path: { $regex: segmentRegex(rootPath) }, redirectTo: null, status: { $ne: STATUS_DELETED }, effectiveAccessPolicyId: { $type: 'objectId' } },
+        { ...segmentFilter('path', rootPath), redirectTo: null, status: { $ne: STATUS_DELETED }, effectiveAccessPolicyId: { $type: 'objectId' } },
         { projection: { _id: 1, path: 1, effectiveAccessPolicyId: 1 }, readPreference: 'primary' },
       )
       .toArray(),
@@ -266,11 +276,10 @@ export async function scanRegion(
   },
 ): Promise<{ members: RegionMember[]; next: Types.ObjectId | null }> {
   const limit = Math.min(input.limit ?? REGION_BATCH, REGION_BATCH);
-  const regex = segmentRegex(input.rootPath);
   const filter: Record<string, unknown> = {
     $or: [
-      { path: { $regex: regex }, redirectTo: null, status: { $ne: STATUS_DELETED } },
-      { 'creationReceipt.state': 'prepared', 'creationReceipt.requestedPath': { $regex: regex } },
+      { ...segmentFilter('path', input.rootPath), redirectTo: null, status: { $ne: STATUS_DELETED } },
+      { 'creationReceipt.state': 'prepared', ...segmentFilter('creationReceipt.requestedPath', input.rootPath) },
     ],
   };
   if (input.after) filter._id = { $gt: input.after };
@@ -378,7 +387,7 @@ export async function authorizeStructuralPolicy(
     if (target.bindings) bindings = target.bindings;
     else {
       try {
-        bindings = await readCurrentPolicyGrants(crowi, head);
+        bindings = await readEffectiveBindings(crowi, head);
       } catch (err) {
         if (err instanceof SnapshotIntegrityError) return { kind: 'unavailable', code: err.code };
         throw err;
@@ -412,10 +421,10 @@ export async function actorManagesBindings(crowi: Crowi, actorId: Types.ObjectId
   return context !== null && (await decideActorManage(crowi, context, bindings)) === 'allow';
 }
 
-/** The verified bindings of a head, or `null` when they cannot be trusted. */
+/** The bindings that decide under a head (the default composed in for a marked one), or `null` when they cannot be trusted. */
 export async function readVerifiedBindings(crowi: Crowi, head: PolicySnapshotHead): Promise<readonly CanonicalPageAccessBinding[] | null> {
   try {
-    return await readCurrentPolicyGrants(crowi, head);
+    return await readEffectiveBindings(crowi, head);
   } catch (err) {
     if (err instanceof SnapshotIntegrityError) return null;
     throw err;

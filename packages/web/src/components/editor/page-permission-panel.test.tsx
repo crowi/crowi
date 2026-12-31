@@ -861,6 +861,33 @@ describe('the top page follows the wiki-wide default and holds no policy of its 
   });
 });
 
+describe('a refusal because something else is in the way, or because a page cannot be verified', () => {
+  const save = async () => {
+    renderPanel();
+    await ready();
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.create_own']() }));
+    fireEvent.click(button(m['edit.page_access.save']()));
+  };
+
+  it('says another operation was in the way after a CONFLICT, holds nothing, and sends again on the next save', async () => {
+    api.put.mockImplementationOnce(() => respond(409, { error: { code: 'CONFLICT', message: 'x' } }));
+    api.put.mockImplementationOnce(() => respond(200, SUCCESS));
+    await save();
+    await waitFor(() => expect(screen.getByText(m['edit.page_access.conflict']())).toBeTruthy());
+
+    fireEvent.click(button(m['edit.page_access.save']()));
+    await waitFor(() => expect(screen.getByText(m['edit.page_access.saved']())).toBeTruthy());
+    expect(api.put).toHaveBeenCalledTimes(2);
+    expect(keyOf(api.put, 1)).not.toBe(keyOf(api.put, 0));
+  });
+
+  it('asks to have an administrator check the recovery listing after POLICY_UNUSABLE', async () => {
+    api.put.mockImplementationOnce(() => respond(409, { error: { code: 'POLICY_UNUSABLE', message: 'x' } }));
+    await save();
+    await waitFor(() => expect(screen.getByText(m['edit.page_access.unusable']())).toBeTruthy());
+  });
+});
+
 describe('everyone has its own level field above the role and user rows; none means the policy leaves everyone out', () => {
   const explicitWith = (bindings: unknown[]) => {
     api.summary.mockImplementation(() => respond(200, summary({ policyState: 'explicit', inheritedFrom: null })));
@@ -1668,5 +1695,53 @@ describe('link claims: a change that takes link access away asks first, in the s
       expect(screen.queryByRole('alertdialog')).toBeNull();
       expect(screen.getByTestId('page-access-removal-preview')).toBeTruthy();
     });
+  });
+});
+
+describe('a user page range', () => {
+  const owned = () =>
+    inheritedPolicy({
+      bindings: [
+        { principalType: 'role', principalId: EVERYONE, level: 'read' },
+        { principalType: 'user', principalId: id('2'), level: 'manage' },
+      ],
+      userNames: { [id('2')]: { name: 'Ken', username: 'ken' } },
+    });
+
+  beforeEach(() => {
+    useAuth.mockReturnValue({ user: { id: id('2'), admin: false } });
+    api.summary.mockImplementation(() => respond(200, summary()));
+    api.policy.mockImplementation(() => respond(200, owned()));
+    api.myRoles.mockImplementation(() => respond(200, []));
+  });
+
+  it('says whose manage the default keeps, and offers no way to lower or remove that row below the home', async () => {
+    renderPanel({ pagePath: '/user/ken/notes' });
+    await ready();
+    await screen.findByText(m['edit.page_access.state_follows_default_owner']({ name: 'ken' }));
+    act(() => button(m['edit.page_access.create_own']()).click());
+    const row = screen.getByTestId('page-access-owner-row');
+    expect(within(row).queryByRole('button')).toBeNull();
+    expect(within(row).queryByRole('combobox')).toBeNull();
+    expect(row).toHaveTextContent(m['edit.page_access.owner_locked']());
+  });
+
+  it.each(['read', 'edit'] as const)('leaves a %s row of the range user changeable and removable', async (level) => {
+    api.policy.mockImplementation(() => respond(200, { ...owned(), bindings: [owned().bindings[0], { principalType: 'user', principalId: id('2'), level }] }));
+    renderPanel({ pagePath: '/user/ken/notes' });
+    await ready();
+    act(() => button(m['edit.page_access.create_own']()).click());
+    expect(screen.queryByTestId('page-access-owner-row')).toBeNull();
+    expect(screen.queryByText(m['edit.page_access.owner_locked']())).toBeNull();
+  });
+
+  it("locks nothing outside that user's range", async () => {
+    renderPanel({ pagePath: '/user/kenx/notes' });
+    await ready();
+    await screen.findByRole('button', { name: m['edit.page_access.create_own']() });
+    expect(screen.queryByText(m['edit.page_access.owner_locked']())).toBeNull();
+    act(() => button(m['edit.page_access.create_own']()).click());
+    expect(screen.queryByTestId('page-access-owner-row')).toBeNull();
+    expect(screen.getAllByTestId('page-access-row')).toHaveLength(1);
   });
 });

@@ -28,6 +28,7 @@ export type PageWriteSiteKey =
   | 'service/page-access/hierarchy-creation.ts#fenceProvisionalCreation'
   | 'service/page-access/hierarchy-creation.ts#cancelHierarchyCreation'
   | 'service/page-access/hierarchy-operations.ts#markRedirectStub'
+  | 'service/page-access/user-home-rollout.ts#repointUserHomeStubs'
   | 'collab/persistence.ts#commitCollabCheckpoint'
   | 'collab/persistence.ts#commitCollabPointer'
   | 'service/page-access/recovery-repair-page.ts#repairDivergedPageUnderAccessTransition'
@@ -120,6 +121,10 @@ export const PAGE_WRITE_SITE_PROFILES = {
   // marker back on a stub it never removed: the marker and its generation, pinned to the stub's sealed identity.
   'service/page-access/hierarchy-operations.ts#markRedirectStub': {
     $set: ['accessPolicyTransition', 'accessGeneration'],
+  },
+  // A user page's redirect stub moved from the root to the page's own policy, pinned to the stub's pointer at the root.
+  'service/page-access/user-home-rollout.ts#repointUserHomeStubs': {
+    $set: ['effectiveAccessPolicyId'],
   },
   // The collab checkpoint: a maintenance write of exactly the two Yjs fields, pinned to its base and the stored bytes.
   'collab/persistence.ts#commitCollabCheckpoint': {
