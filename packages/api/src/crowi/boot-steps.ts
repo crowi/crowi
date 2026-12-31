@@ -12,6 +12,9 @@ import { establishFreshInstallAuthority } from 'src/service/page-access/fresh-in
 import type { BootLayer } from 'src/util/boot-reporter';
 import { runOAuthClientSeed } from 'src/util/oauth-client-seed';
 
+/** `accessRepair`: the CLI process is `crowi-admin access-repair`, which has to start on the damage it repairs. */
+export type BootContext = { mode: 'server' | 'cli'; accessRepair?: boolean };
+
 /**
  * A single boot step, declarative enough that `runInitLayers()` (the
  * server's `init()`) and `initForCli()` (`@crowi/admin-cli`'s lightweight
@@ -35,7 +38,7 @@ export interface BootStep {
    * no prior debug label can simply omit this and let it default to `name`.
    */
   debugLabel?: string;
-  run: (crowi: Crowi, ctx: { mode: 'server' | 'cli' }) => void | Promise<void>;
+  run: (crowi: Crowi, ctx: BootContext) => void | Promise<void>;
 }
 
 /**
@@ -102,7 +105,8 @@ export const ALL_BOOT_STEPS: BootStep[] = [
     // Right after the arms and before any migration or plugin: the authority and the Page write mode of this
     // process are fixed here for its lifetime. A server needs the cutover and the model-authority arm to agree;
     // the CLI may also resume a frozen cutover whose arm is already on. A deployment born under the model authority
-    // that has since been loaded with legacy Pages is refused in both, so nothing reads them as migrated. A database holding
+    // that has since been loaded with legacy Pages is refused in both, so nothing reads them as migrated; only
+    // `crowi-admin access-repair` starts, since a damaged Page trips the same check and that command mends it. A database holding
     // policy data without the activation row is refused in both too, so it is never read as legacy. With the arm on, the stable Page view is
     // closed before any plugin can take it. A failed or corrupt read stops boot rather than reading as legacy.
     after: ['models', 'activationState'],
@@ -111,7 +115,7 @@ export const ALL_BOOT_STEPS: BootStep[] = [
       const { cutover } = await loadCutoverSnapshot(crowi);
       const { arms } = getActivationSnapshot(crowi);
       assertCutoverBootConsistency(cutover, arms, ctx.mode);
-      await assertBornModelHoldsNoLegacyData(crowi, cutover);
+      if (!(ctx.mode === 'cli' && ctx.accessRepair)) await assertBornModelHoldsNoLegacyData(crowi, cutover);
       await assertActivationRowCoversPolicyData(crowi);
       if (arms['model-authority']) setPageWriteBoundaryMode(crowi, 'closed');
     },
