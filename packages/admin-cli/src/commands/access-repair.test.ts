@@ -105,7 +105,10 @@ describe('access repair command', () => {
     });
 
     it('prints the targets and the evidence a preview returns', async () => {
-      const targets = [{ policyId: REPAIR, source: 'own', access: 'not-wider', bindings: [] }];
+      const targets = [
+        { policyId: REPAIR, source: 'own', access: 'not-wider', bindings: [], readers: { total: 1, onlyHere: 0, byLink: false } },
+        { policyId: ACTOR, source: 'inherited', access: 'may-widen', bindings: [], readers: null },
+      ];
       const evidence = { lastChange: 'follow', pagesFollowingOwn: 2 };
       const { api } = fakeApi({
         previewMaintenanceRecoveryRepair: jest.fn(async () => ({ executable: true, code: 'REPAIR_ACCESS_MAY_WIDEN', targets, evidence, secret: SECRET })),

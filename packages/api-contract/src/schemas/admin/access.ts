@@ -262,6 +262,12 @@ export const RecoveryRepairTargetSchema = z.object({
   access: RecoveryRepairAccessSchema,
   /** The bindings compared (the default composed in for a policy that follows it); null when they cannot be verified. */
   bindings: z.array(PageAccessBindingSchema).nullable(),
+  /**
+   * How many active users can read a published Page under this target: `total` without any link share, `onlyHere` those
+   * the other target shuts out (null without another counted target), `byLink` whether holding the link is enough to
+   * read. Null when they could not be counted. Shown by a preview only; it decides nothing and is not confirmed.
+   */
+  readers: z.object({ total: z.number().int().nonnegative(), onlyHere: z.number().int().nonnegative().nullable(), byLink: z.boolean() }).nullable().optional(),
 });
 export type RecoveryRepairTarget = z.infer<typeof RecoveryRepairTargetSchema>;
 
