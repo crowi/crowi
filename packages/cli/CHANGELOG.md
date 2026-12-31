@@ -1,5 +1,12 @@
 # @crowi/cli
 
+## 2.1.0-rc.4
+
+### Patch Changes
+
+- Updated dependencies [9025b77]
+  - @crowi/api-contract@2.1.0-rc.4
+
 ## 2.1.0-rc.3
 
 ### Patch Changes

@@ -1,5 +1,20 @@
 # @crowi/web
 
+## 2.1.0-rc.4
+
+### Patch Changes
+
+- 9025b77: Saving the AI integrations policy no longer overwrites a change another administrator made in the meantime: the save is refused and the latest settings are shown. The client list and each user's authorized apps now say when the current policy stops a service. With the maximum access set to read only, approving a tool on your own computer also offers read only.
+- 7285d6c: The AI integrations admin screen is easier to read: settings are explained in plainer words, the connection notes apply to every service instead of only Claude.ai, and the list of connected users shows what each connection can do and when it was last used instead of a six-column table.
+- f0fcfed: Each authorized app in the personal settings shows what it can do in plain words, when it was last used and when it was connected, instead of scope names, the MCP URL and three timestamps. A permission without a plain wording is still listed by its name.
+- 9025b77: Embedding an HTML file that starts with a comment works, reading a page section with a malformed page id answers "not found" instead of a server error, attachments served from storage without version support tell caches to check again before reuse, and the consent screen no longer says that an app with write access cannot read.
+- ad92936: Includes everything released in 2.0.7: saved Artifact settings apply without a reload, and mongoose is updated to 9.13.6. Both were already in 2.1.0-rc.3.
+- 0f34d06: Includes everything released in 2.0.8. MCP results no longer carry the email addresses of the people attached to a page, an app or CLI sign-in approved before a password reset can no longer be completed afterwards, the device sign-in screen shows the code and account with a warning, link cards connect only to addresses that passed the check for internal networks, and the API refuses oversized request bodies.
+- 8971f22: Includes everything released in 2.0.9. The review screen of a proposed permission change says in words what approving it will do, a proposal waits for approval for 24 hours and one made with a token also appears in your in-wiki notifications, permission changes with many pages below them are much faster, saving a new page for the first time no longer shows "page not found" for a moment, and a changed profile picture or name shows everywhere without a reload.
+- 45f4d82: The MCP setup in the personal settings also shows how to connect Grok Build and OpenCode, and sets commands and file names apart from the text. The AI integrations admin screen says that tools running on a user's own computer connect without being allowed there.
+- Updated dependencies [9025b77]
+  - @crowi/api-contract@2.1.0-rc.4
+
 ## 2.1.0-rc.3
 
 ### Patch Changes

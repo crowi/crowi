@@ -1,5 +1,19 @@
 # @crowi/api
 
+## 2.1.0-rc.4
+
+### Patch Changes
+
+- 9025b77: Saving the AI integrations policy no longer overwrites a change another administrator made in the meantime: the save is refused and the latest settings are shown. The client list and each user's authorized apps now say when the current policy stops a service. With the maximum access set to read only, approving a tool on your own computer also offers read only.
+- cc64cb2: Updated `ws`, the WebSocket library used for realtime editing, presence and live notifications, to 8.23.4, which fixes several denial-of-service vulnerabilities reported in it (GHSA-w7p6-25gg-jppr, GHSA-rx28-c24h-x234, GHSA-25qv-j4h4-x525, GHSA-8862-65x6-997w). Update if your server can be reached by people you do not trust.
+- 9025b77: Embedding an HTML file that starts with a comment works, reading a page section with a malformed page id answers "not found" instead of a server error, attachments served from storage without version support tell caches to check again before reuse, and the consent screen no longer says that an app with write access cannot read.
+- ad92936: Includes everything released in 2.0.7: saved Artifact settings apply without a reload, and mongoose is updated to 9.13.6. Both were already in 2.1.0-rc.3.
+- 0f34d06: Includes everything released in 2.0.8. MCP results no longer carry the email addresses of the people attached to a page, an app or CLI sign-in approved before a password reset can no longer be completed afterwards, the device sign-in screen shows the code and account with a warning, link cards connect only to addresses that passed the check for internal networks, and the API refuses oversized request bodies.
+- 8971f22: Includes everything released in 2.0.9. The review screen of a proposed permission change says in words what approving it will do, a proposal waits for approval for 24 hours and one made with a token also appears in your in-wiki notifications, permission changes with many pages below them are much faster, saving a new page for the first time no longer shows "page not found" for a moment, and a changed profile picture or name shows everywhere without a reload.
+- Updated dependencies [9025b77]
+  - @crowi/api-contract@2.1.0-rc.4
+  - @crowi/plugin-api@2.1.0-rc.4
+
 ## 2.1.0-rc.3
 
 ### Patch Changes
