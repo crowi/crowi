@@ -1,8 +1,16 @@
+import type { RecoveryRepairAccess, RecoveryRepairEvidence } from '@crowi/api-contract';
 import { createHash } from 'node:crypto';
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { CREATION_MARKER_KIND, type PageAccessTransition, type PageTransitionSourceDigestInputs } from 'src/models/access-components';
-import { AuthorizationModelError, AuthorizationModelOperationalError, guarded, isObjectId, isRecord } from 'src/models/authorization-model-support';
+import {
+  AuthorizationModelError,
+  AuthorizationModelOperationalError,
+  guarded,
+  isObjectId,
+  isRecord,
+  SnapshotIntegrityError,
+} from 'src/models/authorization-model-support';
 import {
   type AuthorizationOperationDocument,
   isRecoveryMaintenanceCapability,
@@ -10,8 +18,8 @@ import {
   readAuthorizationOperationPrimary,
   renewLease,
 } from 'src/models/authorization-operation';
-import { objectIdHex } from 'src/models/page-access-canonical';
-import { hasPolicyOfPage, readCurrentPolicy } from 'src/models/page-access-policy';
+import { type CanonicalPageAccessBinding, objectIdHex } from 'src/models/page-access-canonical';
+import { findPolicyIdOfPage, type PolicySnapshotHead, readCurrentPolicy } from 'src/models/page-access-policy';
 import { STATUS_DELETED } from 'src/models/page-visibility';
 import { acquirePageWriteSite, PageWriteBoundaryError } from 'src/models/page-write-site';
 import {
@@ -20,7 +28,16 @@ import {
   type PageVersionEvidence,
   readRequestAuthority,
 } from 'src/service/page-authorization-evaluator';
-import { readOwnAnchorPolicy, resolveNearestAnchor } from './anchor-resolver';
+import { computeNonAdminExpandsContracts, linkShareChange, linkShareOf } from './access-change-impact';
+import {
+  isTopPagePath,
+  readOwnAnchorPolicy,
+  readOwnPagePolicy,
+  readVerifiedBindings,
+  resolveNearestAnchor,
+  segmentBase,
+  segmentFilter,
+} from './anchor-resolver';
 import {
   advanceOperationProgress,
   beginAuthorizationOperation,
@@ -188,8 +205,13 @@ export type PointerHealth =
 export async function readPointerHealth(crowi: Crowi, evidence: PageVersionEvidence): Promise<PointerHealth> {
   const pointer = evidence.effectiveAccessPolicyId;
   if (!pointer) return readRequestAuthority(crowi).mode === 'model' ? { kind: 'broken', reason: 'pointer-missing' } : { kind: 'healthy' };
-  const own = await readOwnAnchorPolicy(crowi, { _id: evidence.pageId, effectiveAccessPolicyId: pointer });
-  if (own) return { kind: 'own-anchor' };
+  try {
+    if (await readOwnAnchorPolicy(crowi, { _id: evidence.pageId, effectiveAccessPolicyId: pointer })) return { kind: 'own-anchor' };
+  } catch (err) {
+    // The pointer names a row whose stored scope is broken: broken like one that names no policy.
+    if (err instanceof SnapshotIntegrityError) return { kind: 'broken', reason: 'policy-missing' };
+    throw err;
+  }
   const canonical = await resolveNearestAnchor(crowi, evidence.path, { ignoreAnchorPageIds: [objectIdHex(evidence.pageId)] });
   if (canonical.kind !== 'ok') {
     // The ancestors themselves cannot be judged; whether this pointer names anything is still known.
@@ -200,15 +222,14 @@ export async function readPointerHealth(crowi: Crowi, evidence: PageVersionEvide
 }
 
 /**
- * Whether a Page whose pointer is missing, or names no policy, may have been narrower than the anchor above it: it has
- * a policy of its own, or it never had a pointer and its legacy grant restricts it. Nothing says which policy it
- * followed before the damage, so re-pointing it could publish what was private.
+ * Whether a Page has nothing that says what it followed and its legacy grant restricts it: no pointer and no policy of
+ * its own. Re-pointing it could publish what was private, so it is restored from a backup instead.
  */
-export async function mayHaveBeenNarrower(
+export async function isRestrictedPageWithoutPolicy(
   crowi: Crowi,
   page: { pageId: Types.ObjectId; effectiveAccessPolicyId: Types.ObjectId | null; grant: unknown },
 ): Promise<boolean> {
-  return (!page.effectiveAccessPolicyId && !isLegacyPublicGrant(page.grant)) || (await hasPolicyOfPage(crowi, page.pageId));
+  return !page.effectiveAccessPolicyId && !isLegacyPublicGrant(page.grant) && !(await findPolicyIdOfPage(crowi, page.pageId));
 }
 
 export type CanonicalTarget = { kind: 'ok'; policyId: Types.ObjectId; headRevision: string; epoch: number } | { kind: 'unavailable' };
@@ -226,6 +247,163 @@ export async function readCanonicalTarget(crowi: Crowi, evidence: PageVersionEvi
     headRevision: resolved.anchor.policy.headRevision,
     epoch: resolved.anchor.policy.authorizationEpoch,
   };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Which policies a repair may point a Page at, and whether each may let more people read it
+// ---------------------------------------------------------------------------------------------
+
+export type RepairTarget = Readonly<{
+  policyId: Types.ObjectId;
+  headRevision: string;
+  epoch: number;
+  source: 'own' | 'inherited';
+  access: RecoveryRepairAccess;
+  /** The bindings compared; null when they cannot be verified. */
+  bindings: readonly CanonicalPageAccessBinding[] | null;
+}>;
+
+export type RepairJudgement = {
+  targets: readonly RepairTarget[];
+  /** The Page's own page-scope policy row, whether or not it can be chosen. */
+  ownPolicyId: Types.ObjectId | null;
+  /** Set when no target can be offered at all. */
+  refused?: 'REPAIR_EVIDENCE_UNPROVEN' | 'REPAIR_RESOLVER_UNAVAILABLE';
+};
+
+/** The bindings that decide under a head, or null when the head or its snapshot cannot be verified. */
+async function verifiableBindings(crowi: Crowi, head: PolicySnapshotHead): Promise<readonly CanonicalPageAccessBinding[] | null> {
+  if (head.headRevision === null || !Number.isInteger(head.authorizationEpoch) || head.authorizationEpoch < 1) return null;
+  return readVerifiedBindings(crowi, head);
+}
+
+async function bindingsOfPolicy(crowi: Crowi, policyId: Types.ObjectId): Promise<readonly CanonicalPageAccessBinding[] | null> {
+  let head: PolicySnapshotHead | null;
+  try {
+    head = await readCurrentPolicy(crowi, policyId);
+  } catch (err) {
+    if (err instanceof SnapshotIntegrityError) return null;
+    throw err;
+  }
+  return head ? verifiableBindings(crowi, head) : null;
+}
+
+const mayExpand = (before: readonly CanonicalPageAccessBinding[], after: readonly CanonicalPageAccessBinding[]): boolean =>
+  computeNonAdminExpandsContracts({ before, after, linkShare: linkShareChange(linkShareOf(before), linkShareOf(after)), retainedReuse: false }).expands;
+
+/** The pointer a marker sealed before its operation, or `unreadable` when it is neither a pointer nor the lack of one. */
+function sealedPointerOf(marker: PageAccessTransition): Types.ObjectId | null | 'unreadable' {
+  const raw: unknown = marker.sourceDigestInputs.effectiveAccessPolicyId;
+  if (!isRecord(raw)) return 'unreadable';
+  if (raw.present === false || (raw.present === true && raw.value === null)) return null;
+  return raw.present === true && isObjectId(raw.value) ? (raw.value as Types.ObjectId) : 'unreadable';
+}
+
+async function canonicalTargetOf(crowi: Crowi, evidence: PageVersionEvidence): Promise<CanonicalTarget> {
+  try {
+    return await readCanonicalTarget(crowi, evidence);
+  } catch (err) {
+    if (err instanceof SnapshotIntegrityError) return { kind: 'unavailable' };
+    throw err;
+  }
+}
+
+/**
+ * The targets a `repoint-page` / `adopt-marker` repair of one Page can choose, each judged against the policy the Page
+ * followed. Nothing is guessed: a marker's operation may have written the pointer part way, so under a marker the
+ * pointer it sealed is the one followed, and where that cannot be told every policy the Page may have followed has to
+ * be no narrower than a target for it to be applied without an acknowledgement.
+ */
+export async function judgeRepairTargets(crowi: Crowi, meta: Extract<RecoveryPageMetadata, { kind: 'readable' }>): Promise<RepairJudgement> {
+  const evidence = meta.evidence;
+  const pointer = evidence.effectiveAccessPolicyId;
+  const own = await readOwnPagePolicy(crowi, evidence.pageId);
+  // A row too broken to be chosen still has Pages following it.
+  const ownPolicyId = own.kind === 'ok' ? own.head._id : own.kind === 'unreadable' ? await findPolicyIdOfPage(crowi, evidence.pageId) : null;
+
+  const sealed = meta.markerMalformed ? 'unreadable' : meta.marker ? sealedPointerOf(meta.marker) : pointer;
+  const seen = sealed === 'unreadable' ? pointer : sealed;
+  const followed = sealed === 'unreadable' ? null : sealed;
+  if (!seen && own.kind === 'none' && !isLegacyPublicGrant(evidence.grant)) return { targets: [], ownPolicyId, refused: 'REPAIR_EVIDENCE_UNPROVEN' };
+
+  const ownBindings = own.kind === 'ok' && !isTopPagePath(evidence.path) ? await verifiableBindings(crowi, own.head) : null;
+  const ownHead = own.kind === 'ok' && ownBindings ? own.head : null;
+  const canonical = await canonicalTargetOf(crowi, evidence);
+  // Every candidate the Page may have followed; null stands for one that cannot be read.
+  const candidates: (readonly CanonicalPageAccessBinding[] | null)[] = [];
+  if (followed) candidates.push(await bindingsOfPolicy(crowi, followed));
+  else {
+    if (sealed === 'unreadable' && pointer) candidates.push(await bindingsOfPolicy(crowi, pointer));
+    if (own.kind === 'unreadable') candidates.push(null);
+    else if (own.kind === 'ok') candidates.push(await verifiableBindings(crowi, own.head));
+    if (canonical.kind === 'ok') candidates.push(await bindingsOfPolicy(crowi, canonical.policyId));
+  }
+  const judge = (
+    policyId: Types.ObjectId,
+    headRevision: string,
+    epoch: number,
+    source: RepairTarget['source'],
+    bindings: RepairTarget['bindings'],
+  ): RepairTarget => {
+    let access: RecoveryRepairAccess = 'may-widen';
+    if (followed?.equals(policyId)) access = 'kept';
+    else if (bindings && candidates.every((before) => before !== null && !mayExpand(before, bindings))) access = 'not-wider';
+    return { policyId, headRevision, epoch, source, access, bindings };
+  };
+
+  const ownTarget = ownHead ? judge(ownHead._id, ownHead.headRevision as string, ownHead.authorizationEpoch, 'own', ownBindings) : null;
+  // The marker alone is wrong on a Page that follows its own policy both now and before: taking it off is the repair.
+  if (ownTarget && pointer?.equals(ownTarget.policyId) && followed?.equals(ownTarget.policyId)) return { targets: [ownTarget], ownPolicyId };
+  if (canonical.kind !== 'ok') {
+    return ownTarget && followed ? { targets: [ownTarget], ownPolicyId } : { targets: [], ownPolicyId, refused: 'REPAIR_RESOLVER_UNAVAILABLE' };
+  }
+  const inherited = judge(canonical.policyId, canonical.headRevision, canonical.epoch, 'inherited', await bindingsOfPolicy(crowi, canonical.policyId));
+  return { targets: ownTarget ? [ownTarget, inherited] : [inherited], ownPolicyId };
+}
+
+const HISTORY_ACTIONS = ['install', 'replace', 'remove', 'follow'] as const;
+
+/** What the operator reads to choose a target: the Page's last policy change and how many Pages follow its own policy. */
+export async function readRepairEvidence(
+  crowi: Crowi,
+  input: { pageId: Types.ObjectId; path: string; ownPolicyId: Types.ObjectId | null },
+): Promise<RecoveryRepairEvidence> {
+  const Page = crowi.model('Page');
+  const row = (await guarded('page', () =>
+    Page.collection.findOne({ _id: input.pageId }, { projection: { pendingHistoryEntry: 1 }, readPreference: 'primary' }),
+  )) as { pendingHistoryEntry?: { event?: { kind?: unknown; payload?: { action?: unknown } } } | null } | null;
+  const pending = row?.pendingHistoryEntry?.event;
+  let action: unknown = pending?.kind === 'access_policy_changed' ? pending.payload?.action : undefined;
+  if (action === undefined) {
+    const stored = (await guarded('page', () =>
+      crowi
+        .model('PageHistoryEvent')
+        .findOne({ page: input.pageId, kind: 'access_policy_changed' })
+        .sort({ sequence: -1 })
+        .select({ 'payload.action': 1 })
+        .read('primary')
+        .lean()
+        .exec(),
+    )) as { payload?: { action?: unknown } } | null;
+    action = stored?.payload?.action;
+  }
+  const lastChange = HISTORY_ACTIONS.find((candidate) => candidate === action) ?? null;
+  const base = segmentBase(input.path);
+  const pagesFollowingOwn = input.ownPolicyId
+    ? await guarded('page', () =>
+        Page.collection.countDocuments(
+          {
+            ...segmentFilter('path', base || '/'),
+            _id: { $ne: input.pageId },
+            effectiveAccessPolicyId: input.ownPolicyId,
+            redirectTo: null,
+            status: { $ne: STATUS_DELETED },
+          },
+          { readPreference: 'primary' },
+        ),
+      )
+    : 0;
+  return { lastChange, pagesFollowingOwn };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -282,7 +460,7 @@ export async function repointSinglePage(
     kind: 'page-transition',
     actorKey: objectIdHex(input.actorId),
     command: REPAIR_CHILD_COMMAND,
-    idempotencyKey: `repair:${objectIdHex(repairId)}:repoint`,
+    idempotencyKey: repointChildKey(repairId),
     requestFingerprint: childFingerprint(repairId, intent),
     intent,
     owner: `repair:${objectIdHex(repairId)}`,
@@ -318,6 +496,8 @@ export async function repointSinglePage(
 
 /** The command every child a repair begins is stored under. */
 export const REPAIR_CHILD_COMMAND = 'recovery.repoint-page.child';
+/** The key the child of one repair is stored under, so a repair finds the child it began. */
+export const repointChildKey = (repairId: Types.ObjectId): string => `repair:${objectIdHex(repairId)}:repoint`;
 
 const childFingerprint = (repairId: Types.ObjectId, intent: Record<string, unknown>): string =>
   createHash('sha256')

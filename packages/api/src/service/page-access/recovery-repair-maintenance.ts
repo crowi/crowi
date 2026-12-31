@@ -149,6 +149,7 @@ export async function runMaintenanceRecoveryRepair(
   if (preview.confirmationDigest !== body.confirmationDigest || canonicalJson(preview.expected) !== canonicalJson(body.expected))
     return { kind: 'refused', code: 'REPAIR_PREVIEW_STALE' };
   if (!preview.executable) return { kind: 'refused', code: preview.code ?? 'REPAIR_PREVIEW_STALE' };
+  if (preview.code === 'REPAIR_ACCESS_MAY_WIDEN' && !body.acknowledgeWiden) return { kind: 'refused', code: preview.code };
   if (preview.bindingConfirmationDigest) {
     const confirmed =
       body.confirmDestructive === true &&

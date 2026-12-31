@@ -22,7 +22,13 @@ import { AUTHORIZATION_OPERATION_KINDS, readOperationProgress } from './authoriz
 import { composeStored, followsDefaultOwnerOf, isFollowsDefaultHead } from './default-overlay';
 import { markerFenceMatches, markerOwnedBy, readPageTransitionIntent } from './page-transition';
 import { computeActionableManagers } from './policy-bindings';
-import { isCreationMarker, judgeRecoveryPageRow, mayHaveBeenNarrower, RECOVERY_METADATA_PROJECTION, readRecoveryPageMetadata } from './recovery-repair-page';
+import {
+  isCreationMarker,
+  judgeRecoveryPageRow,
+  isRestrictedPageWithoutPolicy,
+  RECOVERY_METADATA_PROJECTION,
+  readRecoveryPageMetadata,
+} from './recovery-repair-page';
 import { loadStagedCreationSeed } from './revision-staging';
 
 /**
@@ -260,7 +266,7 @@ async function collectDanglingPointers(
     listedMalformed.add(pageId);
   };
   const repointAction = async (pageId: Types.ObjectId, effectiveAccessPolicyId: Types.ObjectId | null, grant: unknown) => {
-    const refused = await mayHaveBeenNarrower(crowi, { pageId, effectiveAccessPolicyId, grant });
+    const refused = await isRestrictedPageWithoutPolicy(crowi, { pageId, effectiveAccessPolicyId, grant });
     return maintenance('repoint-page', !refused, refused ? 'REPAIR_EVIDENCE_UNPROVEN' : undefined);
   };
   let after: Types.ObjectId | null = null;

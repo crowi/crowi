@@ -209,6 +209,35 @@ export async function readOwnAnchorPolicy(
   return head?.anchorPageId?.equals(page._id) ? head : null;
 }
 
+/** A Page's own page-scope policy row, which it may or may not be following; `unreadable` when its stored scope is broken. */
+export type OwnPagePolicy = { kind: 'none' } | { kind: 'ok'; head: PolicySnapshotHead } | { kind: 'unreadable' };
+
+export async function readOwnPagePolicy(crowi: Crowi, pageId: Types.ObjectId): Promise<OwnPagePolicy> {
+  try {
+    const head = await readPolicyByScope(crowi, { kind: 'page', anchorPageId: pageId });
+    return head ? { kind: 'ok', head } : { kind: 'none' };
+  } catch (err) {
+    if (err instanceof SnapshotIntegrityError) return { kind: 'unreadable' };
+    throw err;
+  }
+}
+
+/**
+ * The head a recovery repair's fixed target resolves to now: the Page's own page-scope policy when that is the target,
+ * otherwise the nearest anchor above the Page. The top page never takes a policy of its own.
+ */
+export async function resolveRepairTarget(
+  crowi: Crowi,
+  input: { pageId: Types.ObjectId; path: string; policyId: Types.ObjectId },
+): Promise<{ kind: 'ok'; policy: PolicySnapshotHead } | { kind: 'unavailable' }> {
+  const own = isTopPagePath(input.path) ? { kind: 'none' as const } : await readOwnPagePolicy(crowi, input.pageId);
+  if (own.kind === 'ok' && own.head._id.equals(input.policyId)) {
+    return (await validatedHead(crowi, own.head)).kind === 'ok' ? { kind: 'ok', policy: own.head } : { kind: 'unavailable' };
+  }
+  const resolved = await resolveNearestAnchor(crowi, input.path, { ignoreAnchorPageIds: [objectIdHex(input.pageId)] });
+  return resolved.kind === 'ok' ? { kind: 'ok', policy: resolved.anchor.policy } : { kind: 'unavailable' };
+}
+
 // ---------------------------------------------------------------------------------------------
 // R-2: the region an anchor governs
 // ---------------------------------------------------------------------------------------------

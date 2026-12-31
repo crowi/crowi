@@ -116,6 +116,8 @@ const formatPreview = (preview: Record<string, unknown>): AccessRepairResult => 
     'code',
     'bindingConfirmationDigest',
     'confirmationReason',
+    'targets',
+    'evidence',
   ]);
   return { lines: [JSON.stringify(printable)], exitCode: preview.executable === true ? 0 : 1 };
 };

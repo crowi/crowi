@@ -20,6 +20,7 @@ import {
   latchRepairRegionAdoptedAway,
   markRecoveryRequired,
   type RecoveryMaintenanceCapability,
+  readAuthorizationOperationByIdentity,
   readAuthorizationOperationPrimary,
   readPrimaryServerTime,
   readRepairCorrelation,
@@ -34,6 +35,7 @@ import { reconcileActorRelations } from 'src/models/user-authorization-state';
 import { loadRawPageVersionEvidence, type PageVersionEvidence, readRequestAuthority } from 'src/service/page-authorization-evaluator';
 import { indexPageInSearchByIdStrict } from 'src/util/page-search-index';
 import { getActivationSnapshot } from './activation-snapshot';
+import { resolveRepairTarget } from './anchor-resolver';
 import { recordRecoveryPolicyHistory } from './anchor-ops';
 import type { AuthorizationOperationPorts, DurableIntentEvidence, DurableIntentEvidenceInspector } from './authorization-operation-types';
 import {
@@ -78,7 +80,7 @@ import {
   retirePolicyChangedLinkClaims,
 } from './pointer-operation';
 import { createSnapshot, type DestructiveReason, validateRecoveryManagerAddition } from './policy-bindings';
-import { accessPolicyFollowedEvent, createPolicySideReader, pointerChangeOf } from './policy-history-sides';
+import { accessPolicyFollowedEvent, createPolicySideReader, ownTargetHistory, pointerChangeOf } from './policy-history-sides';
 import {
   adoptionSourceOf,
   adoptOrphanPageMarker,
@@ -87,11 +89,14 @@ import {
   contentPointersAreOwn,
   isCreationMarker,
   isLiveRealPage,
-  mayHaveBeenNarrower,
-  readCanonicalTarget,
+  judgeRepairTargets,
+  type RepairTarget,
   readPointerHealth,
   readRecoveryPageMetadata,
+  readRepairEvidence,
+  REPAIR_CHILD_COMMAND,
   repairDivergedPageUnderAccessTransition,
+  repointChildKey,
   repointSinglePage,
 } from './recovery-repair-page';
 
@@ -359,20 +364,67 @@ async function classifyRepoint(crowi: Crowi, command: Extract<RecoveryRepairComm
   const health = await readPointerHealth(crowi, evidence);
   if (health.kind === 'unknown') return notExecutable(command, consequence, 'REPAIR_RESOLVER_UNAVAILABLE', generation);
   if (health.kind !== 'broken') return notExecutable(command, consequence, 'REPAIR_EVIDENCE_UNPROVEN', generation);
-  if (health.reason !== 'unreachable' && (await mayHaveBeenNarrower(crowi, evidence)))
-    return notExecutable(command, consequence, 'REPAIR_EVIDENCE_UNPROVEN', generation);
-  const target = await readCanonicalTarget(crowi, evidence);
-  if (target.kind !== 'ok') return notExecutable(command, consequence, 'REPAIR_RESOLVER_UNAVAILABLE', generation);
-  const expected = { pageGeneration: evidence.accessGeneration, targetRevision: target.headRevision, targetEpoch: target.epoch };
-  // The named target is not the Page's canonical anchor now: the refusal names the one it is, to preview again with.
-  if (!target.policyId.equals(id(command.targetPolicyId)))
-    return notExecutable(command, consequence, 'REPAIR_PREVIEW_STALE', { ...expected, canonicalTargetPolicyId: objectIdHex(target.policyId) });
+  const choice = await chooseRepairTarget(crowi, command, meta, consequence, generation, (target) => ({
+    pageGeneration: evidence.accessGeneration,
+    targetRevision: target.headRevision,
+    targetEpoch: target.epoch,
+    access: target.access,
+  }));
+  if (choice.kind === 'refused') return choice.classified;
   return {
-    preview: executable(command, consequence, expected),
+    preview: previewOfTarget(command, consequence, choice),
     path: evidence.path,
     observedPointer: evidence.effectiveAccessPolicyId ? objectIdHex(evidence.effectiveAccessPolicyId) : null,
   };
 }
+
+type TargetChoice =
+  | { kind: 'chosen'; target: RepairTarget; expected: Record<string, string | number | null>; details: Pick<RecoveryRepairPreview, 'targets' | 'evidence'> }
+  | { kind: 'refused'; classified: ClassifiedRepair };
+
+/**
+ * The target a `repoint-page` / `adopt-marker` command names, among those the Page can take, with the expected values
+ * it fixes. A refusal reached this far still carries the targets and the evidence, to preview again with.
+ */
+async function chooseRepairTarget(
+  crowi: Crowi,
+  command: Extract<RecoveryRepairCommand, { kind: 'repoint-page' | 'adopt-marker' }>,
+  meta: Extract<Awaited<ReturnType<typeof readRecoveryPageMetadata>>, { kind: 'readable' }>,
+  consequence: RecoveryRepairConsequence,
+  blank: Record<string, string | number | null>,
+  expectedOf: (target: RepairTarget) => Record<string, string | number | null>,
+): Promise<TargetChoice> {
+  const judged = await judgeRepairTargets(crowi, meta);
+  const details: Pick<RecoveryRepairPreview, 'targets' | 'evidence'> = {
+    targets: judged.targets.map((target) => ({
+      policyId: objectIdHex(target.policyId),
+      source: target.source,
+      access: target.access,
+      bindings: target.bindings ? [...target.bindings] : null,
+    })),
+    evidence: await readRepairEvidence(crowi, { pageId: meta.evidence.pageId, path: meta.evidence.path, ownPolicyId: judged.ownPolicyId }),
+  };
+  const refuse = (code: RecoveryRepairCode, expected: Record<string, string | number | null>): TargetChoice => {
+    const refused = notExecutable(command, consequence, code, expected);
+    return { kind: 'refused', classified: { preview: { ...refused.preview, ...details } } };
+  };
+  if (judged.refused) return refuse(judged.refused, blank);
+  const target = judged.targets.find((candidate) => candidate.policyId.equals(id(command.targetPolicyId)));
+  if (target) return { kind: 'chosen', target, expected: expectedOf(target), details };
+  // The named target cannot be chosen now: the refusal names the one to preview again with.
+  const fallback = judged.targets.find((candidate) => candidate.source === 'inherited') ?? judged.targets[0];
+  return refuse('REPAIR_PREVIEW_STALE', { ...expectedOf(fallback), canonicalTargetPolicyId: objectIdHex(fallback.policyId) });
+}
+
+const previewOfTarget = (
+  command: RecoveryRepairCommand,
+  consequence: RecoveryRepairConsequence,
+  choice: Extract<TargetChoice, { kind: 'chosen' }>,
+): RecoveryRepairPreview =>
+  executable(command, consequence, choice.expected, {
+    ...choice.details,
+    ...(choice.target.access === 'may-widen' ? { code: 'REPAIR_ACCESS_MAY_WIDEN' as const } : {}),
+  });
 
 /** Recovery codes of a re-flagged operation that another repair command (an adoption, a metadata restore, a close) must settle. */
 const PARK_CODES: ReadonlySet<string> = new Set([
@@ -509,19 +561,19 @@ async function classifyAdopt(crowi: Crowi, command: Extract<RecoveryRepairComman
   if (evidence.historyTransition !== null || meta.creationReceiptState === 'prepared')
     return notExecutable(command, consequence, 'REPAIR_CHILD_PENDING', generation);
   if (!(await contentPointersAreOwn(crowi, evidence))) return notExecutable(command, consequence, 'RESTORE_METADATA_REQUIRED', generation);
-  const canonical = await readCanonicalTarget(crowi, evidence);
-  if (canonical.kind !== 'ok') return notExecutable(command, consequence, 'REPAIR_RESOLVER_UNAVAILABLE', generation);
-  const expected = {
+  const choice = await chooseRepairTarget(crowi, command, meta, consequence, generation, (target) => ({
     pageGeneration: evidence.accessGeneration,
     operationId: command.operationId,
-    targetRevision: canonical.headRevision,
-    targetEpoch: canonical.epoch,
-  };
-  if (!canonical.policyId.equals(id(command.targetPolicyId)))
-    return notExecutable(command, consequence, 'REPAIR_PREVIEW_STALE', { ...expected, canonicalTargetPolicyId: objectIdHex(canonical.policyId) });
+    targetRevision: target.headRevision,
+    targetEpoch: target.epoch,
+    access: target.access,
+  }));
+  if (choice.kind === 'refused') return choice.classified;
   const gate = await readPointerOperationGate(crowi);
-  if (gate.operationId && !gate.operationId.equals(id(command.operationId))) return notExecutable(command, consequence, 'REPAIR_BUSY', expected);
-  return { preview: executable(command, consequence, expected) };
+  if (gate.operationId && !gate.operationId.equals(id(command.operationId))) {
+    return { preview: { ...notExecutable(command, consequence, 'REPAIR_BUSY', choice.expected).preview, ...choice.details } };
+  }
+  return { preview: previewOfTarget(command, consequence, choice) };
 }
 
 async function classifyClose(crowi: Crowi, command: Extract<RecoveryRepairCommand, { kind: 'close-unproven-operation' }>): Promise<ClassifiedRepair> {
@@ -1238,13 +1290,16 @@ async function repointPage(
   fixed: Extract<FixedRepair, { kind: 'repoint-page' }>,
 ): Promise<RepairDomainOutcome> {
   const crowi = repair.crowi;
-  const expected = fixed.expected as { pageGeneration: number; targetRevision: string; targetEpoch: number };
+  const expected = fixed.expected as { pageGeneration: number; targetRevision: string; targetEpoch: number; access?: string };
   const known = (repair.progress as RecoveryRepairProgress).targetOperationId;
   if (isLowercaseObjectIdHex(known)) {
     const child = await readAuthorizationOperationPrimary(crowi, id(known));
     if (child && child.state !== 'pending') return settleRepointChild(child);
   }
   if (typeof fixed.path !== 'string' || fixed.observedPointer === undefined) return settled({ outcome: 'failed', partial: false });
+  // A repair stored without its access was confirmed before the widening was judged: judged again before its child begins.
+  const unjudged = expected.access === undefined && !(await hasRepointChild(crowi, repair));
+  if (unjudged && !(await mayApplyUnacknowledged(crowi, id(fixed.pageId), id(fixed.targetPolicyId)))) return settled({ outcome: 'failed', partial: false });
   const context = repairContextOf(repair, deps);
   const outcome = await repointSinglePage(crowi, {
     repair,
@@ -1282,6 +1337,25 @@ async function repointPage(
       );
     }
   }
+}
+
+/** Whether this repair already began its re-point: the child's identity is derived from the repair, recorded or not. */
+async function hasRepointChild(crowi: Crowi, repair: OperationHandle): Promise<boolean> {
+  if (isLowercaseObjectIdHex((repair.progress as RecoveryRepairProgress).targetOperationId)) return true;
+  const child = await readAuthorizationOperationByIdentity(crowi, {
+    actorKey: repair.operation.actorKey,
+    command: REPAIR_CHILD_COMMAND,
+    idempotencyKey: repointChildKey(repair.id),
+  });
+  return child !== null;
+}
+
+/** Whether a target an older repair fixed can still be chosen and does not widen who can read the Page. */
+async function mayApplyUnacknowledged(crowi: Crowi, pageId: Types.ObjectId, targetPolicyId: Types.ObjectId): Promise<boolean> {
+  const meta = await readRecoveryPageMetadata(crowi, pageId);
+  if (meta.kind !== 'readable') return false;
+  const judged = await judgeRepairTargets(crowi, meta);
+  return judged.targets.some((target) => target.policyId.equals(targetPolicyId) && target.access !== 'may-widen');
 }
 
 function settleRepointChild(child: AuthorizationOperationDocument): RepairDomainOutcome {
@@ -1507,7 +1581,7 @@ async function adoptMarker(
   const crowi = repair.crowi;
   const pageId = id(fixed.pageId);
   const oldId = id(fixed.operationId);
-  const expected = fixed.expected as { pageGeneration: number; targetRevision: string; targetEpoch: number };
+  const expected = fixed.expected as { pageGeneration: number; targetRevision: string; targetEpoch: number; access?: string };
   const transition = readPageTransitionIntent(repair.operation);
   if (!transition) return settled({ outcome: 'failed', partial: false });
   const renew = () => renewOperation(repair);
@@ -1540,9 +1614,10 @@ async function adoptMarker(
     if (!(await contentPointersAreOwn(crowi, meta.evidence))) return stopped(false);
     const premise = await adoptionPremise(crowi, meta, owner, repair.id);
     if (premise && !(ownerPending && ownerToken)) return stopped(false);
-    const canonical = await readCanonicalTarget(crowi, meta.evidence);
-    if (canonical.kind !== 'ok' || !canonical.policyId.equals(id(fixed.targetPolicyId)) || canonical.headRevision !== expected.targetRevision)
+    const target = await resolveRepairTarget(crowi, { pageId, path: meta.evidence.path, policyId: id(fixed.targetPolicyId) });
+    if (target.kind !== 'ok' || !target.policy._id.equals(id(fixed.targetPolicyId)) || target.policy.headRevision !== expected.targetRevision)
       return stopped(false);
+    if (expected.access === undefined && !(await mayApplyUnacknowledged(crowi, pageId, id(fixed.targetPolicyId)))) return stopped(false);
     // The gate: free, or the old owner's (kept while this maintenance run works); anyone else's is never taken.
     const gate = await readPointerOperationGate(crowi);
     let gateRecord: { epoch: number; holder: 'self' | 'owner' } | null = null;
@@ -1652,8 +1727,12 @@ async function adoptMarker(
             operationId: objectIdHex(repair.id),
             cause: 'recovery',
             causePageId: null,
-            revisions: new Map([[receipt.final.policyId, receipt.final.headRevision as LowercaseObjectIdHex]]),
             change,
+            ...(await ownTargetHistory(crowi, {
+              pageId,
+              change,
+              revisions: new Map([[receipt.final.policyId, receipt.final.headRevision as LowercaseObjectIdHex]]),
+            })),
           })
         : null;
       const released = await releaseMarkerWithHistory(crowi, {
