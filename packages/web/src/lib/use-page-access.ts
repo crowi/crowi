@@ -313,7 +313,6 @@ export function usePageAccessOperationProgress(operationId: string | null) {
 
 const NO_RECORDS: readonly RunningPageAccessOperation[] = [];
 
-/** The actor's running changes this browser remembers, from before a reload as well. */
 /** Call `onEnded` with the changes another tab saw end. */
 export function useChangesEndedElsewhere(onEnded: (ended: readonly RunningPageAccessOperation[]) => void): void {
   const latest = useRef(onEnded);
@@ -323,6 +322,7 @@ export function useChangesEndedElsewhere(onEnded: (ended: readonly RunningPageAc
   useEffect(() => subscribeRemovedElsewhere((removed) => latest.current(removed)), []);
 }
 
+/** The actor's running changes this browser remembers, from before a reload as well. */
 export function useRunningPageAccessOperations(actorId: string | null): readonly RunningPageAccessOperation[] {
   const all = useSyncExternalStore(subscribeRunningPageAccessOperations, readRunningPageAccessOperations, () => NO_RECORDS);
   return actorId ? all.filter((record) => record.actorId === actorId) : NO_RECORDS;
