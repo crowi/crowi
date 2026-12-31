@@ -25,7 +25,8 @@ import {
 import { IMPACT_DEADLINE_MS, IMPACT_EVIDENCE_BYTES, IMPACT_LIMITS, IMPACT_QUERY_MAX_TIME_MS, linkShareOf } from './access-change-impact';
 import { authorizeStructuralPolicy, type RegionMember, type StructuralTarget } from './anchor-resolver';
 import { composeStored } from './default-overlay';
-import { POINTER_OPERATION_COMMANDS, readIntentBindings, readPointerOperationIntent } from './pointer-operation';
+import { POINTER_OPERATION_COMMANDS } from './pointer-commands';
+import { readIntentBindings, readPointerOperationIntent } from './pointer-operation';
 import { policyPointerChange } from './policy-history-sides';
 
 export const LINK_CLAIM_CONFIRMATION_LIMITS = {

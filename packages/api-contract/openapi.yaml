@@ -39023,6 +39023,11 @@ paths:
           required: true
           name: idempotency-key
           in: header
+        - schema:
+            type: string
+          required: false
+          name: prefer
+          in: header
       requestBody:
         required: true
         content:
@@ -39156,28 +39161,48 @@ paths:
                   - policyRevision
         '202':
           description: >-
-            Accepted and not finished yet; resend with the same key to learn how
-            it ended
+            Accepted and not finished yet: `AUTHORIZATION_INVALIDATION_PENDING`
+            (resend with the same key to learn how it ended) or, only with
+            `Prefer: respond-async`, `AUTHORIZATION_OPERATION_RUNNING` (read the
+            operation progress)
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  operationId:
-                    type: string
-                    pattern: ^[0-9a-f]{24}$
-                  outcome:
-                    type: string
-                    enum:
-                      - pending
-                  code:
-                    type: string
-                    enum:
-                      - AUTHORIZATION_INVALIDATION_PENDING
-                required:
-                  - operationId
-                  - outcome
-                  - code
+                anyOf:
+                  - type: object
+                    properties:
+                      operationId:
+                        type: string
+                        pattern: ^[0-9a-f]{24}$
+                      outcome:
+                        type: string
+                        enum:
+                          - pending
+                      code:
+                        type: string
+                        enum:
+                          - AUTHORIZATION_INVALIDATION_PENDING
+                    required:
+                      - operationId
+                      - outcome
+                      - code
+                  - type: object
+                    properties:
+                      operationId:
+                        type: string
+                        pattern: ^[0-9a-f]{24}$
+                      outcome:
+                        type: string
+                        enum:
+                          - running
+                      code:
+                        type: string
+                        enum:
+                          - AUTHORIZATION_OPERATION_RUNNING
+                    required:
+                      - operationId
+                      - outcome
+                      - code
         '400':
           description: >-
             VALIDATION_ERROR (request shape, idempotency key, binding index /
@@ -39636,6 +39661,11 @@ paths:
           required: true
           name: idempotency-key
           in: header
+        - schema:
+            type: string
+          required: false
+          name: prefer
+          in: header
       requestBody:
         required: true
         content:
@@ -39713,28 +39743,48 @@ paths:
                   - policyRevision
         '202':
           description: >-
-            Accepted and not finished yet; resend with the same key to learn how
-            it ended
+            Accepted and not finished yet: `AUTHORIZATION_INVALIDATION_PENDING`
+            (resend with the same key to learn how it ended) or, only with
+            `Prefer: respond-async`, `AUTHORIZATION_OPERATION_RUNNING` (read the
+            operation progress)
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  operationId:
-                    type: string
-                    pattern: ^[0-9a-f]{24}$
-                  outcome:
-                    type: string
-                    enum:
-                      - pending
-                  code:
-                    type: string
-                    enum:
-                      - AUTHORIZATION_INVALIDATION_PENDING
-                required:
-                  - operationId
-                  - outcome
-                  - code
+                anyOf:
+                  - type: object
+                    properties:
+                      operationId:
+                        type: string
+                        pattern: ^[0-9a-f]{24}$
+                      outcome:
+                        type: string
+                        enum:
+                          - pending
+                      code:
+                        type: string
+                        enum:
+                          - AUTHORIZATION_INVALIDATION_PENDING
+                    required:
+                      - operationId
+                      - outcome
+                      - code
+                  - type: object
+                    properties:
+                      operationId:
+                        type: string
+                        pattern: ^[0-9a-f]{24}$
+                      outcome:
+                        type: string
+                        enum:
+                          - running
+                      code:
+                        type: string
+                        enum:
+                          - AUTHORIZATION_OPERATION_RUNNING
+                    required:
+                      - operationId
+                      - outcome
+                      - code
         '400':
           description: >-
             VALIDATION_ERROR (request shape, idempotency key, binding index /
@@ -41049,6 +41099,456 @@ paths:
                       - error
         '409':
           description: POLICY_MODEL_REQUIRED / POLICY_REVISION_STALE
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - VALIDATION_ERROR
+                          - NOT_FOUND
+                          - ROLE_NAME_TAKEN
+                          - ROLE_LIMIT_EXCEEDED
+                          - ROLE_IDENTITY_STALE
+                          - ROLE_PROTECTED
+                          - ROLE_INACTIVE
+                          - ROLE_IN_USE
+                          - ROLE_IMPLICIT
+                          - ACTOR_GENERATION_STALE
+                          - NOT_A_MEMBER
+                          - ALREADY_A_MEMBER
+                          - DESTRUCTIVE_CONFIRMATION_REQUIRED
+                          - POLICY_REVISION_STALE
+                          - POLICY_SNAPSHOT_CONFLICT
+                          - POLICY_SNAPSHOT_INVALID
+                          - POLICY_UNUSABLE
+                          - POLICY_SCOPE_MISMATCH
+                          - AUTHORIZATION_OPERATION_IN_PROGRESS
+                          - IDEMPOTENCY_KEY_CONFLICT
+                          - EXTERNAL_KEY_STALE
+                          - EXTERNAL_KEY_TAKEN
+                          - ROLE_OWNED
+                          - ROLE_OWNERSHIP_CONFLICT
+                          - EXTERNAL_KEY_OWNER_CONFLICT
+                          - MAPPING_CONFIRMATION_REQUIRED
+                          - MAPPING_CONFIRMATION_STALE
+                          - CONFLICT
+                          - POLICY_MODEL_REQUIRED
+                          - ROOT_PAGE_FOLLOWS_DEFAULT
+                      message:
+                        type: string
+                      operationId:
+                        type: string
+                      retryAt:
+                        type: string
+                      details:
+                        anyOf:
+                          - type: object
+                            properties:
+                              reason:
+                                type: string
+                                enum:
+                                  - link-claims-retired
+                              digest:
+                                type: string
+                                pattern: ^[0-9a-f]{64}$
+                              linkClaimantCount:
+                                type:
+                                  - integer
+                                  - 'null'
+                                minimum: 0
+                              linkShareRevoked:
+                                type:
+                                  - boolean
+                                  - 'null'
+                            required:
+                              - reason
+                              - digest
+                              - linkClaimantCount
+                              - linkShareRevoked
+                          - type: object
+                            properties:
+                              policies:
+                                type: array
+                                items:
+                                  type: object
+                                  properties:
+                                    policyId:
+                                      type: string
+                                    anchorPageId:
+                                      type:
+                                        - string
+                                        - 'null'
+                                    level:
+                                      type: string
+                                  required:
+                                    - policyId
+                                    - anchorPageId
+                              members:
+                                type: boolean
+                              digest:
+                                type: string
+                              reason:
+                                type: string
+                              integrityCode:
+                                type: string
+                              roleId:
+                                type: string
+                              userId:
+                                type: string
+                              scope:
+                                type: string
+                              bindingErrors:
+                                type: array
+                                items:
+                                  type: object
+                                  properties:
+                                    index:
+                                      type: integer
+                                    code:
+                                      type: string
+                                  required:
+                                    - index
+                                    - code
+                              provider:
+                                type: string
+                              providers:
+                                type: array
+                                items:
+                                  type: string
+                              memberCount:
+                                type: integer
+                              managesPolicy:
+                                type: boolean
+                              fieldErrors:
+                                type: object
+                                additionalProperties:
+                                  type: array
+                                  items:
+                                    type: string
+                              formErrors:
+                                type: array
+                                items:
+                                  type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+  /pages/access-operations/{operationId}:
+    get:
+      tags:
+        - page.access
+      security:
+        - bearerAuth: []
+      summary: >-
+        The progress of one of the caller's own page policy changes (Web session
+        only)
+      parameters:
+        - schema:
+            type: string
+            pattern: ^[0-9a-f]{24}$
+          required: true
+          name: operationId
+          in: path
+      responses:
+        '200':
+          description: Where the change stands
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  operationId:
+                    type: string
+                    pattern: ^[0-9a-f]{24}$
+                  state:
+                    type: string
+                    enum:
+                      - running
+                      - waiting
+                      - needs-recovery
+                      - applied
+                      - applied-then-superseded
+                      - failed
+                  stage:
+                    type:
+                      - string
+                      - 'null'
+                    enum:
+                      - preparing
+                      - writing
+                      - releasing
+                      - finishing
+                      - null
+                  done:
+                    type:
+                      - integer
+                      - 'null'
+                  total:
+                    type:
+                      - integer
+                      - 'null'
+                  code:
+                    type:
+                      - string
+                      - 'null'
+                required:
+                  - operationId
+                  - state
+                  - stage
+                  - done
+                  - total
+                  - code
+        '400':
+          description: VALIDATION_ERROR (operation id)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - VALIDATION_ERROR
+                          - NOT_FOUND
+                          - ROLE_NAME_TAKEN
+                          - ROLE_LIMIT_EXCEEDED
+                          - ROLE_IDENTITY_STALE
+                          - ROLE_PROTECTED
+                          - ROLE_INACTIVE
+                          - ROLE_IN_USE
+                          - ROLE_IMPLICIT
+                          - ACTOR_GENERATION_STALE
+                          - NOT_A_MEMBER
+                          - ALREADY_A_MEMBER
+                          - DESTRUCTIVE_CONFIRMATION_REQUIRED
+                          - POLICY_REVISION_STALE
+                          - POLICY_SNAPSHOT_CONFLICT
+                          - POLICY_SNAPSHOT_INVALID
+                          - POLICY_UNUSABLE
+                          - POLICY_SCOPE_MISMATCH
+                          - AUTHORIZATION_OPERATION_IN_PROGRESS
+                          - IDEMPOTENCY_KEY_CONFLICT
+                          - EXTERNAL_KEY_STALE
+                          - EXTERNAL_KEY_TAKEN
+                          - ROLE_OWNED
+                          - ROLE_OWNERSHIP_CONFLICT
+                          - EXTERNAL_KEY_OWNER_CONFLICT
+                          - MAPPING_CONFIRMATION_REQUIRED
+                          - MAPPING_CONFIRMATION_STALE
+                          - CONFLICT
+                          - POLICY_MODEL_REQUIRED
+                          - ROOT_PAGE_FOLLOWS_DEFAULT
+                      message:
+                        type: string
+                      operationId:
+                        type: string
+                      retryAt:
+                        type: string
+                      details:
+                        anyOf:
+                          - type: object
+                            properties:
+                              reason:
+                                type: string
+                                enum:
+                                  - link-claims-retired
+                              digest:
+                                type: string
+                                pattern: ^[0-9a-f]{64}$
+                              linkClaimantCount:
+                                type:
+                                  - integer
+                                  - 'null'
+                                minimum: 0
+                              linkShareRevoked:
+                                type:
+                                  - boolean
+                                  - 'null'
+                            required:
+                              - reason
+                              - digest
+                              - linkClaimantCount
+                              - linkShareRevoked
+                          - type: object
+                            properties:
+                              policies:
+                                type: array
+                                items:
+                                  type: object
+                                  properties:
+                                    policyId:
+                                      type: string
+                                    anchorPageId:
+                                      type:
+                                        - string
+                                        - 'null'
+                                    level:
+                                      type: string
+                                  required:
+                                    - policyId
+                                    - anchorPageId
+                              members:
+                                type: boolean
+                              digest:
+                                type: string
+                              reason:
+                                type: string
+                              integrityCode:
+                                type: string
+                              roleId:
+                                type: string
+                              userId:
+                                type: string
+                              scope:
+                                type: string
+                              bindingErrors:
+                                type: array
+                                items:
+                                  type: object
+                                  properties:
+                                    index:
+                                      type: integer
+                                    code:
+                                      type: string
+                                  required:
+                                    - index
+                                    - code
+                              provider:
+                                type: string
+                              providers:
+                                type: array
+                                items:
+                                  type: string
+                              memberCount:
+                                type: integer
+                              managesPolicy:
+                                type: boolean
+                              fieldErrors:
+                                type: object
+                                additionalProperties:
+                                  type: array
+                                  items:
+                                    type: string
+                              formErrors:
+                                type: array
+                                items:
+                                  type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: >-
+            WEB_APPROVAL_REQUIRED (any OAuth / PAT credential) /
+            INSUFFICIENT_SCOPE
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - WEB_APPROVAL_REQUIRED
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - INSUFFICIENT_SCOPE
+                          message:
+                            type: string
+                          details:
+                            type: object
+                            properties:
+                              requiredScope:
+                                type: string
+                            required:
+                              - requiredScope
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+        '404':
+          description: >-
+            NOT_FOUND: an unknown operation, one of another user, or one that is
+            not a page policy change
           content:
             application/json:
               schema:
@@ -64342,6 +64842,11 @@ paths:
           required: true
           name: planId
           in: path
+        - schema:
+            type: string
+          required: false
+          name: prefer
+          in: header
       requestBody:
         required: true
         content:
@@ -68983,6 +69488,11 @@ paths:
           required: true
           name: planId
           in: path
+        - schema:
+            type: string
+          required: false
+          name: prefer
+          in: header
       requestBody:
         required: false
         content:

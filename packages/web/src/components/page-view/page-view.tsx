@@ -22,7 +22,7 @@ import { isStalePageRevision } from '@/lib/page-revision';
 import { useAppInfo } from '@/lib/use-app-info';
 import { useAuth } from '@/lib/use-auth';
 import { usePage } from '@/lib/use-page';
-import { usePageAccessSummary } from '@/lib/use-page-access';
+import { invalidateAfterPageAccessChange, useChangesEndedElsewhere, usePageAccessSummary, useRunningPageAccessOperations } from '@/lib/use-page-access';
 import { useCanEditPageBodyInWeb } from '@/lib/use-page-level-gate';
 import { usePageChildren } from '@/lib/use-page-children';
 import { commentKeys } from '@/lib/use-page-comments';
@@ -185,6 +185,7 @@ export function PageView({ path, revisionId }: PageViewProps) {
   // (a removal in progress hides it), by the id they were sent for — the path only finds them.
   const actorId = user?.id ?? null;
   const accessStore = getPageAccessOperationStore(queryClient);
+  const runningAccessOperations = useRunningPageAccessOperations(actorId);
   useSyncExternalStore(accessStore.subscribe, accessStore.getSnapshot, accessStore.getSnapshot);
   const [knownPage, setKnownPage] = useState<{ actorId: string; path: string; pageId: string } | null>(null);
   if (page && actorId && !isDeleted && (knownPage?.actorId !== actorId || knownPage.path !== path || knownPage.pageId !== page._id)) {
@@ -195,9 +196,17 @@ export function PageView({ path, revisionId }: PageViewProps) {
         ...new Set([
           ...(knownPage && knownPage.actorId === actorId && knownPage.path === path ? [knownPage.pageId] : []),
           ...accessStore.heldAtPath(actorId, path).map((entry) => entry.pageId),
+          // Changes remembered from before a reload, while their Page still reads as not found.
+          ...runningAccessOperations.filter((record) => record.pagePath === path).map((record) => record.pageId),
         ]),
       ]
     : [];
+  // A change running for this path hides its Page, which is not the same as there being none.
+  const changeRunningHere =
+    actorId !== null &&
+    (runningAccessOperations.some((record) => record.pagePath === path) ||
+      accessStore.heldAtPath(actorId, path).some((entry) => entry.outcome?.kind === 'running' || entry.outcome?.kind === 'in-progress'));
+  useChangesEndedElsewhere(() => invalidateAfterPageAccessChange(queryClient));
   const [bannerState, dispatchBanner] = useReducer(reduceLiveSyncBanner, initialLiveSyncBannerState);
   // Mirrors `bannerState` synchronously (dispatch alone is not enough — a
   // reconcile flight awaits the head-GET and must re-check the CURRENT
@@ -713,26 +722,28 @@ export function PageView({ path, revisionId }: PageViewProps) {
   if (notFound) {
     return (
       <NotFoundCard
-        title={m['page.not_found_title']()}
+        title={changeRunningHere ? m['page.access_change_title']() : m['page.not_found_title']()}
         icon={FilePlus2}
         iconClassName="text-primary"
         description={
           <>
             <code className="bg-muted px-2 py-0.5 rounded">{path}</code>
-            <span className="ml-1">{m['page.not_found_description']()}</span>
+            <span className="ml-1">{changeRunningHere ? m['page.access_change_description']() : m['page.not_found_description']()}</span>
           </>
         }
-        body={m['page.not_found_body']()}
+        body={changeRunningHere ? undefined : m['page.not_found_body']()}
         actions={
           <div className="space-y-3">
             {recoverablePageIds.map((pageId) => (
               <PageAccessOperationRecovery key={pageId} actorId={actorId} pageId={pageId} />
             ))}
             <div className="flex gap-2">
-              <Button variant="default" onClick={() => router.push(`/_edit?path=${encodeURIComponent(path)}`)}>
-                <FilePlus2 className="h-4 w-4 mr-2" />
-                {m['page.create_page']()}
-              </Button>
+              {!changeRunningHere && (
+                <Button variant="default" onClick={() => router.push(`/_edit?path=${encodeURIComponent(path)}`)}>
+                  <FilePlus2 className="h-4 w-4 mr-2" />
+                  {m['page.create_page']()}
+                </Button>
+              )}
               <Button variant="outline" onClick={() => router.back()}>
                 {m['common.go_back']()}
               </Button>

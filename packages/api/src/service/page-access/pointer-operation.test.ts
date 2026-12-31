@@ -30,6 +30,7 @@ import * as impactModule from './access-change-impact';
 import * as restoreModule from './access-change-restore';
 import { acquireImpactEvaluationSlot } from './access-change-impact';
 import * as anchorOps from './anchor-ops';
+import * as anchorResolver from './anchor-resolver';
 import * as pointerOperations from './pointer-operation';
 import { adminUser, approvalBody, approve, okOf, plans, principal, propose, reload, replace, review } from 'src/test/access-change-plan-helpers';
 import * as searchIndexModule from 'src/util/page-search-index';
@@ -192,6 +193,28 @@ describe('pointer operations (O)', () => {
         kind: 'scope-changed',
         pageId: creationId,
       });
+    });
+  });
+
+  describe('the marked count of a change', () => {
+    it('is recorded once the structural re-check passed, and never for a change it refused', async () => {
+      const anchor = await pageUnder(root, { path: '/mc', creator: alice._id });
+      await pageUnder(root, { path: '/mc/a' });
+      const resolve = anchorResolver.authorizeStructuralPolicy;
+      // Only the re-check over what was marked names the Pages' legacy visibility; it refuses here.
+      const decide = jest
+        .spyOn(anchorResolver, 'authorizeStructuralPolicy')
+        .mockImplementation(async (...args) =>
+          args[1].targets.some((target) => 'legacy' in target) ? { kind: 'deny', decision: 'deny-forbidden' } : resolve(...args),
+        );
+
+      expect(await install(alice._id, anchor)).toMatchObject({ outcome: 'failed', code: 'structural-forbidden' });
+      expect((await collectionOf('authorizationoperations').findOne({}))?.progress?.markedCount).toBeUndefined();
+
+      decide.mockRestore();
+      await clearCollections('authorizationoperations');
+      expect(await install(alice._id, anchor)).toMatchObject({ outcome: 'applied' });
+      expect((await collectionOf('authorizationoperations').findOne({}))?.progress?.markedCount).toBe(2);
     });
   });
 

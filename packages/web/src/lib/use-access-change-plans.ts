@@ -236,7 +236,8 @@ export function useAccessChangePlanRunner(input: { actorId: string | null; planI
       const route = apiClient['access-change-plans'][':planId'][vars.op];
       const param = { param: { planId: vars.scope.planId } };
       try {
-        const response = await route.$post({ ...param, json: vars.body as never });
+        // A long execution answers with the running plan before it has finished.
+        const response = await route.$post({ ...param, header: { prefer: 'respond-async' }, json: vars.body as never });
         return await readAccessChangePlanOutcome(response);
       } catch {
         return { kind: 'unknown', reason: 'transport' };
