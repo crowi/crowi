@@ -313,6 +313,23 @@ export async function enterJointTransition(
   context: JointPageWriteContext,
   input: { final: JointTransitionFinal; advanceEpoch: boolean },
 ): Promise<'written' | 'zero-match'> {
+  const write = jointEnterWrite(context, input);
+  return (await writeEnter(crowi, write.filter, write.update)) ? 'written' : 'zero-match';
+}
+
+/** {@link enterJointTransition} for many Pages in one `bulkWrite`; a match count short of `items` is judged by the caller. */
+export function enterJointTransitionsBatch(
+  crowi: Crowi,
+  items: readonly { context: JointPageWriteContext; final: JointTransitionFinal }[],
+  input: { advanceEpoch: boolean },
+) {
+  return enterWriter.bulkUpdateOne(
+    crowi,
+    items.map(({ context, final }) => jointEnterWrite(context, { final, advanceEpoch: input.advanceEpoch })),
+  );
+}
+
+function jointEnterWrite(context: JointPageWriteContext, input: { final: JointTransitionFinal; advanceEpoch: boolean }) {
   assertJointPageWriteContext(context);
   const source = context.source;
   const filter: Record<string, unknown> = {
@@ -326,7 +343,23 @@ export async function enterJointTransition(
   if ('effectiveAccessPolicyId' in input.final) set.effectiveAccessPolicyId = input.final.effectiveAccessPolicyId ?? null;
   if ('authorizationPath' in input.final) set.authorizationPath = input.final.authorizationPath ?? null;
   if (input.advanceEpoch) set.collabLifecycleVersion = (nullOrValue(source.collabLifecycleVersion) ?? 0) + 1;
-  return (await writeEnter(crowi, filter, { $set: set })) ? 'written' : 'zero-match';
+  return { filter, update: { $set: set } };
+}
+
+/** What the release of a joint move pins: the parent's marker at N + 1 and the Page at its final. */
+export function jointExitRelease(context: JointPageWriteContext, final: JointTransitionFinal) {
+  assertJointPageWriteContext(context);
+  const expected: Record<string, unknown> = { path: final.path, redirectTo: null };
+  if ('effectiveAccessPolicyId' in final) expected.effectiveAccessPolicyId = final.effectiveAccessPolicyId ?? null;
+  return {
+    marker: {
+      'accessPolicyTransition.operationId': context.marker.operationId,
+      'accessPolicyTransition.fence': context.marker.fence,
+      'accessPolicyTransition.kind': context.marker.kind,
+      accessGeneration: context.marker.generation,
+    },
+    expected,
+  };
 }
 
 /**
@@ -345,20 +378,13 @@ export async function exitJointTransition(
     event: TransitionEvent | null;
   },
 ): Promise<PageEventCommandOutcome> {
-  assertJointPageWriteContext(context);
-  const expected: Record<string, unknown> = { path: input.final.path, redirectTo: null };
-  if ('effectiveAccessPolicyId' in input.final) expected.effectiveAccessPolicyId = input.final.effectiveAccessPolicyId ?? null;
+  const { marker, expected } = jointExitRelease(context, input.final);
   return runPageEventCommand(crowi, {
     pageId: context.pageId,
     actor: input.actor,
     source: input.source,
     operationId: input.eventOperationId,
-    marker: {
-      'accessPolicyTransition.operationId': context.marker.operationId,
-      'accessPolicyTransition.fence': context.marker.fence,
-      'accessPolicyTransition.kind': context.marker.kind,
-      accessGeneration: context.marker.generation,
-    },
+    marker,
     clearMarker: true,
     plan: () => ({ decision: 'write', expected, set: {}, event: input.event }),
   });

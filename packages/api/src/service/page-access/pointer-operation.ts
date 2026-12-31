@@ -117,8 +117,8 @@ import {
 import {
   accessPolicyChangedEvent,
   accessPolicyFollowedEvent,
-  ownTargetHistory,
   createPolicySideReader,
+  ownTargetHistory,
   type PolicyRevisions,
   type PolicySideReader,
   pointerChangeOf,
@@ -133,9 +133,9 @@ import { resolveUserHomeOwner, transitionBlockerOf } from './user-home-access';
  * of the region (fencing prepared creations instead), re-checks the structural authorization of what it marked,
  * publishes the policy head it owns, writes the fixed final pointer to every marked Page, latches that, and closes
  * the domain — releasing the gate before the slower search and release work, so an unrelated topology can proceed.
- * An install or a removal then publishes the invalidation and, 100 Pages at a time, strictly reindexes each batch
- * and releases its markers; a re-point of one Page and an extension strictly reindex every Page, publish the
- * invalidation and then release the markers. The anchor's release carries its history entry, and the operation
+ * An install, a removal and an extension that batches then publish the invalidation and, 100 Pages at a time, strictly
+ * reindex each batch and release its markers; a re-point of one Page and any other extension strictly reindex every
+ * Page, publish the invalidation and then release the markers. The anchor's release carries its history entry, and the operation
  * finishes.
  *
  * Each step is idempotent and resumable from the operation's own progress; nothing here guesses a success or a
@@ -391,7 +391,8 @@ export interface HierarchyOperationExtension {
     member: { pageId: Types.ObjectId; marker: PageAccessTransition; final: PageTransitionFinal; evidence: PageVersionEvidence; renew: LeaseRenewer },
   ): Promise<'written' | 'already' | 'conflict' | 'pending' | 'lease-lost'>;
   settled(crowi: Crowi, operation: AuthorizationOperationDocument): Promise<boolean>;
-  beforeClear(crowi: Crowi, operation: AuthorizationOperationDocument): Promise<'ok' | 'pending'>;
+  /** `renew` is passed by a release that holds the lease; an extension that works long renews with it. */
+  beforeClear(crowi: Crowi, operation: AuthorizationOperationDocument, renew?: LeaseRenewer): Promise<'ok' | 'pending'>;
   /**
    * Release one Page this operation marked, at its final: its marker goes at N + 2, with whatever history entry the
    * Page carries, once a Page that follows another policy has lost its link claims. `sides` is the release pass's shared
@@ -412,6 +413,30 @@ export interface HierarchyOperationExtension {
   cleanup(crowi: Crowi, operation: AuthorizationOperationDocument): Promise<'done' | 'pending'>;
   /** The success result the operation terminates with. */
   result(operation: AuthorizationOperationDocument): Record<string, unknown>;
+  /**
+   * Handle a whole operation {@link PAGE_BATCH} Pages at a time: marking, writing and releasing then run as batches, and
+   * {@link release} stays for the maintenance paths that drive one Page.
+   */
+  readonly batch?: HierarchyBatchExtension;
+}
+
+export interface HierarchyBatchExtension {
+  handles(operation: AuthorizationOperationDocument): boolean;
+  /** The fixed finals of one unit of marked Pages by hex Page id; a Page whose final cannot be said is left out. */
+  finalsOf(crowi: Crowi, operation: AuthorizationOperationDocument, pages: readonly ExtensionMarkedPage[]): Promise<ReadonlyMap<string, PageTransitionFinal>>;
+  apply(
+    crowi: Crowi,
+    operation: AuthorizationOperationDocument,
+    members: readonly (ExtensionMarkedPage & { final: PageTransitionFinal })[],
+    renew: LeaseRenewer,
+  ): Promise<'written' | 'pending' | 'lease-lost' | { conflict: Types.ObjectId }>;
+  /** `deferred`: some Pages stay marked for a resume. */
+  release(
+    crowi: Crowi,
+    operation: AuthorizationOperationDocument,
+    pages: readonly (ExtensionMarkedPage & { final: PageTransitionFinal })[],
+    context: { renew: LeaseRenewer; sides: PolicySideReader },
+  ): Promise<{ kind: 'done'; deferred: boolean } | 'lease-lost' | { conflict: Types.ObjectId }>;
 }
 
 const extensions = new Map<string, HierarchyOperationExtension>();
@@ -531,7 +556,7 @@ async function loadMarkedPages(crowi: Crowi, operationId: Types.ObjectId): Promi
   return out;
 }
 
-const unitsOf = <T>(items: readonly T[]): T[][] =>
+export const unitsOf = <T>(items: readonly T[]): T[][] =>
   Array.from({ length: Math.ceil(items.length / PAGE_BATCH) }, (_, i) => items.slice(i * PAGE_BATCH, (i + 1) * PAGE_BATCH));
 
 /** The fixed final of a core member: the operation's target pointer and the member's own path as its authorization path. */
@@ -539,6 +564,26 @@ const coreFinal = (intent: PointerOperationIntent, path: string): PageTransition
   effectiveAccessPolicyId: intent.targetPolicyId,
   authorizationPath: path,
 });
+
+/** The fixed finals of marked Pages by hex id: the core rule, or the extension's own, read a unit at a time when it batches. */
+async function finalsFor(
+  crowi: Crowi,
+  operation: AuthorizationOperationDocument,
+  extension: HierarchyOperationExtension | null,
+  core: PointerOperationIntent | null,
+  pages: readonly MarkedPage[],
+): Promise<Map<string, PageTransitionFinal>> {
+  const finals = new Map<string, PageTransitionFinal>();
+  if (extension?.batch?.handles(operation)) {
+    for (const unit of unitsOf(pages)) for (const [id, final] of await extension.batch.finalsOf(crowi, operation, unit)) finals.set(id, final);
+    return finals;
+  }
+  for (const page of pages) {
+    const final = extension ? await extension.finalOf(crowi, operation, page) : coreFinal(core as PointerOperationIntent, page.evidence.path);
+    if (final) finals.set(objectIdHex(page.pageId), final);
+  }
+  return finals;
+}
 
 // ---------------------------------------------------------------------------------------------
 // Evidence
@@ -558,9 +603,10 @@ export const inspectPointerOperationEvidence: DurableIntentEvidenceInspector = a
     if (marked.length > 0) return { kind: 'prepared-only' };
     return progress.applyStarted === true ? { kind: 'indeterminate', code: 'corrupt-evidence' } : { kind: 'absent' };
   }
+  const kind = extension ? extension.markerKind : 'pointer';
+  const finals = await finalsFor(crowi, operation, extension, coreIntent, marked);
   for (const page of marked) {
-    const kind = extension ? extension.markerKind : 'pointer';
-    const final = extension ? await extension.finalOf(crowi, operation, page) : coreFinal(coreIntent as PointerOperationIntent, page.evidence.path);
+    const final = finals.get(objectIdHex(page.pageId));
     if (!final || classifyMarkedPage(page.evidence, page.marker, kind, final) !== 'final') return { kind: 'indeterminate', code: 'corrupt-evidence' };
   }
   return { kind: 'applied-current' };
@@ -598,8 +644,9 @@ interface Execution {
   renew: LeaseRenewer;
 }
 
-/** An install or removal processes its region a batch at a time; an extension and a one-Page re-point go Page by Page. */
-const isBatched = (exec: Execution): boolean => !exec.intent.extension && exec.intent.mode !== 'repoint-one';
+/** An install or removal, and an extension that asks for it, go a batch at a time; anything else goes Page by Page. */
+const isBatched = (exec: Execution): boolean =>
+  exec.intent.extension ? exec.intent.extension.batch?.handles(exec.handle.operation) === true : exec.intent.mode !== 'repoint-one';
 
 const markerKindOf = (exec: Execution): PageTransitionKind => (exec.intent.extension ? exec.intent.extension.markerKind : 'pointer');
 
@@ -690,14 +737,14 @@ async function abandonMarkerBatches(exec: Execution, code: string, details?: { d
     const marked = await loadMarkedPages(handle.crowi, handle.id);
     if (marked.length === 0) {
       // An unreadable Page is left out of `marked`, and the gate must not be handed back over its marker.
-      const stranded = givesUpWhenBlocked(exec) ? await findMarkedPageId(exec) : null;
+      const stranded = givesUpWhenBlocked(exec) || intent.extension ? await findMarkedPageId(exec) : null;
       return stranded ? stopForRecovery(exec, 'marker-source-mismatch', stranded) : failBeforeMarkers(exec, code, details);
     }
     if (pass > REGION_PASSES) return stop('pending');
     for (const unit of unitsOf(marked)) {
       const cleared = await clearPageAccessTransitionsBatch(handle.crowi, {
         operationId: handle.id,
-        kind: 'pointer',
+        kind: markerKindOf(exec),
         targetDigest: intent.transition.targetDigest,
         mode: 'never-applied',
         pages: unit,
@@ -716,7 +763,7 @@ async function abandonMarkerBatches(exec: Execution, code: string, details?: { d
  * that repair's to judge.
  */
 const givesUpWhenBlocked = (exec: Execution): boolean =>
-  isBatched(exec) && exec.handle.progress.applyStarted !== true && readRepairCorrelation(exec.handle.operation) === null;
+  !exec.intent.extension && isBatched(exec) && exec.handle.progress.applyStarted !== true && readRepairCorrelation(exec.handle.operation) === null;
 
 /** Refuse before the writes began. A resumed operation can find markers already placed, which this takes off too. */
 const refuseUnapplied = (exec: Execution, code: string, details?: { digest?: string; reason?: string }): Promise<Step> =>
@@ -960,7 +1007,7 @@ async function markBatch(exec: Execution, members: readonly RegionMember[]): Pro
     if (segment.length === 0) return null;
     const set = await setPageAccessTransitionsBatch(handle.crowi, {
       operationId: handle.id,
-      kind: 'pointer',
+      kind: markerKindOf(exec),
       targetDigest: intent.transition.targetDigest,
       pageIds: segment,
       renew: exec.renew,
@@ -985,7 +1032,8 @@ async function markBatch(exec: Execution, members: readonly RegionMember[]): Pro
     }
   };
   for (const member of members) {
-    if (member.kind === 'page' && !member.effectiveAccessPolicyId) {
+    // An extension hands its members over without a pointer.
+    if (!intent.extension && member.kind === 'page' && !member.effectiveAccessPolicyId) {
       return (
         (await flush()) ??
         (givesUpWhenBlocked(exec) ? await giveUpRegion(exec, 'region-unusable', member._id) : await stopForRecovery(exec, 'region-pointer-missing', member._id))
@@ -1057,9 +1105,11 @@ async function markRegion(exec: Execution): Promise<Step> {
     let after: Types.ObjectId | null = null;
     for (;;) {
       const batch = await scanMembers(exec, after);
-      const marked = await (isBatched(exec) ? markBatch(exec, batch.members) : markEach(exec, batch.members));
-      if (marked.kind === 'stop') return marked;
-      placed += marked.placed;
+      for (const members of isBatched(exec) ? unitsOf(batch.members) : [batch.members]) {
+        const marked = await (isBatched(exec) ? markBatch(exec, members) : markEach(exec, members));
+        if (marked.kind === 'stop') return marked;
+        placed += marked.placed;
+      }
       if (!batch.next) break;
       after = batch.next;
     }
@@ -1216,6 +1266,32 @@ async function applyFinalBatches(exec: Execution): Promise<Step> {
   return CONTINUE;
 }
 
+/** {@link applyFinalBatches} for an extension that batches: each unit is written through its own `apply`. */
+async function applyExtensionBatches(exec: Execution): Promise<Step> {
+  const { handle, intent } = exec;
+  const batch = intent.extension?.batch as HierarchyBatchExtension;
+  const kind = markerKindOf(exec);
+  for (const unit of unitsOf(await loadMarkedPages(handle.crowi, handle.id))) {
+    for (const page of unit) {
+      if (!markerFenceMatches(page.marker, { kind, targetDigest: intent.transition.targetDigest, pageId: page.pageId }))
+        return stopForRecovery(exec, 'marker-conflict', page.pageId);
+    }
+    const finals = await batch.finalsOf(handle.crowi, handle.operation, unit);
+    const members: (MarkedPage & { final: PageTransitionFinal })[] = [];
+    for (const page of unit) {
+      const final = finals.get(objectIdHex(page.pageId));
+      if (!final) return stopForRecovery(exec, 'marker-final-unknown', page.pageId);
+      members.push({ ...page, final });
+    }
+    if (exec.permit) consumeFreshStartPermit(exec.permit);
+    const applied = await batch.apply(handle.crowi, handle.operation, members, exec.renew);
+    if (applied === 'lease-lost') return stop('lease-lost');
+    if (applied === 'pending') return stop('pending');
+    if (typeof applied === 'object') return stopForRecovery(exec, 'marker-source-mismatch', applied.conflict);
+  }
+  return CONTINUE;
+}
+
 /** {@link applyFinalBatches}, one Page at a time: an extension writes through its own `apply`. */
 async function applyFinalEach(exec: Execution): Promise<Step> {
   const { handle, intent } = exec;
@@ -1260,11 +1336,14 @@ async function applyFinalEach(exec: Execution): Promise<Step> {
 async function applyFinals(exec: Execution): Promise<Step> {
   const { handle } = exec;
   const kind = markerKindOf(exec);
-  const written = await (isBatched(exec) ? applyFinalBatches(exec) : applyFinalEach(exec));
+  const batched = exec.intent.extension ? applyExtensionBatches : applyFinalBatches;
+  const written = await (isBatched(exec) ? batched(exec) : applyFinalEach(exec));
   if (written.kind === 'stop') return written;
   // The latch: every marked Page holds its final; only then may anything after it run.
-  for (const page of await loadMarkedPages(handle.crowi, handle.id)) {
-    const final = await finalOf(exec, page);
+  const marked = await loadMarkedPages(handle.crowi, handle.id);
+  const finals = await finalsFor(handle.crowi, handle.operation, exec.intent.extension, exec.intent.extension ? null : exec.intent, marked);
+  for (const page of marked) {
+    const final = finals.get(objectIdHex(page.pageId));
     if (!final || classifyMarkedPage(page.evidence, page.marker, kind, final) !== 'final') return stopForRecovery(exec, 'marker-value-diverged', page.pageId);
   }
   const recorded = await advanceOperationProgress(handle, { firstDurableStep: true, domainApplied: true });
@@ -1436,7 +1515,7 @@ export async function retirePolicyChangedLinkClaims(
 }
 
 /** {@link retirePolicyChangedLinkClaims} for many Pages: the hex ids of the ones that keep their marker. */
-async function retireClaimsBeforeRelease(
+export async function retireClaimsBeforeRelease(
   crowi: Crowi,
   input: { pageIds: readonly Types.ObjectId[]; actorId: Types.ObjectId; renew?: LeaseRenewer },
 ): Promise<ReadonlySet<string>> {
@@ -1465,7 +1544,7 @@ const retiresLinkClaims = (
 ): boolean => !!change && (intent.mode === 'repoint-one' || intent.linkClaimRetirement === 'policy-changed') && readRequestAuthority(crowi).mode === 'model';
 
 /** The marker a release pins, at the generation the install left. */
-const releaseMarkerPin = (operationId: Types.ObjectId, marker: PageAccessTransition, kind: PageTransitionKind) => ({
+export const releaseMarkerPin = (operationId: Types.ObjectId, marker: PageAccessTransition, kind: PageTransitionKind) => ({
   'accessPolicyTransition.operationId': operationId,
   'accessPolicyTransition.fence': marker.fence,
   'accessPolicyTransition.kind': kind,
@@ -1589,37 +1668,124 @@ async function recordRestoreReceipt(exec: Execution): Promise<'recorded' | 'leas
 }
 
 /**
- * The strict reindex of one batch, at most {@link PAGE_SEARCH_CONCURRENCY} at once. After a failure no new one
- * starts; the ones in flight finish, and only the Pages that were indexed are answered.
+ * `fn` over `items`, at most {@link PAGE_SEARCH_CONCURRENCY} at once, renewing the lease before each. After a failure, a
+ * lost lease or a throw no new one starts; the ones in flight finish before the outcome, or the first error, comes back.
  */
-async function reindexBatch(
-  exec: Execution,
-  pages: readonly MarkedPage[],
-): Promise<{ indexed: MarkedPage[]; failure: { pageId: string; reason: SearchIndexFailureReason } | null; leaseLost: boolean }> {
-  let failure: { pageId: string; reason: SearchIndexFailureReason } | null = null;
+export async function mapHalting<T, F>(
+  items: readonly T[],
+  renew: LeaseRenewer,
+  fn: (item: T) => Promise<F | null>,
+): Promise<{ done: T[]; failure: F | null; leaseLost: boolean }> {
+  let failure: F | null = null;
   let leaseLost = false;
   let thrown: { error: unknown } | null = null;
   const halted = () => failure !== null || leaseLost || thrown !== null;
-  const results = await mapWithConcurrency(pages, PAGE_SEARCH_CONCURRENCY, async (page) => {
+  const results = await mapWithConcurrency(items, PAGE_SEARCH_CONCURRENCY, async (item) => {
     try {
       if (halted()) return false;
-      if ((await exec.renew()) === 'lease-lost') leaseLost = true;
+      if ((await renew()) === 'lease-lost') leaseLost = true;
       if (halted()) return false;
-      const pageId = objectIdHex(page.pageId);
-      const result = await indexPageInSearchByIdStrict(exec.handle.crowi, pageId);
-      if (result.ok) return true;
-      failure ??= { pageId, reason: result.reason };
+      const failed = await fn(item);
+      if (failed === null) return true;
+      failure ??= failed;
     } catch (error) {
       thrown ??= { error };
     }
     return false;
   });
   if (thrown) throw (thrown as { error: unknown }).error;
-  return { indexed: pages.filter((_, i) => results[i]), failure, leaseLost };
+  return { done: items.filter((_, i) => results[i]), failure, leaseLost };
+}
+
+/** The strict reindex of one batch: only the Pages that were indexed are answered. */
+async function reindexBatch(
+  exec: Execution,
+  pages: readonly MarkedPage[],
+): Promise<{ indexed: MarkedPage[]; failure: { pageId: string; reason: SearchIndexFailureReason } | null; leaseLost: boolean }> {
+  const { done, failure, leaseLost } = await mapHalting(pages, exec.renew, async (page) => {
+    const pageId = objectIdHex(page.pageId);
+    const result = await indexPageInSearchByIdStrict(exec.handle.crowi, pageId);
+    return result.ok ? null : { pageId, reason: result.reason };
+  });
+  return { indexed: done, failure, leaseLost };
 }
 
 /** One Page of a batch release: its marker, the final it holds, and the history entry it takes if its pointer moved. */
 type BatchRelease = MarkedPage & { final: PageTransitionFinal; history: MarkerReleaseEventItem | null };
+
+export type MarkerReleaseItem = {
+  pageId: Types.ObjectId;
+  marker: PageAccessTransition;
+  final: PageTransitionFinal;
+  history: MarkerReleaseEventItem | null;
+};
+
+/**
+ * Release a unit of marked Pages at their finals: a plain clear for a Page without a history entry, one write with
+ * its entry for any other, each resent for those that did not match. `pending` stays marked; `mismatched` can never
+ * match; `abandoned` is a write that threw twice. The staged entries are left for the caller to materialize.
+ */
+export async function sendMarkerReleases<T extends MarkerReleaseItem>(
+  crowi: Crowi,
+  input: {
+    operationId: Types.ObjectId;
+    kind: PageTransitionKind;
+    targetDigest: string;
+    actorId: Types.ObjectId;
+    source: PageHistoryEventSource;
+    eventOperationId: string;
+    releases: readonly T[];
+    renew: LeaseRenewer;
+  },
+): Promise<{ kind: 'sent'; pending: T[]; mismatched: Types.ObjectId | null; abandoned: boolean } | { kind: 'lease-lost' }> {
+  let pending = [...input.releases];
+  let failures = 0;
+  let mismatched: Types.ObjectId | null = null;
+  let abandoned = false;
+  for (let attempt = 0; attempt <= RELEASE_RETRIES && pending.length > 0 && !mismatched; attempt++) {
+    const remaining: T[] = [];
+    let threw = false;
+
+    const plain = pending.filter((release) => !release.history);
+    const cleared = await clearPageAccessTransitionsBatch(crowi, {
+      operationId: input.operationId,
+      kind: input.kind,
+      targetDigest: input.targetDigest,
+      mode: 'applied',
+      pages: plain,
+      renew: input.renew,
+    });
+    if (cleared.kind === 'lease-lost') return { kind: 'lease-lost' };
+    remaining.push(...cleared.remaining);
+    mismatched = cleared.mismatched;
+    threw = cleared.threw;
+
+    const tracked = pending.filter((release) => release.history);
+    if (tracked.length > 0) {
+      const recorded = await runMarkerReleaseEventBatch(crowi, {
+        actor: input.actorId,
+        source: input.source,
+        operationId: input.eventOperationId,
+        items: tracked.map((release) => release.history as MarkerReleaseEventItem),
+        renew: input.renew,
+      });
+      if (recorded.kind === 'lease-lost') return { kind: 'lease-lost' };
+      if (!recorded.complete) {
+        const states = await readReleaseStates(crowi, { operationId: input.operationId, kind: input.kind, mode: 'applied', pages: tracked });
+        remaining.push(...states.remaining);
+        mismatched ??= states.mismatched;
+      }
+      threw ||= recorded.threw;
+    }
+
+    pending = remaining;
+    if (threw && ++failures > 1) {
+      abandoned = true;
+      break;
+    }
+  }
+  return { kind: 'sent', pending, mismatched, abandoned };
+}
 
 /**
  * Release one batch of a core operation: link claims first, then the anchor by itself with its own entry, then
@@ -1680,58 +1846,25 @@ async function releaseCoreBatch(
     releases.push({ ...page, final, history });
   }
 
-  const eventPageIds = releases.filter((release) => release.history).map((release) => release.pageId);
-  let pending = releases;
-  let failures = 0;
-  let mismatched: Types.ObjectId | null = null;
-  let abandoned = false;
-  for (let attempt = 0; attempt <= RELEASE_RETRIES && pending.length > 0 && !mismatched; attempt++) {
-    const remaining: BatchRelease[] = [];
-    let threw = false;
+  const sent = await sendMarkerReleases(crowi, {
+    operationId,
+    kind: 'pointer',
+    targetDigest: intent.transition.targetDigest,
+    actorId: intent.actorId,
+    source: toPageHistoryEventSource(intent.source),
+    eventOperationId: operationHex,
+    releases,
+    renew: exec.renew,
+  });
+  if (sent.kind === 'lease-lost') return { kind: 'stop', outcome: 'lease-lost' };
 
-    const plain = pending.filter((release) => !release.history);
-    const cleared = await clearPageAccessTransitionsBatch(crowi, {
-      operationId,
-      kind: 'pointer',
-      targetDigest: intent.transition.targetDigest,
-      mode: 'applied',
-      pages: plain,
-      renew: exec.renew,
-    });
-    if (cleared.kind === 'lease-lost') return { kind: 'stop', outcome: 'lease-lost' };
-    remaining.push(...cleared.remaining);
-    mismatched = cleared.mismatched;
-    threw = cleared.threw;
-
-    const tracked = pending.filter((release) => release.history);
-    if (tracked.length > 0) {
-      const recorded = await runMarkerReleaseEventBatch(crowi, {
-        actor: intent.actorId,
-        source: toPageHistoryEventSource(intent.source),
-        operationId: operationHex,
-        items: tracked.map((release) => release.history as MarkerReleaseEventItem),
-        renew: exec.renew,
-      });
-      if (recorded.kind === 'lease-lost') return { kind: 'stop', outcome: 'lease-lost' };
-      if (!recorded.complete) {
-        const states = await readReleaseStates(crowi, { operationId, kind: 'pointer', mode: 'applied', pages: tracked });
-        remaining.push(...states.remaining);
-        mismatched ??= states.mismatched;
-      }
-      threw ||= recorded.threw;
-    }
-
-    pending = remaining;
-    if (threw && ++failures > 1) {
-      abandoned = true;
-      break;
-    }
-  }
-
-  await materializePendingPageEvents(crowi, eventPageIds);
-  if (mismatched) return await stopForRecovery(exec, 'marker-source-mismatch', mismatched);
-  if (abandoned) return { kind: 'stop', outcome: 'pending' };
-  return { kind: 'done', deferred: deferred || pending.length > 0 };
+  await materializePendingPageEvents(
+    crowi,
+    releases.filter((release) => release.history).map((release) => release.pageId),
+  );
+  if (sent.mismatched) return await stopForRecovery(exec, 'marker-source-mismatch', sent.mismatched);
+  if (sent.abandoned) return { kind: 'stop', outcome: 'pending' };
+  return { kind: 'done', deferred: deferred || sent.pending.length > 0 };
 }
 
 /**
@@ -1765,6 +1898,62 @@ async function releaseCoreBatches(exec: Execution): Promise<Step> {
   if (handle.progress.strictDone !== true && (await advanceOperationProgress(handle, { strictDone: true, strictFailure: null })) === 'lease-lost')
     return stop('lease-lost');
   return deferred ? stop('pending') : CONTINUE;
+}
+
+/**
+ * The release of an extension that batches: the invalidation has gone out, so the deleted-Page cleanup runs first, then
+ * each unit is reindexed and released before the next begins. The strict barrier is recorded even when no marker is left
+ * to release, and only then does the extension end its own records.
+ */
+async function releaseExtensionBatches(exec: Execution): Promise<Step> {
+  const { handle } = exec;
+  const extension = exec.intent.extension as HierarchyOperationExtension;
+  const batch = extension.batch as HierarchyBatchExtension;
+  if ((await extension.beforeClear(handle.crowi, handle.operation, exec.renew)) === 'pending') return stop('pending');
+  const sides = createPolicySideReader(handle.crowi);
+  let deferred = false;
+  const reindexedIds: Types.ObjectId[] = [];
+  for (const unit of unitsOf(await loadMarkedPages(handle.crowi, handle.id))) {
+    let releasable: readonly MarkedPage[] = unit;
+    let failure: { pageId: string; reason: SearchIndexFailureReason } | null = null;
+    if (handle.progress.strictDone !== true) {
+      const reindexed = await reindexBatch(exec, unit);
+      if (reindexed.leaseLost) return stop('lease-lost');
+      releasable = reindexed.indexed;
+      failure = reindexed.failure;
+      reindexedIds.push(...reindexed.indexed.map((page) => page.pageId));
+    }
+    if (releasable.length > 0) {
+      const finals = await batch.finalsOf(handle.crowi, handle.operation, releasable);
+      const pages: (MarkedPage & { final: PageTransitionFinal })[] = [];
+      for (const page of releasable) {
+        const final = finals.get(objectIdHex(page.pageId));
+        if (!final) return stopForRecovery(exec, 'marker-final-unknown', page.pageId);
+        pages.push({ ...page, final });
+      }
+      const released = await batch.release(handle.crowi, handle.operation, pages, { renew: exec.renew, sides });
+      if (released === 'lease-lost') return stop('lease-lost');
+      if ('conflict' in released) return stopForRecovery(exec, 'marker-source-mismatch', released.conflict);
+      deferred ||= released.deferred;
+    }
+    if (failure) {
+      const recorded = await advanceOperationProgress(handle, { strictFailure: failure });
+      return stop(recorded === 'recorded' ? 'pending' : 'lease-lost');
+    }
+  }
+  if (handle.progress.strictDone !== true) {
+    // A marked row that could not be read was not indexed: with the latch set, its release would skip the reindex.
+    const unindexed = await handle.crowi
+      .model('Page')
+      .collection.findOne(
+        { 'accessPolicyTransition.operationId': handle.id, _id: { $nin: reindexedIds } },
+        { projection: { _id: 1 }, readPreference: 'primary' },
+      );
+    if (unindexed) return stop('pending');
+    if ((await advanceOperationProgress(handle, { strictDone: true, strictFailure: null })) === 'lease-lost') return stop('lease-lost');
+  }
+  if (deferred) return stop('pending');
+  return (await extension.cleanup(handle.crowi, handle.operation)) === 'pending' ? stop('pending') : CONTINUE;
 }
 
 /**
@@ -1875,7 +2064,9 @@ async function execute(exec: Execution): Promise<ResumeOutcome> {
   // it causes still finds the markers.
   steps.push(
     () => closeDomain(exec),
-    ...(isBatched(exec) ? [invalidate, () => releaseCoreBatches(exec)] : [() => strictBarrier(exec), invalidate, () => releaseMarkers(exec)]),
+    ...(isBatched(exec)
+      ? [invalidate, () => (exec.intent.extension ? releaseExtensionBatches(exec) : releaseCoreBatches(exec))]
+      : [() => strictBarrier(exec), invalidate, () => releaseMarkers(exec)]),
   );
   // A region a repair adopted away is never this operation's own to finish: only the maintenance repair settles it.
   if (handle.progress.repairRegionAdoptedAway === true) return 'pending';
