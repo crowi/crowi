@@ -217,6 +217,97 @@ export async function createPageHistoryOperation(crowi: Crowi, input: CreateOper
  */
 export async function createJointChildOperation(crowi: Crowi, input: CreateJointChildOperationInput): Promise<PageHistoryOperationDocument> {
   const PageHistoryOperation = crowi.model('PageHistoryOperation');
+  const fields = jointChildFields(input);
+  try {
+    return (await PageHistoryOperation.create(fields)) as PageHistoryOperationDocument;
+  } catch (err) {
+    if ((err as { code?: number }).code !== 11000) throw err;
+  }
+  const existing = (await PageHistoryOperation.findOne({ operationId: input.operationId }).read('primary').exec()) as PageHistoryOperationDocument | null;
+  if (existing == null || !existing.parentAuthorizationOperationId?.equals(input.parentAuthorizationOperationId)) {
+    throw new Error('A joint child identity is held by a record of another operation.');
+  }
+  return existing;
+}
+
+/**
+ * {@link createJointChildOperation} for many children with their sources sealed, in one insert that is read back: a child
+ * missing afterwards is inserted once more, and an earlier attempt's child that has no seal yet is sealed. `null` when
+ * one is still missing.
+ */
+export async function createSealedJointChildOperations(
+  crowi: Crowi,
+  inputs: readonly CreateJointChildOperationInput[],
+): Promise<Map<string, PageHistoryOperationDocument> | null> {
+  const PageHistoryOperation = crowi.model('PageHistoryOperation');
+  const found = new Map<string, PageHistoryOperationDocument>();
+  const readBack = async (wanted: readonly CreateJointChildOperationInput[]): Promise<void> => {
+    const rows = (await PageHistoryOperation.find({ operationId: { $in: wanted.map((input) => input.operationId) } })
+      .read('primary')
+      .exec()) as PageHistoryOperationDocument[];
+    for (const row of rows) {
+      const input = wanted.find((candidate) => candidate.operationId === row.operationId) as CreateJointChildOperationInput;
+      if (!row.parentAuthorizationOperationId?.equals(input.parentAuthorizationOperationId)) {
+        throw new Error('A joint child identity is held by a record of another operation.');
+      }
+      found.set(row.operationId, row);
+    }
+  };
+  let missing = inputs;
+  for (let attempt = 1; attempt <= 2 && missing.length > 0; attempt++) {
+    try {
+      await PageHistoryOperation.insertMany(missing.map(jointChildFields), { ordered: false });
+    } catch {
+      // Judged by what the read below finds.
+    }
+    await readBack(missing);
+    missing = missing.filter((input) => !found.has(input.operationId));
+  }
+  if (missing.length > 0) return null;
+
+  const unsealed = inputs.filter((input) => input.sealedSource !== undefined && found.get(input.operationId)?.sealedSource === undefined);
+  if (unsealed.length > 0) {
+    await PageHistoryOperation.bulkWrite(
+      unsealed.map((input) => ({
+        updateOne: {
+          filter: { operationId: input.operationId, sealedSource: { $exists: false } },
+          update: { $set: { sealedSource: input.sealedSource, updatedAt: new Date() } },
+        },
+      })),
+      { ordered: false },
+    );
+    await readBack(unsealed);
+  }
+  return found;
+}
+
+/** Record what many joint children have done, in one write. Merged into what is already there. */
+export async function recordJointChildProgressMany(
+  crowi: Crowi,
+  entries: readonly { child: Pick<PageHistoryOperationDocument, '_id'>; patch: Record<string, unknown> }[],
+): Promise<void> {
+  if (entries.length === 0) return;
+  await crowi.model('PageHistoryOperation').bulkWrite(
+    entries.map(({ child, patch }) => ({ updateOne: { filter: { _id: child._id }, update: { $set: jointProgressSet(patch) } } })),
+    { ordered: false },
+  );
+}
+
+/** {@link completeJointChildOperation} for many children with the same result. */
+export async function completeJointChildOperations(
+  crowi: Crowi,
+  children: readonly Pick<PageHistoryOperationDocument, '_id'>[],
+  result: Omit<PageHistoryOperationResult, 'completedAt'>,
+): Promise<void> {
+  if (children.length === 0) return;
+  const completedAt = new Date();
+  await crowi
+    .model('PageHistoryOperation')
+    .updateMany({ _id: { $in: children.map((child) => child._id) }, result: null }, { $set: { result: { ...result, completedAt }, updatedAt: completedAt } })
+    .exec();
+}
+
+function jointChildFields(input: CreateJointChildOperationInput): Record<string, unknown> {
   const fields: Record<string, unknown> = {
     actor: input.actor,
     command: input.command,
@@ -242,23 +333,21 @@ export async function createJointChildOperation(crowi: Crowi, input: CreateJoint
   ] as const) {
     if (input[key] !== undefined && input[key] !== null) fields[key] = input[key];
   }
-  try {
-    return (await PageHistoryOperation.create(fields)) as PageHistoryOperationDocument;
-  } catch (err) {
-    if ((err as { code?: number }).code !== 11000) throw err;
-  }
-  const existing = (await PageHistoryOperation.findOne({ operationId: input.operationId }).read('primary').exec()) as PageHistoryOperationDocument | null;
-  if (existing == null || !existing.parentAuthorizationOperationId?.equals(input.parentAuthorizationOperationId)) {
-    throw new Error('A joint child identity is held by a record of another operation.');
-  }
-  return existing;
+  return fields;
 }
+
+const jointProgressSet = (patch: Record<string, unknown>): Record<string, unknown> => {
+  const set: Record<string, unknown> = { updatedAt: new Date() };
+  for (const [key, value] of Object.entries(patch)) set[`jointProgress.${key}`] = value;
+  return set;
+};
 
 /** Record what a joint child has done so far. Merged into what is already there; nothing is ever taken back. */
 export async function recordJointChildProgress(crowi: Crowi, child: Pick<PageHistoryOperationDocument, '_id'>, patch: Record<string, unknown>): Promise<void> {
-  const set: Record<string, unknown> = { updatedAt: new Date() };
-  for (const [key, value] of Object.entries(patch)) set[`jointProgress.${key}`] = value;
-  await crowi.model('PageHistoryOperation').updateOne({ _id: child._id }, { $set: set }).exec();
+  await crowi
+    .model('PageHistoryOperation')
+    .updateOne({ _id: child._id }, { $set: jointProgressSet(patch) })
+    .exec();
 }
 
 /** Seal a joint child's source once. A child already sealed keeps the source it has. */

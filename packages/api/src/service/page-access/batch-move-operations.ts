@@ -33,13 +33,7 @@ import type { UserDocument } from 'src/models/user';
 import type { PageVersionEvidence } from 'src/service/page-authorization-evaluator';
 import { runJointRenameEffects } from 'src/service/page-history/commands/rename';
 import { jointSubtreeGroupOperationId } from 'src/service/page-history/commands/subtree-rename';
-import {
-  completeJointChildOperation,
-  createJointChildOperation,
-  hasOperationCompletionEvidence,
-  recordJointChildProgress,
-  sealJointChildSource,
-} from 'src/service/page-history/operation';
+import { createJointChildOperation, hasOperationCompletionEvidence, recordJointChildProgress, sealJointChildSource } from 'src/service/page-history/operation';
 import { enterJointTransition, exitJointTransition, type JointTransitionFinal } from 'src/service/page-history/transition';
 import { createLogger } from 'src/util/logger';
 import { indexPageInSearchByIdStrict } from 'src/util/page-search-index';
@@ -74,9 +68,9 @@ import {
 } from './hierarchy-operations';
 import {
   acquireJointHierarchyContext,
+  finishJointChildren,
   JOINT_CHILD_COMMAND_OF,
   jointChildIdentity,
-  jointHierarchyPredicate,
   listJointChildren,
   markerMatchesSealed,
   progressOf,
@@ -821,14 +815,7 @@ export const batchMoveExtension: HierarchyOperationExtension = {
   async cleanup(crowi, operation) {
     const batch = readStoredBatch(operation);
     if (!batch || (await reconcileReleasedRows(crowi, operation, batch)) === 'pending') return 'pending';
-    const children = await listJointChildren(crowi, operation._id);
-    for (const child of children) {
-      if (child.result == null && !(await jointHierarchyPredicate(crowi, child))) return 'pending';
-    }
-    for (const child of children) {
-      if (child.result == null) await completeJointChildOperation(crowi, child, { status: 'succeeded' });
-    }
-    return 'done';
+    return finishJointChildren(crowi, operation._id);
   },
 
   result(operation) {

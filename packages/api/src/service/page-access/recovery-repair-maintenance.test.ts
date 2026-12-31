@@ -29,6 +29,7 @@ import { expireLease } from 'src/test/authorization-operation-fixtures';
 import { armOn, loadUser, randomTag, rawStub, readyPage } from 'src/test/hierarchy-fixtures';
 import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
 import { crowi } from 'src/test/setup';
+import * as captureModule from './access-change-capture';
 import { createAdminAuthorizationDispatcher, readRepairAuditDescriptor } from './admin-operations';
 import { writePageAccessPolicyCommand } from './anchor-ops';
 import * as anchorResolverModule from './anchor-resolver';
@@ -41,7 +42,12 @@ import * as jointModule from './joint-hierarchy';
 import * as pageTransitionModule from './page-transition';
 import { setPageAccessTransition } from './page-transition';
 import * as repairModule from './recovery-repair';
-import { openRecoveryMaintenance, resumeMaintenanceRecoveryRepair, runMaintenanceRecoveryRepair } from './recovery-repair-maintenance';
+import {
+  openRecoveryMaintenance,
+  previewMaintenanceRecoveryRepair,
+  resumeMaintenanceRecoveryRepair,
+  runMaintenanceRecoveryRepair,
+} from './recovery-repair-maintenance';
 import * as repairPageModule from './recovery-repair-page';
 
 /**
@@ -527,6 +533,31 @@ describe('maintenance recovery repair', () => {
         ),
       ).toEqual({ kind: 'refused', code: 'REPAIR_PREVIEW_STALE' });
       expect(await operations().countDocuments()).toBe(0);
+    });
+
+    it('counts readers for a preview and reads no user to apply', async () => {
+      setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+      await enableArmsForTest('page-marker-producers');
+      for (const kind of ['repoint-page', 'adopt-marker'] as const) {
+        await gates().deleteMany({});
+        const { pageId, own } = await ownNarrow();
+        const command = await commandFor(kind, pageId, own._id);
+        const counting = jest.spyOn(captureModule, 'captureActiveUsers');
+        const preview = await previewMaintenanceRecoveryRepair(crowi, command);
+        if ('kind' in preview) throw new Error('setup: invalid command');
+        expect(preview.targets?.map((target) => target.readers?.total)).toEqual([1, 2]);
+        expect(counting).toHaveBeenCalled();
+        counting.mockClear();
+        const applied = await runMaintenanceRecoveryRepair(
+          crowi,
+          { actorId: admin._id, idempotencyKey: nextKey(), dispatcher: dispatcher() },
+          { command, expected: preview.expected, confirmationDigest: preview.confirmationDigest, confirm: true },
+          capability(),
+        );
+        expect(resultOf(applied)).toMatchObject({ outcome: 'repaired' });
+        expect(counting).not.toHaveBeenCalled();
+        counting.mockRestore();
+      }
     });
 
     it.each([

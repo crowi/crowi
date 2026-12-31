@@ -8,10 +8,13 @@ import { isLowercaseObjectIdHex, objectIdHex } from 'src/models/page-access-cano
 import type { PageHistoryOperationDocument } from 'src/models/page-history-operation';
 import { type JointPageWriteContext, mintJointPageWriteContext } from 'src/models/page-write-site';
 import type { PageVersionEvidence } from 'src/service/page-authorization-evaluator';
+import { materializePendingPageEvents } from 'src/service/page-history/materialize';
 import {
-  completeJointChildOperation,
+  completeJointChildOperations,
+  eventKindForCommand,
   hasOperationCompletionEvidence,
   type JointChildCommand,
+  recordJointChildProgressMany,
   type StrandedTransitionInspection,
   startJointChildRetention,
 } from 'src/service/page-history/operation';
@@ -225,41 +228,6 @@ export function acquireJointHierarchyContext(input: {
 export const progressOf = (child: Pick<PageHistoryOperationDocument, 'jointProgress'>): Record<string, unknown> =>
   isRecord(child.jointProgress) ? child.jointProgress : {};
 
-/**
- * Whether one child's work is durably done, by its own command: a move by its fixed event (the child's operation id, or
- * the subtree's group id) or — for a Page that tracks no history — its released marker at the final path; a hard
- * delete and a stub cleanup by the adopted delete, every collection cleaned and the strict removal acknowledged. A
- * subtree root's own result is never taken as its members' success.
- */
-export async function jointHierarchyPredicate(crowi: Crowi, child: PageHistoryOperationDocument): Promise<boolean> {
-  const progress = progressOf(child);
-  switch (child.command) {
-    case 'hierarchy_rename':
-    case 'hierarchy_trash':
-    case 'hierarchy_restore':
-    case 'hierarchy_subtree_rename_member':
-      if (progress.released !== true) return false;
-      if (progress.eventless === true) return true;
-      return hasOperationCompletionEvidence(crowi, child);
-    case 'hierarchy_hard_delete':
-    case 'hierarchy_stub_cleanup':
-      return progress.deleted === true && progress.cleanupDone === true && progress.strictDone === true;
-    case 'hierarchy_subtree_rename': {
-      const members = (await crowi
-        .model('PageHistoryOperation')
-        .find({ parentHistoryOperationId: child._id, command: 'hierarchy_subtree_rename_member' })
-        .read('primary')
-        .exec()) as PageHistoryOperationDocument[];
-      for (const member of members) {
-        if (!(await jointHierarchyPredicate(crowi, member))) return false;
-      }
-      return members.length === (child.memberPageIds?.length ?? members.length);
-    }
-    default:
-      return false;
-  }
-}
-
 /** Every child of one parent, in `_id` order. */
 export async function listJointChildren(crowi: Crowi, parentId: Types.ObjectId): Promise<PageHistoryOperationDocument[]> {
   return (await crowi
@@ -268,6 +236,135 @@ export async function listJointChildren(crowi: Crowi, parentId: Types.ObjectId):
     .sort({ _id: 1 })
     .read('primary')
     .exec()) as PageHistoryOperationDocument[];
+}
+
+// ---------------------------------------------------------------------------------------------
+// The finalizer
+// ---------------------------------------------------------------------------------------------
+
+/** The commands of a moved Page's child. Only their release can be judged from the marker being gone. */
+const MOVED_PAGE_COMMANDS: ReadonlySet<string> = new Set(['hierarchy_rename', 'hierarchy_trash', 'hierarchy_restore', 'hierarchy_subtree_rename_member']);
+
+/** The id a moved Page's history entry is filed under: its subtree root's group id, or the child's own operation id. */
+function eventIdOf(child: PageHistoryOperationDocument, roots: ReadonlyMap<string, PageHistoryOperationDocument>): string | null {
+  if (child.command !== 'hierarchy_subtree_rename_member') return child.operationId;
+  return child.parentHistoryOperationId ? (roots.get(objectIdHex(child.parentHistoryOperationId))?.groupOperationId ?? null) : null;
+}
+
+/**
+ * The children whose move entry is on record, in the Page's outbox or as a row. The outbox is read first: it is drained
+ * only after its row is written, so an outbox read empty proves that any row on its way is already there.
+ */
+async function recordedMoves(
+  crowi: Crowi,
+  children: readonly PageHistoryOperationDocument[],
+  roots: ReadonlyMap<string, PageHistoryOperationDocument>,
+): Promise<Set<string>> {
+  const found = new Set<string>();
+  if (children.length === 0) return found;
+  const pageIds = children.map((child) => child.page as Types.ObjectId);
+  const eventIds = children.map((child) => eventIdOf(child, roots)).filter((id): id is string => id !== null);
+  const staged = (await crowi
+    .model('Page')
+    .find({ _id: { $in: pageIds }, 'pendingHistoryEntry.type': 'page_event' })
+    .select('pendingHistoryEntry')
+    .read('primary')
+    .lean()
+    .exec()) as unknown as { _id: Types.ObjectId; pendingHistoryEntry?: { event?: { operationId?: string; kind?: string; page?: unknown } } }[];
+  const rows = (await crowi
+    .model('PageHistoryEvent')
+    .find({ page: { $in: pageIds }, operationId: { $in: eventIds } }, { page: 1, operationId: 1, kind: 1 })
+    .read('primary')
+    .lean()
+    .exec()) as unknown as { page: unknown; operationId: string; kind: string }[];
+  const keys = new Set(rows.map((row) => `${String(row.page)}:${row.operationId}:${row.kind}`));
+  for (const { _id, pendingHistoryEntry } of staged) {
+    const event = pendingHistoryEntry?.event;
+    if (event && String(event.page) === String(_id)) keys.add(`${String(_id)}:${event.operationId}:${event.kind}`);
+  }
+  // A release that stopped before draining its entry: drained here, as the single release does before it answers.
+  await materializePendingPageEvents(
+    crowi,
+    staged.map((page) => page._id),
+  );
+  for (const child of children) {
+    const eventId = eventIdOf(child, roots);
+    if (eventId !== null && keys.has(`${String(child.page)}:${eventId}:${eventKindForCommand(child.command)}`)) found.add(child.operationId);
+  }
+  return found;
+}
+
+/**
+ * Record `released` for moved Pages whose release just landed, so a server without the marker-based finalizer can
+ * still end the move. `root` is the subtree root their entries are filed under.
+ */
+export async function recordReleasedMoves(crowi: Crowi, children: readonly PageHistoryOperationDocument[], root: PageHistoryOperationDocument): Promise<void> {
+  const recorded = await recordedMoves(crowi, children, new Map([[objectIdHex(root._id), root]]));
+  await recordJointChildProgressMany(
+    crowi,
+    children.map((child) => ({ child, patch: { released: true, eventless: !recorded.has(child.operationId) } })),
+  );
+}
+
+/**
+ * Whether the release of moved Pages whose child records none landed: the operation latched every final, and none of
+ * the Pages still carries its marker. After that latch only this operation's own release takes its marker off, and a
+ * release of a tracked Page lands together with its move entry. Read from the raw rows, so an unreadable Page counts.
+ */
+async function releaseLanded(crowi: Crowi, parentId: Types.ObjectId, children: readonly PageHistoryOperationDocument[]): Promise<boolean> {
+  if (children.length === 0) return true;
+  const operation = await readAuthorizationOperationPrimary(crowi, parentId);
+  if (!operation || !isRecord(operation.progress) || operation.progress.domainApplied !== true) return false;
+  const marked = await crowi
+    .model('Page')
+    .collection.findOne(
+      { _id: { $in: children.map((child) => child.page as Types.ObjectId) }, 'accessPolicyTransition.operationId': parentId },
+      { projection: { _id: 1 }, readPreference: 'primary' },
+    );
+  return marked === null;
+}
+
+/**
+ * The parent's finalizer: every child's own evidence must hold before any of them ends, and only this ends them. A move
+ * is done once its release is on record — recorded here when the release landed and left none — with its entry, or
+ * without one for a Page that tracks no history; a hard delete and a stub cleanup by the adopted delete, every
+ * collection cleaned and the strict removal acknowledged; a subtree root when every member it names is done.
+ */
+export async function finishJointChildren(crowi: Crowi, parentId: Types.ObjectId): Promise<'done' | 'pending'> {
+  const children = await listJointChildren(crowi, parentId);
+  const open = children.filter((child) => child.result == null);
+  if (open.length === 0) return 'done';
+  const roots = new Map(children.filter((child) => child.command === 'hierarchy_subtree_rename').map((child) => [objectIdHex(child._id), child]));
+  const moves = open.filter((child) => MOVED_PAGE_COMMANDS.has(child.command));
+  const unreleased = moves.filter((child) => progressOf(child).released !== true);
+  if (!(await releaseLanded(crowi, parentId, unreleased))) return 'pending';
+  const unproven = moves.filter((child) => progressOf(child).released !== true || progressOf(child).eventless !== true);
+  // A member whose root record is gone has no id its entry could be found under: never judged to have none.
+  if (unproven.some((child) => eventIdOf(child, roots) === null)) return 'pending';
+  const recorded = await recordedMoves(crowi, unproven, roots);
+  await recordJointChildProgressMany(
+    crowi,
+    unreleased.map((child) => ({ child, patch: { released: true, eventless: !recorded.has(child.operationId) } })),
+  );
+  for (const child of unproven) {
+    if (progressOf(child).released !== true || recorded.has(child.operationId)) continue;
+    if (!(await hasOperationCompletionEvidence(crowi, child))) return 'pending';
+  }
+  for (const child of open) {
+    const progress = progressOf(child);
+    if (MOVED_PAGE_COMMANDS.has(child.command)) continue;
+    if (child.command === 'hierarchy_hard_delete' || child.command === 'hierarchy_stub_cleanup') {
+      if (progress.deleted !== true || progress.cleanupDone !== true || progress.strictDone !== true) return 'pending';
+    } else if (child.command === 'hierarchy_subtree_rename') {
+      const members = children.filter((member) => member.command === 'hierarchy_subtree_rename_member' && member.parentHistoryOperationId?.equals(child._id));
+      // The members themselves are judged above.
+      if (members.length !== (child.memberPageIds?.length ?? members.length)) return 'pending';
+    } else {
+      return 'pending';
+    }
+  }
+  await completeJointChildOperations(crowi, open, { status: 'succeeded' });
+  return 'done';
 }
 
 /**
@@ -279,14 +376,11 @@ export async function settleJointChildrenAfterParent(crowi: Crowi, parent: Autho
   if (parent.state === 'pending') return;
   const failure =
     isRecord(parent.result) && isRecord(parent.result.failure) && typeof parent.result.failure.code === 'string' ? parent.result.failure.code : null;
-  for (const child of await listJointChildren(crowi, parent._id)) {
-    if (child.result != null) continue;
-    await completeJointChildOperation(
-      crowi,
-      child,
-      parent.state === 'succeeded' ? { status: 'succeeded' } : { status: 'failed', detail: failure ?? 'parent-failed', code: 'PAGE_TRANSITION_INCOMPLETE' },
-    );
-  }
+  await completeJointChildOperations(
+    crowi,
+    (await listJointChildren(crowi, parent._id)).filter((child) => child.result == null),
+    parent.state === 'succeeded' ? { status: 'succeeded' } : { status: 'failed', detail: failure ?? 'parent-failed', code: 'PAGE_TRANSITION_INCOMPLETE' },
+  );
   await startJointChildRetention(crowi, parent._id, parent.finishedAt ?? parent.updatedAt ?? new Date());
 }
 

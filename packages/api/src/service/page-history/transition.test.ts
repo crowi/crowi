@@ -322,7 +322,8 @@ describe('service/page-history/transition — runPageTransition (RFC-0021 Phase 
       ]);
       const source = fs.readFileSync(path.join(__dirname, 'transition.ts'), 'utf8');
       expect(source.match(/acquirePageWriteSite\(/g)).toHaveLength(1);
-      expect(source.match(/enterWriter\./g)).toHaveLength(1);
+      // The one-document write and the batched form of the same write.
+      expect(source.match(/enterWriter\./g)).toHaveLength(2);
       const exitBody = source.slice(source.indexOf('export async function exitTransition'), source.indexOf('export async function runPageTransition'));
       expect(exitBody).toContain('runPageEventCommand');
       expect(exitBody).not.toMatch(/Writer\b|findOneAndUpdate|updateOne|\.save\(/);

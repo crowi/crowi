@@ -7,6 +7,7 @@ import type { PageHistoryOperationDocument } from 'src/models/page-history-opera
 
 import { hasOperationCompletionEvidence, type StrandedTransitionAction } from '../operation';
 import { type PageTransitionOutcome, runPageTransition } from '../transition';
+import { syncVacatedRevisionPaths, type VacatedRevisionPath } from './rename';
 import type { UserDocument } from 'src/models/user';
 import type { JointPageWriteContext } from 'src/models/page-write-site';
 import { systemPageCreation } from 'src/service/page-authorization-write';
@@ -139,13 +140,13 @@ export async function resumeTrashCommand(crowi: Crowi, operation: PageHistoryOpe
  */
 export async function runJointTrashEffects(
   crowi: Crowi,
-  input: { context: JointPageWriteContext; fromPath: string; toPath: string; lineageAlreadyReset: boolean },
+  input: Omit<VacatedRevisionPath, 'pageId'> & { context: JointPageWriteContext; lineageAlreadyReset: boolean },
 ): Promise<'done' | 'conflict'> {
   const Page = crowi.model('Page');
   if (!input.lineageAlreadyReset && !(await resetJointLineage(crowi, input.context))) return 'conflict';
   Page.invalidateLiveCollabDoc(input.context.pageId, 'page-deleted');
   await crowi.model('Share').deleteByPageId(input.context.pageId);
-  await crowi.model('Revision').updateRevisionListByPath(input.fromPath, { path: input.toPath });
+  await syncVacatedRevisionPaths(crowi, [{ pageId: input.context.pageId, fromPath: input.fromPath, toPath: input.toPath }]);
   return 'done';
 }
 

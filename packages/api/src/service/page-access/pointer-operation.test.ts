@@ -22,6 +22,7 @@ import {
   resetNonRootPolicies,
   withPointerGateHeld,
 } from 'src/test/authorization-fixtures';
+import { armOff, armOn, randomTag, readyPage, runHierarchyCommand } from 'src/test/hierarchy-fixtures';
 import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
 import { crowi } from 'src/test/setup';
 import { resumeAccessChangeExecution } from './access-change-approval';
@@ -1553,5 +1554,43 @@ describe('pointer operations accepted before the link-claim rule was recorded (A
       jest.restoreAllMocks();
       expect({ recorded, markers: await op.markers(), held: await op.held() }).toEqual({ recorded, markers: 0, held: !recorded });
     }
+  });
+});
+
+describe('a path move that meets a busy Page (J-7) — AC-14', () => {
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await armOff();
+    await clearCollections('pages', 'authorizationoperations', 'pagehistoryoperations');
+    await gates().deleteMany({});
+  });
+
+  it('keeps the markers it placed and stays pending', async () => {
+    const actor = await makeUser(crowi);
+    const tag = `/pm-${randomTag()}`;
+    const top = await readyPage(tag, actor);
+    const child = await readyPage(`${tag}/child`, actor);
+    await armOn('legacy');
+    const real = transitionModule.setPageAccessTransitionsBatch;
+    jest.spyOn(transitionModule, 'setPageAccessTransitionsBatch').mockImplementation(async (c, input) => {
+      await pages().updateOne(
+        { _id: child._id },
+        { $set: { accessPolicyTransition: { operationId: newId(), kind: 'pointer', fence: 'held', sourceDigestInputs: {} } } },
+      );
+      return real(c, input);
+    });
+
+    const outcome = await runHierarchyCommand({
+      command: 'subtree-rename',
+      actor,
+      pageId: top._id,
+      newPath: `${tag}-to`,
+      includeDescendants: true,
+    });
+
+    expect(outcome.kind).toBe('pending');
+    const operation = await operations().findOne({ state: 'pending' });
+    expect((await pages().findOne({ _id: top._id }))?.accessPolicyTransition?.operationId).toEqual(operation?._id);
+    expect((await pages().findOne({ _id: child._id }))?.path).toBe(`${tag}/child`);
   });
 });

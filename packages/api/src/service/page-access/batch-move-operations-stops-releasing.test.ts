@@ -19,7 +19,7 @@ describe('batch move execution stopped while it releases the Pages', () => {
     ...childRecord('the removed stub search record', 'strictDone'),
     ...both('the gate release', gateModel, 'releasePointerOperationGate'),
     ...both('the strict reindex', searchIndex, 'indexPageInSearchByIdStrict', 1),
-    ...both('a child completion', historyOperation, 'completeJointChildOperation', 1),
+    ...both('the children completion', historyOperation, 'completeJointChildOperations'),
   ];
 
   it.each(crashes)('finishes to the same state after a stop at $label (AC-17 / AC-18 / AC-20)', async (point) => {
