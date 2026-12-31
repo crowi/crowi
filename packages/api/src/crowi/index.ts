@@ -205,7 +205,7 @@ class Crowi {
   authorizationInvalidation: AuthorizationInvalidationRuntime | null = null;
 
   /** The background pass over the existing user pages, started once the server listens (`start()` only). */
-  userHomeRollout: { shutdown(): Promise<void> } | null = null;
+  userHomeRollout: ReturnType<typeof startUserHomeRollout> | null = null;
 
   /**
    * Presence WebSocket attach handle (RFC-0005). Built in `start()`

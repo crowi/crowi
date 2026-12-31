@@ -22,6 +22,7 @@ import {
 } from 'src/test/authorization-fixtures';
 import { expireLease } from 'src/test/authorization-operation-fixtures';
 import { rawStub, readyPage } from 'src/test/hierarchy-fixtures';
+import { drainUserActivation } from 'src/services/auth-registration';
 import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
 import { crowi } from 'src/test/setup';
 import * as loggerModule from 'src/util/logger';
@@ -30,7 +31,7 @@ import * as operationsModule from './authorization-operations';
 import * as transitionModule from './page-transition';
 import { validatePageAccessBindings } from './policy-bindings';
 import { ensureUserHomeAccess } from './user-home-access';
-import { nextRolloutDelayMs, runUserHomeRolloutPass } from './user-home-rollout';
+import { drainPendingActivations, nextRolloutDelayMs, runUserHomeRolloutPass, startUserHomeRollout } from './user-home-rollout';
 
 /** The user pages that existed before are brought up to "the owner always manages", in passes that can stop anywhere. */
 
@@ -421,6 +422,89 @@ describe('existing user pages are brought up to "the owner always manages"', () 
     expect(await UserActivation.findOne({ userId: alice._id })).toMatchObject({ status: 'done' });
     await pass();
     expect(await homeRowsOf(alice.username)).toBe(1);
+  });
+
+  describe('activations whose user page could not be finished', () => {
+    const UserActivation = () => crowi.model('UserActivation');
+    const activate = async (people: readonly User[]) => {
+      for (const { _id } of people) await UserActivation().ensurePendingMarker(_id);
+      return Promise.all(people.map(({ _id }) => drainUserActivation(crowi, _id)));
+    };
+    const unfinishedMarkers = () => UserActivation().countDocuments({ status: { $ne: 'done' } });
+    const withGateHeld = async (fn: () => Promise<void>) => {
+      const held = await gateModel.acquirePointerOperationGate(crowi, { operationId: newId() });
+      if (held.kind !== 'acquired') throw new Error('gate not acquired');
+      await fn();
+      await collectionOf('pointeroperationgates' as never).deleteMany({});
+    };
+
+    const withRollout = async (fn: () => Promise<void>) => {
+      const rollout = startUserHomeRollout(crowi);
+      crowi.userHomeRollout = rollout;
+      try {
+        await fn();
+      } finally {
+        await rollout.shutdown();
+        crowi.userHomeRollout = null;
+      }
+    };
+    /** Shorter than an operation's lease: nobody may be left waiting for one to lapse. */
+    const untilFinished = async () => {
+      const deadline = Date.now() + 15_000;
+      while ((await unfinishedMarkers()) > 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(await unfinishedMarkers()).toBe(0);
+    };
+
+    it('finishes every one of several users activated at the same moment', async () => {
+      const people = await Promise.all(Array.from({ length: 6 }, () => user()));
+      await withRollout(async () => {
+        await activate(people);
+        await untilFinished();
+      });
+      await setRoot([await everyoneAt('read')]);
+      for (const person of people) {
+        const home = await pages().findOne({ path: `/user/${person.username}` });
+        expect(await levelOf(person, home?._id as Types.ObjectId)).toBe('manage');
+      }
+    });
+
+    it('finishes one that another change held up by itself, once that change is over', async () => {
+      const alice = await user();
+      await withRollout(async () => {
+        await withGateHeld(async () => expect((await activate([alice]))[0].state).toBe('pending'));
+        await untilFinished();
+      });
+      expect(await homeRowsOf(alice.username)).toBe(1);
+    });
+
+    it('asks for another round while something is in the way, and none once it is done', async () => {
+      const alice = await user();
+      await withGateHeld(async () => {
+        expect((await activate([alice]))[0].state).not.toBe('done');
+        expect(await drainPendingActivations(crowi)).toBe(true);
+      });
+      await lapseLeases();
+      expect(await drainPendingActivations(crowi)).toBe(false);
+      expect(await UserActivation().findOne({ userId: alice._id })).toMatchObject({ status: 'done' });
+    });
+
+    it('stops after two users while the search backend is down, so that no further page is hidden', async () => {
+      const people = await Promise.all(Array.from({ length: 4 }, () => user()));
+      for (const { _id } of people) await UserActivation().ensurePendingMarker(_id);
+      await withSearch(async () => expect(await drainPendingActivations(crowi)).toBe(true), true);
+      expect(await UserActivation().countDocuments({ homeCode: 'search-failed' })).toBe(2);
+      expect(await pages().countDocuments({ path: /^\/user\// })).toBe(2);
+    });
+
+    it('leaves a user who is not active and a page an administrator has to free', async () => {
+      const waiting = await user(1);
+      const blocked = await user();
+      for (const { _id } of [waiting, blocked]) await UserActivation().ensurePendingMarker(_id);
+      await UserActivation().claimActivationLease(blocked._id);
+      await UserActivation().releaseActivationLease(blocked._id, { state: 'blocked', code: 'HOME_PATH_OCCUPIED', creationPageId: null });
+      const writes = await writesOf(async () => expect(await drainPendingActivations(crowi)).toBe(false));
+      expect(writes).toEqual([]);
+    });
   });
 
   /** A new account under a deleted user's username. */

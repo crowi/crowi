@@ -181,7 +181,7 @@ Release them only during a maintenance stop:
 
 ### Preparing user pages
 
-Activating an account and preparing that user's page (`/user/<username>`) are handled separately. An account becomes active, and its user can sign in, even when the user page could not be prepared yet. The state of the user page is shown in the user list of the admin screens, and a pending or failed one can be run again with "Retry user page".
+Activating an account and preparing that user's page (`/user/<username>`) are handled separately. An account becomes active, and its user can sign in, even when the user page could not be prepared yet. The state of the user page is shown in the user list of the admin screens, the server retries a pending one by itself, and a pending or failed one can be run again with "Retry user page".
 
 When a page already holds the user page's path and that user cannot read it, or it is a redirect, preparation stops with `HOME_PATH_OCCUPIED`. Fix the permissions or the path of the existing page, then retry. An existing page is never renamed automatically.
 
