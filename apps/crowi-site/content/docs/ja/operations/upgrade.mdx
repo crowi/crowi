@@ -290,7 +290,7 @@ mongosh crowi --eval 'const ids = ["<id1>", "<id2>"].map((id) => ObjectId(id)); 
 - `expired-operation`・`recovery-required-operation`: `resume-operation`、判定できなければ `close-unproven-operation`。一部の印を `adopt-marker` で引き取った操作は、再開できず、残りの印を片付けてから `close-unproven-operation` で終える。
 - `marker-value-diverged`: `resume-operation`。直せないときは `adopt-marker`。
 - `pending-creation`: 上の「作成待ちのページ」の再開・取り消し。
-- `pointer-gate`: ページの権限の参照を書き換える操作が、同時に 1 つしか動かないようにするロックの持ち主です。`gate-holder-terminal` で、持ち主が終了した修復のときは、その修復を `resume` (`--maintenance --confirm-quiesced` 付き) で再開するとロックが返ります。その修復の印が残っている間は返りません。先に `stale-marker` の行を片付けてください。持ち主が修復でないときは `resume-operation`、その操作が終了していれば `repair-marker` です。
+- `pointer-gate`: ページの権限の参照を書き換える操作が、同時に 1 つしか動かないようにするロックの持ち主です。`gate-holder-terminal` で、持ち主が終了した修復のときは、その修復を `resume` (`--maintenance --confirm-quiesced` 付き) で再開するとロックが返ります。その修復の印がページに残っている間は返りません。そのときは、印の残ったページをバックアップから復元してから `resume` してください。持ち主が修復でないときは `resume-operation`、その操作が終了していれば `repair-marker` です。
 - `held-search-work`: 上の「検索の作業キュー」の `crowi-admin rebuild search-work --repair`。時間が経っても解放されません。
 - `malformed-marker-evidence`: ページの権限に関わる値を読めません。バックアップから復元してから、改めて一覧を確認します。
 
