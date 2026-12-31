@@ -272,7 +272,7 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
     edit.current = { draft, removal };
   }, [draft, removal]);
   // The edit whose request was sent. Any other open one has never left the panel, so the end of a change keeps it.
-  const sentEdit = useRef(edit.current);
+  const sentEdit = useRef<{ draft: Draft | null; removal: Removal | null }>({ draft: null, removal: null });
 
   const discardLocal = () => {
     setDraft(null);
