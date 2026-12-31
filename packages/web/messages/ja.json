@@ -819,7 +819,7 @@
   "edit.page_access.model_required": "このサーバーではまだアクセスポリシーが有効になっていません。",
   "edit.page_access.failed": "変更を適用できませんでした ({code})",
   "edit.page_access.conflict": "別の操作と重なったため、変更できませんでした。少し待ってからもう一度お試しください。",
-  "edit.page_access.unusable": "このページか下のページに、権限の情報を確認できないものがあるため、変更できませんでした。管理者に、管理画面の「アクセス」の回復一覧の確認を依頼してください。",
+  "edit.page_access.unusable": "このページか下のページに、権限の情報を確認できないものがあるため、変更できませんでした。「管理 > アクセス」の「対応が必要な権限データ」の確認を、管理者に依頼してください。",
   "edit.page_access.confirm_title": "このページを管理できる人がいなくなります",
   "edit.page_access.confirm_body": "この設定を保存すると、このページの権限を変更できる人が誰もいなくなります。",
   "edit.page_access.confirm_admin_link": "対応が必要な権限データを開く",
