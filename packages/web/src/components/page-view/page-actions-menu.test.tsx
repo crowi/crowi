@@ -1,6 +1,8 @@
 import type { PageWithRevision } from '@crowi/api-contract';
 import * as m from '@paraglide/messages.js';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render as renderBare, screen, within } from '@testing-library/react';
+import { createElement, type PropsWithChildren, type ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildPageShareUrl } from '@/lib/build-page-share-url';
 
@@ -53,6 +55,10 @@ vi.mock('@/lib/use-page-list', () => ({ usePageList: () => ({ data: { pages: [] 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }) }));
 
 import { PageActionsMenu } from './page-actions-menu';
+
+// The rename dialog the menu opens reads the progress of a move, so it needs a query client.
+const render = (ui: ReactElement) =>
+  renderBare(ui, { wrapper: ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client: new QueryClient() }, children) });
 
 function makePage(overrides: Partial<PageWithRevision> = {}): PageWithRevision {
   return {

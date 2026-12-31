@@ -1,5 +1,5 @@
 /**
- * Answer a long page policy change before it has finished, for a caller that asked for it (`Prefer:
+ * Answer a long page policy change or move before it has finished, for a caller that asked for it (`Prefer:
  * respond-async`). The budget starts when the change is accepted: everything refused before that keeps its own
  * answer however long it takes. A change that outlives the budget keeps running, tracked so shutdown drains it, and
  * its progress is read separately.
@@ -43,7 +43,7 @@ export async function respondWithinBudget<T>(
   // `trackSideEffect` does not handle a rejection, and an unhandled one ends the process: only the handled promise goes to it.
   crowi.trackSideEffect(
     running.catch((err: unknown) => {
-      createLogger('crowi:hono:handlers:page-access').warn('a page policy change failed after it was answered', {
+      createLogger('crowi:hono:handlers:page-access').warn('an accepted change failed after it was answered', {
         errorName: err instanceof Error ? err.name : 'unknown',
         operationId: accepted,
       });

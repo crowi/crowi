@@ -1,13 +1,16 @@
 import { type ListPagesResponse, type Page, type PageListRow, PageStatusEnum } from '@crowi/api-contract';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render as renderBare, screen, waitFor, within } from '@testing-library/react';
+import type { PropsWithChildren, ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makePage } from '@/lib/test-utils/factories';
 import { nextLinkMockModule } from '@/lib/test-utils/mocks';
 
-const { usePageList, listGet } = vi.hoisted(() => ({ usePageList: vi.fn(), listGet: vi.fn() }));
+const { usePageList, listGet, progressGet } = vi.hoisted(() => ({ usePageList: vi.fn(), listGet: vi.fn(), progressGet: vi.fn() }));
 vi.mock('@/lib/use-page-list', () => ({ usePageList }));
-vi.mock('@/lib/api-client', () => ({ apiClient: { pages: { list: { $get: listGet } } } }));
+vi.mock('@/lib/api-client', () => ({
+  apiClient: { pages: { list: { $get: listGet }, 'access-operations': { ':operationId': { $get: progressGet } } } },
+}));
 // The current-revision lookup used to judge a past-revision portal (a disabled query unless asked for).
 const { usePage } = vi.hoisted(() => ({ usePage: vi.fn() }));
 vi.mock('@/lib/use-page', () => ({ usePage }));
@@ -35,7 +38,10 @@ vi.mock('next/link', () => nextLinkMockModule());
 vi.mock('@/components/page-view/page-content', () => ({ PageContent: () => null }));
 vi.mock('@/components/page-view/portalize-dialog', () => ({ PortalizeBanner: () => <div data-testid="portalize-banner-stub" /> }));
 vi.mock('@/components/create-page/create-page-dialog', () => ({ CreatePageCtaButton: () => null, CreatePageListButton: () => null }));
-vi.mock('./portal-meta-bar', () => ({ PortalMetaBar: () => null }));
+vi.mock('./portal-meta-bar', async () => {
+  const { CommentForm } = await vi.importActual<typeof import('@/components/page-comments/comment-form')>('@/components/page-comments/comment-form');
+  return { PortalMetaBar: () => <CommentForm isSubmitting={false} error={null} onSubmit={() => undefined} /> };
+});
 vi.mock('@/components/page-view/stale-revision-banner', () => ({ StaleRevisionBanner: () => null }));
 const { portalHeaderProps } = vi.hoisted(() => ({ portalHeaderProps: [] as Array<{ onEdit?: () => void }> }));
 vi.mock('./portal-header', () => ({
@@ -49,6 +55,12 @@ vi.mock('./portal-header', () => ({
 import * as m from '@paraglide/messages.js';
 import { pageKeys } from '@/lib/page-query-keys';
 import { PageList } from './page-list';
+
+/** The view reads a move's progress, so it needs a client; a test with a client of its own nests it inside. */
+const render = (ui: ReactElement) => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  return renderBare(ui, { wrapper: ({ children }: PropsWithChildren) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
+};
 
 /** A row at `path`, with an `_id` of its own so rows can share a list. */
 const pageAt = (path: string) => makePage({ _id: `id:${path}`, path });
@@ -451,5 +463,70 @@ describe('PageList — body edit entry (artifact-edit-guard, AC-01)', () => {
       expect(screen.queryByRole('button', { name: continueLabel() })).toBeNull();
       expect(screen.getByText(m['page_list.portal_draft_notice']())).toBeTruthy();
     });
+  });
+});
+
+describe('the banner of a folder move', () => {
+  const RECORDS = 'crowi.pageAccess.runningOperations';
+  const mount = (path: string) => {
+    serve({ pages: [] });
+    authUser.value = { id: 'u1', username: 'alice' };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    render(
+      <QueryClientProvider client={client}>
+        <PageList initialParams={{ path }} />
+      </QueryClientProvider>,
+    );
+  };
+
+  beforeEach(() => {
+    window.localStorage.setItem(
+      RECORDS,
+      JSON.stringify([{ kind: 'move', actorId: 'u1', pageId: '', pagePath: '/team/', toPath: '/archive/team', operationId: 'op-f' }]),
+    );
+    progressGet.mockResolvedValue({
+      status: 200,
+      json: async () => ({ operationId: 'op-f', state: 'running', stage: 'releasing', done: 3, total: 7, code: null }),
+    });
+  });
+  afterEach(() => window.localStorage.clear());
+
+  it.each(['/team/', '/archive/team/'])('counts the Pages on %s', async (path) => {
+    mount(path);
+    await waitFor(() => expect(screen.getByTestId('page-move-progress')).toHaveTextContent('3 / 7'));
+  });
+
+  it('offers nothing to create while the folder is moving', () => {
+    mount('/team/');
+    expect(screen.queryByRole('button', { name: m['page_list.create_portal']() })).toBeNull();
+    expect(screen.queryByText(m['page_list.empty_default']())).toBeNull();
+  });
+
+  // The rename dialog lives in this menu: taking the menu away would close the dialog that just started the move.
+  it('keeps the folder menu while the folder is moving', () => {
+    mount('/team/');
+    expect(screen.getByRole('button', { name: m['page.action_more']() })).toBeInTheDocument();
+  });
+
+  it('keeps a comment not yet sent when the portal goes away with the move', async () => {
+    serve({ pages: [], portalPage: pageAt('/team/') });
+    authUser.value = { id: 'u1', username: 'alice' };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    const view = () => (
+      <QueryClientProvider client={client}>
+        <PageList initialParams={{ path: '/team/' }} />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view());
+    const draft = () => screen.getByLabelText(m['page_comments.body_aria']()) as HTMLTextAreaElement;
+    fireEvent.change(draft(), { target: { value: 'half written' } });
+    serve({ pages: [] });
+    rerender(view());
+    expect(draft().value).toBe('half written');
+  });
+
+  it('is not shown on another folder', () => {
+    mount('/other/');
+    expect(screen.queryByTestId('page-move-progress')).toBeNull();
   });
 });

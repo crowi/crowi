@@ -1,7 +1,8 @@
 /**
- * The one background pass that continues a person's page policy change when nobody resends it: a process that
- * stopped mid-way, or a change left unfinished by a search or notification failure, would otherwise wait for the
- * same key or an admin's sweep, with its Pages unreadable. Only what was accepted is run, by its own resumer with
+ * The one background pass that continues a person's page policy change or path operation (rename, move, trash,
+ * restore, hard delete) when nobody resends it: a process that stopped mid-way, or work left unfinished by a search or
+ * notification failure, would otherwise wait for the same key or an admin's sweep, with its Pages unreadable and the
+ * gate held against every new Page. Only what was accepted is run, by its own resumer with
  * its own authorization checks; the reclaim is one conditional update, so replicas never run an operation twice.
  */
 import { randomBytes } from 'node:crypto';
@@ -11,6 +12,7 @@ import {
   AUTHORIZATION_OPERATION_LEASE_MS,
   type AuthorizationOperationDocument,
   findExpiredPendingOperations,
+  readAuthorizationOperationPrimary,
   readPrimaryServerTime,
 } from 'src/models/authorization-operation';
 import { objectIdHex } from 'src/models/page-access-canonical';
@@ -19,6 +21,7 @@ import { readRequestAuthority } from '../page-authorization-evaluator';
 import { readExecutionOperation, settlePlanFromOperation } from './access-change-execution';
 import { createAdminAuthorizationDispatcher } from './admin-operations';
 import { type AuthorizationOperationDispatcher, isHeldForPerson, readOperationProgress, reclaimAuthorizationOperation } from './authorization-operations';
+import { finishHierarchyOperation, isHierarchyOperationCommand } from './hierarchy-operations';
 import { POINTER_OPERATION_COMMANDS } from './pointer-commands';
 
 export const PAGE_POLICY_RESUME_INTERVAL_MS = 2 * AUTHORIZATION_OPERATION_LEASE_MS;
@@ -28,14 +31,14 @@ const logger = () => createLogger('crowi:authorization:page-policy-resume');
 const errorNameOf = (err: unknown): string => (err instanceof Error ? err.name : 'unknown');
 
 /**
- * A page policy change moving pointers that nothing but this pass would continue. User page operations carry
+ * A page policy change moving pointers, or a path operation, that nothing but this pass would continue. User page operations carry
  * another command and are the rollout's. One held for a person or a repair is theirs, and a plan operation whose
  * impact could not be evaluated waits for its approver's retry: evaluating it again here would only run its
  * window out.
  */
 const isResumable = (operation: AuthorizationOperationDocument): boolean =>
   operation.kind === 'page-transition' &&
-  (POINTER_OPERATION_COMMANDS as readonly string[]).includes(operation.command) &&
+  ((POINTER_OPERATION_COMMANDS as readonly string[]).includes(operation.command) || isHierarchyOperationCommand(operation.command)) &&
   !isHeldForPerson(operation) &&
   readOperationProgress(operation).planValidation?.code !== 'evaluation-unavailable';
 
@@ -83,8 +86,12 @@ export async function runPagePolicyResumeTick(
         if (reclaimed.kind !== 'ok' || !isResumable(reclaimed.operation)) continue;
         await dispatcher.dispatch(reclaimed.operation, reclaimed.token);
         resumed += 1;
+        if (isHierarchyOperationCommand(reclaimed.operation.command)) {
+          const ended = await readAuthorizationOperationPrimary(crowi, operation._id);
+          if (ended) await finishHierarchyOperation(crowi, ended);
+        }
       } catch (err) {
-        logger().warn('a page policy change could not be continued', { errorName: errorNameOf(err), operationId: objectIdHex(operation._id) });
+        logger().warn('an accepted operation could not be continued', { errorName: errorNameOf(err), operationId: objectIdHex(operation._id) });
       }
     }
     after = page.next;

@@ -3,6 +3,8 @@ import mongoose, { Types } from 'mongoose';
 import * as planModel from 'src/models/access-change-plan';
 import * as operationModel from 'src/models/authorization-operation';
 import { type PolicySnapshotHead, readPolicyByScope } from 'src/models/page-access-policy';
+import { claimPageSearchWork, enqueuePageSearchWork } from 'src/models/page-search-work';
+import { readPointerOperationGate } from 'src/models/pointer-operation-gate';
 import { readUserAuthorizationState } from 'src/models/user-authorization-state';
 import * as evaluatorModule from 'src/service/page-authorization-evaluator';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
@@ -20,9 +22,13 @@ import {
   resetNonRootPolicies,
 } from 'src/test/authorization-fixtures';
 import { expireLease } from 'src/test/authorization-operation-fixtures';
+import { confirmationOf, hierarchyKey, planFor, readyPage, runHierarchyCommand } from 'src/test/hierarchy-fixtures';
 import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
+import { openSearchMaintenanceContext, repairPageSearchWork } from 'src/service/page-search-work';
 import { crowi } from 'src/test/setup';
+import * as historyOperationModule from '../page-history/operation';
 import * as eventModule from '../page-history/page-event-command';
+import * as jointTransitionModule from '../page-history/transition';
 import { resumeAccessChangeExecution } from './access-change-approval';
 import { acquireImpactEvaluationSlot } from './access-change-impact';
 import * as restoreModule from './access-change-restore';
@@ -32,6 +38,7 @@ import { type PageAccessPolicyAction, readPageAccessPolicyState, writePageAccess
 import * as operationsModule from './authorization-operations';
 import { PAGE_POLICY_RESUME_INTERVAL_MS, runPagePolicyResumeTick, startPagePolicyResumeTimer } from './page-policy-resume-timer';
 import * as transitionModule from './page-transition';
+import * as userHomeModule from './user-home-access';
 
 const pages = () => collectionOf('pages');
 const operations = () => collectionOf('authorizationoperations');
@@ -148,7 +155,15 @@ afterEach(async () => {
   jest.restoreAllMocks();
   setRequestAuthorityForTests(crowi, null);
   await resetArmsForTest();
-  await clearCollections('pages', 'authorizationoperations', 'userauthorizationstates', 'pagelinkshares', 'accesschangeplans');
+  await clearCollections(
+    'pages',
+    'revisions',
+    'authorizationoperations',
+    'pagehistoryoperations',
+    'userauthorizationstates',
+    'pagelinkshares',
+    'accesschangeplans',
+  );
   await events().deleteMany({});
   await collectionOf('pointeroperationgates' as never).deleteMany({});
   await collectionOf('pagesearchworks' as never).deleteMany({});
@@ -287,6 +302,221 @@ describe('a change a stopped process left unfinished', () => {
   });
 });
 
+describe('a path operation a stopped process left unfinished', () => {
+  const pageOf = async (id: Types.ObjectId) => (await pages().findOne({ _id: id })) as Record<string, any>;
+  const openChildren = () => collectionOf('pagehistoryoperations' as never).countDocuments({ result: null });
+  const gateHolder = async () => (await readPointerOperationGate(crowi)).operationId;
+
+  /** A Page with a tracked history under the root policy, and `count - 1` beside it under its path. */
+  async function movable(count: number) {
+    const root = await rootHead();
+    const path = `/resume-move-${hexOf(newId()).slice(-8)}`;
+    const first = await readyPage(path, owner, { head: root });
+    const ids = [first._id as Types.ObjectId];
+    const tracked = () => ({ historyTracking: { state: 'ready', trackingStartedAt: new Date() }, historySequence: 0 });
+    for (let i = 1; i < count; i++) ids.push(await pageUnder(root, { path: `${path}/m${i}`, creator: owner._id, ...tracked() }));
+    return { path, ids };
+  }
+
+  async function renameOf(path: string, to: string) {
+    const move = {
+      command: 'subtree-rename' as const,
+      actor: owner,
+      pageId: null,
+      oldPath: path,
+      newPath: to,
+      includeDescendants: true,
+      createRedirect: true,
+      strategy: null,
+    };
+    return { ...move, ...confirmationOf(await planFor(move)), idempotencyKey: hierarchyKey() };
+  }
+
+  const stopPoints: [string, () => void][] = [
+    [
+      'while the markers were being placed',
+      () => {
+        const mark = transitionModule.setPageAccessTransitionsBatch;
+        jest
+          .spyOn(transitionModule, 'setPageAccessTransitionsBatch')
+          .mockImplementationOnce((...args) => mark(...args))
+          .mockImplementationOnce(boom);
+      },
+    ],
+    [
+      'while the paths were being written',
+      () => {
+        // Every try: a single failed path write is retried within the run.
+        jest.spyOn(jointTransitionModule, 'enterJointTransitionsBatch').mockImplementation(boom);
+      },
+    ],
+    [
+      'between two releases',
+      () => {
+        const record = eventModule.runMarkerReleaseEventBatch;
+        jest
+          .spyOn(eventModule, 'runMarkerReleaseEventBatch')
+          .mockImplementationOnce((...args) => record(...args))
+          .mockImplementationOnce(boom);
+      },
+    ],
+    [
+      'after the releases, before the result was recorded',
+      () => {
+        jest.spyOn(operationsModule, 'completeOperationWithReceipt').mockImplementationOnce(boom);
+      },
+    ],
+  ];
+
+  it.each(stopPoints)('one tick completes a folder move stopped %s, ends its children and frees the gate', async (_name, stop) => {
+    const { path, ids } = await movable(101);
+    const request = await renameOf(path, `${path}-to`);
+    stop();
+    const stopped = await runHierarchyCommand(request).then(
+      (outcome) => outcome.kind,
+      () => 'stopped',
+    );
+    expect(['stopped', 'pending']).toContain(stopped);
+    jest.restoreAllMocks();
+    jest.spyOn(restoreModule, 'registerPolicyRestoreSourceCheck').mockImplementation(() => undefined);
+    await expire(request.idempotencyKey);
+
+    expect(await tick()).toEqual({ resumed: 1 });
+    expect((await operationOf(request.idempotencyKey)).state).toBe('succeeded');
+    expect(await pages().countDocuments({ accessPolicyTransition: { $ne: null } })).toBe(0);
+    expect(await pages().countDocuments({ _id: { $in: ids }, path: { $regex: `^${path}-to(/|$)` } })).toBe(ids.length);
+    expect(await openChildren()).toBe(0);
+    expect(await gateHolder()).toBeNull();
+    await expect(readyPage(`${path}-new`, owner)).resolves.toBeDefined();
+  });
+
+  it.each(['trash', 'restore', 'hard-delete'] as const)('one tick completes a %s stopped before its result was recorded', async (command) => {
+    const { path, ids } = await movable(1);
+    const run = async (name: 'trash' | 'restore' | 'hard-delete') => {
+      const plan =
+        name === 'hard-delete'
+          ? null
+          : await planFor({
+              command: name,
+              actor: owner,
+              pageId: ids[0],
+              oldPath: null,
+              newPath: null,
+              includeDescendants: false,
+              createRedirect: name === 'trash',
+              strategy: null,
+            });
+      return { command: name, actor: owner, pageId: ids[0], idempotencyKey: hierarchyKey(), ...(plan ? confirmationOf(plan) : {}) };
+    };
+    if (command !== 'trash') expect((await runHierarchyCommand(await run('trash'))).kind).toBe('completed');
+    const request = await run(command);
+    jest.spyOn(operationsModule, 'completeOperationWithReceipt').mockImplementationOnce(boom);
+    await expect(runHierarchyCommand(request)).rejects.toThrow('process stopped');
+    jest.restoreAllMocks();
+    await expire(request.idempotencyKey);
+
+    expect(await tick()).toEqual({ resumed: 1 });
+    expect((await operationOf(request.idempotencyKey)).state).toBe('succeeded');
+    expect(await openChildren()).toBe(0);
+    expect(await gateHolder()).toBeNull();
+    const row = await pageOf(ids[0]);
+    if (command === 'hard-delete') expect(row).toBeNull();
+    else expect(row.path).toBe(command === 'trash' ? `/trash${path}` : path);
+  });
+
+  it('gives the owner of a user page access to what a tick moved into it', async () => {
+    const { path, ids } = await movable(1);
+    const username = ((await collectionOf('users').findOne({ _id: owner._id })) as { username: string }).username;
+    const move = {
+      command: 'rename' as const,
+      actor: owner,
+      pageId: ids[0],
+      oldPath: null,
+      newPath: `/user/${username}${path}`,
+      includeDescendants: false,
+      createRedirect: false,
+      strategy: null,
+    };
+    const request = { ...move, ...confirmationOf(await planFor(move)), idempotencyKey: hierarchyKey() };
+    jest.spyOn(operationsModule, 'completeOperationWithReceipt').mockImplementationOnce(boom);
+    await expect(runHierarchyCommand(request)).rejects.toThrow('process stopped');
+    jest.restoreAllMocks();
+    const ensure = jest.spyOn(userHomeModule, 'ensureUserHomeAccessQuietly');
+    await expire(request.idempotencyKey);
+
+    expect(await tick()).toEqual({ resumed: 1 });
+    expect(ensure).toHaveBeenCalledWith(crowi, username);
+    expect(await openChildren()).toBe(0);
+  });
+
+  it('ends the children of a move that the tick could only refuse, and leaves the Pages where they were', async () => {
+    const { path, ids } = await movable(101);
+    const request = await renameOf(path, `${path}-to`);
+    // Some of the children exist, the sources are not sealed: the resume rebuilds the plan.
+    const create = historyOperationModule.createSealedJointChildOperations;
+    jest.spyOn(historyOperationModule, 'createSealedJointChildOperations').mockImplementationOnce(async (c, inputs) => {
+      await create(c, inputs.slice(0, 2));
+      throw new Error('process stopped');
+    });
+    await expect(runHierarchyCommand(request)).rejects.toThrow('process stopped');
+    jest.restoreAllMocks();
+    expect(await openChildren()).toBeGreaterThan(0);
+    // What the move was accepted on no longer holds: a Page stands where one of its Pages would land.
+    await readyPage(`${path}-to/m1`, owner);
+    await expire(request.idempotencyKey);
+
+    await tick();
+    expect((await operationOf(request.idempotencyKey)).state).toBe('failed');
+    expect(await pages().countDocuments({ accessPolicyTransition: { $ne: null } })).toBe(0);
+    expect(await pages().countDocuments({ _id: { $in: ids }, path: { $regex: `^${path}(/|$)` } })).toBe(ids.length);
+    expect(await openChildren()).toBe(0);
+    expect(await gateHolder()).toBeNull();
+  });
+
+  it('cannot end a move by itself while a killed server still owns the search work of one of its Pages', async () => {
+    const { path, ids } = await movable(2);
+    const request = await renameOf(path, `${path}-to`);
+    // Stopped before any Page was reindexed: every try to write the paths fails.
+    jest.spyOn(jointTransitionModule, 'enterJointTransitionsBatch').mockImplementation(boom);
+    await runHierarchyCommand(request).catch(() => undefined);
+    jest.restoreAllMocks();
+    jest.spyOn(restoreModule, 'registerPolicyRestoreSourceCheck').mockImplementation(() => undefined);
+    // What a server killed in the middle of a backend write leaves: an owner that recorded nothing.
+    await enqueuePageSearchWork(crowi, ids[0]);
+    expect(await claimPageSearchWork(crowi, ids[0])).toBeTruthy();
+
+    const { driver, state } = failingDriver();
+    state.failing = false;
+    await withDriver(driver, async () => {
+      for (let i = 0; i < 2; i++) {
+        await expire(request.idempotencyKey);
+        await tick();
+        expect((await operationOf(request.idempotencyKey)).state).toBe('pending');
+        // The Page stays hidden; only its search update holds it.
+        expect(await pages().countDocuments({ accessPolicyTransition: { $ne: null } })).toBeGreaterThan(0);
+      }
+
+      expect((await repairPageSearchWork(crowi, { context: openSearchMaintenanceContext({ isolation: 'drained' }) })).kind).toBe('repaired');
+      await expire(request.idempotencyKey);
+      await tick();
+    });
+    expect((await operationOf(request.idempotencyKey)).state).toBe('succeeded');
+    expect(await openChildren()).toBe(0);
+    expect(await gateHolder()).toBeNull();
+  });
+
+  it('leaves a move alone while its holder is alive', async () => {
+    const { path, ids } = await movable(2);
+    const request = await renameOf(path, `${path}-to`);
+    jest.spyOn(historyOperationModule, 'recordJointChildProgressMany').mockImplementationOnce(boom);
+    await expect(runHierarchyCommand(request)).rejects.toThrow('process stopped');
+    jest.restoreAllMocks();
+
+    expect(await tick()).toEqual({ resumed: 0 });
+    expect((await operationOf(request.idempotencyKey)).state).toBe('pending');
+  });
+});
+
 describe('what a tick takes up', () => {
   it('takes only an expired, unheld page policy change, and nothing under legacy authority', async () => {
     const target = rawOperation();
@@ -294,7 +524,9 @@ describe('what a tick takes up', () => {
       rawOperation({ lease: { owner: 'live', token: 't', until: new Date(Date.now() + 60_000) } }),
       rawOperation({ progress: { recovery: 'required' } }),
       rawOperation({ progress: { repairOperationId: newId(), repairMode: 'maintenance' } }),
-      rawOperation({ command: 'pages.hierarchy.move' }),
+      rawOperation({ command: 'pages.hierarchy.rename', lease: { owner: 'live', token: 't', until: new Date(Date.now() + 60_000) } }),
+      rawOperation({ command: 'pages.hierarchy.rename', progress: { recovery: 'required' } }),
+      rawOperation({ command: 'pages.hierarchy.trash', progress: { repairOperationId: newId(), repairMode: 'maintenance' } }),
       rawOperation({ command: 'pages.access.user-home' }),
       rawOperation({ kind: 'membership-change' }),
       rawOperation({ progress: { planValidation: { code: 'evaluation-unavailable' } } }),
