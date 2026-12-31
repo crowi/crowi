@@ -82,6 +82,17 @@
   - @crowi/plugin-api@2.1.0-rc.0
   - @crowi/runner@0.1.1-rc.0
 
+## 2.0.12
+
+### Patch Changes
+
+- 56aa1f8: Moving pages together with their sub-pages is much faster: the move now works 100 pages at a time, and its preview reads pages in groups. When a page with its own permissions is moved, trashed or restored, updating which permissions the other pages follow is also batched. A move of a page with its sub-pages interrupted partway, for example by a restart, now finishes when it is sent again instead of staying pending, and a resumed move or trash no longer rewrites the path of the redirect it left behind.
+- 563314e: Moving a page tree while keeping the page's current permissions now warns about the individual permissions of sub-pages that the move removes, including when the moved page had no permissions of its own.
+- fbb0bda: The preview of `crowi-admin access-repair`'s `repoint-page` and `adopt-marker` now shows, for each target, how many active users can read the page under it, how many of them cannot under the other target, and whether it is readable through a link share. `evidence.unusableOwnPolicyId` names the policy of the page itself when it is too broken to be offered, so that it can be repaired first. The upgrade guide says how to choose between the two targets.
+- Updated dependencies [fbb0bda]
+  - @crowi/api-contract@2.0.12
+  - @crowi/plugin-api@2.0.12
+
 ## 2.0.11
 
 ### Patch Changes
