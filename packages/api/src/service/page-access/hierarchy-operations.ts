@@ -43,25 +43,26 @@ import {
   sealJointChildSource,
 } from '../page-history/operation';
 import { runMarkerReleaseEventBatch, runPageEventCommand, toPageHistoryEventSource } from '../page-history/page-event-command';
-import { enterJointTransition, enterJointTransitionsBatch, exitJointTransition, jointExitRelease, type JointTransitionFinal } from '../page-history/transition';
+import { enterJointTransition, enterJointTransitionsBatch, exitJointTransition, type JointTransitionFinal, jointExitRelease } from '../page-history/transition';
 import { authorizeStructuralPolicy, listPolicyReferences, type RegionMember, type StructuralTarget, scanRegion } from './anchor-resolver';
+import type { LeaseRenewer } from './authorization-operation-types';
 import {
   type AuthorizationOperationDispatcher,
   beginAuthorizationOperation,
   createDefaultAuthorizationPorts,
   type DispatchContext,
 } from './authorization-operations';
-import type { LeaseRenewer } from './authorization-operation-types';
 import { REDIRECT_STUB_EXTENSION_MODE } from './hierarchy-readiness';
 import {
   acquireJointHierarchyContext,
+  finishJointChildren,
   JOINT_CHILD_COMMAND_OF,
   type JointChildRole,
   jointChildIdentity,
-  finishJointChildren,
   listJointChildren,
   markerMatchesSealed,
   readSealedSource,
+  recordReleasedMoves,
   sealSourceOf,
   settleJointChildrenAfterParent,
 } from './joint-hierarchy';
@@ -97,8 +98,8 @@ import {
   type ExtensionMarkedPage,
   type HierarchyOperationExtension,
   isHierarchyExtensionRegistered,
-  mapHalting,
   type MarkerReleaseItem,
+  mapHalting,
   type PointerExecution,
   reconcilePointerOperation,
   registerHierarchyOperationExtension,
@@ -1541,7 +1542,7 @@ async function recordMoverPolicyEntries(
 
 /**
  * The moved Pages of a subtree unit: each move entry lands with the release of its marker, in one write per Page sent
- * together. No `released` is recorded here: the absence of the marker says it.
+ * together.
  */
 async function releaseSubtreeMovers(
   crowi: Crowi,
@@ -1595,6 +1596,11 @@ async function releaseSubtreeMovers(
   await materializePendingPageEvents(
     crowi,
     released.map((release) => release.pageId),
+  );
+  await recordReleasedMoves(
+    crowi,
+    released.map((release) => release.child),
+    root,
   );
   const unredirected = released.filter(({ child }) => progressOf(child).stubCreated !== true).map((release) => release.pageId);
   if (unredirected.length > 0) {

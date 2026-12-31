@@ -14,12 +14,12 @@ import {
 import { expireLease } from 'src/test/authorization-operation-fixtures';
 import { armOff, armOn, confirmationOf, hierarchyKey, planFor, randomTag, readyPage, runHierarchyCommand } from 'src/test/hierarchy-fixtures';
 import { crowi } from 'src/test/setup';
-import { openSearchMaintenanceContext, repairPageSearchWork } from '../page-search-work';
-import * as historyOperationModule from '../page-history/operation';
-import * as eventCommandModule from '../page-history/page-event-command';
 import * as renameModule from '../page-history/commands/rename';
 import * as materializeModule from '../page-history/materialize';
+import * as historyOperationModule from '../page-history/operation';
+import * as eventCommandModule from '../page-history/page-event-command';
 import * as transitionModule from '../page-history/transition';
+import { openSearchMaintenanceContext, repairPageSearchWork } from '../page-search-work';
 import * as resolverModule from './anchor-resolver';
 import * as operationsModule from './authorization-operations';
 import { hierarchyMoveExtension, registerHierarchyMoveExtension } from './hierarchy-operations';
@@ -734,6 +734,57 @@ describe('path moves in batches', () => {
       jest.restoreAllMocks();
       await expireHolders();
       expect((await runHierarchyCommand(request)).kind).toBe('completed');
+    });
+  });
+
+  describe('a move stopped between its release and its end', () => {
+    it('has recorded every released Page, so an earlier version can finish it', async () => {
+      const prefix = prefixOf();
+      const ids = await region(prefix, 101);
+      const real = hierarchyMoveExtension.batch?.release as NonNullable<typeof hierarchyMoveExtension.batch>['release'];
+      let units = 0;
+      jest.spyOn(hierarchyMoveExtension.batch as NonNullable<typeof hierarchyMoveExtension.batch>, 'release').mockImplementation(async (...args) => {
+        if (units++ > 0) throw new Error('stopped before the second unit');
+        return real(...args);
+      });
+      await expect(run(subtreeMove(ids[0], `${prefix}-to`))).rejects.toThrow('stopped before the second unit');
+
+      const members = (await children()
+        .find({ page: { $in: ids }, command: 'hierarchy_subtree_rename_member' })
+        .toArray()) as Row[];
+      const released = members.filter((child) => child.jointProgress?.released === true);
+      expect(released).toHaveLength(members.length - (await markedCount()));
+      expect(released.length).toBeGreaterThan(0);
+      expect(released.every((child) => child.jointProgress.eventless === false)).toBe(true);
+    });
+
+    it('records the search latch only once every marked row was indexed', async () => {
+      const prefix = prefixOf();
+      const ids = await region(prefix, 3);
+      let kept: unknown;
+      const beforeClear = hierarchyMoveExtension.beforeClear.bind(hierarchyMoveExtension);
+      jest.spyOn(hierarchyMoveExtension, 'beforeClear').mockImplementation(async (c, operation, renew) => {
+        const answered = await beforeClear(c, operation, renew);
+        const row = await stored(ids[1]);
+        kept = row.authorizationPath;
+        await pages().updateOne({ _id: ids[1] }, { $set: { authorizationPath: 5 } });
+        return answered;
+      });
+      const request = await prepared(subtreeMove(ids[0], `${prefix}-to`));
+      const { driver } = recordingDriver();
+      const indexed = jest.spyOn(driver, 'index');
+      await withDriver(driver, async () => {
+        expect((await runHierarchyCommand(request)).kind).toBe('pending');
+        const operation = (await operations().findOne({ state: 'pending' })) as Row;
+        expect(operation.progress.strictDone ?? false).toBe(false);
+
+        jest.spyOn(hierarchyMoveExtension, 'beforeClear').mockImplementation(beforeClear);
+        await pages().updateOne({ _id: ids[1] }, { $set: { authorizationPath: kept } });
+        await expireHolders();
+        indexed.mockClear();
+        expect((await runHierarchyCommand(request)).kind).toBe('completed');
+        expect(indexed.mock.calls.map(([doc]) => String((doc as Row).id ?? (doc as Row)._id))).toContain(String(ids[1]));
+      });
     });
   });
 

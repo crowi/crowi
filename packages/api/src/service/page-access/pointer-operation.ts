@@ -117,8 +117,8 @@ import {
 import {
   accessPolicyChangedEvent,
   accessPolicyFollowedEvent,
-  ownTargetHistory,
   createPolicySideReader,
+  ownTargetHistory,
   type PolicyRevisions,
   type PolicySideReader,
   pointerChangeOf,
@@ -1912,6 +1912,7 @@ async function releaseExtensionBatches(exec: Execution): Promise<Step> {
   if ((await extension.beforeClear(handle.crowi, handle.operation, exec.renew)) === 'pending') return stop('pending');
   const sides = createPolicySideReader(handle.crowi);
   let deferred = false;
+  const reindexedIds: Types.ObjectId[] = [];
   for (const unit of unitsOf(await loadMarkedPages(handle.crowi, handle.id))) {
     let releasable: readonly MarkedPage[] = unit;
     let failure: { pageId: string; reason: SearchIndexFailureReason } | null = null;
@@ -1920,6 +1921,7 @@ async function releaseExtensionBatches(exec: Execution): Promise<Step> {
       if (reindexed.leaseLost) return stop('lease-lost');
       releasable = reindexed.indexed;
       failure = reindexed.failure;
+      reindexedIds.push(...reindexed.indexed.map((page) => page.pageId));
     }
     if (releasable.length > 0) {
       const finals = await batch.finalsOf(handle.crowi, handle.operation, releasable);
@@ -1939,8 +1941,17 @@ async function releaseExtensionBatches(exec: Execution): Promise<Step> {
       return stop(recorded === 'recorded' ? 'pending' : 'lease-lost');
     }
   }
-  if (handle.progress.strictDone !== true && (await advanceOperationProgress(handle, { strictDone: true, strictFailure: null })) === 'lease-lost')
-    return stop('lease-lost');
+  if (handle.progress.strictDone !== true) {
+    // A marked row that could not be read was not indexed: with the latch set, its release would skip the reindex.
+    const unindexed = await handle.crowi
+      .model('Page')
+      .collection.findOne(
+        { 'accessPolicyTransition.operationId': handle.id, _id: { $nin: reindexedIds } },
+        { projection: { _id: 1 }, readPreference: 'primary' },
+      );
+    if (unindexed) return stop('pending');
+    if ((await advanceOperationProgress(handle, { strictDone: true, strictFailure: null })) === 'lease-lost') return stop('lease-lost');
+  }
   if (deferred) return stop('pending');
   return (await extension.cleanup(handle.crowi, handle.operation)) === 'pending' ? stop('pending') : CONTINUE;
 }

@@ -295,6 +295,18 @@ async function recordedMoves(
 }
 
 /**
+ * Record `released` for moved Pages whose release just landed, so a server without the marker-based finalizer can
+ * still end the move. `root` is the subtree root their entries are filed under.
+ */
+export async function recordReleasedMoves(crowi: Crowi, children: readonly PageHistoryOperationDocument[], root: PageHistoryOperationDocument): Promise<void> {
+  const recorded = await recordedMoves(crowi, children, new Map([[objectIdHex(root._id), root]]));
+  await recordJointChildProgressMany(
+    crowi,
+    children.map((child) => ({ child, patch: { released: true, eventless: !recorded.has(child.operationId) } })),
+  );
+}
+
+/**
  * Whether the release of moved Pages whose child records none landed: the operation latched every final, and none of
  * the Pages still carries its marker. After that latch only this operation's own release takes its marker off, and a
  * release of a tracked Page lands together with its move entry. Read from the raw rows, so an unreadable Page counts.
