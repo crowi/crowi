@@ -64,6 +64,16 @@
 - Updated dependencies [29ec2ba]
   - @crowi/api-contract@2.1.0-rc.0
 
+## 2.0.10
+
+### Patch Changes
+
+- 9c7a563: Fixed: on a wiki installed with 2.0 or later, one page that had lost its access policy kept both the server and `crowi-admin access-repair` from starting, so it could not be repaired. `crowi-admin access-repair` now starts in that state, and the startup error names the pages and says how to repair them. A proposed permission change that fails because of such a page now says so as well. The repair no longer connects such a page to the permissions above it when the page still has permissions of its own, which could have made a private page visible.
+- 3bb2d88: Fixed: when the permission information of a single page was broken, changing permissions above it could leave page creation, moves and permission changes stopped across the whole wiki. Such a change now fails on its own and changes nothing, and "Permission data that needs attention" under Admin > Access shows the page to repair.
+- cb67568: You can now always manage your own user page (`/user/<username>`) and every page below it, even when the wiki-wide default permissions are narrowed. Where no individual permission is set there, other people keep getting exactly the default permissions. This also applies to the user pages you already have: after upgrading, the server updates them in the background once it is running, keeping the individual permissions set on them.
+- Updated dependencies [3bb2d88]
+  - @crowi/api-contract@2.0.10
+
 ## 2.0.9
 
 ### Patch Changes
