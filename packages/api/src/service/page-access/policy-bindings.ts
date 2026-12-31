@@ -21,7 +21,7 @@ import { readActiveRoles, readAllActiveRoles, readEveryoneRole } from 'src/model
 import { findActiveUserIdsPrimary } from 'src/models/user';
 import { findActiveEveryoneManageWitness, findActiveRoleManageWitness } from 'src/models/user-authorization-state';
 import { actorManagesBindings } from './anchor-resolver';
-import { isFollowsDefaultHead, followsDefaultOwnerOf, composeWithDefault, readDefaultHead } from './default-overlay';
+import { composeWithDefault, followsDefaultOwnerOf, isFollowsDefaultHead, readDefaultHead } from './default-overlay';
 
 export type { CanonicalBindingDigest, CanonicalPageAccessBinding, LowercaseObjectIdHex, PrincipalKey, ValidatedPageAccessBindings };
 
@@ -189,7 +189,7 @@ export function checkPageAccessBindingShapes(input: readonly UnvalidatedBinding[
   return { kind: 'ok', candidates };
 }
 
-const isUsableEveryone = (everyone: Awaited<ReturnType<typeof readEveryoneRole>>): boolean =>
+export const isUsableEveryone = (everyone: Awaited<ReturnType<typeof readEveryoneRole>>): boolean =>
   !!everyone && everyone.membership === 'implicit-all' && everyone.protected && everyone.normalizedName === 'everyone';
 
 /** The Role principals of `candidates` that are not active Roles. */
