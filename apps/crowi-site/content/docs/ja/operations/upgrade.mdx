@@ -223,6 +223,12 @@ page-marker-producers が有効なとき、ページと下書きの作成は「�
    echo '{ "command": { "kind": "adopt-marker", "pageId": "<pageId>", "operationId": "<operationId>", "targetPolicyId": "<policyId>" } }' > repair.json
    ```
 
+   `add-manager` の要求は、直すポリシーの id と、管理者にする利用者 (`principalType` は `user`) かロール (`role`) の id が要ります。
+
+   ```bash
+   echo '{ "command": { "kind": "add-manager", "policyId": "<policyId>", "principalType": "user", "principalId": "<userId>" } }' > repair.json
+   ```
+
    `preview` は何も書き込みません。`executable: false` のときは `code` が理由です。`repoint-page` と `adopt-marker` で `REPAIR_PREVIEW_STALE` とともに `expected.canonicalTargetPolicyId` が返ったときは、指定したポリシーはそのページの付け直しの先に選べません。その id (上のページのポリシー。自分のポリシーしか選べないときは自分のポリシー) か、`targets` にある別の `policyId` を `targetPolicyId` にして preview し直します。正しいポリシーの id が分からないときは、対象のページの id を仮に入れて preview すると、この形で返ります。
 
 5. preview が返した `command`・`expected`・`confirmationDigest` に `"confirm": true` を加えた要求ファイルを作り、停止の確認を付けて適用する。`add-manager` で `bindingConfirmationDigest` と `confirmationReason` が返ったときは、それらと `"confirmDestructive": true` も加えます。`code: REPAIR_ACCESS_MAY_WIDEN` が返ったときは、見える人が増えてもよいことを確かめてから `"acknowledgeWiden": true` を加えます。
@@ -265,7 +271,7 @@ CLI の終了コードは、0 が修復済み (または実行できる preview)
 どちらを選ぶかは、次の順で決めます。`readers` は読めるかどうかだけを比べ、レベルの違いは表しません。適用の前に、選ぶ先の `bindings` でレベルも確かめます。
 
 1. `access` が `kept` の先があれば、それを選びます。
-2. `evidence.unusableOwnPolicyId` が `null` でなく、`evidence.lastChange` が `remove` 以外 (`null` を含む) なら、`inherited` を選ばず、先にページ自身のポリシーを直します。その id を `policyId` にし、管理者にする有効な利用者 (ユーザーページなら本人。本人が停止されているときは、ほかの有効な利用者) を指定して `add-manager` を行い、preview からやり直します。`adopt-marker` で直すページでは、`add-manager` が `pending` / `REPAIR_CHILD_PENDING` を返すことがあります。やり直した preview の `targets` に `own` が出ていれば、ポリシーは直っています。そのまま先を選んで `adopt-marker` を適用し、その後に `add-manager` の修復を `resume` で終えます。`add-manager` が `SNAPSHOT_REPAIR_REQUIRED` なら、バックアップから復元します。そのまま `inherited` を選ぶと、非公開だったページが、上のページを読める人全員に見えるようになることがあります。
+2. `evidence.unusableOwnPolicyId` が `null` でなく、`evidence.lastChange` が `remove` 以外 (`null` を含む) なら、`inherited` を選ばず、先にページ自身のポリシーを直します。その id を `policyId` にし、管理者にする有効な利用者 (ユーザーページなら本人。本人が停止されているときは、ほかの有効な利用者) を指定して `add-manager` を行い、preview からやり直します。`adopt-marker` で直すページでは、`add-manager` が `pending` / `REPAIR_CHILD_PENDING` を返すことがあります。やり直した preview の `targets` に `own` が出ていれば、先に選べる状態まで直っています。そのまま先を選んで `adopt-marker` を適用し、その後に `add-manager` の修復を `resume` で終えます。`add-manager` が `SNAPSHOT_REPAIR_REQUIRED` なら、バックアップから復元します。ポリシーの中身が失われていたとき (回復一覧の `head-without-rows`) は、指定した管理者の権限だけになり、ほかの人の権限は戻りません。起動の後に画面から付け直してください。ポリシーを直さずに `inherited` を選ぶと、非公開だったページが、上のページを読める人全員に見えるようになることがあります。
 3. 先が 1 つだけなら、次のとおりにします。
    - `inherited` だけで、`lastChange` が `install` か `replace` なら、ページ自身のポリシーが行ごと失われています。選ばずに、バックアップから復元します。
    - `inherited` だけで、`lastChange` がそれ以外なら、`total` と `byLink` (`readers` が `null` のときは `bindings`) を見て、読まれて困る人がいないことを確かめてから選びます。

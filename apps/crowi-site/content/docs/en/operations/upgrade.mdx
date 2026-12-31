@@ -223,6 +223,12 @@ When a page without an access policy, or pointing at one that does not exist, st
    echo '{ "command": { "kind": "adopt-marker", "pageId": "<pageId>", "operationId": "<operationId>", "targetPolicyId": "<policyId>" } }' > repair.json
    ```
 
+   An `add-manager` request needs the id of the policy to repair and the id of the user (`principalType` is `user`) or Role (`role`) to make its manager.
+
+   ```bash
+   echo '{ "command": { "kind": "add-manager", "policyId": "<policyId>", "principalType": "user", "principalId": "<userId>" } }' > repair.json
+   ```
+
    `preview` writes nothing. When it says `executable: false`, `code` is the reason. When `repoint-page` or `adopt-marker` answers `REPAIR_PREVIEW_STALE` together with `expected.canonicalTargetPolicyId`, the policy you named cannot be chosen for this page; preview again with that id (the policy above the page, or its own when that is the only choice) or another `policyId` from `targets` as `targetPolicyId`. When you do not know the policy's id, put the page's own id there for the first preview and it answers this way.
 
 5. Write a request file with the `command`, `expected` and `confirmationDigest` the preview returned plus `"confirm": true`, and apply it with the stop confirmations. When `add-manager` returned `bindingConfirmationDigest` and `confirmationReason`, add them together with `"confirmDestructive": true`. When the preview returned `code: REPAIR_ACCESS_MAY_WIDEN`, confirm that letting more people read the page is acceptable and add `"acknowledgeWiden": true`.
@@ -265,7 +271,7 @@ A target is `may-widen` when anyone's level (read, comment, edit, manage) would 
 Choose in this order. `readers` compares only who can read, not their levels, so check the levels in the `bindings` of the target you choose before applying.
 
 1. If a target's `access` is `kept`, choose it.
-2. If `evidence.unusableOwnPolicyId` is not `null` and `evidence.lastChange` is anything but `remove` (including `null`), do not choose `inherited`; repair the page's own policy first. Run `add-manager` with that id as `policyId`, naming the active user who should manage the page (on a user page, that user, or another active user when that user is suspended), then start over from the preview. For a page you repair with `adopt-marker`, `add-manager` can answer `pending` / `REPAIR_CHILD_PENDING`. If `own` is among the `targets` of the new preview, the policy is repaired: choose a target, apply `adopt-marker`, and then finish the `add-manager` repair with `resume`. If `add-manager` answers `SNAPSHOT_REPAIR_REQUIRED`, restore from a backup. Choosing `inherited` as it stands can show a private page to everyone who can read the page above it.
+2. If `evidence.unusableOwnPolicyId` is not `null` and `evidence.lastChange` is anything but `remove` (including `null`), do not choose `inherited`; repair the page's own policy first. Run `add-manager` with that id as `policyId`, naming the active user who should manage the page (on a user page, that user, or another active user when that user is suspended), then start over from the preview. For a page you repair with `adopt-marker`, `add-manager` can answer `pending` / `REPAIR_CHILD_PENDING`. If `own` is among the `targets` of the new preview, the policy can be chosen again: choose a target, apply `adopt-marker`, and then finish the `add-manager` repair with `resume`. If `add-manager` answers `SNAPSHOT_REPAIR_REQUIRED`, restore from a backup. When the policy's contents were lost (`head-without-rows` in the recovery listing), only the manager you named has access afterwards and nobody else's comes back; set it again from the screens after starting the servers. Choosing `inherited` without repairing the policy can show a private page to everyone who can read the page above it.
 3. If there is only one target:
    - Only `inherited`, and `lastChange` is `install` or `replace`: the row of the page's own policy is lost. Do not choose it; restore from a backup.
    - Only `inherited`, and `lastChange` is anything else: look at `total` and `byLink` (at `bindings` when `readers` is `null`), and choose it once you are sure that nobody can read the page who should not.
