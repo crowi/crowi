@@ -95,6 +95,18 @@ export async function resolveUserHomeOwner(crowi: Crowi, path: string): Promise<
   return user._id;
 }
 
+/** Whether the Page holds no policy of its own and inherits, from within `path`'s range, one that gives the owner `manage`. */
+async function ownerManagesInherited(crowi: Crowi, pageId: Types.ObjectId, path: string, policyId: Types.ObjectId, ownerId: Types.ObjectId): Promise<boolean> {
+  const followed = await readCurrentPolicy(crowi, policyId);
+  if (!followed?.anchorPageId || followed.anchorPageId.equals(pageId)) return false;
+  const ownerHex = objectIdHex(ownerId);
+  // Names its owner by user id, and is anchored on their user page.
+  if (isFollowsDefaultHead(followed)) return followsDefaultOwnerOf(followed) === ownerHex;
+  const anchor = await loadRawPageVersionEvidence(crowi, followed.anchorPageId);
+  if (!anchor || userHomeNameOf(anchor.path) !== userHomeNameOf(path)) return false;
+  return hasOwnerManage(await readCurrentPolicyGrants(crowi, followed), ownerHex);
+}
+
 /**
  * Whether a Page about to hold individual permissions is a previous owner's: a deleted user's username is free again, so
  * without a user page to tell, what cannot change later says whether the current owner may be given it: who created the
@@ -108,9 +120,14 @@ export async function isPreviousOwnersPage(
   const { pageId, path, ownHead, ownerId } = input;
   if (ownHead && isFollowsDefaultHead(ownHead)) return false;
   const page = (await guarded('page', () =>
-    crowi.model('Page').collection.findOne({ _id: pageId }, { projection: { creator: 1, createdAt: 1 }, readPreference: 'primary' }),
-  )) as { creator?: unknown; createdAt?: unknown } | null;
-  if (!page || !isObjectId(page.creator)) return true;
+    crowi
+      .model('Page')
+      .collection.findOne({ _id: pageId }, { projection: { creator: 1, createdAt: 1, effectiveAccessPolicyId: 1 }, readPreference: 'primary' }),
+  )) as { creator?: unknown; createdAt?: unknown; effectiveAccessPolicyId?: unknown } | null;
+  if (!page) return true;
+  // What the owner already manages through an inherited policy is not taken away, whoever created the Page.
+  if (isObjectId(page.effectiveAccessPolicyId) && (await ownerManagesInherited(crowi, pageId, path, page.effectiveAccessPolicyId, ownerId))) return false;
+  if (!isObjectId(page.creator)) return true;
   if (page.creator.equals(ownerId)) return false;
 
   const creator = await readUserRow(crowi, { _id: page.creator });

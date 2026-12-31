@@ -401,6 +401,25 @@ describe('a user always manages their user page and below', () => {
     expect(await levelOf(successor, later)).toBe('none');
   });
 
+  it('keeps the owner of a page that follows their default when someone else gives it its own permissions', async () => {
+    const gone = await user();
+    const { home } = await homeFor(alice);
+    const notes = await pageUnder(await headOf(home), { path: `/user/${alice.username}/shared`, creator: gone._id, createdAt: new Date(0) });
+    await collectionOf('users' as never).updateOne({ _id: gone._id }, { $set: { status: 4 } });
+
+    expect(await individualize(bob, notes, [binding('user', bob._id, 'manage')])).toMatchObject({ outcome: 'applied' });
+    expect(await levelOf(alice, notes)).toBe('manage');
+  });
+
+  it('keeps the owner of a page inheriting individual permissions that hold their manage when it gets its own', async () => {
+    await homeFor(alice);
+    const dir = await anchorAt(`/user/${alice.username}/dir`, [binding('user', bob._id, 'manage'), binding('user', alice._id, 'manage')], alice._id);
+    const notes = await pageUnder(dir.head, { path: `/user/${alice.username}/dir/notes`, createdAt: new Date(0) });
+
+    expect(await individualize(bob, notes, [binding('user', bob._id, 'manage')])).toMatchObject({ outcome: 'applied' });
+    expect(await levelOf(alice, notes)).toBe('manage');
+  });
+
   it('has no owner for a range whose only user page is a stub the deleted user created', async () => {
     await rawStub(`/user/${alice.username}`, '/elsewhere', { head: await rootHead(), creator: alice._id });
     const successor = await succeedAlice();
@@ -926,6 +945,17 @@ describe('a user always manages their user page and below', () => {
         .find({ page: own.id, kind: 'access_policy_changed' })
         .toArray();
       expect(events.map((event) => (event.payload as { action: string }).action)).toEqual(['replace']);
+    });
+
+    it('records what a child left behind followed before the move rewrote the permissions', async () => {
+      await homeFor(alice);
+      const from = `/elsewhere-${hexOf(newId())}`;
+      const own = await readyAnchor(from, bob, [binding('user', bob._id, 'manage')]);
+      const child = (await readyPage(`${from}/child`, bob, { head: own.head }))._id as Types.ObjectId;
+
+      expect(await move('rename', bob, own.id, from, `/user/${alice.username}/in`)).toMatchObject({ kind: 'completed' });
+      const event = await collectionOf('pagehistoryevents' as never).findOne({ page: child, kind: 'access_policy_changed' });
+      expect((event?.payload as { before: { bindings: unknown[] } }).before.bindings).toHaveLength(1);
     });
 
     it('copies a suspended user and an inactive Role on the default when a page is moved out keeping its permissions', async () => {
