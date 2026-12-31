@@ -1,6 +1,6 @@
 {
   "name": "@crowi/api",
-  "version": "2.0.8",
+  "version": "2.0.9",
   "main": "dist/app.js",
   "types": "dist/app.d.ts",
   "bin": {
@@ -94,7 +94,7 @@
     "sharp": "^0.35.5",
     "shiki": "^4.0.2",
     "unified": "^11.0.5",
-    "ws": "^8.23.1",
+    "ws": "^8.23.4",
     "zod": "catalog:"
   },
   "devDependencies": {
