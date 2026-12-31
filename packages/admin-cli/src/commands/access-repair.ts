@@ -87,7 +87,7 @@ export function formatAccessRepairResult(outcome: Record<string, unknown>): Acce
   switch (outcome.kind) {
     case 'result': {
       const result = (outcome.result ?? {}) as Record<string, unknown>;
-      const printable = pickDefined(result, ['operationId', 'outcome', 'resolution', 'targetOperationId', 'code', 'partial']);
+      const printable = pickDefined(result, ['operationId', 'outcome', 'resolution', 'targetOperationId', 'code', 'partial', 'expectedOutcome']);
       return { lines: [JSON.stringify(printable)], exitCode: result.outcome === 'repaired' ? 0 : 1 };
     }
     case 'refused':
@@ -116,6 +116,8 @@ const formatPreview = (preview: Record<string, unknown>): AccessRepairResult => 
     'code',
     'bindingConfirmationDigest',
     'confirmationReason',
+    'targets',
+    'evidence',
   ]);
   return { lines: [JSON.stringify(printable)], exitCode: preview.executable === true ? 0 : 1 };
 };

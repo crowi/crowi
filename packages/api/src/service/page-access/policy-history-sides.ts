@@ -5,7 +5,7 @@ import { nullOrValue, type PageAccessTransition } from 'src/models/access-compon
 import { SnapshotIntegrityError } from 'src/models/authorization-model-support';
 import { FOLLOWS_DEFAULT_KEY, type LowercaseObjectIdHex, objectIdHex } from 'src/models/page-access-canonical';
 import { readVerifiedSnapshotGrants } from 'src/models/page-access-grant';
-import { readCurrentPolicy } from 'src/models/page-access-policy';
+import { readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
 import { readSnapshotManifest } from 'src/models/page-access-snapshot-manifest';
 import type { PageAccessHistorySide, StoredPageHistoryPayloadByKind } from 'src/models/page-history-event';
 import { composeStored } from './default-overlay';
@@ -120,6 +120,28 @@ export function policyPointerChange(
 }
 
 /**
+ * What the `follow` entry of a repair that points a Page back at its own policy needs: the Page's own policy, and the
+ * predecessor's current head, which no operation fixed (nothing edits a binding while a repair runs). Unchanged for
+ * any other target.
+ */
+export async function ownTargetHistory(
+  crowi: Crowi,
+  input: { pageId: Types.ObjectId; change: { before: Types.ObjectId | null; after: Types.ObjectId }; revisions: PolicyRevisions },
+): Promise<{ revisions: PolicyRevisions; ownPolicyId?: Types.ObjectId }> {
+  const unreadableAsNull = (err: unknown): null => {
+    if (err instanceof SnapshotIntegrityError) return null;
+    throw err;
+  };
+  const own = await readPolicyByScope(crowi, { kind: 'page', anchorPageId: input.pageId }).catch(unreadableAsNull);
+  if (!own?._id.equals(input.change.after)) return { revisions: input.revisions };
+  // An unreadable predecessor leaves only its own revision out; the new side is still the Page's own.
+  const before = input.change.before ? await readCurrentPolicy(crowi, input.change.before).catch(unreadableAsNull) : null;
+  const revisions = new Map(input.revisions);
+  if (before?.headRevision) revisions.set(objectIdHex(before._id), before.headRevision);
+  return { revisions, ownPolicyId: own._id };
+}
+
+/**
  * The `follow` entry of one Page an operation re-pointed: what it followed before and after (both sides or neither),
  * why, and the Page whose operation caused it. Never the anchor's own entry: that is `install` or `remove`.
  */
@@ -131,12 +153,14 @@ export async function accessPolicyFollowedEvent(
     causePageId: Types.ObjectId | null;
     revisions: PolicyRevisions;
     change: { before: Types.ObjectId | null; after: Types.ObjectId };
+    /** The Page's own policy, when it is involved: its side reads as `own`, not as an ancestor's (the Page itself). */
+    ownPolicyId?: Types.ObjectId;
   },
 ): Promise<{ kind: 'access_policy_changed'; payload: AccessPolicyChangedPayload }> {
   const refOf = (policyId: Types.ObjectId | null): PolicyHistorySideRef => ({
     policyId,
     policyRevision: policyId ? (input.revisions.get(objectIdHex(policyId)) ?? null) : null,
-    own: false,
+    own: !!policyId && !!input.ownPolicyId?.equals(policyId),
   });
   const [before, after] = await Promise.all([sides.read(refOf(input.change.before)), sides.read(refOf(input.change.after))]);
   const causePageId = input.cause !== 'recovery' && input.causePageId ? { causePageId: objectIdHex(input.causePageId) } : {};

@@ -559,7 +559,9 @@ describe('ordered import history', () => {
   });
 
   describe('query counts (AC-16)', () => {
-    const opsOf = async (run: () => Promise<unknown>) => (await recordMongoOps(run)).filter((op) => op.collection !== 'authorizationactivationstates');
+    // The queries by name and in order, so a count that differs shows which ones were added and after what.
+    const opsOf = async (run: () => Promise<unknown>) =>
+      (await recordMongoOps(run)).filter((op) => op.collection !== 'authorizationactivationstates').map((op) => `${op.collection}.${op.method}`);
 
     it('costs the same for the 3rd and the 50th version, whatever the accounts and pages, and reads the grants once', async () => {
       const w = await published(50);
@@ -574,8 +576,8 @@ describe('ordered import history', () => {
         run.completedSteps = step.index + 1;
         return ops;
       };
-      const measured: Record<number, Awaited<ReturnType<typeof apply>>> = {};
-      const grantsRead = (ops: { collection: string }[]) => ops.filter((op) => op.collection === 'pageaccessgrants').length;
+      const measured: Record<number, string[]> = {};
+      const grantsRead = (ops: string[]) => ops.filter((op) => op.startsWith('pageaccessgrants.')).length;
       const counted: number[] = [];
       for (const [position, step] of appends.entries()) {
         const ops = await apply(step);
@@ -584,7 +586,7 @@ describe('ordered import history', () => {
       }
       expect(counted.reduce((total, value) => total + value, 0)).toBe(1);
       expect(measured[2].length).toBeLessThanOrEqual(60);
-      expect(measured[49].length).toBe(measured[2].length);
+      expect(measured[49]).toEqual(measured[2]);
 
       const verify = async (step: PlannedRevisionAppend) =>
         (
@@ -600,15 +602,15 @@ describe('ordered import history', () => {
       await Promise.all(Array.from({ length: 10 }, () => makeUser(crowi)));
       const crowded = await published(3, { path: '/import/crowded' });
       const session = crowded.run.open();
-      let last = 0;
+      let last: string[] = [];
       for (const step of crowded.appends) {
         const ops = await opsOf(async () => {
           expect(await crowded.run.execute(step, 'apply', session)).toMatchObject({ kind: 'applied' });
         });
         crowded.run.completedSteps = step.index + 1;
-        last = ops.length;
+        last = ops;
       }
-      expect(last).toBe(measured[2].length);
+      expect(last).toEqual(measured[2]);
       const verified = await opsOf(async () => {
         expect(await crowded.run.execute(crowded.appends[0], 'verify', session)).toMatchObject({ kind: 'already-applied' });
       });

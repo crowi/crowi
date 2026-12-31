@@ -11,7 +11,14 @@ import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { nullOrValue } from 'src/models/access-components';
 import { type AuthorizationAuditKind, appendAuthorizationAuditEvent, readAuthorizationAuditEventByOperationId } from 'src/models/authorization-audit-event';
-import { canonicalJson, isObjectId, isRecord, SnapshotIntegrityError, sha256Hex } from 'src/models/authorization-model-support';
+import {
+  AuthorizationModelValidationError,
+  canonicalJson,
+  isObjectId,
+  isRecord,
+  SnapshotIntegrityError,
+  sha256Hex,
+} from 'src/models/authorization-model-support';
 import {
   type AuthorizationOperationDocument,
   claimOperationForRepair,
@@ -20,11 +27,13 @@ import {
   latchRepairRegionAdoptedAway,
   markRecoveryRequired,
   type RecoveryMaintenanceCapability,
+  readAuthorizationOperationByIdentity,
   readAuthorizationOperationPrimary,
   readPrimaryServerTime,
   readRepairCorrelation,
   renewLease,
   terminalize,
+  validateEnvelopeField,
 } from 'src/models/authorization-operation';
 import { isLowercaseObjectIdHex, type LowercaseObjectIdHex, objectIdHex } from 'src/models/page-access-canonical';
 import { readCurrentPolicy } from 'src/models/page-access-policy';
@@ -36,6 +45,7 @@ import { loadRawPageVersionEvidence, type PageVersionEvidence, readRequestAuthor
 import { indexPageInSearchByIdStrict } from 'src/util/page-search-index';
 import { getActivationSnapshot } from './activation-snapshot';
 import { recordRecoveryPolicyHistory } from './anchor-ops';
+import { resolveRepairTarget } from './anchor-resolver';
 import type { AuthorizationOperationPorts, DurableIntentEvidence, DurableIntentEvidenceInspector } from './authorization-operation-types';
 import {
   type AuthorizationOperationDispatcher,
@@ -80,7 +90,7 @@ import {
 } from './pointer-operation';
 import { readUnpublishedImportPageIds } from './hierarchy-creation';
 import { createSnapshot, type DestructiveReason, validateRecoveryManagerAddition } from './policy-bindings';
-import { accessPolicyFollowedEvent, createPolicySideReader, pointerChangeOf } from './policy-history-sides';
+import { accessPolicyFollowedEvent, createPolicySideReader, ownTargetHistory, pointerChangeOf } from './policy-history-sides';
 import {
   adoptionSourceOf,
   adoptOrphanPageMarker,
@@ -89,11 +99,14 @@ import {
   contentPointersAreOwn,
   isCreationMarker,
   isLiveRealPage,
-  mayHaveBeenNarrower,
-  readCanonicalTarget,
+  judgeRepairTargets,
+  REPAIR_CHILD_COMMAND,
+  type RepairTarget,
   readPointerHealth,
   readRecoveryPageMetadata,
+  readRepairEvidence,
   repairDivergedPageUnderAccessTransition,
+  repointChildKey,
   repointSinglePage,
 } from './recovery-repair-page';
 
@@ -269,6 +282,13 @@ async function hasOwnMarkers(crowi: Crowi, operationId: Types.ObjectId): Promise
   return row !== null;
 }
 
+/** A finished repair that still holds the gate with none of its markers left has nobody else to give it back. */
+export async function releaseStrandedRepairGate(crowi: Crowi, repairId: Types.ObjectId): Promise<void> {
+  const gate = await readPointerOperationGate(crowi);
+  if (!gate.operationId?.equals(repairId) || (await hasOwnMarkers(crowi, repairId))) return;
+  await releasePointerOperationGate(crowi, { operationId: repairId, epoch: gate.epoch });
+}
+
 /**
  * Read-only: what applying `command` now would do, the expected values the apply must echo, and the confirmation
  * digest. Nothing is written, claimed or swept; every input is read from the primary.
@@ -368,20 +388,67 @@ async function classifyRepoint(crowi: Crowi, command: Extract<RecoveryRepairComm
   const health = await readPointerHealth(crowi, evidence);
   if (health.kind === 'unknown') return notExecutable(command, consequence, 'REPAIR_RESOLVER_UNAVAILABLE', generation);
   if (health.kind !== 'broken') return notExecutable(command, consequence, 'REPAIR_EVIDENCE_UNPROVEN', generation);
-  if (health.reason !== 'unreachable' && (await mayHaveBeenNarrower(crowi, evidence)))
-    return notExecutable(command, consequence, 'REPAIR_EVIDENCE_UNPROVEN', generation);
-  const target = await readCanonicalTarget(crowi, evidence);
-  if (target.kind !== 'ok') return notExecutable(command, consequence, 'REPAIR_RESOLVER_UNAVAILABLE', generation);
-  const expected = { pageGeneration: evidence.accessGeneration, targetRevision: target.headRevision, targetEpoch: target.epoch };
-  // The named target is not the Page's canonical anchor now: the refusal names the one it is, to preview again with.
-  if (!target.policyId.equals(id(command.targetPolicyId)))
-    return notExecutable(command, consequence, 'REPAIR_PREVIEW_STALE', { ...expected, canonicalTargetPolicyId: objectIdHex(target.policyId) });
+  const choice = await chooseRepairTarget(crowi, command, meta, consequence, generation, (target) => ({
+    pageGeneration: evidence.accessGeneration,
+    targetRevision: target.headRevision,
+    targetEpoch: target.epoch,
+    access: target.access,
+  }));
+  if (choice.kind === 'refused') return choice.classified;
   return {
-    preview: executable(command, consequence, expected),
+    preview: previewOfTarget(command, consequence, choice),
     path: evidence.path,
     observedPointer: evidence.effectiveAccessPolicyId ? objectIdHex(evidence.effectiveAccessPolicyId) : null,
   };
 }
+
+type TargetChoice =
+  | { kind: 'chosen'; target: RepairTarget; expected: Record<string, string | number | null>; details: Pick<RecoveryRepairPreview, 'targets' | 'evidence'> }
+  | { kind: 'refused'; classified: ClassifiedRepair };
+
+/**
+ * The target a `repoint-page` / `adopt-marker` command names, among those the Page can take, with the expected values
+ * it fixes. A refusal reached this far still carries the targets and the evidence, to preview again with.
+ */
+async function chooseRepairTarget(
+  crowi: Crowi,
+  command: Extract<RecoveryRepairCommand, { kind: 'repoint-page' | 'adopt-marker' }>,
+  meta: Extract<Awaited<ReturnType<typeof readRecoveryPageMetadata>>, { kind: 'readable' }>,
+  consequence: RecoveryRepairConsequence,
+  blank: Record<string, string | number | null>,
+  expectedOf: (target: RepairTarget) => Record<string, string | number | null>,
+): Promise<TargetChoice> {
+  const judged = await judgeRepairTargets(crowi, meta);
+  const details: Pick<RecoveryRepairPreview, 'targets' | 'evidence'> = {
+    targets: judged.targets.map((target) => ({
+      policyId: objectIdHex(target.policyId),
+      source: target.source,
+      access: target.access,
+      bindings: target.bindings ? [...target.bindings] : null,
+    })),
+    evidence: await readRepairEvidence(crowi, { pageId: meta.evidence.pageId, path: meta.evidence.path, ownPolicyId: judged.ownPolicyId }),
+  };
+  const refuse = (code: RecoveryRepairCode, expected: Record<string, string | number | null>): TargetChoice => {
+    const refused = notExecutable(command, consequence, code, expected);
+    return { kind: 'refused', classified: { preview: { ...refused.preview, ...details } } };
+  };
+  if (judged.refused) return refuse(judged.refused, blank);
+  const target = judged.targets.find((candidate) => candidate.policyId.equals(id(command.targetPolicyId)));
+  if (target) return { kind: 'chosen', target, expected: expectedOf(target), details };
+  // The named target cannot be chosen now: the refusal names the one to preview again with.
+  const fallback = judged.targets.find((candidate) => candidate.source === 'inherited') ?? judged.targets[0];
+  return refuse('REPAIR_PREVIEW_STALE', { ...expectedOf(fallback), canonicalTargetPolicyId: objectIdHex(fallback.policyId) });
+}
+
+const previewOfTarget = (
+  command: RecoveryRepairCommand,
+  consequence: RecoveryRepairConsequence,
+  choice: Extract<TargetChoice, { kind: 'chosen' }>,
+): RecoveryRepairPreview =>
+  executable(command, consequence, choice.expected, {
+    ...choice.details,
+    ...(choice.target.access === 'may-widen' ? { code: 'REPAIR_ACCESS_MAY_WIDEN' as const } : {}),
+  });
 
 /** Recovery codes of a re-flagged operation that another repair command (an adoption, a metadata restore, a close) must settle. */
 const PARK_CODES: ReadonlySet<string> = new Set([
@@ -518,19 +585,19 @@ async function classifyAdopt(crowi: Crowi, command: Extract<RecoveryRepairComman
   if (evidence.historyTransition !== null || meta.creationReceiptState === 'prepared')
     return notExecutable(command, consequence, 'REPAIR_CHILD_PENDING', generation);
   if (!(await contentPointersAreOwn(crowi, evidence))) return notExecutable(command, consequence, 'RESTORE_METADATA_REQUIRED', generation);
-  const canonical = await readCanonicalTarget(crowi, evidence);
-  if (canonical.kind !== 'ok') return notExecutable(command, consequence, 'REPAIR_RESOLVER_UNAVAILABLE', generation);
-  const expected = {
+  const choice = await chooseRepairTarget(crowi, command, meta, consequence, generation, (target) => ({
     pageGeneration: evidence.accessGeneration,
     operationId: command.operationId,
-    targetRevision: canonical.headRevision,
-    targetEpoch: canonical.epoch,
-  };
-  if (!canonical.policyId.equals(id(command.targetPolicyId)))
-    return notExecutable(command, consequence, 'REPAIR_PREVIEW_STALE', { ...expected, canonicalTargetPolicyId: objectIdHex(canonical.policyId) });
+    targetRevision: target.headRevision,
+    targetEpoch: target.epoch,
+    access: target.access,
+  }));
+  if (choice.kind === 'refused') return choice.classified;
   const gate = await readPointerOperationGate(crowi);
-  if (gate.operationId && !gate.operationId.equals(id(command.operationId))) return notExecutable(command, consequence, 'REPAIR_BUSY', expected);
-  return { preview: executable(command, consequence, expected) };
+  if (gate.operationId && !gate.operationId.equals(id(command.operationId))) {
+    return { preview: { ...notExecutable(command, consequence, 'REPAIR_BUSY', choice.expected).preview, ...choice.details } };
+  }
+  return { preview: previewOfTarget(command, consequence, choice) };
 }
 
 async function classifyClose(crowi: Crowi, command: Extract<RecoveryRepairCommand, { kind: 'close-unproven-operation' }>): Promise<ClassifiedRepair> {
@@ -780,8 +847,11 @@ export function repairResultOf(operation: AuthorizationOperationDocument): Recov
   }
   if (operation.state !== 'pending') return { operationId, outcome: 'failed', code: 'REPAIR_INCOMPLETE', partial: result.partial !== false };
   const progress = readRepairProgress(operation);
-  if (progress.repairPendingCode && isRepairCode(progress.repairPendingCode)) return { operationId, outcome: 'pending', code: progress.repairPendingCode };
-  if (isRecord(progress.repairSettlement)) return { operationId, outcome: 'pending', code: 'AUTHORIZATION_INVALIDATION_PENDING' };
+  // A repair that stopped without repairing answers `pending` until its notification is sent: say how it will end.
+  const ends = readSettlement(progress)?.outcome === 'failed' ? { expectedOutcome: 'failed' as const } : {};
+  if (progress.repairPendingCode && isRepairCode(progress.repairPendingCode))
+    return { operationId, outcome: 'pending', code: progress.repairPendingCode, ...ends };
+  if (isRecord(progress.repairSettlement)) return { operationId, outcome: 'pending', code: 'AUTHORIZATION_INVALIDATION_PENDING', ...ends };
   return { operationId, outcome: 'pending', code: 'REPAIR_MAINTENANCE_REQUIRED' };
 }
 
@@ -1252,13 +1322,16 @@ async function repointPage(
   fixed: Extract<FixedRepair, { kind: 'repoint-page' }>,
 ): Promise<RepairDomainOutcome> {
   const crowi = repair.crowi;
-  const expected = fixed.expected as { pageGeneration: number; targetRevision: string; targetEpoch: number };
+  const expected = fixed.expected as { pageGeneration: number; targetRevision: string; targetEpoch: number; access?: string };
   const known = (repair.progress as RecoveryRepairProgress).targetOperationId;
   if (isLowercaseObjectIdHex(known)) {
     const child = await readAuthorizationOperationPrimary(crowi, id(known));
     if (child && child.state !== 'pending') return settleRepointChild(child);
   }
   if (typeof fixed.path !== 'string' || fixed.observedPointer === undefined) return settled({ outcome: 'failed', partial: false });
+  // An access confirmed without the acknowledgement is judged again before the child begins.
+  const unjudged = expected.access !== 'may-widen' && !(await hasRepointChild(crowi, repair));
+  if (unjudged && !(await mayApplyUnacknowledged(crowi, id(fixed.pageId), id(fixed.targetPolicyId)))) return settled({ outcome: 'failed', partial: false });
   const context = repairContextOf(repair, deps);
   const outcome = await repointSinglePage(crowi, {
     repair,
@@ -1296,6 +1369,25 @@ async function repointPage(
       );
     }
   }
+}
+
+/** Whether this repair already began its re-point: the child's identity is derived from the repair, recorded or not. */
+async function hasRepointChild(crowi: Crowi, repair: OperationHandle): Promise<boolean> {
+  if (isLowercaseObjectIdHex((repair.progress as RecoveryRepairProgress).targetOperationId)) return true;
+  const child = await readAuthorizationOperationByIdentity(crowi, {
+    actorKey: repair.operation.actorKey,
+    command: REPAIR_CHILD_COMMAND,
+    idempotencyKey: repointChildKey(repair.id),
+  });
+  return child !== null;
+}
+
+/** Whether a target an older repair fixed can still be chosen and does not widen who can read the Page. */
+async function mayApplyUnacknowledged(crowi: Crowi, pageId: Types.ObjectId, targetPolicyId: Types.ObjectId): Promise<boolean> {
+  const meta = await readRecoveryPageMetadata(crowi, pageId);
+  if (meta.kind !== 'readable') return false;
+  const judged = await judgeRepairTargets(crowi, meta);
+  return judged.targets.some((target) => target.policyId.equals(targetPolicyId) && target.access !== 'may-widen');
 }
 
 function settleRepointChild(child: AuthorizationOperationDocument): RepairDomainOutcome {
@@ -1488,7 +1580,11 @@ type AdoptReceipt = {
 };
 
 const readAdoptReceipt = (progress: RecoveryRepairProgress): AdoptReceipt | null => {
-  const raw = progress.adopt;
+  const stored = progress.adopt;
+  if (!isRecord(stored)) return null;
+  // The sealed source sits beside the receipt: inside it, a Page's `grantedUsers` array is deeper than the envelope takes.
+  // A receipt that holds its own source is one written before that.
+  const raw: Record<string, unknown> = { ...stored, source: progress.adoptSource ?? stored.source };
   if (!isRecord(raw) || !isLowercaseObjectIdHex(raw.pageId) || !isLowercaseObjectIdHex(raw.oldOperationId) || typeof raw.observedGeneration !== 'number')
     return null;
   if (!isRecord(raw.final) || !isRecord(raw.source)) return null;
@@ -1521,7 +1617,7 @@ async function adoptMarker(
   const crowi = repair.crowi;
   const pageId = id(fixed.pageId);
   const oldId = id(fixed.operationId);
-  const expected = fixed.expected as { pageGeneration: number; targetRevision: string; targetEpoch: number };
+  const expected = fixed.expected as { pageGeneration: number; targetRevision: string; targetEpoch: number; access?: string };
   const transition = readPageTransitionIntent(repair.operation);
   if (!transition) return settled({ outcome: 'failed', partial: false });
   const renew = () => renewOperation(repair);
@@ -1535,6 +1631,28 @@ async function adoptMarker(
   const owner = await readAuthorizationOperationPrimary(crowi, oldId);
   const ownerPending = !!owner && owner.state === 'pending';
   if (owner?.kind === 'recovery-repair') return stopped(false);
+  const ownerRecoveryCode = owner && readOperationProgress(owner).recovery === 'required' ? readOperationProgress(owner).recoveryCode : undefined;
+
+  // Nothing is written before the receipt, so a stop there gives back what this repair took: the gate, and the waiting
+  // flag its claim removed from the old owner.
+  const abandon = async (): Promise<RepairDomainOutcome> => {
+    const held = await readAuthorizationOperationPrimary(crowi, oldId);
+    if (held?.state === 'pending' && readRepairCorrelation(held)?.repairOperationId.equals(repair.id) && readOperationProgress(held).recovery !== 'required') {
+      if (!ownerToken) {
+        const claimed = await claimTargetForRepair(repair, deps, oldId);
+        if (claimed.kind !== 'claimed') return pending('REPAIR_BUSY');
+        ownerToken = claimed.token;
+      }
+      const code = ownerRecoveryCode ?? 'marker-source-mismatch';
+      if ((await markRecoveryRequired(crowi, { id: oldId, token: ownerToken, code })) === 'lease-lost') return pending('REPAIR_BUSY');
+    }
+    const gate = await readPointerOperationGate(crowi);
+    if (gate.operationId?.equals(repair.id)) await releasePointerOperationGate(crowi, { operationId: repair.id, epoch: gate.epoch });
+    return stopped(false);
+  };
+
+  // An access confirmed without the acknowledgement is judged again: what the Page followed may have changed since.
+  if (!receipt && expected.access !== 'may-widen' && !(await mayApplyUnacknowledged(crowi, pageId, id(fixed.targetPolicyId)))) return abandon();
 
   if (ownerPending) {
     const claimed = await claimTargetForRepair(repair, deps, oldId);
@@ -1548,15 +1666,27 @@ async function adoptMarker(
 
   if (!receipt) {
     const meta = await readRecoveryPageMetadata(crowi, pageId);
-    if (meta.kind !== 'readable') return stopped(false);
-    if (!meta.markerOperationId?.equals(oldId) || meta.evidence.accessGeneration !== expected.pageGeneration) return stopped(false);
-    if (!isLiveRealPage(meta.evidence) || meta.evidence.historyTransition !== null || meta.creationReceiptState === 'prepared') return stopped(false);
-    if (!(await contentPointersAreOwn(crowi, meta.evidence))) return stopped(false);
+    if (meta.kind !== 'readable') return abandon();
+    if (!meta.markerOperationId?.equals(oldId) || meta.evidence.accessGeneration !== expected.pageGeneration) return abandon();
+    if (!isLiveRealPage(meta.evidence) || meta.evidence.historyTransition !== null || meta.creationReceiptState === 'prepared') return abandon();
+    if (!(await contentPointersAreOwn(crowi, meta.evidence))) return abandon();
     const premise = await adoptionPremise(crowi, meta, owner, repair.id);
-    if (premise && !(ownerPending && ownerToken)) return stopped(false);
-    const canonical = await readCanonicalTarget(crowi, meta.evidence);
-    if (canonical.kind !== 'ok' || !canonical.policyId.equals(id(fixed.targetPolicyId)) || canonical.headRevision !== expected.targetRevision)
-      return stopped(false);
+    if (premise && !(ownerPending && ownerToken)) return abandon();
+    const target = await resolveRepairTarget(crowi, { pageId, path: meta.evidence.path, policyId: id(fixed.targetPolicyId) });
+    if (target.kind !== 'ok' || !target.policy._id.equals(id(fixed.targetPolicyId)) || target.policy.headRevision !== expected.targetRevision) return abandon();
+    receipt = {
+      pageId: fixed.pageId,
+      oldOperationId: fixed.operationId,
+      observedGeneration: meta.evidence.accessGeneration,
+      final: { policyId: fixed.targetPolicyId, headRevision: expected.targetRevision, authorizationPath: meta.evidence.path },
+      source: adoptionSourceOf(meta.evidence, meta.evidence.accessGeneration) as unknown as Record<string, unknown>,
+      keepsLinkClaims: followsBeforeAndNow(meta, id(fixed.targetPolicyId)),
+    };
+    const { source, ...adopt } = receipt;
+    const record = { firstDurableStep: true, adopt, adoptSource: source, repairPartial: true, repairPhase: 'domain' as const };
+    // A receipt the envelope refuses is found before the gate is taken: a gate held with no receipt stops the whole Wiki.
+    if (validateEnvelopeField({ ...repair.progress, ...record, adoptGate: { epoch: 0, holder: 'self' } })) return abandon();
+
     // The gate: free, or the old owner's (kept while this maintenance run works); anyone else's is never taken.
     const gate = await readPointerOperationGate(crowi);
     let gateRecord: { epoch: number; holder: 'self' | 'owner' } | null = null;
@@ -1567,25 +1697,19 @@ async function adoptMarker(
       gateRecord = { epoch: acquired.epoch, holder: 'self' };
     } else if (gate.operationId.equals(oldId)) {
       gateRecord = { epoch: gate.epoch, holder: 'owner' };
-    } else if (!gate.operationId.equals(repair.id)) {
+    } else if (gate.operationId.equals(repair.id)) {
+      // Taken by an earlier run of this repair that stopped before its receipt.
+      gateRecord = { epoch: gate.epoch, holder: 'self' };
+    } else {
       return pending('REPAIR_BUSY');
     }
-    receipt = {
-      pageId: fixed.pageId,
-      oldOperationId: fixed.operationId,
-      observedGeneration: meta.evidence.accessGeneration,
-      final: { policyId: fixed.targetPolicyId, headRevision: expected.targetRevision, authorizationPath: meta.evidence.path },
-      source: adoptionSourceOf(meta.evidence, meta.evidence.accessGeneration) as unknown as Record<string, unknown>,
-      keepsLinkClaims: followsBeforeAndNow(meta, id(fixed.targetPolicyId)),
-    };
-    const recorded = await advanceOperationProgress(repair, {
-      firstDurableStep: true,
-      adopt: receipt,
-      repairPartial: true,
-      repairPhase: 'domain',
-      ...(gateRecord ? { adoptGate: gateRecord } : {}),
-    });
-    if (recorded === 'lease-lost') return LEASE_LOST;
+    try {
+      const recorded = await advanceOperationProgress(repair, { ...record, ...(gateRecord ? { adoptGate: gateRecord } : {}) });
+      if (recorded === 'lease-lost') return LEASE_LOST;
+    } catch (err) {
+      if (err instanceof AuthorizationModelValidationError) return abandon();
+      throw err;
+    }
   }
 
   // The latch on a pending owner precedes the Page compare-and-set, and is confirmed on the primary.
@@ -1666,8 +1790,12 @@ async function adoptMarker(
             operationId: objectIdHex(repair.id),
             cause: 'recovery',
             causePageId: null,
-            revisions: new Map([[receipt.final.policyId, receipt.final.headRevision as LowercaseObjectIdHex]]),
             change,
+            ...(await ownTargetHistory(crowi, {
+              pageId,
+              change,
+              revisions: new Map([[receipt.final.policyId, receipt.final.headRevision as LowercaseObjectIdHex]]),
+            })),
           })
         : null;
       const released = await releaseMarkerWithHistory(crowi, {
@@ -1687,7 +1815,9 @@ async function adoptMarker(
     }
     if (!(await step({ cleared: true }))) return LEASE_LOST;
   } else if (adoptSteps(repair.progress as RecoveryRepairProgress).cleared !== true) {
-    return stopped(true);
+    // Past the reindex only this repair's release removes its marker: a stop before the step was recorded is finished here.
+    if (adoptSteps(repair.progress as RecoveryRepairProgress).strict !== true || !current || held) return stopped(true);
+    if (!(await step({ cleared: true }))) return LEASE_LOST;
   }
 
   // A pending owner goes back to waiting for a person, under this repair: it is never resumed to a success.
@@ -1699,9 +1829,13 @@ async function adoptMarker(
   }
 
   // The gate this repair took is given back by it; the old owner's only once none of its markers is left.
+  // A receipt that names no gate can still belong to a repair that holds it (one resumed before this was recorded).
+  const holding = await readPointerOperationGate(crowi);
   const gate = isRecord((repair.progress as RecoveryRepairProgress).adoptGate)
     ? ((repair.progress as RecoveryRepairProgress).adoptGate as { epoch: number; holder: string })
-    : null;
+    : holding.operationId?.equals(repair.id)
+      ? { epoch: holding.epoch, holder: 'self' }
+      : null;
   if (gate && adoptSteps(repair.progress as RecoveryRepairProgress).gateReleased !== true) {
     if (gate.holder === 'self') {
       await releasePointerOperationGate(crowi, { operationId: repair.id, epoch: gate.epoch });

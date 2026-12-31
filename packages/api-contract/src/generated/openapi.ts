@@ -41757,7 +41757,7 @@ export interface paths {
                                             available: boolean;
                                             repairOperationId?: string;
                                             /** @enum {string} */
-                                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING" | "REPAIR_ACCESS_MAY_WIDEN";
                                         }[];
                                     }[];
                                     total: number;
@@ -41779,7 +41779,7 @@ export interface paths {
                                             available: boolean;
                                             repairOperationId?: string;
                                             /** @enum {string} */
-                                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING" | "REPAIR_ACCESS_MAY_WIDEN";
                                         }[];
                                     }[];
                                     total: number;
@@ -41801,7 +41801,7 @@ export interface paths {
                                             available: boolean;
                                             repairOperationId?: string;
                                             /** @enum {string} */
-                                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING" | "REPAIR_ACCESS_MAY_WIDEN";
                                         }[];
                                     }[];
                                     total: number;
@@ -41823,7 +41823,7 @@ export interface paths {
                                             available: boolean;
                                             repairOperationId?: string;
                                             /** @enum {string} */
-                                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING" | "REPAIR_ACCESS_MAY_WIDEN";
                                         }[];
                                     }[];
                                     total: number;
@@ -41846,7 +41846,7 @@ export interface paths {
                                             available: boolean;
                                             repairOperationId?: string;
                                             /** @enum {string} */
-                                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING" | "REPAIR_ACCESS_MAY_WIDEN";
                                         }[];
                                     }[];
                                     total: number;
@@ -41867,7 +41867,7 @@ export interface paths {
                                             available: boolean;
                                             repairOperationId?: string;
                                             /** @enum {string} */
-                                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING" | "REPAIR_ACCESS_MAY_WIDEN";
                                         }[];
                                     }[];
                                     total: number;
@@ -41894,7 +41894,7 @@ export interface paths {
                                             available: boolean;
                                             repairOperationId?: string;
                                             /** @enum {string} */
-                                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING" | "REPAIR_ACCESS_MAY_WIDEN";
                                         }[];
                                     }[];
                                     total: number;
@@ -41915,7 +41915,7 @@ export interface paths {
                                             available: boolean;
                                             repairOperationId?: string;
                                             /** @enum {string} */
-                                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING" | "REPAIR_ACCESS_MAY_WIDEN";
                                         }[];
                                     }[];
                                     total: number;
@@ -41937,7 +41937,7 @@ export interface paths {
                                             available: boolean;
                                             repairOperationId?: string;
                                             /** @enum {string} */
-                                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING" | "REPAIR_ACCESS_MAY_WIDEN";
                                         }[];
                                     }[];
                                     total: number;
@@ -41958,7 +41958,7 @@ export interface paths {
                                             available: boolean;
                                             repairOperationId?: string;
                                             /** @enum {string} */
-                                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING" | "REPAIR_ACCESS_MAY_WIDEN";
                                         }[];
                                     }[];
                                     total: number;
@@ -41981,7 +41981,7 @@ export interface paths {
                                             available: boolean;
                                             repairOperationId?: string;
                                             /** @enum {string} */
-                                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING" | "REPAIR_ACCESS_MAY_WIDEN";
                                         }[];
                                     }[];
                                     total: number;
@@ -42004,7 +42004,7 @@ export interface paths {
                                         available: boolean;
                                         repairOperationId?: string;
                                         /** @enum {string} */
-                                        code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                                        code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING" | "REPAIR_ACCESS_MAY_WIDEN";
                                     }[];
                                 }[];
                                 total: number;
@@ -42427,7 +42427,9 @@ export interface paths {
                             /** @enum {string} */
                             outcome: "pending";
                             /** @enum {string} */
-                            code: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                            code: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING" | "REPAIR_ACCESS_MAY_WIDEN";
+                            /** @enum {string} */
+                            expectedOutcome?: "failed";
                         } | {
                             operationId: string;
                             /** @enum {string} */
@@ -42456,7 +42458,9 @@ export interface paths {
                             /** @enum {string} */
                             outcome: "pending";
                             /** @enum {string} */
-                            code: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                            code: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING" | "REPAIR_ACCESS_MAY_WIDEN";
+                            /** @enum {string} */
+                            expectedOutcome?: "failed";
                         } | {
                             operationId: string;
                             /** @enum {string} */
@@ -42475,7 +42479,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             error: {
-                                code: ("REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING") | ("VALIDATION_ERROR" | "NOT_FOUND");
+                                code: ("REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING" | "REPAIR_ACCESS_MAY_WIDEN") | ("VALIDATION_ERROR" | "NOT_FOUND");
                                 message: string;
                                 operationId?: string;
                             };
@@ -42524,7 +42528,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             error: {
-                                code: ("REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING") | ("VALIDATION_ERROR" | "NOT_FOUND");
+                                code: ("REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING" | "REPAIR_ACCESS_MAY_WIDEN") | ("VALIDATION_ERROR" | "NOT_FOUND");
                                 message: string;
                                 operationId?: string;
                             };
@@ -42603,7 +42607,9 @@ export interface paths {
                             /** @enum {string} */
                             outcome: "pending";
                             /** @enum {string} */
-                            code: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                            code: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING" | "REPAIR_ACCESS_MAY_WIDEN";
+                            /** @enum {string} */
+                            expectedOutcome?: "failed";
                         } | {
                             operationId: string;
                             /** @enum {string} */
@@ -42632,7 +42638,9 @@ export interface paths {
                             /** @enum {string} */
                             outcome: "pending";
                             /** @enum {string} */
-                            code: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                            code: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING" | "REPAIR_ACCESS_MAY_WIDEN";
+                            /** @enum {string} */
+                            expectedOutcome?: "failed";
                         } | {
                             operationId: string;
                             /** @enum {string} */
@@ -42651,7 +42659,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             error: {
-                                code: ("REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING") | ("VALIDATION_ERROR" | "NOT_FOUND");
+                                code: ("REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING" | "REPAIR_ACCESS_MAY_WIDEN") | ("VALIDATION_ERROR" | "NOT_FOUND");
                                 message: string;
                                 operationId?: string;
                             };
@@ -42700,7 +42708,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             error: {
-                                code: ("REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING") | ("VALIDATION_ERROR" | "NOT_FOUND");
+                                code: ("REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING" | "REPAIR_ACCESS_MAY_WIDEN") | ("VALIDATION_ERROR" | "NOT_FOUND");
                                 message: string;
                                 operationId?: string;
                             };
@@ -45550,7 +45558,7 @@ export interface components {
                             available: boolean;
                             repairOperationId?: string;
                             /** @enum {string} */
-                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING" | "REPAIR_ACCESS_MAY_WIDEN";
                         }[];
                     }[];
                     total: number;
@@ -45572,7 +45580,7 @@ export interface components {
                             available: boolean;
                             repairOperationId?: string;
                             /** @enum {string} */
-                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING" | "REPAIR_ACCESS_MAY_WIDEN";
                         }[];
                     }[];
                     total: number;
@@ -45594,7 +45602,7 @@ export interface components {
                             available: boolean;
                             repairOperationId?: string;
                             /** @enum {string} */
-                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING" | "REPAIR_ACCESS_MAY_WIDEN";
                         }[];
                     }[];
                     total: number;
@@ -45616,7 +45624,7 @@ export interface components {
                             available: boolean;
                             repairOperationId?: string;
                             /** @enum {string} */
-                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING" | "REPAIR_ACCESS_MAY_WIDEN";
                         }[];
                     }[];
                     total: number;
@@ -45639,7 +45647,7 @@ export interface components {
                             available: boolean;
                             repairOperationId?: string;
                             /** @enum {string} */
-                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING" | "REPAIR_ACCESS_MAY_WIDEN";
                         }[];
                     }[];
                     total: number;
@@ -45660,7 +45668,7 @@ export interface components {
                             available: boolean;
                             repairOperationId?: string;
                             /** @enum {string} */
-                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING" | "REPAIR_ACCESS_MAY_WIDEN";
                         }[];
                     }[];
                     total: number;
@@ -45687,7 +45695,7 @@ export interface components {
                             available: boolean;
                             repairOperationId?: string;
                             /** @enum {string} */
-                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING" | "REPAIR_ACCESS_MAY_WIDEN";
                         }[];
                     }[];
                     total: number;
@@ -45708,7 +45716,7 @@ export interface components {
                             available: boolean;
                             repairOperationId?: string;
                             /** @enum {string} */
-                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING" | "REPAIR_ACCESS_MAY_WIDEN";
                         }[];
                     }[];
                     total: number;
@@ -45730,7 +45738,7 @@ export interface components {
                             available: boolean;
                             repairOperationId?: string;
                             /** @enum {string} */
-                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING" | "REPAIR_ACCESS_MAY_WIDEN";
                         }[];
                     }[];
                     total: number;
@@ -45751,7 +45759,7 @@ export interface components {
                             available: boolean;
                             repairOperationId?: string;
                             /** @enum {string} */
-                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING" | "REPAIR_ACCESS_MAY_WIDEN";
                         }[];
                     }[];
                     total: number;
@@ -45774,7 +45782,7 @@ export interface components {
                             available: boolean;
                             repairOperationId?: string;
                             /** @enum {string} */
-                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING" | "REPAIR_ACCESS_MAY_WIDEN";
                         }[];
                     }[];
                     total: number;
@@ -45797,7 +45805,7 @@ export interface components {
                         available: boolean;
                         repairOperationId?: string;
                         /** @enum {string} */
-                        code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                        code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING" | "REPAIR_ACCESS_MAY_WIDEN";
                     }[];
                 }[];
                 total: number;

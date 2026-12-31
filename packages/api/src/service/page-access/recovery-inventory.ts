@@ -24,7 +24,13 @@ import { AUTHORIZATION_OPERATION_KINDS, readOperationProgress } from './authoriz
 import { composeStored, followsDefaultOwnerOf, isFollowsDefaultHead } from './default-overlay';
 import { markerFenceMatches, markerOwnedBy, readPageTransitionIntent } from './page-transition';
 import { computeActionableManagers } from './policy-bindings';
-import { isCreationMarker, judgeRecoveryPageRow, mayHaveBeenNarrower, RECOVERY_METADATA_PROJECTION, readRecoveryPageMetadata } from './recovery-repair-page';
+import {
+  isCreationMarker,
+  isRestrictedPageWithoutPolicy,
+  judgeRecoveryPageRow,
+  RECOVERY_METADATA_PROJECTION,
+  readRecoveryPageMetadata,
+} from './recovery-repair-page';
 import { loadStagedCreationSeed } from './revision-staging';
 
 /**
@@ -277,7 +283,7 @@ async function collectDanglingPointers(
     listedMalformed.add(pageId);
   };
   const repointAction = async (pageId: Types.ObjectId, effectiveAccessPolicyId: Types.ObjectId | null, grant: unknown) => {
-    const refused = await mayHaveBeenNarrower(crowi, { pageId, effectiveAccessPolicyId, grant });
+    const refused = await isRestrictedPageWithoutPolicy(crowi, { pageId, effectiveAccessPolicyId, grant });
     return maintenance('repoint-page', !refused, refused ? 'REPAIR_EVIDENCE_UNPROVEN' : undefined);
   };
   let after: Types.ObjectId | null = null;
@@ -534,13 +540,17 @@ async function collectGateHolder(crowi: Crowi, gate: Collector<ItemOf<'pointer-g
   if (!state.operationId) return;
   const holder = await readAuthorizationOperationPrimary(crowi, state.operationId);
   const code = !holder ? 'gate-holder-missing' : holder.state !== 'pending' ? 'gate-holder-terminal' : 'gate-held';
+  // Resuming a finished repair gives the gate back once none of its markers is left.
+  const stranded = holder?.kind === 'recovery-repair' && holder.state !== 'pending' && !(await hasMarkersOf(crowi, holder._id));
   const actions: RecoveryAction[] = !holder
     ? [maintenance('adopt-marker', false, 'REPAIR_EVIDENCE_UNPROVEN')]
-    : holder.kind === 'recovery-repair'
-      ? repairOperationActions(holder)
-      : holder.state !== 'pending'
-        ? [maintenance('repair-marker')]
-        : await operationActions(crowi, holder);
+    : stranded
+      ? [{ ...maintenance('resume-repair'), repairOperationId: objectIdHex(holder._id) }]
+      : holder.kind === 'recovery-repair'
+        ? repairOperationActions(holder)
+        : holder.state !== 'pending'
+          ? [maintenance('repair-marker')]
+          : await operationActions(crowi, holder);
   gate.add({ operationId: objectIdHex(state.operationId), code }, actions);
 }
 
