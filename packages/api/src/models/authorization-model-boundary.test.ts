@@ -277,10 +277,10 @@ describe('authorization model boundary', () => {
     expect(reads).toEqual(['readCurrentPolicies', 'readCurrentPolicy', 'readPageScopePoliciesByAnchors', 'readPolicyByScope', 'readPolicyHeadsByPrincipals']);
     expect(exportsOf(policyModule)).toEqual([
       'ensurePageAccessPolicyIndexes',
-      // Yes/no probes that return no policy content: the boot and the backfill refuse policy data without an activation row,
-      // and the recovery repair refuses to re-point a Page that has a policy of its own.
+      // Probes that return no policy content: the boot and the backfill refuse policy data without an activation row, and the
+      // recovery repair asks for the id of a Page's own row, which it must know even when that row cannot be read.
+      'findPolicyIdOfPage',
       'hasPageScopePolicy',
-      'hasPolicyOfPage',
       'insertHeadedPolicy',
       'readCurrentPolicies',
       'readCurrentPolicy',
