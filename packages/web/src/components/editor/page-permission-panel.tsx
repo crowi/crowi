@@ -46,7 +46,13 @@ import { pageDisplayName, pageDisplayParent, pagePathToHref, userHomeNameOf } fr
 import { ADMIN_ROLE_LIST_LIMIT, useAdminRoles } from '@/lib/use-admin-access';
 import { useAuth } from '@/lib/use-auth';
 import { useMyRoles } from '@/lib/use-my-roles';
-import { isPortalPagePath, usePageAccessAffectedPages, usePageAccessCycle, usePageAccessOperationRunner } from '@/lib/use-page-access';
+import {
+  isPortalPagePath,
+  useChangesEndedElsewhere,
+  usePageAccessAffectedPages,
+  usePageAccessCycle,
+  usePageAccessOperationRunner,
+} from '@/lib/use-page-access';
 import { memberDirectorySource } from '@/lib/user-picker-sources';
 import { cn } from '@/lib/utils';
 import { PageAccessOperationRecovery } from './page-access-operation-recovery';
@@ -456,6 +462,11 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
     }
     void followUp(null, outcome);
   };
+
+  // Another tab saw a change to this Page end, and this tab's row for it left with its record.
+  useChangesEndedElsewhere((ended) => {
+    if (ended.some((record) => record.pageId === pageId)) reload();
+  });
 
   /** C-3: a stale edit is never re-sent with a fresh source; the caller reads the latest and edits again. */
   const reviewLatest = () => {

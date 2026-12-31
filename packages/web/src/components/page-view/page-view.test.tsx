@@ -2,7 +2,7 @@ import type { PageWithRevision, TocEntryResponse } from '@crowi/api-contract';
 import { PageGrantEnum, PageStatusEnum } from '@crowi/api-contract';
 import * as m from '@paraglide/messages.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { PropsWithChildren, ReactNode } from 'react';
 import { createElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -608,6 +608,41 @@ describe('Q-4: pending with marker または通信不明 → summary と Page �
     });
     await waitFor(() => expect(screen.getByTestId('page-access-held-operation')).toHaveTextContent(m['edit.page_access.held_progress']({ done: 3, total: 7 })));
     window.localStorage.clear();
+  });
+
+  const remember = () => {
+    const raw = JSON.stringify([{ actorId: 'u1', pageId: 'page-9', pagePath: PATH, operationId: 'op-9' }]);
+    window.localStorage.setItem('crowi.pageAccess.runningOperations', raw);
+    accessApi.progress.mockResolvedValue({
+      status: 200,
+      json: async () => ({ operationId: 'op-9', state: 'running', stage: 'releasing', done: 3, total: 7, code: null }),
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    render(createElement(PageView, { path: PATH }), {
+      wrapper: ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client }, children),
+    });
+    return { client, raw };
+  };
+
+  it('says a change is being applied, not that the Page does not exist, while one runs for this path', () => {
+    remember();
+    expect(screen.getByText(m['page.access_change_title']())).toBeTruthy();
+    expect(screen.getByText(m['page.access_change_description']())).toBeTruthy();
+    expect(screen.queryByText(m['page.not_found_description']())).toBeNull();
+    expect(screen.queryByText(m['page.not_found_body']())).toBeNull();
+    expect(screen.queryByRole('button', { name: m['page.create_page']() })).toBeNull();
+    window.localStorage.clear();
+  });
+
+  it('reads the Page again when another tab removes the record of the change', () => {
+    const { client, raw } = remember();
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    act(() => {
+      window.localStorage.removeItem('crowi.pageAccess.runningOperations');
+      window.dispatchEvent(new StorageEvent('storage', { key: 'crowi.pageAccess.runningOperations', oldValue: raw, newValue: null }));
+    });
+    expect(invalidate.mock.calls.some((call) => JSON.stringify(call[0]?.queryKey) === JSON.stringify(pageKeys.all))).toBe(true);
+    expect(screen.queryByTestId('page-access-held-operation')).toBeNull();
   });
 
   it('keeps the Page it knew at this route even when the request names another path', () => {

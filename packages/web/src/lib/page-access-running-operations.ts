@@ -15,6 +15,15 @@ const isRecord = (value: unknown): value is RunningPageAccessOperation => {
   return typeof entry?.actorId === 'string' && typeof entry.pageId === 'string' && typeof entry.pagePath === 'string' && typeof entry.operationId === 'string';
 };
 
+const parse = (raw: string | null): readonly RunningPageAccessOperation[] => {
+  try {
+    const parsed: unknown = JSON.parse(raw ?? '[]');
+    return Array.isArray(parsed) ? parsed.filter(isRecord) : NONE;
+  } catch {
+    return NONE;
+  }
+};
+
 // The last read, so a subscriber sees the same array until the stored text changes.
 let cache: { raw: string | null; entries: readonly RunningPageAccessOperation[] } = { raw: null, entries: NONE };
 
@@ -26,15 +35,8 @@ export function readRunningPageAccessOperations(): readonly RunningPageAccessOpe
     return NONE;
   }
   if (raw === cache.raw) return cache.entries;
-  let entries = NONE;
-  try {
-    const parsed: unknown = JSON.parse(raw ?? '[]');
-    if (Array.isArray(parsed)) entries = parsed.filter(isRecord);
-  } catch {
-    entries = NONE;
-  }
-  cache = { raw, entries };
-  return entries;
+  cache = { raw, entries: parse(raw) };
+  return cache.entries;
 }
 
 function write(entries: readonly RunningPageAccessOperation[]): void {
@@ -57,6 +59,21 @@ export function subscribeRunningPageAccessOperations(listener: () => void): () =
     listeners.delete(listener);
     window.removeEventListener('storage', onStorage);
   };
+}
+
+/**
+ * The records another tab removed, which it does once it has seen a change end. This tab's row goes with its record,
+ * possibly before it saw the end itself.
+ */
+export function subscribeRemovedElsewhere(listener: (removed: readonly RunningPageAccessOperation[]) => void): () => void {
+  const onStorage = (event: StorageEvent) => {
+    if (event.key !== STORAGE_KEY) return;
+    const kept = new Set(parse(event.newValue).map((entry) => entry.operationId));
+    const removed = parse(event.oldValue).filter((entry) => !kept.has(entry.operationId));
+    if (removed.length > 0) listener(removed);
+  };
+  window.addEventListener('storage', onStorage);
+  return () => window.removeEventListener('storage', onStorage);
 }
 
 export function rememberRunningPageAccessOperation(entry: RunningPageAccessOperation): void {

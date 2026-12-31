@@ -1904,6 +1904,27 @@ describe('a change the server is still carrying out (202 running)', () => {
     expect(screen.queryByText(m['edit.page_access.saved']())).toBeNull();
   });
 
+  it('reads the settings again when another tab removes the record of a change to this Page', async () => {
+    api.progress.mockImplementation(() => respond(200, progress({ state: 'waiting' })));
+    renderPanel();
+    await ready();
+    await save();
+    await waitFor(() => expect(row()).toHaveTextContent(m['edit.page_access.held_waiting']()));
+    cleanup();
+
+    api.summary.mockImplementation(() => respond(404, { error: { code: 'PAGE_NOT_FOUND', message: 'x' } }));
+    renderPanel();
+    await waitFor(() => expect(screen.getByText(m['edit.page_access.not_found']())).toBeTruthy());
+    api.summary.mockImplementation(() => respond(200, summary()));
+    const raw = window.localStorage.getItem('crowi.pageAccess.runningOperations');
+    act(() => {
+      window.localStorage.removeItem('crowi.pageAccess.runningOperations');
+      window.dispatchEvent(new StorageEvent('storage', { key: 'crowi.pageAccess.runningOperations', oldValue: raw, newValue: null }));
+    });
+    await ready();
+    expect(screen.queryByTestId('page-access-held-operation')).toBeNull();
+  });
+
   it.each([
     ['CONFLICT', () => m['edit.page_access.conflict']()],
     ['POLICY_UNUSABLE', () => m['edit.page_access.unusable']()],

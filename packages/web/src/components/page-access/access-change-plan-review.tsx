@@ -551,7 +551,12 @@ export function AccessChangePlanReview({ planId }: { planId: string }) {
       )}
 
       {view === null || kind === null ? (
-        <p className="text-muted-foreground text-sm">{m['access_plan.minimal_status']()}</p>
+        // Only the approver is answered a progress: the change they approved hides its own target while it runs.
+        operationId !== null && progress !== null ? (
+          progress && <p className="text-muted-foreground text-sm">{m['access_plan.content_after_execution']()}</p>
+        ) : (
+          <p className="text-muted-foreground text-sm">{m['access_plan.minimal_status']()}</p>
+        )
       ) : (
         <>
           <Change view={view} kind={kind} done={plan.state === 'completed'} />

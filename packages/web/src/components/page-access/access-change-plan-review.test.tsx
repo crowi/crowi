@@ -1085,6 +1085,22 @@ describe('the count of a running approval', () => {
     await waitFor(() => expect(screen.queryByTestId('access-plan-progress')).toBeNull());
   });
 
+  it('tells the approver the content follows, not that they may not see it, while the change hides the Page', async () => {
+    showing({ ...executing('in-progress'), details: null });
+    getProgress.mockResolvedValue(progressOf());
+    mount();
+    await text(m['access_plan.content_after_execution']());
+    expect(screen.queryByText(m['access_plan.minimal_status']())).toBeNull();
+  });
+
+  it('still says anyone else may not see the content while it runs', async () => {
+    showing({ ...executing('in-progress'), details: null });
+    getProgress.mockResolvedValue(wire(404, { error: { code: 'NOT_FOUND' } }));
+    mount();
+    await text(m['access_plan.minimal_status']());
+    expect(screen.queryByText(m['access_plan.content_after_execution']())).toBeNull();
+  });
+
   it('keeps the retry for a plan waiting for its impact to be evaluated', async () => {
     showing(executing('evaluation-unavailable'));
     getProgress.mockResolvedValue(progressOf({ state: 'waiting', stage: 'preparing', done: null, total: null }));

@@ -18,6 +18,7 @@ import {
   type RunningPageAccessOperation,
   readRunningPageAccessOperations,
   rememberRunningPageAccessOperation,
+  subscribeRemovedElsewhere,
   subscribeRunningPageAccessOperations,
 } from './page-access-running-operations';
 import { invalidateUserSubpagesQueries, pageAccessKeys, userPageKeys } from './page-query-keys';
@@ -313,6 +314,15 @@ export function usePageAccessOperationProgress(operationId: string | null) {
 const NO_RECORDS: readonly RunningPageAccessOperation[] = [];
 
 /** The actor's running changes this browser remembers, from before a reload as well. */
+/** Call `onEnded` with the changes another tab saw end. */
+export function useChangesEndedElsewhere(onEnded: (ended: readonly RunningPageAccessOperation[]) => void): void {
+  const latest = useRef(onEnded);
+  useEffect(() => {
+    latest.current = onEnded;
+  });
+  useEffect(() => subscribeRemovedElsewhere((removed) => latest.current(removed)), []);
+}
+
 export function useRunningPageAccessOperations(actorId: string | null): readonly RunningPageAccessOperation[] {
   const all = useSyncExternalStore(subscribeRunningPageAccessOperations, readRunningPageAccessOperations, () => NO_RECORDS);
   return actorId ? all.filter((record) => record.actorId === actorId) : NO_RECORDS;
