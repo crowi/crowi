@@ -603,7 +603,9 @@ export function useRenamePage() {
 
   return useMutation({
     mutationFn: async (data: RenamePageVariables): Promise<RenamePageResult> => {
-      const response = await sendAttempt(attempts, { ...data }, (key) => apiClient.pages.rename.$post({ json: data, header: { 'idempotency-key': key } }));
+      const response = await sendAttempt(attempts, { ...data }, (key) =>
+        apiClient.pages.rename.$post({ json: data, header: { 'idempotency-key': key, prefer: 'respond-async' } }),
+      );
       if (response.ok) {
         const body = (await response.json()) as { page: PageWithRevision; renamed_count?: number };
         return {
@@ -662,7 +664,7 @@ export function useRenameSubtree() {
   return useMutation({
     mutationFn: async (data: RenameSubtreeVariables): Promise<number> => {
       const response = await sendAttempt(attempts, { ...data }, (key) =>
-        apiClient.pages['rename-subtree'].$post({ json: data, header: { 'idempotency-key': key } }),
+        apiClient.pages['rename-subtree'].$post({ json: data, header: { 'idempotency-key': key, prefer: 'respond-async' } }),
       );
       if (response.ok) {
         const body = (await response.json()) as { renamed_count: number };

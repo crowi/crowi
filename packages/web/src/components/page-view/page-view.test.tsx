@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import type { PropsWithChildren, ReactNode } from 'react';
 import { createElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { type NotifyPayload, setNotifyBackend } from '@/lib/notify';
 
 /**
  * `PageView` composes a large tree of hooks and child components. This test
@@ -787,5 +788,92 @@ describe('PageView — visibility chip inputs on the header', () => {
   it('a deleted page header gets no query status', () => {
     renderWith(state(makePage({ path: '/trash/docs/guide/example' }), { isDeleted: true }));
     expect(pageHeaderProps.at(-1)?.pageQueryStatus).toBeUndefined();
+  });
+});
+
+describe('the banner of a move this browser is waiting for', () => {
+  const PATH = '/docs/moving';
+  const RECORDS = 'crowi.pageAccess.runningOperations';
+  const base = { isLoading: false, isError: false, isFetching: false, error: null, notGranted: false, redirectTo: null, isDeleted: false, refetch: vi.fn() };
+  const missing = { ...base, page: null, notFound: true };
+  const found = { ...base, page: makePage({ path: PATH }), notFound: false };
+  const shown: NotifyPayload[] = [];
+
+  const progress = (over: Record<string, unknown> = {}) => ({
+    status: 200,
+    json: async () => ({ operationId: 'op-m', state: 'running', stage: 'releasing', done: 3, total: 7, code: null, ...over }),
+  });
+
+  const mount = (record: Record<string, unknown> = {}, state: typeof missing | typeof found = missing) => {
+    window.localStorage.setItem(
+      RECORDS,
+      JSON.stringify([{ kind: 'move', actorId: 'u1', pageId: 'page-m', pagePath: PATH, toPath: '/archive/moving', operationId: 'op-m', ...record }]),
+    );
+    usePage.mockImplementation(() => state);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    render(createElement(PageView, { path: PATH }), {
+      wrapper: ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client }, children),
+    });
+    return { client, invalidate: vi.spyOn(client, 'invalidateQueries') };
+  };
+  const reread = (client: QueryClient) => act(async () => void (await client.refetchQueries({ queryKey: ['page-access', 'operation'] })));
+  const banner = () => screen.queryByTestId('page-move-progress');
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    shown.length = 0;
+    setNotifyBackend({ show: (payload) => shown.push(payload), dismiss: () => undefined });
+    useAuth.mockReturnValue({ isAuthenticated: true, user: { id: 'u1' } });
+    accessApi.progress.mockReset();
+    accessApi.progress.mockResolvedValue(progress());
+  });
+  afterEach(() => {
+    setNotifyBackend(null);
+    window.localStorage.clear();
+  });
+
+  it.each([
+    ['the not-found view of the source', {}, missing],
+    ['the Page itself', {}, found],
+    ['the destination', { pagePath: '/old/place', toPath: PATH }, missing],
+  ] as const)('counts the Pages on %s', async (_name, record, state) => {
+    mount(record, state);
+    await waitFor(() => expect(banner()).toHaveTextContent(m['edit.page_access.held_progress']({ done: 3, total: 7 })));
+    expect(banner()).toHaveTextContent(m['page.hierarchy.move_running']());
+  });
+
+  it('goes once the move ends, re-reads the Pages and offers the destination', async () => {
+    const { client, invalidate } = mount();
+    await waitFor(() => expect(banner()).toBeTruthy());
+    accessApi.progress.mockResolvedValue(progress({ state: 'applied', stage: null, done: 7 }));
+    await reread(client);
+    await waitFor(() => expect(banner()).toBeNull());
+    expect(shown.map((payload) => [payload.message, payload.action?.label])).toEqual([[m['page.hierarchy.move_done'](), m['page.hierarchy.move_open']()]]);
+    expect(invalidate.mock.calls.some((call) => JSON.stringify(call[0]?.queryKey) === JSON.stringify(pageKeys.all))).toBe(true);
+    expect(window.localStorage.getItem(RECORDS)).toBeNull();
+  });
+
+  it('says a failed move left the Pages where they were', async () => {
+    accessApi.progress.mockResolvedValue(progress({ state: 'failed', stage: null, code: 'CONFLICT' }));
+    mount();
+    await waitFor(() => expect(screen.getByTestId('page-move-failed')).toHaveTextContent(m['page.hierarchy.move_failed']()));
+    expect(banner()).toBeNull();
+    expect(shown).toEqual([]);
+    expect(window.localStorage.getItem(RECORDS)).toBeNull();
+  });
+
+  it('shows nothing for another actor’s move, or on a Page under the moved one', () => {
+    mount({ actorId: 'u2' });
+    expect(banner()).toBeNull();
+    cleanup();
+    mount({ pagePath: '/docs', toPath: '/archive' });
+    expect(banner()).toBeNull();
+    expect(accessApi.progress).not.toHaveBeenCalled();
+  });
+
+  it('is not taken for a policy change: the not-found view keeps its own words', () => {
+    mount();
+    expect(screen.getByText(m['page.not_found_title']())).toBeTruthy();
+    expect(screen.queryByTestId('page-access-held-operation')).toBeNull();
   });
 });

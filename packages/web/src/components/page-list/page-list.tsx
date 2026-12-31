@@ -11,6 +11,7 @@ import { PageAccessEntry } from '@/components/editor/page-access-entry';
 import { CopyPageMarkdownButton } from '@/components/page-view/copy-page-markdown-button';
 import { PageReadForbidden } from '@/components/page-view/page-read-forbidden';
 import { PageContent } from '@/components/page-view/page-content';
+import { PageMoveProgress } from '@/components/page-view/page-move-progress';
 import { useTocScrollSpy } from '@/components/page-view/page-toc';
 import { PageTocColumns } from '@/components/page-view/page-toc-columns';
 import { PortalizeBanner } from '@/components/page-view/portalize-dialog';
@@ -95,7 +96,18 @@ function formatPageCount(count: number, pager: { offset: number; next: number | 
   return knownTotal ? m['page_list.page_count']({ count }) : m['page_list.page_count_more']({ count });
 }
 
-export function PageList({ initialParams = {}, variant = 'default', disableCreatePortal = false }: PageListProps) {
+export function PageList(props: PageListProps) {
+  const { user } = useAuth();
+  return (
+    <>
+      {/* Outside the list's own loading and error states, so a move's end is heard across them. */}
+      <PageMoveProgress path={props.initialParams?.path} actorId={user?.id ?? null} />
+      <PageListBody {...props} />
+    </>
+  );
+}
+
+function PageListBody({ initialParams = {}, variant = 'default', disableCreatePortal = false }: PageListProps) {
   const router = useRouter();
   const { user } = useAuth();
   const [params, setParams] = useState<ListPagesRequest>({

@@ -5,9 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makePage } from '@/lib/test-utils/factories';
 import { nextLinkMockModule } from '@/lib/test-utils/mocks';
 
-const { usePageList, listGet } = vi.hoisted(() => ({ usePageList: vi.fn(), listGet: vi.fn() }));
+const { usePageList, listGet, progressGet } = vi.hoisted(() => ({ usePageList: vi.fn(), listGet: vi.fn(), progressGet: vi.fn() }));
 vi.mock('@/lib/use-page-list', () => ({ usePageList }));
-vi.mock('@/lib/api-client', () => ({ apiClient: { pages: { list: { $get: listGet } } } }));
+vi.mock('@/lib/api-client', () => ({
+  apiClient: { pages: { list: { $get: listGet }, 'access-operations': { ':operationId': { $get: progressGet } } } },
+}));
 // The current-revision lookup used to judge a past-revision portal (a disabled query unless asked for).
 const { usePage } = vi.hoisted(() => ({ usePage: vi.fn() }));
 vi.mock('@/lib/use-page', () => ({ usePage }));
@@ -451,5 +453,41 @@ describe('PageList — body edit entry (artifact-edit-guard, AC-01)', () => {
       expect(screen.queryByRole('button', { name: continueLabel() })).toBeNull();
       expect(screen.getByText(m['page_list.portal_draft_notice']())).toBeTruthy();
     });
+  });
+});
+
+describe('the banner of a folder move', () => {
+  const RECORDS = 'crowi.pageAccess.runningOperations';
+  const mount = (path: string) => {
+    serve({ pages: [] });
+    authUser.value = { id: 'u1', username: 'alice' };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    render(
+      <QueryClientProvider client={client}>
+        <PageList initialParams={{ path }} />
+      </QueryClientProvider>,
+    );
+  };
+
+  beforeEach(() => {
+    window.localStorage.setItem(
+      RECORDS,
+      JSON.stringify([{ kind: 'move', actorId: 'u1', pageId: '', pagePath: '/team/', toPath: '/archive/team', operationId: 'op-f' }]),
+    );
+    progressGet.mockResolvedValue({
+      status: 200,
+      json: async () => ({ operationId: 'op-f', state: 'running', stage: 'releasing', done: 3, total: 7, code: null }),
+    });
+  });
+  afterEach(() => window.localStorage.clear());
+
+  it.each(['/team/', '/archive/team/'])('counts the Pages on %s', async (path) => {
+    mount(path);
+    await waitFor(() => expect(screen.getByTestId('page-move-progress')).toHaveTextContent('3 / 7'));
+  });
+
+  it('is not shown on another folder', () => {
+    mount('/other/');
+    expect(screen.queryByTestId('page-move-progress')).toBeNull();
   });
 });

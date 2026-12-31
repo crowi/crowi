@@ -15,6 +15,8 @@ import {
 } from './page-access-operation-store';
 import {
   forgetRunningPageAccessOperation,
+  pageAccessChangesOf,
+  pageMovesOf,
   type RunningPageAccessOperation,
   readRunningPageAccessOperations,
   rememberRunningPageAccessOperation,
@@ -313,17 +315,45 @@ export function usePageAccessOperationProgress(operationId: string | null) {
 
 const NO_RECORDS: readonly RunningPageAccessOperation[] = [];
 
-/** Call `onEnded` with the changes another tab saw end. */
-export function useChangesEndedElsewhere(onEnded: (ended: readonly RunningPageAccessOperation[]) => void): void {
+function useEndedElsewhere(
+  select: (entries: readonly RunningPageAccessOperation[]) => readonly RunningPageAccessOperation[],
+  onEnded: (ended: readonly RunningPageAccessOperation[]) => void,
+): void {
   const latest = useRef(onEnded);
   useEffect(() => {
     latest.current = onEnded;
   });
-  useEffect(() => subscribeRemovedElsewhere((removed) => latest.current(removed)), []);
+  useEffect(
+    () =>
+      subscribeRemovedElsewhere((removed) => {
+        const ended = select(removed);
+        if (ended.length > 0) latest.current(ended);
+      }),
+    [select],
+  );
 }
 
-/** The actor's running changes this browser remembers, from before a reload as well. */
-export function useRunningPageAccessOperations(actorId: string | null): readonly RunningPageAccessOperation[] {
+/** Call `onEnded` with the policy changes another tab saw end. */
+export function useChangesEndedElsewhere(onEnded: (ended: readonly RunningPageAccessOperation[]) => void): void {
+  useEndedElsewhere(pageAccessChangesOf, onEnded);
+}
+
+/** Call `onEnded` with the moves another tab saw end. */
+export function useMovesEndedElsewhere(onEnded: (ended: readonly RunningPageAccessOperation[]) => void): void {
+  useEndedElsewhere(pageMovesOf, onEnded);
+}
+
+function useOwnRunningRecords(actorId: string | null): readonly RunningPageAccessOperation[] {
   const all = useSyncExternalStore(subscribeRunningPageAccessOperations, readRunningPageAccessOperations, () => NO_RECORDS);
   return actorId ? all.filter((record) => record.actorId === actorId) : NO_RECORDS;
+}
+
+/** The actor's running policy changes this browser remembers, from before a reload as well. */
+export function useRunningPageAccessOperations(actorId: string | null): readonly RunningPageAccessOperation[] {
+  return pageAccessChangesOf(useOwnRunningRecords(actorId));
+}
+
+/** The actor's running moves this browser remembers, from before a reload as well. */
+export function useRunningPageMoves(actorId: string | null): readonly RunningPageAccessOperation[] {
+  return pageMovesOf(useOwnRunningRecords(actorId));
 }

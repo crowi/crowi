@@ -2,9 +2,10 @@
 
 import type { MovePagePreviewRequest, MovePreview, MoveStrategy, PageWithRevision } from '@crowi/api-contract';
 import * as m from '@paraglide/messages.js';
+import { useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, ArrowRight, ExternalLink, Loader2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { type RefObject, useId, useMemo, useRef, useState } from 'react';
+import { type RefObject, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -13,7 +14,11 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { notify } from '@/lib/notify';
+import { followMoveHere, forgetRunningPageAccessOperation, rememberRunningPageAccessOperation } from '@/lib/page-access-running-operations';
 import { pagePathToHref } from '@/lib/page-path';
+import { pageAccessKeys } from '@/lib/page-query-keys';
+import { useAuth } from '@/lib/use-auth';
+import { isEndedPageAccessProgress, usePageAccessOperationProgress } from '@/lib/use-page-access';
 import { usePageList } from '@/lib/use-page-list';
 import {
   confirmationFieldsOf,
@@ -22,6 +27,8 @@ import {
   PageRevisionConflictError,
   type RenameTreeConflict,
   RenameTreeConflictError,
+  type RenamePageVariables,
+  type RenameSubtreeVariables,
   reviewNeedsConfirmation,
   useMovePreview,
   useRenamePage,
@@ -29,6 +36,7 @@ import {
 } from '@/lib/use-page-mutations';
 import { cn } from '@/lib/utils';
 import { canConfirmReview, HierarchyReviewPanel } from './hierarchy-review-panel';
+import { moveProgressText } from './page-move-progress';
 
 /**
  * Two modes:
@@ -45,6 +53,9 @@ type RenameDialogProps = {
 type Feedback =
   | { kind: 'conflict' | 'error' | 'pending'; message: string }
   | { kind: 'tree_conflict'; message: string; conflicts: RenameTreeConflict[]; partial: boolean };
+
+/** One move as it is sent, kept so that the same body can be sent again once it has ended. */
+type MoveAttempt = { kind: 'folder'; data: RenameSubtreeVariables } | { kind: 'page'; data: RenamePageVariables };
 
 const DESCENDANT_PREVIEW_LIMIT = 5;
 
@@ -189,6 +200,53 @@ function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOp
   };
 
   const isSubmitting = renameMutation.isPending || renameSubtreeMutation.isPending || previewMutation.isPending;
+
+  // A move the server answered before it had ended: followed by its progress, then sent once more for its result.
+  const queryClient = useQueryClient();
+  const actorId = useAuth().user?.id ?? null;
+  const [following, setFollowing] = useState<{ operationId: string; attempt: MoveAttempt } | null>(null);
+  const { data: progress } = usePageAccessOperationProgress(following?.operationId ?? null);
+  const isMoving = isSubmitting || following !== null;
+  const mountedRef = useRef(true);
+  const resendingRef = useRef(false);
+  const releaseRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      // Closed while following: the page's banner takes the move over. A resend in flight still reports it itself.
+      if (!resendingRef.current) releaseRef.current?.();
+    };
+  }, []);
+
+  const follow = (attempt: MoveAttempt, operationId: string) => {
+    resendingRef.current = false;
+    void queryClient.resetQueries({ queryKey: pageAccessKeys.operation(operationId), exact: true });
+    if (mountedRef.current) {
+      releaseRef.current ??= followMoveHere(operationId);
+      setFollowing({ operationId, attempt });
+    } else {
+      releaseRef.current?.();
+    }
+    if (actorId) {
+      rememberRunningPageAccessOperation({
+        kind: 'move',
+        actorId,
+        pageId: pageId ?? '',
+        pagePath: basePath,
+        toPath: attempt.data.new_path,
+        operationId,
+      });
+    }
+  };
+
+  const stopFollowing = () => {
+    resendingRef.current = false;
+    if (following) forgetRunningPageAccessOperation(following.operationId);
+    releaseRef.current?.();
+    releaseRef.current = null;
+    setFollowing(null);
+  };
   const isUnchanged = newPath === basePath;
   const validation = validateNewPath(newPath);
   const isInvalid = !validation.ok;
@@ -250,7 +308,7 @@ function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOp
   // itself has no page, so an empty subtree means there is nothing to move.
   // Without the list the subtree is unknown, so a move could silently leave
   // descendants behind — block it rather than treat the failure as "empty".
-  const canSubmit = !isSubmitting && !isUnchanged && !isInvalid && !descendantError && (!isFolder || descendantCount > 0);
+  const canSubmit = !isMoving && !isUnchanged && !isInvalid && !descendantError && (!isFolder || descendantCount > 0);
 
   // The redirect is always requested (legacy behaviour), and the preview is sent the same value the execute is.
   const previewRequest = (chosen: MoveStrategy | null): MovePagePreviewRequest =>
@@ -295,63 +353,101 @@ function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOp
       }
       const confirmation = confirmationFieldsOf(reviewed, { strategy, destructiveAcknowledged });
 
-      if (isFolder) {
-        const count = await renameSubtreeMutation.mutateAsync({
-          old_path: basePath,
-          new_path: newPath,
-          create_redirect: true,
-          ...confirmation,
-        });
+      await execute(
+        isFolder
+          ? { kind: 'folder', data: { old_path: basePath, new_path: newPath, create_redirect: true, ...confirmation } }
+          : {
+              kind: 'page',
+              data: {
+                page_id: pageId as string,
+                new_path: newPath,
+                revision_id: revisionId,
+                // Match legacy behaviour: always create a redirect page from the old path.
+                create_redirect: true,
+                include_descendants: includeDescendants,
+                ...confirmation,
+              },
+            },
+      );
+    } catch (err) {
+      showFailure(err);
+    }
+  };
+
+  const showFailure = (err: unknown) => {
+    if (err instanceof HierarchyPendingError) {
+      // Accepted but not finished, with nothing to follow it by. Submitting again continues it.
+      setFeedback({ kind: 'pending', message: err.message });
+      return;
+    }
+    if (err instanceof HierarchyReviewRequiredError) {
+      dropReview();
+      setFeedback({ kind: 'error', message: m['page.hierarchy.stale']() });
+      return;
+    }
+    if (err instanceof PageRevisionConflictError) {
+      setFeedback({ kind: 'conflict', message: err.message });
+      return;
+    }
+    if (err instanceof RenameTreeConflictError) {
+      setFeedback({ kind: 'tree_conflict', message: err.message, conflicts: err.conflicts, partial: err.partial });
+      return;
+    }
+    setFeedback({
+      kind: 'error',
+      message: err instanceof Error ? err.message : m['page.rename.failed'](),
+    });
+  };
+
+  const execute = async (attempt: MoveAttempt) => {
+    try {
+      if (attempt.kind === 'folder') {
+        const count = await renameSubtreeMutation.mutateAsync(attempt.data);
+        stopFollowing();
         onOpenChange(false);
         notify.info(m['page.rename.success_tree']({ count }));
         // The folder has no page of its own — navigate to the new folder's
-        // list view (newPath is a folder path).
-        router.replace(pagePathToHref(newPath));
+        // list view (new_path is a folder path).
+        router.replace(pagePathToHref(attempt.data.new_path));
         return;
       }
 
-      const result = await renameMutation.mutateAsync({
-        page_id: pageId as string,
-        new_path: newPath,
-        revision_id: revisionId,
-        // Match legacy behaviour: always create a redirect page from the old path.
-        create_redirect: true,
-        include_descendants: includeDescendants,
-        ...confirmation,
-      });
-
+      const result = await renameMutation.mutateAsync(attempt.data);
+      stopFollowing();
       onOpenChange(false);
       // Surface the moved count for a subtree move so the user sees the
       // bulk effect; a single rename navigates silently as before.
-      if (includeDescendants) {
+      if (attempt.data.include_descendants) {
         notify.info(m['page.rename.success_tree']({ count: result.renamedCount }));
       }
       router.replace(pagePathToHref(result.page.path));
     } catch (err) {
-      if (err instanceof HierarchyPendingError) {
-        // Accepted but not finished: nothing moved as far as this dialog can tell. Submitting again continues it.
-        setFeedback({ kind: 'pending', message: err.message });
+      if (err instanceof HierarchyPendingError && err.operationId) {
+        follow(attempt, err.operationId);
         return;
       }
-      if (err instanceof HierarchyReviewRequiredError) {
-        dropReview();
-        setFeedback({ kind: 'error', message: m['page.hierarchy.stale']() });
-        return;
-      }
-      if (err instanceof PageRevisionConflictError) {
-        setFeedback({ kind: 'conflict', message: err.message });
-        return;
-      }
-      if (err instanceof RenameTreeConflictError) {
-        setFeedback({ kind: 'tree_conflict', message: err.message, conflicts: err.conflicts, partial: err.partial });
-        return;
-      }
-      setFeedback({
-        kind: 'error',
-        message: err instanceof Error ? err.message : m['page.rename.failed'](),
-      });
+      stopFollowing();
+      showFailure(err);
     }
   };
+
+  const onProgressRef = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    onProgressRef.current = () => {
+      if (!following || resendingRef.current || progress === undefined) return;
+      if (progress === null) {
+        stopFollowing();
+        setFeedback({ kind: 'pending', message: m['page.hierarchy.pending']() });
+        return;
+      }
+      if (!isEndedPageAccessProgress(progress)) return;
+      resendingRef.current = true;
+      void execute(following.attempt);
+    };
+  });
+  useEffect(() => {
+    onProgressRef.current();
+  }, [following, progress]);
 
   // The from→to preview list, shared by the page (switch-on) and folder modes.
   const previewBlock =
@@ -402,6 +498,13 @@ function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOp
 
       {descendantError && <ErrorAlert message={m['page_list.failed_to_load']()} onRetry={() => void refetchDescendants()} />}
 
+      {following && (
+        <Alert role="status" data-testid="rename-move-progress">
+          <AlertCircle className="h-4 w-4" />
+          <AlertDescription className="break-words">{moveProgressText(progress)}</AlertDescription>
+        </Alert>
+      )}
+
       {feedback && feedback.kind === 'pending' && (
         <Alert>
           <AlertCircle className="h-4 w-4" />
@@ -448,7 +551,7 @@ function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOp
           id={newPathId}
           value={newPath}
           onChange={(event) => setNewPath(event.target.value)}
-          disabled={isSubmitting}
+          disabled={isMoving}
           placeholder={m['page.rename.placeholder']()}
           className="font-mono text-sm"
           aria-invalid={isInvalid && newPath.length > 0 ? true : undefined}
@@ -483,7 +586,7 @@ function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOp
               id={includeDescendantsId}
               checked={includeDescendants}
               onCheckedChange={setIncludeDescendants}
-              disabled={isSubmitting}
+              disabled={isMoving}
               aria-label={m['page.rename.include_descendants']()}
             />
           </div>
@@ -505,13 +608,13 @@ function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOp
           onStrategyChange={chooseStrategy}
           destructiveAcknowledged={destructiveAcknowledged}
           onDestructiveAcknowledgedChange={setDestructiveAcknowledged}
-          disabled={isSubmitting}
+          disabled={isMoving}
         />
       )}
 
       <DialogFooter>
         <DialogClose asChild>
-          <Button type="button" variant="outline" disabled={isSubmitting}>
+          <Button type="button" variant="outline" disabled={isSubmitting && !following}>
             {m['page.rename.cancel']()}
           </Button>
         </DialogClose>

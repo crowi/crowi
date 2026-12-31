@@ -1,10 +1,19 @@
 /**
- * The policy changes this browser is still waiting for, kept so a reload or a reopened panel shows their progress
- * again. Only the actor, the Page and the operation id are stored — never bindings or the idempotency key. The Page's
- * path finds the change from a not-found view; the other actors' records are removed on a sign-out or an account
+ * The policy changes and moves this browser is still waiting for, kept so a reload or a reopened view shows their
+ * progress again. Only the actor, the Page, a move's destination and the operation id are stored — never bindings or
+ * the idempotency key. The Page's path finds the record from a not-found view; the other actors' records are removed on a sign-out or an account
  * switch, so no path the last user managed is left for the next one. A browser that refuses storage keeps nothing.
  */
-export type RunningPageAccessOperation = Readonly<{ actorId: string; pageId: string; pagePath: string; operationId: string }>;
+export type RunningPageAccessOperation = Readonly<{
+  actorId: string;
+  /** Empty for the move of a folder, which has no Page of its own. */
+  pageId: string;
+  pagePath: string;
+  operationId: string;
+  /** Absent for a policy change. */
+  kind?: 'move';
+  toPath?: string;
+}>;
 
 const STORAGE_KEY = 'crowi.pageAccess.runningOperations';
 const NONE: readonly RunningPageAccessOperation[] = Object.freeze([]);
@@ -12,8 +21,42 @@ const listeners = new Set<() => void>();
 
 const isRecord = (value: unknown): value is RunningPageAccessOperation => {
   const entry = value as Partial<RunningPageAccessOperation> | null;
-  return typeof entry?.actorId === 'string' && typeof entry.pageId === 'string' && typeof entry.pagePath === 'string' && typeof entry.operationId === 'string';
+  return (
+    typeof entry?.actorId === 'string' &&
+    typeof entry.pageId === 'string' &&
+    typeof entry.pagePath === 'string' &&
+    typeof entry.operationId === 'string' &&
+    (entry.kind === undefined || (entry.kind === 'move' && typeof entry.toPath === 'string'))
+  );
 };
+
+export const pageAccessChangesOf = (entries: readonly RunningPageAccessOperation[]): readonly RunningPageAccessOperation[] =>
+  entries.filter((entry) => entry.kind === undefined);
+
+export const pageMovesOf = (entries: readonly RunningPageAccessOperation[]): readonly RunningPageAccessOperation[] =>
+  entries.filter((entry) => entry.kind === 'move');
+
+const trimSlashes = (path: string): string => (path === '/' ? path : path.replace(/\/+$/, ''));
+
+/** Whether `path` is where the move started or where it goes, a folder's trailing `/` aside. */
+export const moveConcernsPath = (move: RunningPageAccessOperation, path: string): boolean => {
+  const at = trimSlashes(path);
+  return trimSlashes(move.pagePath) === at || (move.toPath !== undefined && trimSlashes(move.toPath) === at);
+};
+
+// The moves a dialog in this tab is following itself, which then reports their end; their banners stay out of the way.
+const followedHere = new Set<string>();
+
+export const isMoveFollowedHere = (operationId: string): boolean => followedHere.has(operationId);
+
+export function followMoveHere(operationId: string): () => void {
+  followedHere.add(operationId);
+  for (const listener of listeners) listener();
+  return () => {
+    if (!followedHere.delete(operationId)) return;
+    for (const listener of listeners) listener();
+  };
+}
 
 const parse = (raw: string | null): readonly RunningPageAccessOperation[] => {
   try {

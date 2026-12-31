@@ -40,6 +40,7 @@ import { initialLiveSyncBannerState, isDisplayingOld, type LiveSyncBannerEvent, 
 import { isHeadNewer, isLifecycleChanged, mergePageLevelFields, pageLevelFieldsChanged, pageUserDisplayName } from './live-sync-reconcile';
 import { PageContent } from './page-content';
 import { PageHeader } from './page-header';
+import { PageMoveProgress } from './page-move-progress';
 import { PageReadForbidden } from './page-read-forbidden';
 import { useTocScrollSpy } from './page-toc';
 import { PageTocColumns } from './page-toc-columns';
@@ -95,7 +96,21 @@ interface PageViewProps {
   revisionId?: string;
 }
 
-export function PageView({ path, revisionId }: PageViewProps) {
+/**
+ * The move banner sits outside everything the Page's state switches between, so it outlives the not-found view a
+ * Page shows while it is being moved.
+ */
+export function PageView(props: PageViewProps) {
+  const { user } = useAuth();
+  return (
+    <>
+      <PageMoveProgress path={props.path} actorId={user?.id ?? null} />
+      <PageViewBody {...props} />
+    </>
+  );
+}
+
+function PageViewBody({ path, revisionId }: PageViewProps) {
   const router = useRouter();
   const { page, isLoading, isError, isFetching, error, notFound, notGranted, redirectTo, isDeleted, refetch } = usePage({ path, revision_id: revisionId });
   // RFC-0026 M: restore reviews first and asks for confirmation when the review does; a 202 keeps this trashed view.
