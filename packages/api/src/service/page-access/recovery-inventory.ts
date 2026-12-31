@@ -24,8 +24,8 @@ import { markerFenceMatches, markerOwnedBy, readPageTransitionIntent } from './p
 import { computeActionableManagers } from './policy-bindings';
 import {
   isCreationMarker,
-  judgeRecoveryPageRow,
   isRestrictedPageWithoutPolicy,
+  judgeRecoveryPageRow,
   RECOVERY_METADATA_PROJECTION,
   readRecoveryPageMetadata,
 } from './recovery-repair-page';
@@ -504,13 +504,17 @@ async function collectGateHolder(crowi: Crowi, gate: Collector<ItemOf<'pointer-g
   if (!state.operationId) return;
   const holder = await readAuthorizationOperationPrimary(crowi, state.operationId);
   const code = !holder ? 'gate-holder-missing' : holder.state !== 'pending' ? 'gate-holder-terminal' : 'gate-held';
+  // Resuming a finished repair gives the gate back once none of its markers is left.
+  const stranded = holder?.kind === 'recovery-repair' && holder.state !== 'pending' && !(await hasMarkersOf(crowi, holder._id));
   const actions: RecoveryAction[] = !holder
     ? [maintenance('adopt-marker', false, 'REPAIR_EVIDENCE_UNPROVEN')]
-    : holder.kind === 'recovery-repair'
-      ? repairOperationActions(holder)
-      : holder.state !== 'pending'
-        ? [maintenance('repair-marker')]
-        : await operationActions(crowi, holder);
+    : stranded
+      ? [{ ...maintenance('resume-repair'), repairOperationId: objectIdHex(holder._id) }]
+      : holder.kind === 'recovery-repair'
+        ? repairOperationActions(holder)
+        : holder.state !== 'pending'
+          ? [maintenance('repair-marker')]
+          : await operationActions(crowi, holder);
   gate.add({ operationId: objectIdHex(state.operationId), code }, actions);
 }
 

@@ -232,7 +232,7 @@ When a page without an access policy, or pointing at one that does not exist, st
      --idempotency-key <key> --maintenance --confirm-quiesced
    ```
 
-   An apply usually answers `pending` / `AUTHORIZATION_INVALIDATION_PENDING` and exits 1. That is normal: the repair is applied, and step 8 sends the notification it still owes.
+   An apply usually answers `pending` / `AUTHORIZATION_INVALIDATION_PENDING` and exits 1. That is normal: the repair is applied, and step 8 sends the notification it still owes. When the answer also carries `"expectedOutcome": "failed"`, however, the repair stopped without repairing: once the notification is sent, `failed` / `REPAIR_INCOMPLETE` means nothing is fixed, so stop again and start over from `preview`.
 
 6. Check the result. Settle any marker, gate, page waiting to be created or held search work that remains with its own procedure.
 7. Start every replica with the same build and restore automatic restarts.
@@ -278,7 +278,7 @@ mongosh crowi --eval 'const ids = ["<id1>", "<id2>"].map((id) => ObjectId(id)); 
 | `pending` / `AUTHORIZATION_INVALIDATION_PENDING` | The repair is decided and its notification is still owed. Retry after starting the replicas |
 | `pending` / `REPAIR_MAINTENANCE_REQUIRED` | The rest needs the CLI during a maintenance stop |
 | `pending` / `REPAIR_BUSY` | Something else holds the target. Run again after its lease expires |
-| `failed` / `REPAIR_INCOMPLETE` | The repair stopped. With `partial: true` it may already have changed something |
+| `failed` / `REPAIR_INCOMPLETE` | The repair stopped. With `partial: true` it may already have changed something. If you see this after sending the notification, nothing is fixed; start over from `preview` |
 
 Not every repair finishes within one restart. When the target operation's notification has to be sent after the restart, send it, stop again, and finish the same repair with `resume`.
 
@@ -290,6 +290,7 @@ Not every repair finishes within one restart. When the target operation's notifi
 - `expired-operation` and `recovery-required-operation`: `resume-operation`, or `close-unproven-operation` when the outcome cannot be judged. An operation whose markers were partly taken over with `adopt-marker` cannot be resumed; settle its remaining markers, then end it with `close-unproven-operation`.
 - `marker-value-diverged`: `resume-operation`, or `adopt-marker` when that cannot fix it.
 - `pending-creation`: resume or cancel it as described in "Pages waiting to be created" above.
+- `pointer-gate`: the holder of the lock that lets only one operation rewrite page permission pointers at a time. When it shows `gate-holder-terminal` and the holder is a finished repair, `resume` that repair (with `--maintenance --confirm-quiesced`) to give the lock back. It is not given back while a marker of that repair is left; settle its `stale-marker` row first.
 - `held-search-work`: `crowi-admin rebuild search-work --repair` as described in "The search work queue" above. Time alone never releases it.
 - `pointer-gate`: `resume-operation` for the operation holding the gate, or `repair-marker` when that operation has ended.
 - `malformed-marker-evidence`: the page's permission values cannot be read. Restore them from a backup, then check the listing again.

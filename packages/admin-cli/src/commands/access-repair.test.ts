@@ -136,6 +136,8 @@ describe('access repair command', () => {
       expect(
         formatAccessRepairResult({ kind: 'result', result: { operationId: REPAIR, outcome: 'failed', code: 'REPAIR_INCOMPLETE', partial: true } }).exitCode,
       ).toBe(1);
+      const failing = { operationId: REPAIR, outcome: 'pending', code: 'AUTHORIZATION_INVALIDATION_PENDING', expectedOutcome: 'failed' };
+      expect(JSON.parse(formatAccessRepairResult({ kind: 'result', result: failing }).lines[0] ?? '')).toEqual(failing);
       expect(formatAccessRepairResult({ kind: 'refused', code: 'RESTORE_METADATA_REQUIRED' })).toEqual({
         lines: [JSON.stringify({ outcome: 'refused', code: 'RESTORE_METADATA_REQUIRED' })],
         exitCode: 1,

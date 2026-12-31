@@ -38506,6 +38506,8 @@ export interface paths {
                             outcome: "pending";
                             /** @enum {string} */
                             code: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING" | "REPAIR_ACCESS_MAY_WIDEN";
+                            /** @enum {string} */
+                            expectedOutcome?: "failed";
                         } | {
                             operationId: string;
                             /** @enum {string} */
@@ -38535,6 +38537,8 @@ export interface paths {
                             outcome: "pending";
                             /** @enum {string} */
                             code: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING" | "REPAIR_ACCESS_MAY_WIDEN";
+                            /** @enum {string} */
+                            expectedOutcome?: "failed";
                         } | {
                             operationId: string;
                             /** @enum {string} */
@@ -38682,6 +38686,8 @@ export interface paths {
                             outcome: "pending";
                             /** @enum {string} */
                             code: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING" | "REPAIR_ACCESS_MAY_WIDEN";
+                            /** @enum {string} */
+                            expectedOutcome?: "failed";
                         } | {
                             operationId: string;
                             /** @enum {string} */
@@ -38711,6 +38717,8 @@ export interface paths {
                             outcome: "pending";
                             /** @enum {string} */
                             code: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING" | "REPAIR_ACCESS_MAY_WIDEN";
+                            /** @enum {string} */
+                            expectedOutcome?: "failed";
                         } | {
                             operationId: string;
                             /** @enum {string} */

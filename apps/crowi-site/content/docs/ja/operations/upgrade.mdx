@@ -232,7 +232,7 @@ page-marker-producers が有効なとき、ページと下書きの作成は「�
      --idempotency-key <key> --maintenance --confirm-quiesced
    ```
 
-   適用の結果は、ふつう `pending` / `AUTHORIZATION_INVALIDATION_PENDING` で、終了コードは 1 です。修復は適用されていて、残っている通知は手順 8 で済ませるので、これは正常です。
+   適用の結果は、ふつう `pending` / `AUTHORIZATION_INVALIDATION_PENDING` で、終了コードは 1 です。修復は適用されていて、残っている通知は手順 8 で済ませるので、これは正常です。ただし `"expectedOutcome": "failed"` が付いているときは、修復は直さずに止まっています。通知を済ませた後に `failed` / `REPAIR_INCOMPLETE` が出たら直っていないので、もう一度停止して `preview` からやり直してください。
 
 6. 結果を確かめる。印・ゲート・作成待ち・保留中の検索作業が残っていれば、それぞれの専用の手順で片付ける。
 7. 同じビルドで全レプリカを起動し、自動再起動を戻す。
@@ -278,7 +278,7 @@ mongosh crowi --eval 'const ids = ["<id1>", "<id2>"].map((id) => ObjectId(id)); 
 | `pending` / `AUTHORIZATION_INVALIDATION_PENDING` | 修復は決まり、通知が残っている。起動後に再試行する |
 | `pending` / `REPAIR_MAINTENANCE_REQUIRED` | 続きには保守停止中の CLI が必要 |
 | `pending` / `REPAIR_BUSY` | 別の処理が対象を使っている。期限が切れてから再実行する |
-| `failed` / `REPAIR_INCOMPLETE` | 修復は止まった。`partial: true` なら、すでに一部を変更している可能性がある |
+| `failed` / `REPAIR_INCOMPLETE` | 修復は止まった。`partial: true` なら、すでに一部を変更している可能性がある。通知を済ませた後にこの結果が出たら直っていないので、`preview` からやり直す |
 
 1 回の再起動ですべての修復が終わるとは限りません。対象の操作の通知が再起動後に必要なときは、通知を済ませた後にもう一度停止し、同じ修復を `resume` で終えます。
 
@@ -290,6 +290,7 @@ mongosh crowi --eval 'const ids = ["<id1>", "<id2>"].map((id) => ObjectId(id)); 
 - `expired-operation`・`recovery-required-operation`: `resume-operation`、判定できなければ `close-unproven-operation`。一部の印を `adopt-marker` で引き取った操作は、再開できず、残りの印を片付けてから `close-unproven-operation` で終える。
 - `marker-value-diverged`: `resume-operation`。直せないときは `adopt-marker`。
 - `pending-creation`: 上の「作成待ちのページ」の再開・取り消し。
+- `pointer-gate`: ページの権限の参照を書き換える操作が、同時に 1 つしか動かないようにするロックの持ち主です。`gate-holder-terminal` で、持ち主が終了した修復のときは、その修復を `resume` (`--maintenance --confirm-quiesced` 付き) で再開するとロックが返ります。その修復の印が残っている間は返りません。先に `stale-marker` の行を片付けてください。
 - `held-search-work`: 上の「検索の作業キュー」の `crowi-admin rebuild search-work --repair`。時間が経っても解放されません。
 - `pointer-gate`: ゲートを持つ操作の `resume-operation`、終了した操作なら `repair-marker`。
 - `malformed-marker-evidence`: ページの権限に関わる値を読めません。バックアップから復元してから、改めて一覧を確認します。

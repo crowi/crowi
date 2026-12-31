@@ -1,6 +1,6 @@
 import { z } from '@hono/zod-openapi';
-import { ConfirmationDigestSchema, PagePermissionLevelSchema } from './roles';
 import { DeletedUserMarkerSchema } from '../user-public';
+import { ConfirmationDigestSchema, PagePermissionLevelSchema } from './roles';
 
 /**
  * Wire shapes of the access administration routes (`/admin/access`): the root policy, the administrators'
@@ -331,7 +331,13 @@ export const RecoveryRepairResultSchema = z.discriminatedUnion('outcome', [
     targetOperationId: ObjectIdHexSchema.optional(),
     resolution: z.enum(['applied', 'applied-then-superseded', 'never-applied', 'closed-unproven', 'relations-reconciled']),
   }),
-  z.object({ operationId: ObjectIdHexSchema, outcome: z.literal('pending'), code: RecoveryRepairCodeSchema }),
+  z.object({
+    operationId: ObjectIdHexSchema,
+    outcome: z.literal('pending'),
+    code: RecoveryRepairCodeSchema,
+    /** Present when the repair already stopped without repairing and only its notification is owed. */
+    expectedOutcome: z.literal('failed').optional(),
+  }),
   z.object({ operationId: ObjectIdHexSchema, outcome: z.literal('failed'), code: z.literal('REPAIR_INCOMPLETE'), partial: z.boolean() }),
 ]);
 export type RecoveryRepairResult = z.infer<typeof RecoveryRepairResultSchema>;

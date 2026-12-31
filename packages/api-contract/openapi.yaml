@@ -99096,6 +99096,10 @@ paths:
                           - REPAIR_INCOMPLETE
                           - AUTHORIZATION_INVALIDATION_PENDING
                           - REPAIR_ACCESS_MAY_WIDEN
+                      expectedOutcome:
+                        type: string
+                        enum:
+                          - failed
                     required:
                       - operationId
                       - outcome
@@ -99178,6 +99182,10 @@ paths:
                           - REPAIR_INCOMPLETE
                           - AUTHORIZATION_INVALIDATION_PENDING
                           - REPAIR_ACCESS_MAY_WIDEN
+                      expectedOutcome:
+                        type: string
+                        enum:
+                          - failed
                     required:
                       - operationId
                       - outcome
@@ -99444,6 +99452,10 @@ paths:
                           - REPAIR_INCOMPLETE
                           - AUTHORIZATION_INVALIDATION_PENDING
                           - REPAIR_ACCESS_MAY_WIDEN
+                      expectedOutcome:
+                        type: string
+                        enum:
+                          - failed
                     required:
                       - operationId
                       - outcome
@@ -99524,6 +99536,10 @@ paths:
                           - REPAIR_INCOMPLETE
                           - AUTHORIZATION_INVALIDATION_PENDING
                           - REPAIR_ACCESS_MAY_WIDEN
+                      expectedOutcome:
+                        type: string
+                        enum:
+                          - failed
                     required:
                       - operationId
                       - outcome

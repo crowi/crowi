@@ -29,6 +29,7 @@ import type { AuthorizationOperationPorts } from './authorization-operations';
 import * as operationsModule from './authorization-operations';
 import * as transitionModule from './page-transition';
 import { computeFence, setPageAccessTransition } from './page-transition';
+import { buildRecoveryReport } from './recovery-inventory';
 import { previewRecoveryRepair } from './recovery-repair';
 import { openRecoveryMaintenance, resumeMaintenanceRecoveryRepair, runMaintenanceRecoveryRepair } from './recovery-repair-maintenance';
 import * as pageModule from './recovery-repair-page';
@@ -751,6 +752,74 @@ describe('recovery page repair', () => {
       jest.restoreAllMocks();
       expect(await resume(key)).toMatchObject({ outcome: 'repaired' });
       expect(await gateHolder()).toBeNull();
+    });
+
+    /** A finished, failed adoption that still holds the gate, as a build that never gave it back left it. */
+    async function strandedGate() {
+      const { pageId, ownHead } = await adoptable();
+      const { request } = await requestFor(adoptOf(pageId, await orphanMark(pageId), ownHead._id));
+      const key = nextKey();
+      const run = () => runMaintenanceRecoveryRepair(crowi, { actorId: admin._id, idempotencyKey: key, dispatcher: dispatcher() }, request, capability());
+      jest.spyOn(pageModule, 'adoptOrphanPageMarker').mockResolvedValueOnce('zero-match');
+      jest.spyOn(gateModule, 'releasePointerOperationGate').mockResolvedValue(undefined as never);
+      expect(resultOf(await run())).toMatchObject({ outcome: 'failed' });
+      jest.restoreAllMocks();
+      expect(await gateHolder()).not.toBeNull();
+      return { pageId, key, run, repairId: (await gateHolder()) as Types.ObjectId };
+    }
+    const gateRow = async () => (await buildRecoveryReport(crowi)).categories['pointer-gate'].items[0];
+
+    it.each(['resume', 'the same key'])('gives back the gate a finished repair still holds, by %s', async (how) => {
+      const { key, run, repairId } = await strandedGate();
+      expect(await gateRow()).toMatchObject({
+        code: 'gate-holder-terminal',
+        repairActions: [{ kind: 'resume-repair', available: true, repairOperationId: hexOf(repairId) }],
+      });
+      expect(how === 'resume' ? await resume(key) : resultOf(await run())).toMatchObject({ outcome: 'failed' });
+      expect(await gateHolder()).toBeNull();
+    });
+
+    it('keeps the gate of a finished repair while one of its markers is left', async () => {
+      const { key, repairId } = await strandedGate();
+      const other = await pageUnder(null, { path: uniquePath('left') });
+      await pages().updateOne({ _id: other }, { $set: { accessPolicyTransition: { operationId: repairId } } });
+      expect(await gateRow()).toMatchObject({ repairActions: expect.arrayContaining([expect.objectContaining({ kind: 'resume-repair', available: false })]) });
+      await resume(key);
+      expect(await gateHolder()).toEqual(repairId);
+    });
+
+    it.each([
+      'the old marker is no longer the expected one',
+      'its own marker is gone',
+    ])('gives the gate back when an adoption fails after its receipt: %s', async (why) => {
+      const { pageId, ownHead } = await adoptable();
+      const { request } = await requestFor(adoptOf(pageId, await orphanMark(pageId), ownHead._id));
+      const key = nextKey();
+      const run = () => runMaintenanceRecoveryRepair(crowi, { actorId: admin._id, idempotencyKey: key, dispatcher: dispatcher() }, request, capability());
+      if (why === 'its own marker is gone') {
+        jest.spyOn(transitionModule, 'writePageUnderAccessTransition').mockRejectedValueOnce(new Error('stopped'));
+        await expect(run()).rejects.toThrow('stopped');
+        jest.restoreAllMocks();
+        await pages().updateOne({ _id: pageId }, { $set: { accessPolicyTransition: null } });
+        expect(await resume(key)).toMatchObject({ outcome: 'failed' });
+      } else {
+        jest.spyOn(pageModule, 'adoptOrphanPageMarker').mockResolvedValueOnce('zero-match');
+        expect(resultOf(await run())).toMatchObject({ outcome: 'failed' });
+      }
+      expect(await gateHolder()).toBeNull();
+    });
+
+    it('says that a repair still owing its notification is going to end as failed', async () => {
+      const { pageId, ownHead } = await adoptable();
+      const { request } = await requestFor(adoptOf(pageId, await orphanMark(pageId), ownHead._id));
+      jest.spyOn(pageModule, 'adoptOrphanPageMarker').mockResolvedValueOnce('zero-match');
+      const failing = createAdminAuthorizationDispatcher(crowi, {
+        invalidationPublisher: async () => {
+          throw new Error('not reachable');
+        },
+      });
+      const outcome = await runMaintenanceRecoveryRepair(crowi, { actorId: admin._id, idempotencyKey: nextKey(), dispatcher: failing }, request, capability());
+      expect(resultOf(outcome)).toMatchObject({ outcome: 'pending', code: 'AUTHORIZATION_INVALIDATION_PENDING', expectedOutcome: 'failed' });
     });
 
     it.each([

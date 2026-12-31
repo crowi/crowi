@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import {
   type RecoveryRepairCode,
   RecoveryRepairCommandSchema,
@@ -5,7 +6,6 @@ import {
   RecoveryRepairRequestSchema,
   type RecoveryRepairResult,
 } from '@crowi/api-contract';
-import { randomBytes } from 'node:crypto';
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { canonicalJson, isRecord, sha256Hex } from 'src/models/authorization-model-support';
@@ -45,6 +45,7 @@ import {
   readFixedRepair,
   readRepairProgress,
   recordPendingCode,
+  releaseStrandedRepairGate,
   repairCommandName,
   repairResultOf,
   resumeTargetUnderRepair,
@@ -213,7 +214,10 @@ export async function resumeMaintenanceRecoveryRepair(
 }
 
 async function driveExisting(crowi: Crowi, operation: AuthorizationOperationDocument, deps: RepairMaintenanceDeps): Promise<MaintenanceRepairOutcome> {
-  if (operation.state !== 'pending') return { kind: 'result', result: repairResultOf(operation) };
+  if (operation.state !== 'pending') {
+    await releaseStrandedRepairGate(crowi, operation._id);
+    return { kind: 'result', result: repairResultOf(operation) };
+  }
   const reclaimed = await reclaimAuthorizationOperation(crowi, operation._id, maintenanceOwner());
   if (reclaimed.kind !== 'ok') return { kind: 'result', result: busyRepairResult(objectIdHex(operation._id)) };
   return { kind: 'result', result: await drive(crowi, createOperationHandle(crowi, reclaimed.operation, reclaimed.token), deps) };
@@ -240,6 +244,7 @@ async function drive(crowi: Crowi, repair: OperationHandle, deps: RepairMaintena
     }
     if ((await storeRepairSettlement(repair, outcome.settlement)) === 'lease-lost') return currentResult(crowi, repair);
   }
+  await releaseStrandedRepairGate(crowi, repair.id);
   const run = await runRepairObligations(repair, { ports: deps.dispatcher.ports, portNotRegistered: () => undefined });
   return run.kind === 'lease-lost' ? currentResult(crowi, repair) : run.result;
 }

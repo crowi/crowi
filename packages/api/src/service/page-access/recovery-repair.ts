@@ -280,6 +280,13 @@ async function hasOwnMarkers(crowi: Crowi, operationId: Types.ObjectId): Promise
   return row !== null;
 }
 
+/** A finished repair that still holds the gate with none of its markers left has nobody else to give it back. */
+export async function releaseStrandedRepairGate(crowi: Crowi, repairId: Types.ObjectId): Promise<void> {
+  const gate = await readPointerOperationGate(crowi);
+  if (!gate.operationId?.equals(repairId) || (await hasOwnMarkers(crowi, repairId))) return;
+  await releasePointerOperationGate(crowi, { operationId: repairId, epoch: gate.epoch });
+}
+
 /**
  * Read-only: what applying `command` now would do, the expected values the apply must echo, and the confirmation
  * digest. Nothing is written, claimed or swept; every input is read from the primary.
@@ -829,8 +836,11 @@ export function repairResultOf(operation: AuthorizationOperationDocument): Recov
   }
   if (operation.state !== 'pending') return { operationId, outcome: 'failed', code: 'REPAIR_INCOMPLETE', partial: result.partial !== false };
   const progress = readRepairProgress(operation);
-  if (progress.repairPendingCode && isRepairCode(progress.repairPendingCode)) return { operationId, outcome: 'pending', code: progress.repairPendingCode };
-  if (isRecord(progress.repairSettlement)) return { operationId, outcome: 'pending', code: 'AUTHORIZATION_INVALIDATION_PENDING' };
+  // A repair that stopped without repairing answers `pending` until its notification is sent: say how it will end.
+  const ends = readSettlement(progress)?.outcome === 'failed' ? { expectedOutcome: 'failed' as const } : {};
+  if (progress.repairPendingCode && isRepairCode(progress.repairPendingCode))
+    return { operationId, outcome: 'pending', code: progress.repairPendingCode, ...ends };
+  if (isRecord(progress.repairSettlement)) return { operationId, outcome: 'pending', code: 'AUTHORIZATION_INVALIDATION_PENDING', ...ends };
   return { operationId, outcome: 'pending', code: 'REPAIR_MAINTENANCE_REQUIRED' };
 }
 
