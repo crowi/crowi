@@ -414,6 +414,46 @@ describe('retirement when a Page follows another policy', () => {
     }
   });
 
+  it('a subtree move keeps marked only the Page whose claims it could not retire, and a resend finishes it', async () => {
+    const tag = randomTag();
+    const from = await anchor(`/ls-${tag}/a/`, owner, sharing(owner));
+    await anchor(`/ls-${tag}/b/`, owner, sharing(owner));
+    const top = await readyPage(`/ls-${tag}/a/doc`, owner, { head: from.head, grant: 2 });
+    const child = await readyPage(`/ls-${tag}/a/doc/child`, owner, { head: from.head, grant: 2 });
+    const childId = child._id as Types.ObjectId;
+    const holder = await claimant(childId);
+    const request = {
+      command: 'subtree-rename' as const,
+      actor: owner,
+      pageId: top._id as Types.ObjectId,
+      newPath: `/ls-${tag}/b/doc`,
+      includeDescendants: true,
+      createRedirect: false,
+      strategy: 'adopt-destination' as const,
+    };
+    const plan = await planFor({ ...request, oldPath: null });
+    const send = { ...request, ...confirmationOf(plan), idempotencyKey: nextKey() };
+    const markedPaths = async () =>
+      (
+        await pages()
+          .find({ accessPolicyTransition: { $ne: null } })
+          .toArray()
+      ).map((row) => row.path);
+
+    const retire = jest.spyOn(linkShareModule, 'retireLinkClaims').mockResolvedValue({ kind: 'incomplete', remaining: [childId] } as never);
+    expect((await runHierarchyCommand(send)).kind).toBe('pending');
+    retire.mockRestore();
+    expect(await markedPaths()).toEqual([`/ls-${tag}/b/doc/child`]);
+    expect(await holdsClaim(holder, childId)).toBe(true);
+    for (const row of await collectionOf('authorizationoperations').find({ state: 'pending' }).toArray()) {
+      await expireLease(collectionOf('authorizationoperations'), row._id as Types.ObjectId);
+    }
+
+    expect((await runHierarchyCommand(send)).kind).toBe('completed');
+    expect(await markedPaths()).toEqual([]);
+    expect(await holdsClaim(holder, childId)).toBe(false);
+  });
+
   it('a repair repoint whose retirement is left unfinished or throws keeps the Page marked until a resend retires the claims', async () => {
     const admin = await adminUser();
     const root = await rootHead();
