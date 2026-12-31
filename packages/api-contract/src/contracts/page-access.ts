@@ -188,7 +188,7 @@ export const getPageAccessOperationRoute = createRoute({
   path: '/pages/access-operations/{operationId}',
   tags: ['page.access'],
   security: [{ bearerAuth: [] }],
-  summary: "The progress of one of the caller's own page policy changes (Web session only)",
+  summary: "The progress of one of the caller's own page policy changes or moves (Web session only)",
   request: { params: z.object({ operationId: z.string().regex(/^[0-9a-f]{24}$/) }) },
   responses: {
     200: { description: 'Where the change stands', content: json(PageAccessOperationProgressSchema) },
@@ -199,7 +199,7 @@ export const getPageAccessOperationRoute = createRoute({
       content: json(z.union([WebApprovalRequiredErrorSchema, InsufficientScopeErrorSchema])),
     },
     404: {
-      description: 'NOT_FOUND: an unknown operation, one of another user, or one that is not a page policy change',
+      description: 'NOT_FOUND: an unknown operation, one of another user, or one that is neither a page policy change nor a move, trash, restore or delete',
       content: json(PageAccessErrorSchema),
     },
     500: { description: 'Internal server error', content: json(InternalServerErrorSchema) },

@@ -211,6 +211,12 @@ const pendingResponse = {
   content: { 'application/json': { schema: HierarchyPendingResponseSchema } },
 } as const;
 
+const movePendingResponse = {
+  ...pendingResponse,
+  description:
+    'Accepted and not finished yet. A Web session that sent `Prefer: respond-async` is answered this way once the move outlives the response budget: the move keeps running, its progress is at GET /pages/access-operations/{operationId}, and resending the same body with the same Idempotency-Key answers its result. A move that stops part way is resumed automatically.',
+} as const;
+
 const forbiddenResponse = {
   description: 'PAGE_NOT_GRANTED / INSUFFICIENT_SCOPE',
   content: { 'application/json': { schema: HierarchyForbiddenSchema } },
@@ -958,7 +964,7 @@ export const renamePageRoute = createRoute({
     // Required for both single-page and include_descendants renames. It stays
     // optional in the schema because the handler returns the specific
     // IDEMPOTENCY_KEY_REQUIRED error instead of defaultHook's VALIDATION_ERROR.
-    headers: z.object({ 'idempotency-key': z.string().optional() }),
+    headers: z.object({ 'idempotency-key': z.string().optional(), prefer: z.string().optional() }),
     body: {
       content: { 'application/json': { schema: RenamePageRequestSchema } },
     },
@@ -968,7 +974,7 @@ export const renamePageRoute = createRoute({
       description: 'The renamed (root) page plus how many pages were moved',
       content: { 'application/json': { schema: RenamePageResponseSchema } },
     },
-    202: pendingResponse,
+    202: movePendingResponse,
     400: {
       description:
         'PAGE_INVALID_NAME / PAGE_EXISTS / PAGE_RENAME_FAILED / PAGE_RENAME_TREE_FAILED / IDEMPOTENCY_KEY_REQUIRED / PAGE_TRANSITION_INCOMPLETE / VALIDATION_ERROR / TOP_PAGE_GRANT_PUBLIC_ONLY (a page that is not public cannot be moved to the top page `/`)',
@@ -1014,7 +1020,7 @@ export const renameSubtreeRoute = createRoute({
   request: {
     // Required at runtime. Kept optional here so the handler can return the
     // specific IDEMPOTENCY_KEY_REQUIRED error for a missing header.
-    headers: z.object({ 'idempotency-key': z.string().optional() }),
+    headers: z.object({ 'idempotency-key': z.string().optional(), prefer: z.string().optional() }),
     body: {
       content: { 'application/json': { schema: RenameSubtreeRequestSchema } },
     },
@@ -1024,7 +1030,7 @@ export const renameSubtreeRoute = createRoute({
       description: 'How many pages were moved',
       content: { 'application/json': { schema: RenameSubtreeResponseSchema } },
     },
-    202: pendingResponse,
+    202: movePendingResponse,
     400: {
       description: 'PAGE_INVALID_NAME / PAGE_RENAME_TREE_FAILED / IDEMPOTENCY_KEY_REQUIRED / VALIDATION_ERROR',
       content: {
