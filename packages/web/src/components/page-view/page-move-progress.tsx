@@ -34,10 +34,11 @@ export function moveProgressText(progress: Pick<PageAccessOperationProgress, 'st
       ? m['page.hierarchy.move_waiting']()
       : progress?.state === 'needs-recovery'
         ? m['page.hierarchy.move_needs_recovery']()
-        : m['page.hierarchy.move_running']();
-  return progress == null || progress.done === null || progress.total === null
-    ? head
-    : `${head} ${m['edit.page_access.held_progress']({ done: progress.done, total: progress.total })}`;
+        : progress?.done === 0
+          ? m['page.hierarchy.move_preparing']()
+          : m['page.hierarchy.move_running']();
+  // Nothing is released for a while at the start, so a count of zero would read as stuck.
+  return !progress?.done || progress.total === null ? head : `${head} ${m['edit.page_access.held_progress']({ done: progress.done, total: progress.total })}`;
 }
 
 function MoveRow({ move, onFailed }: { move: RunningPageAccessOperation; onFailed: (move: RunningPageAccessOperation) => void }) {
@@ -87,6 +88,12 @@ function MoveBanners({ path, moves }: { path: string; moves: readonly RunningPag
   // A failed move's record goes with its end, so what is said about it is kept here.
   const [failed, setFailed] = useState<readonly RunningPageAccessOperation[]>([]);
   const [onFailed] = useState(() => (move: RunningPageAccessOperation) => setFailed((before) => [...before, move]));
+  // What was said about a failed move belongs to the view it was said on.
+  const [failedAt, setFailedAt] = useState(path);
+  if (failedAt !== path) {
+    setFailedAt(path);
+    setFailed([]);
+  }
   useMovesEndedElsewhere((removed) => {
     if (removed.some((move) => moveConcernsPath(move, path))) invalidateAfterPageAccessChange(client);
   });

@@ -486,6 +486,18 @@ describe('the banner of a folder move', () => {
     await waitFor(() => expect(screen.getByTestId('page-move-progress')).toHaveTextContent('3 / 7'));
   });
 
+  it('offers nothing to create while the folder is moving', () => {
+    mount('/team/');
+    expect(screen.queryByRole('button', { name: m['page_list.create_portal']() })).toBeNull();
+    expect(screen.queryByText(m['page_list.empty_default']())).toBeNull();
+  });
+
+  // The rename dialog lives in this menu: taking the menu away would close the dialog that just started the move.
+  it('keeps the folder menu while the folder is moving', () => {
+    mount('/team/');
+    expect(screen.getByRole('button', { name: m['page.action_more']() })).toBeInTheDocument();
+  });
+
   it('is not shown on another folder', () => {
     mount('/other/');
     expect(screen.queryByTestId('page-move-progress')).toBeNull();

@@ -87,6 +87,8 @@ interface PageListSectionHeaderProps {
   labelAction?: React.ReactNode;
   /** Optional right-aligned slot (e.g. a sort control). */
   action?: React.ReactNode;
+  /** For a label that carries what a user typed; a count stays on one line. */
+  wrapLabel?: boolean;
 }
 
 /**
@@ -94,11 +96,11 @@ interface PageListSectionHeaderProps {
  * reader what they are looking at (`23 件のページ`, `12 件のブックマーク`).
  * An optional `action` slot hugs the right edge for controls like sort.
  */
-export function PageListSectionHeader({ icon: Icon = List, label, labelAction, action }: PageListSectionHeaderProps) {
+export function PageListSectionHeader({ icon: Icon = List, label, labelAction, action, wrapLabel = false }: PageListSectionHeaderProps) {
   return (
     <div className="flex flex-wrap items-center gap-1.5 px-1 text-sm text-muted-foreground">
       <Icon className="h-4 w-4 shrink-0" />
-      <span className="whitespace-nowrap">{label}</span>
+      <span className={wrapLabel ? 'min-w-0 wrap-anywhere' : 'whitespace-nowrap'}>{label}</span>
       {labelAction}
       {action && <div className="ml-auto">{action}</div>}
     </div>

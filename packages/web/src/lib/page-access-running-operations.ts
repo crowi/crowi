@@ -13,6 +13,8 @@ export type RunningPageAccessOperation = Readonly<{
   /** Absent for a policy change. */
   kind?: 'move';
   toPath?: string;
+  /** Set when the pages under the moved path move with it. */
+  subtree?: true;
 }>;
 
 const STORAGE_KEY = 'crowi.pageAccess.runningOperations';
@@ -26,7 +28,8 @@ const isRecord = (value: unknown): value is RunningPageAccessOperation => {
     typeof entry.pageId === 'string' &&
     typeof entry.pagePath === 'string' &&
     typeof entry.operationId === 'string' &&
-    (entry.kind === undefined || (entry.kind === 'move' && typeof entry.toPath === 'string'))
+    (entry.kind === undefined || (entry.kind === 'move' && typeof entry.toPath === 'string')) &&
+    (entry.subtree === undefined || entry.subtree === true)
   );
 };
 
@@ -38,10 +41,15 @@ export const pageMovesOf = (entries: readonly RunningPageAccessOperation[]): rea
 
 const trimSlashes = (path: string): string => (path === '/' ? path : path.replace(/\/+$/, ''));
 
-/** Whether `path` is where the move started or where it goes, a folder's trailing `/` aside. */
+/**
+ * Whether `path` is where the move started or where it goes, a folder's trailing `/` aside — or, when the pages under
+ * them move too, under either. `/` matches only itself.
+ */
 export const moveConcernsPath = (move: RunningPageAccessOperation, path: string): boolean => {
   const at = trimSlashes(path);
-  return trimSlashes(move.pagePath) === at || (move.toPath !== undefined && trimSlashes(move.toPath) === at);
+  const ends = [trimSlashes(move.pagePath), ...(move.toPath === undefined ? [] : [trimSlashes(move.toPath)])];
+  if (ends.includes(at)) return true;
+  return move.subtree === true && !ends.includes('/') && ends.some((end) => at.startsWith(`${end}/`));
 };
 
 // The moves a dialog in this tab is following itself, which then reports their end; their banners stay out of the way.

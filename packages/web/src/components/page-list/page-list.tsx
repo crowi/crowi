@@ -30,6 +30,7 @@ import { usePage } from '@/lib/use-page';
 import { usePageList } from '@/lib/use-page-list';
 import { useCanEditPageBodyInWeb } from '@/lib/use-page-level-gate';
 import type { PageListVariant } from './page-list-item';
+import { useIsMoveRunningAt } from '@/lib/use-page-access';
 import { PageListEmptyCard, PageListSectionHeader, PageRowsCard, PageRowsSkeleton } from './page-list-shared';
 import { PageSortMenu } from './page-sort-menu';
 import { Pagination } from './pagination';
@@ -127,9 +128,12 @@ function PageListBody({ initialParams = {}, variant = 'default', disableCreatePo
   // user's `/user/<name>/` namespace (you only create under your own).
   const segments = portalPath?.split('/').filter(Boolean) ?? [];
   const isOtherUserNamespace = segments[0] === 'user' && !!segments[1] && segments[1] !== user?.username;
-  const showCreateButton = !isTrash && !disableCreatePortal && !!portalPath && portalPath !== '/' && !isOtherUserNamespace;
+  const mayCreateHere = !isTrash && !disableCreatePortal && !!portalPath && portalPath !== '/' && !isOtherUserNamespace;
 
   const { data, isLoading, error } = usePageList(params);
+  // While a move is changing this folder, nothing here offers to create.
+  const moveRunningHere = useIsMoveRunningAt(user?.id ?? null, portalPath);
+  const showCreateButton = mayCreateHere && !moveRunningHere;
 
   // A portal opened at a past revision carries that old version in `revision`,
   // so whether the Markdown editor may be offered is judged from the portal's
@@ -292,13 +296,14 @@ function PageListBody({ initialParams = {}, variant = 'default', disableCreatePo
         portalPath && (
           <PortalFallbackHeader
             path={portalPath}
-            showCreatePortal={portalPathFree && !isTrash && !ownDraftPortalId && !disableCreatePortal}
+            showCreatePortal={portalPathFree && !moveRunningHere && !isTrash && !ownDraftPortalId && !disableCreatePortal}
             draftPortalId={disableCreatePortal ? undefined : ownDraftPortalId}
             canContinueDraft={canContinueDraftPortal}
             // A portal-less folder can still be renamed (moving its whole
             // subtree). Same gating as the create-page button: own, non-root,
             // non-trash, non-reserved namespace.
-            renamable={showCreateButton}
+            // Not gated on a running move: the rename dialog that follows it lives in this menu.
+            renamable={mayCreateHere}
             // A policy anchors on a Page, so a folder with no page of its own has nothing to set access on.
             explainAccess={!isTrash && portalPath !== '/'}
           />
@@ -329,7 +334,7 @@ function PageListBody({ initialParams = {}, variant = 'default', disableCreatePo
         // button (trash / root / member dir / other-user namespace hide it),
         // and a failed fetch (`!data`) shows the empty card without a CTA.
         <PageListEmptyCard
-          message={isTrash ? m['page_list.empty_trash']() : m['page_list.empty_default']()}
+          message={moveRunningHere ? m['page.move_running_title']() : isTrash ? m['page_list.empty_trash']() : m['page_list.empty_default']()}
           action={data && showCreateButton && portalPath ? <CreatePageCtaButton path={portalPath} /> : undefined}
         />
       )}

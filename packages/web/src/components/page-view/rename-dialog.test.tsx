@@ -3,7 +3,7 @@ import * as m from '@paraglide/messages.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render as renderBare, screen, waitFor } from '@testing-library/react';
 import { createElement, type PropsWithChildren, type ReactElement } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type RenamePageResult, type RenamePageVariables, RenameTreeConflictError } from '@/lib/use-page-mutations';
 
 const { mutateAsync, previewAsync, replace, usePageList, useMovePreview, useRenamePage, useRenameSubtree, progressGet, notifyInfo } = vi.hoisted(() => ({
@@ -29,7 +29,7 @@ vi.mock('@/lib/use-page-mutations', async () => {
 });
 
 import { renderMdastToReactNode } from '@/components/editor/render-mdast';
-import { RenameDialog } from './rename-dialog';
+import { RenameDialog, RESEND_DELAY_MS } from './rename-dialog';
 
 let client = new QueryClient();
 const render = (ui: ReactElement) => renderBare(ui, { wrapper: ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client }, children) });
@@ -403,7 +403,133 @@ describe('RenameDialog — a move answered before it ended', () => {
     progressGet.mockResolvedValue(answer({ done: 12345, total: 54321 }));
     await startMoving(long);
     await waitFor(() => expect(progressText()).toContain(m['edit.page_access.held_progress']({ done: 12345, total: 54321 })));
-    expect(screen.getByTestId('rename-move-progress').querySelector('.break-words')).not.toBeNull();
+    expect(screen.getByTestId('rename-move-progress').querySelector('.wrap-anywhere')).not.toBeNull();
     expect((screen.getByLabelText(m['page.rename.new_path']()) as HTMLInputElement).value).toBe(long);
+  });
+});
+
+describe('RenameDialog — an answer that does not say how the move ended', () => {
+  const RECORDS = 'crowi.pageAccess.runningOperations';
+  const ended = (state: string) => ({
+    status: 200,
+    json: async () => ({ operationId: 'op-1', state, stage: null, done: 7, total: 7, code: null }),
+  });
+
+  async function errors() {
+    return vi.importActual<typeof import('@/lib/use-page-mutations')>('@/lib/use-page-mutations');
+  }
+  function submitMove(onOpenChange = vi.fn()) {
+    const view = render(<RenameDialog page={page} open onOpenChange={onOpenChange} />);
+    fireEvent.change(screen.getByLabelText(m['page.rename.new_path']()), { target: { value: '/docs/renamed' } });
+    fireEvent.click(screen.getByRole('button', { name: m['page.rename.submit']() }));
+    return { view, onOpenChange };
+  }
+  const later = () => act(async () => void (await vi.advanceTimersByTimeAsync(RESEND_DELAY_MS)));
+
+  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
+  afterEach(() => vi.useRealTimers());
+
+  it('does not call the first send a failure', async () => {
+    const { MoveUnconfirmedError } = await errors();
+    mutateAsync.mockReset();
+    mutateAsync.mockRejectedValueOnce(new MoveUnconfirmedError());
+    submitMove();
+    await screen.findByText(m['page.rename.unconfirmed']());
+    expect(screen.queryByText(m['page.rename.error_title']())).toBeNull();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('sends the finished move again after a while and reports it, keeping the record until then', async () => {
+    const { HierarchyPendingError, MoveUnconfirmedError } = await errors();
+    mutateAsync.mockReset();
+    mutateAsync
+      .mockRejectedValueOnce(new HierarchyPendingError('op-1'))
+      .mockRejectedValueOnce(new MoveUnconfirmedError())
+      .mockResolvedValue({ page: { ...page, path: '/docs/renamed' }, renamedCount: 1 });
+    progressGet.mockResolvedValue(ended('applied'));
+    submitMove();
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+    expect(window.localStorage.getItem(RECORDS)).toContain('op-1');
+    expect(screen.queryByText(m['page.rename.error_title']())).toBeNull();
+    await later();
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/docs/renamed'));
+    expect(mutateAsync).toHaveBeenCalledTimes(3);
+    expect(window.localStorage.getItem(RECORDS)).toBeNull();
+  });
+
+  it('takes an applied move as done when its result can never be read', async () => {
+    const { HierarchyPendingError, MoveUnconfirmedError } = await errors();
+    mutateAsync.mockReset();
+    mutateAsync.mockRejectedValueOnce(new HierarchyPendingError('op-1')).mockRejectedValue(new MoveUnconfirmedError());
+    progressGet.mockResolvedValue(ended('applied'));
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    const { onOpenChange } = submitMove();
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+    await later();
+    await later();
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/docs/renamed'));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(invalidate).toHaveBeenCalled();
+    expect(notifyInfo).toHaveBeenCalledWith(m['page.hierarchy.move_done']());
+    expect(window.localStorage.getItem(RECORDS)).toBeNull();
+  });
+
+  it('does not move the screen for an answer that arrives after it was closed', async () => {
+    const { HierarchyPendingError } = await errors();
+    let answerResend: (result: RenamePageResult) => void = () => undefined;
+    mutateAsync.mockReset();
+    mutateAsync.mockRejectedValueOnce(new HierarchyPendingError('op-1')).mockReturnValueOnce(new Promise((resolve) => (answerResend = resolve)));
+    progressGet.mockResolvedValue(ended('applied'));
+    const { view } = submitMove();
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+    view.unmount();
+    await act(async () => answerResend({ page: { ...page, path: '/docs/renamed' }, renamedCount: 1 }));
+    expect(replace).not.toHaveBeenCalled();
+    expect(window.localStorage.getItem(RECORDS)).toContain('op-1');
+  });
+
+  it('does not move the screen when it was closed while the first send was on its way', async () => {
+    let answer: (result: RenamePageResult) => void = () => undefined;
+    mutateAsync.mockReset();
+    mutateAsync.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    const { view } = submitMove();
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
+    view.unmount();
+    await act(async () => answer({ page: { ...page, path: '/docs/renamed' }, renamedCount: 1 }));
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('retries a resend answered pending with nothing to follow, as one with no answer', async () => {
+    const { HierarchyPendingError } = await errors();
+    mutateAsync.mockReset();
+    mutateAsync
+      .mockRejectedValueOnce(new HierarchyPendingError('op-1'))
+      .mockRejectedValueOnce(new HierarchyPendingError(''))
+      .mockResolvedValue({ page: { ...page, path: '/docs/renamed' }, renamedCount: 1 });
+    progressGet.mockResolvedValue(ended('applied'));
+    submitMove();
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+    expect(window.localStorage.getItem(RECORDS)).toContain('op-1');
+    await later();
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/docs/renamed'));
+    expect(window.localStorage.getItem(RECORDS)).toBeNull();
+  });
+
+  it('records that the pages under it move too', async () => {
+    const { HierarchyPendingError } = await errors();
+    usePageList.mockReturnValue({ data: { pages: [{ _id: 'c', path: '/docs/original/child' }] } });
+    mutateAsync.mockReset();
+    mutateAsync.mockRejectedValueOnce(new HierarchyPendingError('op-1'));
+    progressGet.mockResolvedValue({
+      status: 200,
+      json: async () => ({ operationId: 'op-1', state: 'running', stage: 'preparing', done: 0, total: 7, code: null }),
+    });
+    render(<RenameDialog page={page} open onOpenChange={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText(m['page.rename.new_path']()), { target: { value: '/docs/renamed' } });
+    fireEvent.click(screen.getByRole('switch'));
+    fireEvent.click(screen.getByRole('button', { name: m['page.rename.submit']() }));
+    await waitFor(() => expect(screen.getByTestId('rename-move-progress')).toHaveTextContent(m['page.hierarchy.move_preparing']()));
+    expect(screen.getByTestId('rename-move-progress')).not.toHaveTextContent('0 / 7');
+    expect(window.localStorage.getItem(RECORDS)).toContain('"subtree":true');
   });
 });

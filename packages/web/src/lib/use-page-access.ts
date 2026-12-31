@@ -15,6 +15,7 @@ import {
 } from './page-access-operation-store';
 import {
   forgetRunningPageAccessOperation,
+  moveConcernsPath,
   pageAccessChangesOf,
   pageMovesOf,
   type RunningPageAccessOperation,
@@ -351,6 +352,12 @@ function useOwnRunningRecords(actorId: string | null): readonly RunningPageAcces
 /** The actor's running policy changes this browser remembers, from before a reload as well. */
 export function useRunningPageAccessOperations(actorId: string | null): readonly RunningPageAccessOperation[] {
   return pageAccessChangesOf(useOwnRunningRecords(actorId));
+}
+
+/** Whether a move this browser is waiting for is changing what stands at `path`. */
+export function useIsMoveRunningAt(actorId: string | null, path: string | undefined): boolean {
+  const moves = useRunningPageMoves(actorId);
+  return path !== undefined && moves.some((move) => moveConcernsPath(move, path));
 }
 
 /** The actor's running moves this browser remembers, from before a reload as well. */

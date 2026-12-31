@@ -811,10 +811,10 @@ describe('the banner of a move this browser is waiting for', () => {
     );
     usePage.mockImplementation(() => state);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-    render(createElement(PageView, { path: PATH }), {
+    const { rerender } = render(createElement(PageView, { path: PATH }), {
       wrapper: ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client }, children),
     });
-    return { client, invalidate: vi.spyOn(client, 'invalidateQueries') };
+    return { client, rerender, invalidate: vi.spyOn(client, 'invalidateQueries') };
   };
   const reread = (client: QueryClient) => act(async () => void (await client.refetchQueries({ queryKey: ['page-access', 'operation'] })));
   const banner = () => screen.queryByTestId('page-move-progress');
@@ -871,9 +871,56 @@ describe('the banner of a move this browser is waiting for', () => {
     expect(accessApi.progress).not.toHaveBeenCalled();
   });
 
-  it('is not taken for a policy change: the not-found view keeps its own words', () => {
+  it('says the Page is moving instead of offering to create it', () => {
     mount();
-    expect(screen.getByText(m['page.not_found_title']())).toBeTruthy();
+    expect(screen.getByText(m['page.move_running_title']())).toBeTruthy();
+    expect(screen.queryByText(m['page.not_found_body']())).toBeNull();
+    expect(screen.queryByRole('button', { name: m['page.create_page']() })).toBeNull();
     expect(screen.queryByTestId('page-access-held-operation')).toBeNull();
+  });
+
+  it.each([
+    ['source', { pagePath: '/docs', toPath: '/archive', subtree: true }],
+    ['destination', { pagePath: '/old', toPath: '/docs', subtree: true }],
+    ['folder source', { pageId: '', pagePath: '/docs/', toPath: '/archive/', subtree: true }],
+  ])('counts the Pages under the moved %s', async (_name, record) => {
+    mount(record);
+    await waitFor(() => expect(banner()).toHaveTextContent('3 / 7'));
+    expect(screen.queryByRole('button', { name: m['page.create_page']() })).toBeNull();
+  });
+
+  it('does not take a path that only begins with the same letters as under it', () => {
+    mount({ pagePath: '/docs/mov', toPath: '/archive', subtree: true });
+    expect(banner()).toBeNull();
+    expect(screen.getByRole('button', { name: m['page.create_page']() })).toBeTruthy();
+  });
+
+  it('shows nothing under a Page that moves on its own', () => {
+    mount({ pagePath: '/docs', toPath: '/archive' });
+    expect(banner()).toBeNull();
+  });
+
+  it('matches only / itself when the move starts or ends there', () => {
+    mount({ pagePath: '/', toPath: '/archive', subtree: true });
+    expect(banner()).toBeNull();
+  });
+
+  it('says it is preparing while nothing is counted yet, and keeps the waiting words', async () => {
+    accessApi.progress.mockResolvedValue(progress({ stage: 'preparing', done: 0 }));
+    const { client } = mount();
+    await waitFor(() => expect(banner()).toHaveTextContent(m['page.hierarchy.move_preparing']()));
+    expect(banner()).not.toHaveTextContent('0 / 7');
+    accessApi.progress.mockResolvedValue(progress({ state: 'waiting', stage: 'preparing', done: 0 }));
+    await reread(client);
+    await waitFor(() => expect(banner()).toHaveTextContent(m['page.hierarchy.move_waiting']()));
+  });
+
+  it('drops what it said about a failed move once the path is left', async () => {
+    accessApi.progress.mockResolvedValue(progress({ state: 'failed', stage: null, code: 'CONFLICT' }));
+    const { rerender } = mount();
+    await waitFor(() => expect(screen.getByTestId('page-move-failed')).toBeTruthy());
+    rerender(createElement(PageView, { path: '/elsewhere' }));
+    rerender(createElement(PageView, { path: PATH }));
+    expect(screen.queryByTestId('page-move-failed')).toBeNull();
   });
 });

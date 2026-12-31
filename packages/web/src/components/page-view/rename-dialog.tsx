@@ -1,6 +1,6 @@
 'use client';
 
-import type { MovePagePreviewRequest, MovePreview, MoveStrategy, PageWithRevision } from '@crowi/api-contract';
+import type { MovePagePreviewRequest, MovePreview, MoveStrategy, PageAccessOperationProgress, PageWithRevision } from '@crowi/api-contract';
 import * as m from '@paraglide/messages.js';
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, ArrowRight, ExternalLink, Loader2 } from 'lucide-react';
@@ -18,12 +18,13 @@ import { followMoveHere, forgetRunningPageAccessOperation, rememberRunningPageAc
 import { pagePathToHref } from '@/lib/page-path';
 import { pageAccessKeys } from '@/lib/page-query-keys';
 import { useAuth } from '@/lib/use-auth';
-import { isEndedPageAccessProgress, usePageAccessOperationProgress } from '@/lib/use-page-access';
+import { invalidateAfterPageAccessChange, isEndedPageAccessProgress, usePageAccessOperationProgress } from '@/lib/use-page-access';
 import { usePageList } from '@/lib/use-page-list';
 import {
   confirmationFieldsOf,
   HierarchyPendingError,
   HierarchyReviewRequiredError,
+  MoveUnconfirmedError,
   PageRevisionConflictError,
   type RenameTreeConflict,
   RenameTreeConflictError,
@@ -58,6 +59,11 @@ type Feedback =
 type MoveAttempt = { kind: 'folder'; data: RenameSubtreeVariables } | { kind: 'page'; data: RenamePageVariables };
 
 const DESCENDANT_PREVIEW_LIMIT = 5;
+
+/** The wait before a finished move is sent again for its result, after an answer that did not arrive. */
+export const RESEND_DELAY_MS = 3000;
+/** Resends without an answer after which the progress alone is taken as the end. */
+const RESEND_LIMIT = 3;
 
 function treeConflictDescription({ partial, conflicts }: Extract<Feedback, { kind: 'tree_conflict' }>): string {
   if (partial) return m['page.rename.conflict_tree_partial']();
@@ -235,6 +241,7 @@ function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOp
         pageId: pageId ?? '',
         pagePath: basePath,
         toPath: attempt.data.new_path,
+        ...(attempt.kind === 'folder' || attempt.data.include_descendants ? { subtree: true as const } : {}),
         operationId,
       });
     }
@@ -375,7 +382,7 @@ function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOp
   };
 
   const showFailure = (err: unknown) => {
-    if (err instanceof HierarchyPendingError) {
+    if (err instanceof HierarchyPendingError || err instanceof MoveUnconfirmedError) {
       // Accepted but not finished, with nothing to follow it by. Submitting again continues it.
       setFeedback({ kind: 'pending', message: err.message });
       return;
@@ -399,36 +406,83 @@ function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOp
     });
   };
 
-  const execute = async (attempt: MoveAttempt) => {
+  /** The dialog's part in a move is over: the record stays, and the page's banner reports the end. */
+  const leaveToBanner = () => {
+    resendingRef.current = false;
+    releaseRef.current?.();
+    releaseRef.current = null;
+  };
+
+  /** The progress said the move applied, but its result never arrived. */
+  const finishWithoutResult = (attempt: MoveAttempt) => {
+    stopFollowing();
+    onOpenChange(false);
+    invalidateAfterPageAccessChange(queryClient);
+    notify.info(m['page.hierarchy.move_done']());
+    router.replace(pagePathToHref(attempt.data.new_path));
+  };
+
+  /**
+   * Send a move and act on its answer. `ended` is what the progress said, when this sends a finished move again for
+   * its result; `tries` counts the sends that got no answer.
+   */
+  const execute = async (attempt: MoveAttempt, ended?: PageAccessOperationProgress['state'], tries = 0): Promise<void> => {
+    let done: (screen: { navigate: boolean }) => void;
     try {
       if (attempt.kind === 'folder') {
         const count = await renameSubtreeMutation.mutateAsync(attempt.data);
-        stopFollowing();
-        onOpenChange(false);
-        notify.info(m['page.rename.success_tree']({ count }));
-        // The folder has no page of its own — navigate to the new folder's
-        // list view (new_path is a folder path).
-        router.replace(pagePathToHref(attempt.data.new_path));
-        return;
+        done = ({ navigate }) => {
+          notify.info(m['page.rename.success_tree']({ count }));
+          // The folder has no page of its own — navigate to the new folder's
+          // list view (new_path is a folder path).
+          if (navigate) router.replace(pagePathToHref(attempt.data.new_path));
+        };
+      } else {
+        const result = await renameMutation.mutateAsync(attempt.data);
+        done = ({ navigate }) => {
+          // Surface the moved count for a subtree move so the user sees the
+          // bulk effect; a single rename navigates silently as before.
+          if (attempt.data.include_descendants) {
+            notify.info(m['page.rename.success_tree']({ count: result.renamedCount }));
+          }
+          if (navigate) router.replace(pagePathToHref(result.page.path));
+        };
       }
-
-      const result = await renameMutation.mutateAsync(attempt.data);
-      stopFollowing();
-      onOpenChange(false);
-      // Surface the moved count for a subtree move so the user sees the
-      // bulk effect; a single rename navigates silently as before.
-      if (attempt.data.include_descendants) {
-        notify.info(m['page.rename.success_tree']({ count: result.renamedCount }));
-      }
-      router.replace(pagePathToHref(result.page.path));
     } catch (err) {
       if (err instanceof HierarchyPendingError && err.operationId) {
         follow(attempt, err.operationId);
         return;
       }
+      if (ended !== undefined) {
+        // Closed meanwhile: whatever this answer says, the banner says it from the progress.
+        if (!mountedRef.current) return leaveToBanner();
+        // A 202 that names no operation (its body was lost) says as little about the end as no answer.
+        if (err instanceof MoveUnconfirmedError || err instanceof HierarchyPendingError) {
+          const applied = ended !== 'failed';
+          if (tries + 1 >= RESEND_LIMIT) {
+            if (applied) return finishWithoutResult(attempt);
+            stopFollowing();
+            setFeedback({ kind: 'error', message: m['page.hierarchy.move_failed']() });
+            return;
+          }
+          await new Promise((resolve) => window.setTimeout(resolve, RESEND_DELAY_MS));
+          if (!mountedRef.current) return leaveToBanner();
+          return execute(attempt, ended, tries + 1);
+        }
+      }
       stopFollowing();
       showFailure(err);
+      return;
     }
+    // Closed while the result was on its way: the screen stays where the user went. A finished move's banner reports
+    // it; a first send has no banner, so only its notice is shown.
+    if (!mountedRef.current) {
+      if (ended !== undefined) return leaveToBanner();
+      return done({ navigate: false });
+    }
+    stopFollowing();
+    onOpenChange(false);
+    done({ navigate: true });
   };
 
   const onProgressRef = useRef<() => void>(() => undefined);
@@ -442,7 +496,7 @@ function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOp
       }
       if (!isEndedPageAccessProgress(progress)) return;
       resendingRef.current = true;
-      void execute(following.attempt);
+      void execute(following.attempt, progress.state);
     };
   });
   useEffect(() => {
@@ -467,12 +521,12 @@ function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOp
                 title={m['page.rename.descendants_open_aria']({ path: item.from })}
                 className="flex items-center gap-1 text-muted-foreground hover:text-foreground"
               >
-                <span className="min-w-0 truncate line-through">{item.from}</span>
+                <span className="min-w-0 wrap-anywhere line-through">{item.from}</span>
                 <ExternalLink className="h-3 w-3 shrink-0" aria-hidden />
               </a>
               <span className="flex items-center gap-1.5 text-foreground">
                 <ArrowRight className="h-3 w-3 shrink-0 text-muted-foreground" />
-                <span className="min-w-0 truncate">{item.to}</span>
+                <span className="min-w-0 wrap-anywhere">{item.to}</span>
               </span>
             </li>
           ))}
@@ -490,9 +544,9 @@ function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOp
     ) : null;
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4">
+    <form onSubmit={handleSubmit} className="min-w-0 space-y-4">
       <DialogHeader>
-        <DialogTitle>{isFolder ? m['page.rename.folder_title']() : m['page.rename.title']()}</DialogTitle>
+        <DialogTitle className="pr-6 leading-snug">{isFolder ? m['page.rename.folder_title']() : m['page.rename.title']()}</DialogTitle>
         <DialogDescription>{isFolder ? m['page.rename.folder_description']() : m['page.rename.description']()}</DialogDescription>
       </DialogHeader>
 
@@ -501,7 +555,7 @@ function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOp
       {following && (
         <Alert role="status" data-testid="rename-move-progress">
           <AlertCircle className="h-4 w-4" />
-          <AlertDescription className="break-words">{moveProgressText(progress)}</AlertDescription>
+          <AlertDescription className="wrap-anywhere">{moveProgressText(progress)}</AlertDescription>
         </Alert>
       )}
 
@@ -529,7 +583,7 @@ function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOp
             {feedback.conflicts.length > 0 && (
               <ul className="space-y-0.5 font-mono text-xs">
                 {feedback.conflicts.map((conflict) => (
-                  <li key={conflict.path} className="truncate">
+                  <li key={conflict.path} className="wrap-anywhere">
                     {conflict.path}
                   </li>
                 ))}
