@@ -16,7 +16,8 @@ const MODULE = 'page-search-work';
  *
  * Ownership has no expiry. A worker that reached the driver and could not show the write did not happen keeps the
  * row (`blockedCode` set) until an operator resolves it during a maintenance stop: elapsed time is never evidence
- * that an in-flight backend write will not land later.
+ * that an in-flight backend write will not land later. A worker that was killed leaves its row owned without a code;
+ * `ownedAt` tells that row from one a live worker holds.
  */
 
 interface WorkFields {
@@ -26,6 +27,7 @@ interface WorkFields {
   ownerToken: string | null;
   ownerTicket: number | null;
   blockedCode: string | null;
+  ownedAt?: Date | null;
   updatedAt: Date;
 }
 
@@ -37,6 +39,7 @@ const workSchema = new Schema<WorkFields>(
     ownerToken: { type: String, default: null },
     ownerTicket: { type: Number, default: null },
     blockedCode: { type: String, default: null },
+    ownedAt: { type: Date, default: null },
     updatedAt: { type: Date, default: Date.now },
   },
   { autoIndex: false, autoCreate: false, versionKey: false },
@@ -120,7 +123,7 @@ export async function claimPageSearchWork(crowi: Crowi, pageId: Types.ObjectId):
   return guarded(MODULE, async () => {
     const row = await compilePageSearchWork(crowi).collection.findOneAndUpdate(
       { pageId, ownerToken: null, $expr: { $gt: ['$requested', '$completed'] } },
-      [{ $set: { ownerToken: token, ownerTicket: '$requested', blockedCode: null, updatedAt: '$$NOW' } }],
+      [{ $set: { ownerToken: token, ownerTicket: '$requested', blockedCode: null, ownedAt: '$$NOW', updatedAt: '$$NOW' } }],
       { returnDocument: 'after' },
     );
     if (!row || row.ownerToken !== token || typeof row.ownerTicket !== 'number') return null;
@@ -188,10 +191,24 @@ export async function listOwedPageSearchWork(crowi: Crowi, input: { after: Types
   });
 }
 
-/** Held rows (an owner that recorded a blocked driver write), in `_id` order: the recovery inventory's view. */
-export async function listHeldPageSearchWork(crowi: Crowi, input: { after: Types.ObjectId | null; limit: number }): Promise<readonly PageSearchWorkRow[]> {
+/**
+ * When an owner that recorded nothing is worth showing to an operator. It is not proof that its worker is gone, which
+ * only a maintenance stop gives.
+ */
+const OWNER_SHOWN_AFTER_MS = 5 * 60_000;
+
+/**
+ * Held rows, in `_id` order: an owner that recorded a blocked driver write, or one that has recorded nothing for long. `everyOwner` is for a maintenance stop, where no worker is alive and every owner is one or the other.
+ */
+export async function listHeldPageSearchWork(
+  crowi: Crowi,
+  input: { after: Types.ObjectId | null; limit: number; everyOwner?: boolean },
+): Promise<readonly PageSearchWorkRow[]> {
   return guarded(MODULE, async () => {
-    const filter: Record<string, unknown> = { ownerToken: { $type: 'string' }, blockedCode: { $type: 'string' } };
+    const filter: Record<string, unknown> = { ownerToken: { $type: 'string' } };
+    // A row owned before `ownedAt` existed compares as older than any date.
+    if (!input.everyOwner)
+      filter.$or = [{ blockedCode: { $type: 'string' } }, { $expr: { $lt: ['$ownedAt', { $subtract: ['$$NOW', OWNER_SHOWN_AFTER_MS] }] } }];
     if (input.after) filter._id = { $gt: input.after };
     const rows = await compilePageSearchWork(crowi)
       .collection.find(filter, { sort: { _id: 1 }, limit: input.limit, readPreference: 'primary' })
