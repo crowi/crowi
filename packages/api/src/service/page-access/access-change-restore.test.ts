@@ -687,11 +687,11 @@ describe('restore of a plan-completed page-policy change (service)', () => {
       const row = await storedRestore(i);
       const reviewed = await review(i.who, row);
       const check = watchCheck();
-      // The second marker finds its page busy: the operation keeps the first marker and waits.
+      // The write stops after the first marker: the operation keeps it and waits.
       const real = transitionModule.setPageAccessTransitionsBatch;
       jest.spyOn(transitionModule, 'setPageAccessTransitionsBatch').mockImplementation(async (c, input) => {
         await real(c, { ...input, pageIds: input.pageIds.slice(0, 1) });
-        return { kind: 'busy' };
+        return { kind: 'pending' };
       });
       const waiting = okOf(await approve(i.who, row, approvalBody(row, reviewed)));
       expect(waiting.state).not.toBe('completed');

@@ -3,11 +3,14 @@ import { beginCutoverEvidence, readActivationAndCutover, recordCutoverReconcilia
 import { readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
 import { clearCollections, collectionOf, hexOf, makeUser, newId, resetNonRootPolicies } from 'src/test/authorization-fixtures';
 import { applyById, CUTOVER_IDS, resetCutover } from 'src/test/cutover-fixtures';
+import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
+import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
 import { crowi } from 'src/test/setup';
 import { checkCutoverReadiness, isReconciliationClean, reconcileLegacyAccess } from './cutover-reconcile';
 import * as cutoverSearch from './cutover-search';
 import { CutoverError } from './cutover-state';
 import { listBackfillConfirmations, runLegacyAccessBackfill } from './legacy-access-backfill';
+import { ensureUserHomeAccess } from './user-home-access';
 
 /**
  * R: the read-only reconciliation of the migrated state against the legacy ACLs, and the evidence a prepare run records
@@ -127,6 +130,34 @@ describe('cutover reconciliation', () => {
           { id: hexOf(member._id), code: 'relation' },
         ]),
       );
+    });
+  });
+
+  describe('a user page policy that follows the default', () => {
+    it('is no binding difference from the legacy ACL once the wiki is on the model', async () => {
+      const { username } = (await crowi.model('User').findById(creator._id).select('username').lean<{ username: string }>().exec()) as { username: string };
+      const home = await insert({ path: `/user/${username}`, grant: 1, creator: creator._id, revision: newId() });
+      await insert({ path: `/user/${username}/notes`, grant: 1, creator: creator._id, revision: newId() });
+      expect(isReconciliationClean(await runLegacyAccessBackfill(crowi))).toBe(true);
+
+      await enableArmsForTest('page-marker-producers');
+      setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+      crowi.authorizationInvalidation = { publish: async () => undefined } as never;
+      try {
+        expect(await ensureUserHomeAccess(crowi, username)).toEqual({ state: 'done' });
+        const head = await readCurrentPolicy(crowi, (await rowOf(home)).effectiveAccessPolicyId as Types.ObjectId);
+        expect(head?.headPrincipals).toContain('followsDefault');
+
+        const result = await reconcileLegacyAccess(crowi);
+        expect(result.counts.binding).toBe(0);
+        expect(result.counts.malformed).toBe(0);
+      } finally {
+        crowi.authorizationInvalidation = null;
+        setRequestAuthorityForTests(crowi, null);
+        await resetArmsForTest();
+        await clearCollections('authorizationoperations');
+        await collectionOf('pointeroperationgates' as never).deleteMany({});
+      }
     });
   });
 

@@ -26,6 +26,7 @@ import {
   authorizeHierarchyCreateScope,
   type CommittedContentPointerWrite,
   commitContentPointerWrite,
+  isOwnUserPageCreation,
   issueCreationPublicationContentWrite,
   PageWriteIndeterminateError,
   ProtectedPageWriteDeniedError,
@@ -55,6 +56,7 @@ import {
   ProtectedPageWriteConflictError,
 } from './protected-page-write';
 import { loadStagedCreationSeed, stageProtectedRevision } from './revision-staging';
+import { ensureUserHomeAccessQuietly, isUserHomePagePath, userHomeNameOf } from './user-home-access';
 
 /**
  * Creation without a lease (C): a new Page is staged and inserted where nothing can see it — at an internal path,
@@ -589,6 +591,7 @@ async function reauthorizeCreation(
     const resolved = await service.resolveAccessContext(input.context.actorId, { kind: 'page', pageIds: [] });
     if (resolved.kind === 'unstable') return { ok: false, refusal: 'unstable' };
     decision = resolved.kind === 'ok' ? await service.decidePolicyLevel(bindings, resolved.context, 'edit') : 'deny-hidden';
+    if (await isOwnUserPageCreation(crowi, input.receipt.requestedPath, input.context.actorId)) decision = 'allow';
   }
   const after = await captureCreationOwners(crowi, input.receipt, input.context);
   if (before !== after) return { ok: false, refusal: 'unstable' };
@@ -802,6 +805,8 @@ export async function finishHierarchyCreation(
     const page = await Page.snapshotCommittedWrite(committed);
     const actor = await crowi.model('User').findById(actorId).exec();
     if (row.receipt.command !== 'drafts.create') crowi.event('Page').emit('create', page, actor);
+    // The user page's own access is in place before the creation is answered; an unfinished one is retried later.
+    if (isUserHomePagePath(row.receipt.requestedPath)) await ensureUserHomeAccessQuietly(crowi, userHomeNameOf(row.receipt.requestedPath) as string);
     return { kind: 'created', pageId, page };
   }
   return { kind: 'pending', pageId, code: 'contended' };

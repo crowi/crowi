@@ -101,7 +101,7 @@ const facts = z.strictObject({
       }),
       anchorPath: text,
       roleIds: targetIds,
-      pages: z.array(existingPage),
+      pages: z.array(existingPage.extend({ homeOwnerId: TargetIdSchema.optional() })),
     }),
   ),
 });

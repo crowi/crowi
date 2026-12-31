@@ -23,7 +23,7 @@ import {
   objectIdHex,
   principalKeyOf,
 } from 'src/models/page-access-canonical';
-import { readSnapshotGrants } from 'src/models/page-access-grant';
+import { readCurrentPolicyGrants, readSnapshotGrants } from 'src/models/page-access-grant';
 import { readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
 import { readSnapshotManifest } from 'src/models/page-access-snapshot-manifest';
 import type {
@@ -56,7 +56,7 @@ import type { ImportStepCode } from 'src/service/import/people-roles';
 import { IMPORT_POLICY_CREATE_COMMAND } from 'src/service/import/plan-allocation';
 import type { SelectedRevisionPlan } from 'src/service/import/plan-types';
 import { adminRequestFingerprint, createAdminAuditAppender } from 'src/service/page-access/admin-operations';
-import { readVerifiedBindings, resolveNearestAnchor } from 'src/service/page-access/anchor-resolver';
+import { resolveNearestAnchor } from 'src/service/page-access/anchor-resolver';
 import {
   beginAuthorizationOperation,
   completeAuthorizationOperation,
@@ -497,9 +497,13 @@ export async function judgeScope(crowi: Crowi, step: PlannedPageCreation): Promi
     manifestDigest,
   };
   if (!sameReceiptScope(scope, step.parentScope)) return 'changed';
-  const bindings = await readVerifiedBindings(crowi, policy);
-  if (bindings === null) return 'unreadable';
-  return canonicalizeBindings(bindings).digest === manifestDigest ? 'match' : 'changed';
+  // The digest covers what the snapshot stores, which under a user page is not what decides.
+  try {
+    return canonicalizeBindings(await readCurrentPolicyGrants(crowi, policy)).digest === manifestDigest ? 'match' : 'changed';
+  } catch (err) {
+    if (err instanceof SnapshotIntegrityError) return 'unreadable';
+    throw err;
+  }
 }
 
 export async function readPageCreationEvidence(

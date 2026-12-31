@@ -16,6 +16,7 @@ import { readUserAuthorizationState, scanUserAuthorizationStates, type UserAutho
 import { type ImportResumeReadContext, readImportResumeReadContext } from 'src/service/import/authority';
 import type { ImportResumeOwnedRows } from 'src/service/import/page-publication';
 import { readRequestAuthority } from 'src/service/page-authorization-evaluator';
+import { isFollowsDefaultHead } from './default-overlay';
 import { isTopPagePath, readVerifiedBindings, resolveNearestAnchor } from './anchor-resolver';
 import { inspectCutoverSearchConfiguration, matchesSearchReceipt } from './cutover-search';
 import { computeActionableManagers, deriveLegacyAccessTarget, isLegacyPublicGrant, type LegacyAccessTarget, type RawLegacyAcl } from './policy-bindings';
@@ -180,7 +181,11 @@ export const legacyTargetOf = (row: MigrationPageRow, everyoneHex: string): Lega
 export async function verifiedHeadDigest(crowi: Crowi, head: PolicySnapshotHead): Promise<string | null> {
   if (head.headRevision === null || !Number.isSafeInteger(head.authorizationEpoch) || head.authorizationEpoch < 1) return null;
   const bindings = await readVerifiedBindings(crowi, head);
-  return bindings ? canonicalizeBindings(bindings).digest : null;
+  if (!bindings) return null;
+  if (!isFollowsDefaultHead(head)) return canonicalizeBindings(bindings).digest;
+  // It stands for the default: the owner's own `manage` on top of it is not a difference from the legacy ACL.
+  const root = await readPolicySafe(crowi, () => readPolicyByScope(crowi, { kind: 'root' }));
+  return root && root !== 'malformed' ? verifiedHeadDigest(crowi, root) : null;
 }
 
 /** A policy row read without letting a broken scope pair escape as an exception. */

@@ -10,6 +10,7 @@ import { type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope } from 's
 import { isTransitionalPageStatus, STATUS_DELETED } from 'src/models/page-visibility';
 import { readPointerOperationGate } from 'src/models/pointer-operation-gate';
 import type { UserDocument } from 'src/models/user';
+import { findActiveUserIdsPrimary } from 'src/models/user';
 import { resolveSignedTokenSecret } from 'src/util/signed-token-factory';
 import { AuthorizationUnstableError, type Decision, getPageAuthorizationService, snapshotOfEvidence } from '../page-authorization';
 import { loadRawPageVersionEvidence, PageEvidenceMalformedError, type PageVersionEvidence, readRequestAuthority } from '../page-authorization-evaluator';
@@ -20,6 +21,7 @@ import {
   isTopPagePath,
   isWithinSegment,
   nestedAnchors,
+  type RegionMember,
   type ResolvedAnchor,
   readOwnAnchorPolicy,
   readVerifiedBindings,
@@ -28,14 +30,10 @@ import {
   scanRegion,
   segmentBase,
 } from './anchor-resolver';
+import { followsDefaultOwnerOf, isFollowsDefaultHead } from './default-overlay';
 import { findOverlappingPendingTopology } from './pointer-operation';
-import {
-  type DestructiveReason,
-  destructiveConfirmationFor,
-  isLegacyPublicGrant,
-  type UnvalidatedBinding,
-  validatePageAccessBindings,
-} from './policy-bindings';
+import { type DestructiveReason, destructiveConfirmationFor, isLegacyPublicGrant, type UnvalidatedBinding, validateCopiedBindings } from './policy-bindings';
+import { isPreviousOwnersPage, resolveUserHomeOwner, userHomeNameOf, withOwnerBinding } from './user-home-access';
 
 /**
  * M: what a path operation would do, decided the same way for its preview and for its execute. A plan names the
@@ -110,6 +108,10 @@ export interface MovePlanPublish {
   bindings: UnvalidatedBinding[];
   /** The policy the root inherited the bindings from, at the revision they were copied from: the history entry's `before`. */
   source: { policyId: Types.ObjectId; headRevision: string | null };
+  /** The root's own policy is rewritten where it is: it moves no Page's pointer. */
+  rewritesOwn?: true;
+  /** The rewrite changes individual permissions the Page already had, which history records as an update. */
+  replacesOwn?: true;
 }
 
 export interface MovePlan {
@@ -529,8 +531,8 @@ async function checkLandingOccupants(
 async function scanPointerMembers(
   crowi: Crowi,
   input: { rootPath: string; rootPageId: Types.ObjectId | null; pointer: string; exclude: ReadonlySet<string>; excludeRoot: boolean },
-): Promise<Types.ObjectId[] | 'too-many'> {
-  const out: Types.ObjectId[] = [];
+): Promise<RegionMember[] | 'too-many'> {
+  const out: RegionMember[] = [];
   let after: Types.ObjectId | null = null;
   for (;;) {
     const batch = await scanRegion(crowi, { rootPath: input.rootPath, rootPageId: input.rootPageId, excludeNestedAnchors: true, after });
@@ -539,7 +541,7 @@ async function scanPointerMembers(
       const hex = objectIdHex(member._id);
       if (input.exclude.has(hex)) continue;
       if (input.excludeRoot && input.rootPageId && member._id.equals(input.rootPageId)) continue;
-      if (member.effectiveAccessPolicyId && objectIdHex(member.effectiveAccessPolicyId) === input.pointer) out.push(member._id);
+      if (member.effectiveAccessPolicyId && objectIdHex(member.effectiveAccessPolicyId) === input.pointer) out.push(member);
       if (out.length > MAX_TARGETS) return 'too-many';
     }
     if (!batch.next) return out;
@@ -1057,10 +1059,18 @@ async function buildModelPlan(
         const bindings = effective ? await readVerifiedBindings(crowi, effective) : null;
         if (!effective || !bindings) return refuse({ status: 409, code: 'POLICY_UNUSABLE' });
         const retained = await readPolicyByScope(crowi, { kind: 'page', anchorPageId: root.page._id });
+        // Into a user page's range: the copy the Page keeps gives that range's owner `manage` too. Within one range
+        // nobody chose to give it, so a previous owner's Page stays as it was.
+        let landingOwner = await resolveUserHomeOwner(crowi, rootTo);
+        const within = userHomeNameOf(root.page.path) === userHomeNameOf(rootTo);
+        if (landingOwner && within && (await isPreviousOwnersPage(crowi, { pageId: root.page._id, path: rootTo, ownHead: effective, ownerId: landingOwner }))) {
+          landingOwner = null;
+        }
+        const copied = bindings.map((b) => ({ principalType: b.principalType, principalId: b.principalId, level: b.level }));
         publish = {
           retainedPolicyId: retained?._id ?? null,
           expectedHeadRevision: retained?.headRevision ?? null,
-          bindings: bindings.map((b) => ({ principalType: b.principalType, principalId: b.principalId, level: b.level })),
+          bindings: landingOwner ? withOwnerBinding(copied, objectIdHex(landingOwner)) : copied,
           source: { policyId: effective._id, headRevision: effective.headRevision },
         };
         rootFinal = retained ? objectIdHex(retained._id) : null;
@@ -1069,6 +1079,46 @@ async function buildModelPlan(
       rule.movedTarget = rootFinal;
       rule.absorptionFrom = destinationHex;
       rule.absorptionTo = rootFinal;
+    }
+  }
+
+  // A user page's "follows the default" policy that stays on its Page outside every user page becomes an individual one.
+  // In practice the trash of a deleted user's page: a user page can be neither renamed nor, while the user exists, trashed.
+  const leaves = (isMove || command === 'trash') && userHomeNameOf(rootTo) === null && strategy !== 'adopt-destination';
+  if (rootAnchor && root && isFollowsDefaultHead(rootAnchor) && leaves) {
+    const bindings = await readVerifiedBindings(crowi, rootAnchor);
+    if (!bindings) return refuse({ status: 409, code: 'POLICY_UNUSABLE' });
+    publish = {
+      retainedPolicyId: rootAnchor._id,
+      expectedHeadRevision: rootAnchor.headRevision,
+      bindings: bindings.map((b) => ({ principalType: b.principalType, principalId: b.principalId, level: b.level })),
+      source: { policyId: rootAnchor._id, headRevision: rootAnchor.headRevision },
+      rewritesOwn: true,
+    };
+  }
+
+  // A Page moved while keeping its own permissions gives the owner of the range it lands in `manage` too. From outside
+  // the range the mover chose that; within it the answer is the one `ensureUserHomeAccess` would reach afterwards.
+  if (root && rootAnchor && isMove && strategy !== 'adopt-destination' && !isFollowsDefaultHead(rootAnchor) && userHomeNameOf(rootTo) !== null) {
+    const landingOwner = await resolveUserHomeOwner(crowi, rootTo);
+    const within = userHomeNameOf(root.page.path) === userHomeNameOf(rootTo);
+    if (landingOwner && !(within && (await isPreviousOwnersPage(crowi, { pageId: root.page._id, path: rootTo, ownHead: rootAnchor, ownerId: landingOwner })))) {
+      const bindings = await readVerifiedBindings(crowi, rootAnchor);
+      if (!bindings) return refuse({ status: 409, code: 'POLICY_UNUSABLE' });
+      const ownerHex = objectIdHex(landingOwner);
+      if (!bindings.some((b) => b.principalType === 'user' && b.principalId === ownerHex && b.level === 'manage')) {
+        publish = {
+          retainedPolicyId: rootAnchor._id,
+          expectedHeadRevision: rootAnchor.headRevision,
+          bindings: withOwnerBinding(
+            bindings.map((b) => ({ principalType: b.principalType, principalId: b.principalId, level: b.level })),
+            ownerHex,
+          ),
+          source: { policyId: rootAnchor._id, headRevision: rootAnchor.headRevision },
+          rewritesOwn: true,
+          replacesOwn: true,
+        };
+      }
     }
   }
 
@@ -1108,35 +1158,38 @@ async function buildModelPlan(
     if (refusal) return refuse(refusal);
   }
   if (rule.remainderFrom && root) {
-    const ids = await scanPointerMembers(crowi, {
+    const members = await scanPointerMembers(crowi, {
       rootPath: rootFrom,
       rootPageId: root.page._id,
       pointer: rule.remainderFrom,
       exclude: moverHex,
       excludeRoot: true,
     });
-    if (ids === 'too-many') return badRequest('PAGE_RENAME_TREE_FAILED', 'Too many pages to move at once.', []);
-    for (const id of ids) {
-      const evidence = await readEvidence(crowi, id);
-      if (!evidence || evidence === 'malformed') continue;
-      if (!isRemainderOf(evidence.path, rule.remainderFrom, { rootFrom, rule })) continue;
+    if (members === 'too-many') return badRequest('PAGE_RENAME_TREE_FAILED', 'Too many pages to move at once.', []);
+    for (const member of members) {
+      // Judged by the scanned path: a row that cannot be read still has to be refused here, before it is marked.
+      if (!isRemainderOf(member.path, rule.remainderFrom, { rootFrom, rule })) continue;
+      const evidence = await readEvidence(crowi, member._id);
+      if (evidence === 'malformed') return refuse({ status: 409, code: 'POLICY_UNUSABLE' });
+      if (!evidence) continue;
       if (evidence.accessPolicyTransition || evidence.historyTransition) return refuse({ status: 409, code: 'PAGE_TRANSITION_IN_PROGRESS' });
       evidenceOf.set(objectIdHex(evidence.pageId), evidence);
       pages.push(planPage(evidence, evidence.path, 'remainder', null));
     }
   }
   if (rule.absorptionFrom && destinationPath !== null) {
-    const ids = await scanPointerMembers(crowi, {
+    const members = await scanPointerMembers(crowi, {
       rootPath: destinationPath,
       rootPageId: null,
       pointer: rule.absorptionFrom,
       exclude: moverHex,
       excludeRoot: false,
     });
-    if (ids === 'too-many') return badRequest('PAGE_RENAME_TREE_FAILED', 'Too many pages to move at once.', []);
-    for (const id of ids) {
-      const evidence = await readEvidence(crowi, id);
-      if (!evidence || evidence === 'malformed') continue;
+    if (members === 'too-many') return badRequest('PAGE_RENAME_TREE_FAILED', 'Too many pages to move at once.', []);
+    for (const member of members) {
+      const evidence = await readEvidence(crowi, member._id);
+      if (evidence === 'malformed') return refuse({ status: 409, code: 'POLICY_UNUSABLE' });
+      if (!evidence) continue;
       if (evidence.accessPolicyTransition || evidence.historyTransition) return refuse({ status: 409, code: 'PAGE_TRANSITION_IN_PROGRESS' });
       evidenceOf.set(objectIdHex(evidence.pageId), evidence);
       pages.push(planPage(evidence, evidence.path, 'absorption', null));
@@ -1248,13 +1301,18 @@ async function buildModelPlan(
     rootAnchor: rootAnchor ? `${objectIdHex(rootAnchor._id)}:${rootAnchor.headRevision}` : null,
   };
   for (const [hex, head] of [...anchorHeads.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) heads[`anchor:${hex}`] = head.headRevision;
+  // A marked policy decides by the root, so a root change moves what the preview was computed on.
+  if ([sourceParent, destinationParent, rootAnchor, ...anchorHeads.values()].some((head) => head && isFollowsDefaultHead(head))) {
+    const defaultHead = await readPolicyByScope(crowi, { kind: 'root' });
+    heads.default = defaultHead ? `${objectIdHex(defaultHead._id)}:${defaultHead.headRevision}` : null;
+  }
   const previewToken = signPlan(base, actorId, heads);
 
   const confirmation: MovePreview['confirmation'] = {};
   if (pointerChanges) confirmation.scopeEffect = { digest: previewToken };
   if (publish && root) {
     // The same decision the execute's snapshot makes, over the same validated bindings and identity.
-    const validated = await validatePageAccessBindings(crowi, publish.bindings);
+    const validated = await validateCopiedBindings(crowi, publish.bindings);
     if (validated.kind === 'ok') {
       const destructive = await destructiveConfirmationFor(crowi, {
         policyId: publish.retainedPolicyId ?? new Types.ObjectId(),

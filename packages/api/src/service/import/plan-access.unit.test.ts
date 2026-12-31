@@ -627,6 +627,17 @@ describe('the existing scopes a membership opens (AC-12)', () => {
     expect(levelsOf(increase?.claimExceptions)).toEqual(exceptions);
   });
 
+  it('counts no increase for the owner of a page that follows the default, and keeps it for everyone else', async () => {
+    const home = { ...scopePage(2, 'published'), homeOwnerId: HANAKO };
+    const { planned } = await scoped([[HR, 'edit']], [], [scopePage(1, 'published'), home]);
+    const pagesOf = (own: boolean) =>
+      increasesOf(planned)
+        .find((entry) => (entry.userId === HANAKO) === own)
+        ?.pages.map((page) => page.path);
+    expect(pagesOf(true)).toEqual(['/wiki/1']);
+    expect(pagesOf(false)).toEqual(['/wiki/1', '/wiki/2']);
+  });
+
   it('counts no increase for a user the policy denies by name', async () => {
     const denied = { principalType: 'user', principalId: HANAKO, level: 'none' } as CanonicalPageAccessBinding;
     const { planned } = await scoped([[HR, 'edit']], [], undefined, { others: [denied] });

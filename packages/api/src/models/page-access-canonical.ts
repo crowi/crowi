@@ -10,7 +10,13 @@ import type { PagePermissionLevel } from './page-permission-level';
  */
 
 export type LowercaseObjectIdHex = string & { readonly __brand: 'LowercaseObjectIdHex' };
-export type PrincipalKey = `role:${LowercaseObjectIdHex}` | `user:${LowercaseObjectIdHex}` | 'linkClaimant';
+/**
+ * A marker in a policy head's principal summary, never a binding: the head's stored bindings are its one user binding,
+ * and what decides is the root's current bindings with that user added at `manage`.
+ */
+export const FOLLOWS_DEFAULT_KEY = 'followsDefault';
+
+export type PrincipalKey = `role:${LowercaseObjectIdHex}` | `user:${LowercaseObjectIdHex}` | 'linkClaimant' | typeof FOLLOWS_DEFAULT_KEY;
 
 export type CanonicalPageAccessBinding =
   | { principalType: 'role'; principalId: LowercaseObjectIdHex; level: Exclude<PagePermissionLevel, 'none'> }
@@ -46,14 +52,15 @@ export interface CanonicalizedBindings {
  * `[principalType, lowercaseHexOrStar, level]` tuple in whitespace-free UTF-8 JSON.
  * The SHA-256 of those bytes is the manifest digest and the sorted keys are the
  * policy's `headPrincipals`, so the same set of bindings yields the same bytes,
- * digest and head whatever order it arrived in.
+ * digest and head whatever order it arrived in. `followsDefault` adds its marker to the keys only, never to the bytes,
+ * so a build that does not know the marker still verifies the snapshot.
  */
-export function canonicalizeBindings(bindings: readonly CanonicalPageAccessBinding[]): CanonicalizedBindings {
+export function canonicalizeBindings(bindings: readonly CanonicalPageAccessBinding[], options: { followsDefault?: boolean } = {}): CanonicalizedBindings {
   const sorted = [...bindings].sort((a, b) => comparePrincipalKeys(principalKeyOf(a), principalKeyOf(b)));
   const bytes = new TextEncoder().encode(JSON.stringify(sorted.map((b) => [b.principalType, b.principalId, b.level])));
   return {
     sorted,
-    principalKeys: sorted.map(principalKeyOf),
+    principalKeys: options.followsDefault ? [FOLLOWS_DEFAULT_KEY, ...sorted.map(principalKeyOf)] : sorted.map(principalKeyOf),
     bytes,
     digest: sha256Hex(bytes) as CanonicalBindingDigest,
   };

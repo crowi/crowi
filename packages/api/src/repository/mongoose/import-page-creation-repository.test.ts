@@ -1,12 +1,14 @@
 import mongoose, { Types } from 'mongoose';
+import { type PolicySnapshotHead, readPolicyByScope } from 'src/models/page-access-policy';
 import { readEveryoneRole } from 'src/models/role';
 import { readPublishedImportPageEvidence } from 'src/repository/mongoose/import-page-creation-repository';
 import type { PlannedPageCreation } from 'src/service/import/page-publication';
 import { createAdminAuthorizationDispatcher, createPolicyEditResumer } from 'src/service/page-access/admin-operations';
 import { buildRecoveryReport } from 'src/service/page-access/recovery-inventory';
+import { ensureUserHomeAccess } from 'src/service/page-access/user-home-access';
 import * as sequenceModule from 'src/service/page-history/content-sequence';
 import * as materializeModule from 'src/service/page-history/materialize';
-import { binding, clearCollections, collectionOf, hexOf, makeUser, newId } from 'src/test/authorization-fixtures';
+import { binding, clearCollections, collectionOf, hexOf, makeUser, newId, pageUnder } from 'src/test/authorization-fixtures';
 import { EXECUTION_AT, hexId, TestImportRun } from 'src/test/import-fixtures';
 import {
   INHERIT,
@@ -202,6 +204,27 @@ describe('imported page creation: stored state and refusals', () => {
     await stopBefore(run, step, nthWrite('authorizationoperations'));
     await raw('revisions').deleteOne({ _id: oid(step.seed.revisionId) });
     await expect(run.execute(step)).resolves.toMatchObject({ kind: 'conflict', code: 'creation-seed-conflict' });
+  });
+
+  it('creates a Page below a user page that follows the default', async () => {
+    const root = await readPolicyByScope(crowi, { kind: 'root' });
+    const { _id: owner } = actors.creator;
+    const { username } = (await raw('users').findOne({ _id: owner })) as unknown as { username: string };
+    const home = await pageUnder(root as PolicySnapshotHead, { path: `/user/${username}`, creator: owner });
+    crowi.authorizationInvalidation = { publish: async () => undefined } as never;
+    try {
+      expect(await ensureUserHomeAccess(crowi, username)).toEqual({ state: 'done' });
+    } finally {
+      crowi.authorizationInvalidation = null;
+    }
+
+    const { run, step } = await plan({ path: `/user/${username}/imported` });
+    expect(step.parentScope.anchorPageId).toBe(hexOf(home));
+    await run.execute(step);
+    expect(await raw('pages').findOne({ _id: oid(step.page.pageId) })).toMatchObject({
+      path: `/user/${username}/imported`,
+      creationReceipt: { state: 'published' },
+    });
   });
 
   it('refuses a changed parent scope of an inherited creation before anything is published', async () => {

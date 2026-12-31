@@ -6,9 +6,9 @@
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { isObjectId } from 'src/models/authorization-model-support';
-import { canonicalizeBindings, isLowercaseObjectIdHex, objectIdHex } from 'src/models/page-access-canonical';
+import { canonicalizeBindings, FOLLOWS_DEFAULT_KEY, isLowercaseObjectIdHex, objectIdHex } from 'src/models/page-access-canonical';
 import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
-import { readCurrentPolicy } from 'src/models/page-access-policy';
+import { readCurrentPolicy, readPolicyHeadsByPrincipals } from 'src/models/page-access-policy';
 import { DECISION_PAGE_FIELDS, hasPersistedReferenceShape, isReadEvidenceValid, normalizeDecisionPageEvidence } from 'src/models/page-read-evidence';
 import { readAllActiveRoles } from 'src/models/role';
 import { readUserAuthorizationStatesByIds, scanUserAuthorizationStates, type UserAuthorizationSnapshot } from 'src/models/user-authorization-state';
@@ -16,6 +16,7 @@ import type { ExistingAccessPage, ImportAccessTargetReader } from 'src/repositor
 import type { AccessActorFact, AccessPolicyFact, AccessRoleFact } from 'src/service/import/access-types';
 import { ImportPlanError } from 'src/service/import/plan-file';
 import type { TargetId } from 'src/service/import/plan-types';
+import { followsDefaultOwnerOf } from 'src/service/page-access/default-overlay';
 
 const ACTOR_BATCH = 100;
 const STATE_BATCH = 100;
@@ -202,18 +203,38 @@ export function createImportAccessTargetReader(crowi: Crowi, options: Readonly<{
     });
   }
 
+  /** The policies that follow the default, each with its owner. */
+  async function readFollowingPolicies(): Promise<Map<TargetId, TargetId>> {
+    const owners = new Map<TargetId, TargetId>();
+    let after: Types.ObjectId | undefined;
+    do {
+      const batch = await reading('policy', () => readPolicyHeadsByPrincipals(crowi, { principalKeys: [FOLLOWS_DEFAULT_KEY], after }));
+      for (const head of batch.items) {
+        const owner = followsDefaultOwnerOf(head);
+        if (!owner) throw broken('policy');
+        owners.set(objectIdHex(head._id), owner);
+      }
+      after = batch.next ?? undefined;
+    } while (after);
+    return owners;
+  }
+
   async function* scanAccessScopePages(policyId: TargetId): AsyncIterable<ExistingAccessPage> {
     const id = idArgument('pages', policyId);
+    const head = await reading('policy', () => readCurrentPolicy(crowi, id));
+    const owners = head?.scopeKey === 'root' ? await readFollowingPolicies() : new Map<TargetId, TargetId>();
+    const policyIds = [id, ...[...owners.keys()].map((hex) => new Types.ObjectId(hex))];
     signal?.throwIfAborted();
     try {
       const cursor = crowi
         .model('Page')
-        .collection.find({ effectiveAccessPolicyId: id }, { projection: PAGE_PROJECTION, batchSize: PAGE_BATCH, readPreference: 'primary' });
+        .collection.find({ effectiveAccessPolicyId: { $in: policyIds } }, { projection: PAGE_PROJECTION, batchSize: PAGE_BATCH, readPreference: 'primary' });
       try {
         for await (const row of cursor as unknown as AsyncIterable<Row>) {
           signal?.throwIfAborted();
           const page = scopePage(row);
-          if (page) yield page;
+          const homeOwnerId = owners.get(objectIdHex(row.effectiveAccessPolicyId as Types.ObjectId));
+          if (page) yield homeOwnerId ? { ...page, homeOwnerId } : page;
         }
       } finally {
         await cursor.close();

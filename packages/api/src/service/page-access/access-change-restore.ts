@@ -3,9 +3,10 @@ import mongoose, { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { AuthorizationReadBudgetExceededError, guarded, isRecord, readBudgetMaxTimeMs, SnapshotIntegrityError } from 'src/models/authorization-model-support';
 import { readAuthorizationOperationPrimary } from 'src/models/authorization-operation';
-import { isLowercaseObjectIdHex, type LowercaseObjectIdHex } from 'src/models/page-access-canonical';
+import { FOLLOWS_DEFAULT_KEY, isLowercaseObjectIdHex, type LowercaseObjectIdHex } from 'src/models/page-access-canonical';
 import { readVerifiedSnapshotGrants } from 'src/models/page-access-grant';
 import { readPolicyByScope } from 'src/models/page-access-policy';
+import { readSnapshotManifest } from 'src/models/page-access-snapshot-manifest';
 import { type DecisionPageEvidence, normalizeDecisionPageEvidence } from 'src/models/page-read-evidence';
 import { STATUS_DELETED } from 'src/models/page-visibility';
 import type { AuthorizationPageSnapshot } from '../page-authorization';
@@ -280,6 +281,14 @@ export async function deriveRestoreCommand(crowi: Crowi, source: RestoreSource, 
   if (budget.remainingRows < 0) return { kind: 'incomplete', limit: 'pages' };
   budget.remainingBytes -= sizeOf(grants);
   if (budget.remainingBytes < 0) return { kind: 'incomplete', limit: 'evidenceBytes' };
+  const manifest = await readSnapshotManifest(
+    crowi,
+    { policyId: new Types.ObjectId(receipt.policyId), policyRevision: receipt.headRevisionBefore as LowercaseObjectIdHex },
+    budget,
+  );
+  if (manifest?.principalSummary.includes(FOLLOWS_DEFAULT_KEY)) {
+    return { kind: 'command', command: { kind: 'page-policy.inherit', pageId: receipt.anchorPageId } };
+  }
   return {
     kind: 'command',
     command: {
