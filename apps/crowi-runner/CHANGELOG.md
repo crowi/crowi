@@ -1,5 +1,21 @@
 # @crowi/runner-app
 
+## 2.0.1-rc.1
+
+### Patch Changes
+
+- Updated dependencies [9025b77]
+- Updated dependencies [cc64cb2]
+- Updated dependencies
+- Updated dependencies [9025b77]
+- Updated dependencies [ad92936]
+- Updated dependencies [0f34d06]
+- Updated dependencies [8971f22]
+  - @crowi/api@2.1.0-rc.4
+  - @crowi/plugin-search-mongo@0.1.3-rc.0
+  - @crowi/admin-cli@2.1.0-rc.4
+  - @crowi/plugin-api@2.1.0-rc.4
+
 ## 2.0.1-rc.0
 
 ### Patch Changes
