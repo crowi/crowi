@@ -66,6 +66,7 @@ import {
 } from './authorization-operations';
 import { composeWithDefault, isFollowsDefaultHead } from './default-overlay';
 import { linkClaimConfirmationDigestOf, linkClaimRetirementTargetOf, requireLinkClaimRetirementConfirmation } from './link-claim-retirement-confirmation';
+import { USER_HOME_COMMAND } from './pointer-commands';
 import {
   beginPointerOperation,
   defaultHeadUnmoved,
@@ -78,7 +79,6 @@ import {
   reconcilePointerOperation,
   resumeExpiredHierarchyHolder,
   snapshotConfirmation,
-  USER_HOME_COMMAND,
 } from './pointer-operation';
 import { createSnapshot, type PageDestructiveReason, type UnvalidatedBinding, validatePageAccessBindings, validateUserHomeBindings } from './policy-bindings';
 import { accessPolicyChangedEvent } from './policy-history-sides';

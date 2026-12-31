@@ -5,7 +5,8 @@ import { isRecord } from 'src/models/authorization-model-support';
 import { readAuthorizationOperationPrimary, readPrimaryServerTime } from 'src/models/authorization-operation';
 import { objectIdHex } from 'src/models/page-access-canonical';
 import { isHeldForPerson, type OperationProgress, readOperationProgress } from './authorization-operations';
-import { countMarkedPages, POINTER_OPERATION_COMMANDS } from './pointer-operation';
+import { POINTER_OPERATION_COMMANDS } from './pointer-commands';
+import { countMarkedPages } from './pointer-operation';
 
 const stageOf = (progress: OperationProgress): NonNullable<PageAccessOperationProgress['stage']> => {
   if (progress.applyStarted !== true) return 'preparing';

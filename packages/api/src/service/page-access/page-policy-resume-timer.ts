@@ -19,7 +19,7 @@ import { readRequestAuthority } from '../page-authorization-evaluator';
 import { readExecutionOperation, settlePlanFromOperation } from './access-change-execution';
 import { createAdminAuthorizationDispatcher } from './admin-operations';
 import { type AuthorizationOperationDispatcher, isHeldForPerson, readOperationProgress, reclaimAuthorizationOperation } from './authorization-operations';
-import { POINTER_OPERATION_COMMANDS } from './pointer-operation';
+import { POINTER_OPERATION_COMMANDS } from './pointer-commands';
 
 export const PAGE_POLICY_RESUME_INTERVAL_MS = 2 * AUTHORIZATION_OPERATION_LEASE_MS;
 const BATCH = 100;

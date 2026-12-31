@@ -100,6 +100,7 @@ import {
   writePagesUnderAccessTransitionBatch,
   writePageUnderAccessTransition,
 } from './page-transition';
+import { POINTER_OPERATION_COMMANDS, USER_HOME_COMMAND } from './pointer-commands';
 import {
   type CanonicalBindingDigest,
   type CompletePolicySnapshotRef,
@@ -108,8 +109,8 @@ import {
   type PageDestructiveReason,
   type PolicyPublisher,
   type UnvalidatedBinding,
-  validatePageAccessBindings,
   validateCopiedBindings,
+  validatePageAccessBindings,
   validateUserHomeBindings,
 } from './policy-bindings';
 import {
@@ -150,7 +151,7 @@ const RELEASE_RETRIES = 3;
 const HOLDER_RESUME_BUDGET_MS = 5_000;
 const PENDING_TOPOLOGY_SCAN = 1_000;
 
-export const POINTER_OPERATION_COMMANDS = ['pages.access.policy.put', 'pages.access.policy.delete'] as const;
+export { POINTER_OPERATION_COMMANDS, USER_HOME_COMMAND };
 
 export type PointerOperationMode = 'install' | 'remove' | 'repoint-one';
 const CORE_MODES: readonly PointerOperationMode[] = ['install', 'remove', 'repoint-one'];
@@ -218,7 +219,6 @@ export const RECOVERY_POINTER_AUTHORIZATION = 'recovery-pointer' as const;
 
 /** The server giving a user page its owner's access: it checks who owns the page rather than anyone's MANAGE. */
 export const USER_HOME_AUTHORIZATION = 'user-home' as const;
-export const USER_HOME_COMMAND = 'pages.access.user-home';
 
 const hexOrNull = (value: unknown): LowercaseObjectIdHex | null => (isLowercaseObjectIdHex(value) ? (value as LowercaseObjectIdHex) : null);
 const idOf = (value: unknown): Types.ObjectId | null => (isLowercaseObjectIdHex(value) ? new Types.ObjectId(value as string) : null);
