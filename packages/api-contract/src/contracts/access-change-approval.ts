@@ -6,7 +6,7 @@
  * Auth: Web session only. A plan is visible to its proposer, to the approver of its execution and to a Web reviewer
  * who holds the right to manage the target now; anyone else gets the same 404 as an unknown id.
  */
-import { createRoute } from '@hono/zod-openapi';
+import { createRoute, z } from '@hono/zod-openapi';
 
 import {
   AccessChangeApprovalRequestSchema,
@@ -18,6 +18,9 @@ import {
 import { AccessChangeErrorSchema, AccessChangePlanIdParamSchema, AccessChangePlanSchema } from '../schemas/access-change-plans';
 
 const json = <T>(schema: T) => ({ 'application/json': { schema } });
+
+/** `Prefer: respond-async` lets an approval or a retry answer with the running plan before it has finished. */
+const ExecutionHeaderSchema = z.object({ prefer: z.string().optional() });
 
 const errors = (...entries: [status: 400 | 401 | 403 | 404 | 409 | 413 | 422 | 429 | 500 | 503, description: string][]) =>
   Object.fromEntries(entries.map(([status, description]) => [status, { description, content: json(AccessChangeErrorSchema) }])) as Record<
@@ -85,7 +88,11 @@ export const approveAccessChangePlanRoute = createRoute({
   summary: 'Approve a reviewed plan and run it through the existing command',
   description:
     'The body names the proposal digest, the review it saw and the exact set of acknowledgements that review required. Execution is fixed by a single compare-and-set, so a second approval returns the stored execution.',
-  request: { params: AccessChangePlanIdParamSchema, body: { content: json(AccessChangeApprovalRequestSchema), required: true } },
+  request: {
+    params: AccessChangePlanIdParamSchema,
+    headers: ExecutionHeaderSchema,
+    body: { content: json(AccessChangeApprovalRequestSchema), required: true },
+  },
   responses: {
     200: { description: 'The plan finished (completed or failed)', content: json(AccessChangePlanSchema) },
     202: { description: 'The plan is running or waiting for a retry', content: json(AccessChangePlanSchema) },
@@ -99,7 +106,11 @@ export const resumeAccessChangePlanRoute = createRoute({
   tags: ['access.changeApproval'],
   security: [{ bearerAuth: [] }],
   summary: "Continue an approved plan's execution; only the approver of the stored execution may",
-  request: { params: AccessChangePlanIdParamSchema, body: { content: json(AccessChangeEmptyRequestSchema), required: false } },
+  request: {
+    params: AccessChangePlanIdParamSchema,
+    headers: ExecutionHeaderSchema,
+    body: { content: json(AccessChangeEmptyRequestSchema), required: false },
+  },
   responses: {
     200: { description: 'The plan finished (completed or failed)', content: json(AccessChangePlanSchema) },
     202: { description: 'The plan is running or waiting for a retry', content: json(AccessChangePlanSchema) },

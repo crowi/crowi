@@ -100,6 +100,7 @@ import {
   writePagesUnderAccessTransitionBatch,
   writePageUnderAccessTransition,
 } from './page-transition';
+import { POINTER_OPERATION_COMMANDS, USER_HOME_COMMAND } from './pointer-commands';
 import {
   type CanonicalBindingDigest,
   type CompletePolicySnapshotRef,
@@ -108,8 +109,8 @@ import {
   type PageDestructiveReason,
   type PolicyPublisher,
   type UnvalidatedBinding,
-  validatePageAccessBindings,
   validateCopiedBindings,
+  validatePageAccessBindings,
   validateUserHomeBindings,
 } from './policy-bindings';
 import {
@@ -150,7 +151,7 @@ const RELEASE_RETRIES = 3;
 const HOLDER_RESUME_BUDGET_MS = 5_000;
 const PENDING_TOPOLOGY_SCAN = 1_000;
 
-export const POINTER_OPERATION_COMMANDS = ['pages.access.policy.put', 'pages.access.policy.delete'] as const;
+export { POINTER_OPERATION_COMMANDS, USER_HOME_COMMAND };
 
 export type PointerOperationMode = 'install' | 'remove' | 'repoint-one';
 const CORE_MODES: readonly PointerOperationMode[] = ['install', 'remove', 'repoint-one'];
@@ -218,7 +219,6 @@ export const RECOVERY_POINTER_AUTHORIZATION = 'recovery-pointer' as const;
 
 /** The server giving a user page its owner's access: it checks who owns the page rather than anyone's MANAGE. */
 export const USER_HOME_AUTHORIZATION = 'user-home' as const;
-export const USER_HOME_COMMAND = 'pages.access.user-home';
 
 const hexOrNull = (value: unknown): LowercaseObjectIdHex | null => (isLowercaseObjectIdHex(value) ? (value as LowercaseObjectIdHex) : null);
 const idOf = (value: unknown): Types.ObjectId | null => (isLowercaseObjectIdHex(value) ? new Types.ObjectId(value as string) : null);
@@ -662,6 +662,13 @@ async function abandonMarkers(exec: Execution, code: string, details?: { digest?
     if (cleared.kind !== 'cleared') return stopForRecovery(exec, 'marker-source-mismatch', page.pageId);
   }
   return failBeforeMarkers(exec, code, details);
+}
+
+/** How many Pages carry this operation's marker now, unreadable ones included, from the primary. */
+export async function countMarkedPages(crowi: Crowi, operationId: Types.ObjectId): Promise<number> {
+  return guarded('page', () =>
+    crowi.model('Page').collection.countDocuments({ 'accessPolicyTransition.operationId': operationId }, { readPreference: 'primary' }),
+  );
 }
 
 /** A Page still carrying this operation's marker, whether or not its row can be read. */
@@ -1807,6 +1814,25 @@ async function topologyBusy(exec: Execution): Promise<'ok' | 'busy'> {
   return (await findOverlappingPendingTopology(handle.crowi, intent.anchorPath)) ? 'busy' : 'ok';
 }
 
+/**
+ * After an install or a removal released its markers: retire the claims of the Pages that follow the applied policy
+ * and no longer share by link, whether or not this operation marked them. It runs on every completion, so a resume
+ * completes what a stopped run left; some left over do not keep the operation open, as the next change that shares
+ * by link retires them first.
+ */
+async function retireClaimsOfAppliedPolicy(exec: Execution): Promise<void> {
+  const { handle, intent } = exec;
+  if (intent.extension || (intent.mode !== 'install' && intent.mode !== 'remove')) return;
+  if (!(POINTER_OPERATION_COMMANDS as readonly string[]).includes(intent.command) || readRepairCorrelation(handle.operation) !== null) return;
+  const { retireDisabledLinkClaimsUnder } = await import('./link-share');
+  await retireDisabledLinkClaimsUnder(handle.crowi, {
+    policyId: intent.targetPolicyId,
+    regionPath: intent.mode === 'remove' ? intent.anchorPath : null,
+    actorId: intent.actorId,
+    renew: exec.renew,
+  });
+}
+
 async function execute(exec: Execution): Promise<ResumeOutcome> {
   const { handle, context } = exec;
   const steps: Array<() => Promise<Step>> = [];
@@ -1818,7 +1844,15 @@ async function execute(exec: Execution): Promise<ResumeOutcome> {
       () => (isRecord(handle.progress.snapshot) ? Promise.resolve(CONTINUE) : prepareSnapshot(exec)),
       () => markRegion(exec),
       () => recheckStructure(exec),
-      async () => ((await advanceOperationProgress(handle, { firstDurableStep: true, applyStarted: true })) === 'recorded' ? CONTINUE : stop('lease-lost')),
+      async () => {
+        const markedCount = exec.intent.extension ? undefined : await countMarkedPages(handle.crowi, handle.id);
+        const recorded = await advanceOperationProgress(handle, {
+          firstDurableStep: true,
+          applyStarted: true,
+          ...(markedCount === undefined ? {} : { markedCount }),
+        });
+        return recorded === 'recorded' ? CONTINUE : stop('lease-lost');
+      },
     );
   }
   if (handle.progress.domainApplied !== true)
@@ -1855,6 +1889,7 @@ async function execute(exec: Execution): Promise<ResumeOutcome> {
     const result = await step();
     if (result.kind === 'stop') return result.outcome;
   }
+  await retireClaimsOfAppliedPolicy(exec);
   if (isRepairContext(context, handle.operation)) {
     // The whole domain is done (markers released, strict reindex, history): fix the result before any notification.
     const prepared = await prepareRepairObligations(handle, context, successResult(exec));

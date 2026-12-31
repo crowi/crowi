@@ -230,6 +230,8 @@ export interface OperationProgress {
   invalidation?: { accepted: boolean; attempts: number; lastFailureCode?: string };
   /** Page transition: the marking phase is over and the apply phase has begun; never abandoned after this. */
   applyStarted?: boolean;
+  /** Page transition: how many Pages were marked when the apply phase began, for the progress a caller reads. */
+  markedCount?: number;
   /** Page transition: every marked Page was observed at the final values. The HTTP-visible latch of a visibility change and a link claim. */
   domainApplied?: boolean;
   /** Visibility: the domain write under the marker landed (or was found already at the target). */

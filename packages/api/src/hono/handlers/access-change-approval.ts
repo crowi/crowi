@@ -9,7 +9,7 @@ import type { Context } from 'hono';
 import type { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import type { AccessChangePlanDocument } from 'src/models/access-change-plan';
-import { AccessChangeRefusal, loadVisiblePlan, type AccessChangePrincipal } from 'src/service/page-access/access-change-plans';
+import { AccessChangeRefusal, loadVisiblePlan, readAccessChangeStatus, type AccessChangePrincipal } from 'src/service/page-access/access-change-plans';
 import { approveAccessChange, rejectAccessChange, resumeAccessChangeExecution, reviewAccessChange } from 'src/service/page-access/access-change-approval';
 import { createAdminAuthorizationDispatcher } from 'src/service/page-access/admin-operations';
 import type { AuthorizationOperationDispatcher } from 'src/service/page-access/authorization-operations';
@@ -18,6 +18,7 @@ import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
 import type { CrowiHonoBindings, CrowiRouteApp } from '../app';
 import { AUTH_REQUIRED_BODY } from '../middleware/auth';
 import { isWebSession } from './federated-auth';
+import { prefersAsyncResponse, respondWithinBudget } from './_helpers/respond-within-budget';
 import { guardAccessChangeRequest, principalOf, respondToAccessChangeOutcome } from './access-change-plans';
 
 /** One limiter per Crowi instance, shared by every registration on it. */
@@ -50,6 +51,7 @@ export const registerAccessChangeApprovalRoutes = (
   app: CrowiRouteApp,
   crowi: Crowi,
   dispatcher: AuthorizationOperationDispatcher = createAdminAuthorizationDispatcher(crowi),
+  options: { responseBudgetMs?: number } = {},
 ) => {
   const reviewLimiter = accessChangeReviewRateLimiter(crowi);
   const executionLimiter = executionRateLimiter(crowi);
@@ -72,6 +74,19 @@ export const registerAccessChangeApprovalRoutes = (
   const planStatus = (outcome: unknown): 200 | 202 =>
     !(outcome instanceof AccessChangeRefusal) && (outcome as { state?: string }).state === 'executing' ? 202 : 200;
 
+  /** Run an approval or a retry; past the response budget, answer the running plan and let the run finish. */
+  const execute = async (
+    c: Context<CrowiHonoBindings>,
+    admitted: { principal: AccessChangePrincipal; plan: AccessChangePlanDocument },
+    run: (onAccepted: (operationId: string) => void) => ReturnType<typeof approveAccessChange>,
+  ) => {
+    const { principal, plan } = admitted;
+    const prefersAsync = prefersAsyncResponse(c.req.header('prefer'));
+    const waited = await respondWithinBudget(crowi, { prefersAsync, budgetMs: options.responseBudgetMs, run });
+    const outcome = waited.kind === 'deferred' ? await readAccessChangeStatus(crowi, principal, String(plan._id)) : waited.result;
+    return respondToAccessChangeOutcome(c, outcome, planStatus(outcome));
+  };
+
   return app
     .openapi(
       reviewAccessChangePlanRoute,
@@ -90,8 +105,8 @@ export const registerAccessChangeApprovalRoutes = (
           const admitted = await admit(c, executionLimiter);
           if (admitted instanceof Response) return admitted;
           const { principal, plan } = admitted;
-          const outcome = await approveAccessChange(crowi, principal, plan, c.req.valid('json'), dispatcher);
-          return respondToAccessChangeOutcome(c, outcome, planStatus(outcome));
+          const body = c.req.valid('json');
+          return execute(c, admitted, (onAccepted) => approveAccessChange(crowi, principal, plan, body, dispatcher, onAccepted));
         })) as never,
     )
     .openapi(
@@ -101,8 +116,7 @@ export const registerAccessChangeApprovalRoutes = (
           const admitted = await admit(c, executionLimiter);
           if (admitted instanceof Response) return admitted;
           const { principal, plan } = admitted;
-          const outcome = await resumeAccessChangeExecution(crowi, principal, plan, dispatcher);
-          return respondToAccessChangeOutcome(c, outcome, planStatus(outcome));
+          return execute(c, admitted, (onAccepted) => resumeAccessChangeExecution(crowi, principal, plan, dispatcher, onAccepted));
         })) as never,
     )
     .openapi(

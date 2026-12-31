@@ -385,7 +385,7 @@ export async function retireRootLinkClaimsBefore(
 /** `retireLinkClaims` under the `disabled` rule for the Pages that follow one policy. */
 export async function retireDisabledLinkClaimsUnder(
   crowi: Crowi,
-  input: { policyId: Types.ObjectId; regionPath?: string | null; actorId: Types.ObjectId },
+  input: { policyId: Types.ObjectId; regionPath?: string | null; actorId: Types.ObjectId; renew?: LeaseRenewer },
 ): Promise<LinkClaimRetirement> {
   let pageIds: Types.ObjectId[];
   try {
@@ -394,5 +394,5 @@ export async function retireDisabledLinkClaimsUnder(
     logger().warn('link claim retirement could not select its pages', { errorName: err instanceof Error ? err.name : 'unknown' });
     return { kind: 'incomplete' };
   }
-  return retireLinkClaims(crowi, { pageIds, rule: 'disabled', actorId: input.actorId });
+  return retireLinkClaims(crowi, { pageIds, rule: 'disabled', actorId: input.actorId, renew: input.renew });
 }

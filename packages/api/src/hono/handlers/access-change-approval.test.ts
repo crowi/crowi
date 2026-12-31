@@ -1,7 +1,10 @@
 import { AccessChangeErrorSchema, AccessChangePlanSchema, AccessChangeRejectionSchema, AccessChangeReviewSchema } from '@crowi/api-contract';
+import type { SearchDriver } from '@crowi/plugin-api';
 import { Types } from 'mongoose';
+import { readPolicyByScope } from 'src/models/page-access-policy';
 import { createAdminAuthorizationDispatcher } from 'src/service/page-access/admin-operations';
 import { ensureAccessPolicyBootstrap } from 'src/service/page-access/access-policy-bootstrap';
+import * as anchorOps from 'src/service/page-access/anchor-ops';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import {
   binding,
@@ -133,6 +136,119 @@ describe('Routes /api/access-change-plans review, approve, resume and reject (Ho
     expect(stored.status).toBe(201);
     return { alice, bob, carol, pageId, planId: stored.body.planId as string, digest: stored.body.digest as string };
   }
+
+  describe('a run that outlives the response budget (Prefer: respond-async)', () => {
+    let impatient: ReturnType<typeof createHonoApp>;
+
+    beforeAll(() => {
+      impatient = createHonoApp();
+      impatient.use('/access-change-plans/*', createJwtAuth(crowi));
+      registerAccessChangeApprovalRoutes(impatient, crowi, createAdminAuthorizationDispatcher(crowi, { invalidationPublisher: async () => undefined }), {
+        responseBudgetMs: 30,
+      });
+    });
+
+    afterEach(async () => {
+      await collectionOf('pagesearchworks' as never).deleteMany({});
+    });
+
+    const send = async (actor: Actor, path: string, body: unknown, prefer = true): Promise<Call> => {
+      const headers: Record<string, string> = authHeaders(actor.token);
+      if (prefer) headers.Prefer = 'respond-async';
+      const res = await impatient.request(path, { method: 'POST', headers, body: JSON.stringify(body) });
+      return { status: res.status, headers: res.headers, body: (await res.json()) as Body };
+    };
+
+    /** Holds every search write, and so the run of a page change, until `open`. */
+    const withGatedSearch = async (run: (gate: { open: () => void; reached: Promise<void> }) => Promise<void>) => {
+      let open: () => void = () => undefined;
+      let arrived: () => void = () => undefined;
+      const opened = new Promise<void>((resolve) => {
+        open = resolve;
+      });
+      const reached = new Promise<void>((resolve) => {
+        arrived = resolve;
+      });
+      const write = async () => {
+        arrived();
+        await opened;
+      };
+      const registries = crowi.pluginRegistries;
+      if (!registries) throw new Error('pluginRegistries not initialized');
+      const original = registries.active.search;
+      registries.active.search = { index: write, remove: write } as unknown as SearchDriver;
+      try {
+        await run({ open, reached });
+      } finally {
+        open();
+        registries.active.search = original;
+      }
+    };
+
+    /** A reviewed plan that installs an own policy on an inheriting Page, which is what re-points pages. */
+    const reviewedInstall = async () => {
+      const alice = await makeActor('async');
+      const root = await readPolicyByScope(crowi, { kind: 'root' });
+      const pageId = newId();
+      await pageUnder(root as NonNullable<typeof root>, { _id: pageId, path: `/authz-aca-${seq++}`, creator: alice._id });
+      const stored = await create(alice.token, replace(pageId, [binding('user', alice._id, 'manage')]));
+      expect(stored.status).toBe(201);
+      const planId = stored.body.planId as string;
+      const reviewed = await review(alice.token, planId);
+      expect(reviewed.status).toBe(200);
+      const approval = { digest: stored.body.digest, reviewId: reviewed.body.reviewId, acknowledgements: reviewed.body.requiredAcknowledgements };
+      return { alice, planId, approval };
+    };
+
+    const completed = async (actor: Actor, planId: string) => {
+      for (let i = 0; i < 1000; i++) {
+        const plan = await read(actor.token, planId);
+        if (plan.body.state === 'completed') return plan;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      throw new Error('plan not completed');
+    };
+
+    const expectRunningThenCompleted = async (actor: Actor, planId: string, answer: Call, open: () => void) => {
+      envelope(answer, AccessChangePlanSchema);
+      expect([answer.status, answer.body.state]).toEqual([202, 'executing']);
+      expect(answer.body.execution.operationId).toEqual(expect.any(String));
+      open();
+      const done = await completed(actor, planId);
+      expect(done.body.execution).toMatchObject({ operationId: answer.body.execution.operationId, outcome: 'applied', failureCode: null });
+    };
+
+    it('answers an approval with the running plan and its operation, and completes the plan afterwards', async () => {
+      const { alice, planId, approval } = await reviewedInstall();
+      await withGatedSearch(async ({ open }) => {
+        const answer = await send(alice, `/access-change-plans/${planId}/approve`, approval);
+        await expectRunningThenCompleted(alice, planId, answer, open);
+      });
+    });
+
+    it('answers a retry the same way', async () => {
+      const { alice, planId, approval } = await reviewedInstall();
+      // The approval fixes the execution but its operation is never created, so the plan waits for a retry.
+      jest.spyOn(anchorOps, 'writePageAccessPolicyCommand').mockResolvedValueOnce({ outcome: 'busy' });
+      expect((await approve(alice.token, planId, approval)).body.state).toBe('executing');
+      await withGatedSearch(async ({ open }) => {
+        const answer = await send(alice, `/access-change-plans/${planId}/resume`, {});
+        await expectRunningThenCompleted(alice, planId, answer, open);
+      });
+    });
+
+    it('waits for the end without the header', async () => {
+      const { alice, planId, approval } = await reviewedInstall();
+      await withGatedSearch(async ({ open, reached }) => {
+        const pending = send(alice, `/access-change-plans/${planId}/approve`, approval, false);
+        await reached;
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        open();
+        const answer = await pending;
+        expect([answer.status, answer.body.state]).toEqual([200, 'completed']);
+      });
+    });
+  });
 
   describe('Web sessions only (AC-01)', () => {
     it('answers 403 WEB_APPROVAL_REQUIRED to a personal access token and an OAuth token on every route, for the proposer and for a manager alike', async () => {

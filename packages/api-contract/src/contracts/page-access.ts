@@ -9,7 +9,7 @@
  */
 import { createRoute, z } from '@hono/zod-openapi';
 
-import { AdminAuthorizationPendingSchema, AdminIdempotencyHeaderSchema } from '../schemas/admin/roles';
+import { AdminIdempotencyHeaderSchema } from '../schemas/admin/roles';
 import { AdminRequiredErrorSchema, AuthenticationRequiredErrorSchema, InternalServerErrorSchema } from '../schemas/common';
 import { InsufficientScopeErrorSchema } from '../schemas/oauth';
 import { PageNotFoundErrorSchema, PageNotGrantedErrorSchema } from '../schemas/page';
@@ -20,6 +20,8 @@ import {
   PageAccessCheckSchema,
   PageAccessErrorSchema,
   PageAccessMutationResultSchema,
+  PageAccessOperationProgressSchema,
+  PageAccessPendingSchema,
   PageAccessPolicySchema,
   PageAccessSummarySchema,
   PageLinkClaimantsSchema,
@@ -35,6 +37,9 @@ const json = <T>(schema: T) => ({ 'application/json': { schema } });
 
 const PageAccessParamSchema = z.object({ pageId: z.string().regex(/^[0-9a-f]{24}$/) });
 
+/** `Prefer: respond-async` lets a write answer before the change has finished. */
+const PageAccessWriteHeaderSchema = AdminIdempotencyHeaderSchema.extend({ prefer: z.string().optional() });
+
 const readResponses = {
   400: { description: 'VALIDATION_ERROR (page id)', content: json(PageAccessErrorSchema) },
   401: { description: 'Authentication required', content: json(AuthenticationRequiredErrorSchema) },
@@ -46,7 +51,11 @@ const readResponses = {
 } as const;
 
 const writeResponses = {
-  202: { description: 'Accepted and not finished yet; resend with the same key to learn how it ended', content: json(AdminAuthorizationPendingSchema) },
+  202: {
+    description:
+      'Accepted and not finished yet: `AUTHORIZATION_INVALIDATION_PENDING` (resend with the same key to learn how it ended) or, only with `Prefer: respond-async`, `AUTHORIZATION_OPERATION_RUNNING` (read the operation progress)',
+    content: json(PageAccessPendingSchema),
+  },
   400: { description: 'VALIDATION_ERROR (request shape, idempotency key, binding index / code)', content: json(PageAccessErrorSchema) },
   401: { description: 'Authentication required', content: json(AuthenticationRequiredErrorSchema) },
   403: {
@@ -148,7 +157,7 @@ export const replacePageAccessPolicyRoute = createRoute({
   summary: "Install, reinstall or replace the Page's own policy over the state the caller read",
   request: {
     params: PageAccessParamSchema,
-    headers: AdminIdempotencyHeaderSchema,
+    headers: PageAccessWriteHeaderSchema,
     body: { content: json(ReplacePageAccessPolicyRequestSchema), required: true },
   },
   responses: {
@@ -165,12 +174,35 @@ export const removePageAccessPolicyRoute = createRoute({
   summary: "Remove the Page's own policy onto the inherited policy the caller reviewed",
   request: {
     params: PageAccessParamSchema,
-    headers: AdminIdempotencyHeaderSchema,
+    headers: PageAccessWriteHeaderSchema,
     body: { content: json(RemovePageAccessPolicyRequestSchema), required: true },
   },
   responses: {
     200: { description: "The operation's own result: the inherited policy the Page now uses", content: json(PageAccessMutationResultSchema) },
     ...writeResponses,
+  },
+});
+
+export const getPageAccessOperationRoute = createRoute({
+  method: 'get',
+  path: '/pages/access-operations/{operationId}',
+  tags: ['page.access'],
+  security: [{ bearerAuth: [] }],
+  summary: "The progress of one of the caller's own page policy changes (Web session only)",
+  request: { params: z.object({ operationId: z.string().regex(/^[0-9a-f]{24}$/) }) },
+  responses: {
+    200: { description: 'Where the change stands', content: json(PageAccessOperationProgressSchema) },
+    400: { description: 'VALIDATION_ERROR (operation id)', content: json(PageAccessErrorSchema) },
+    401: { description: 'Authentication required', content: json(AuthenticationRequiredErrorSchema) },
+    403: {
+      description: 'WEB_APPROVAL_REQUIRED (any OAuth / PAT credential) / INSUFFICIENT_SCOPE',
+      content: json(z.union([WebApprovalRequiredErrorSchema, InsufficientScopeErrorSchema])),
+    },
+    404: {
+      description: 'NOT_FOUND: an unknown operation, one of another user, or one that is not a page policy change',
+      content: json(PageAccessErrorSchema),
+    },
+    500: { description: 'Internal server error', content: json(InternalServerErrorSchema) },
   },
 });
 
@@ -256,4 +288,5 @@ export const pageAccessRoutes = {
   checkPageAccessRoute,
   replacePageAccessPolicyRoute,
   removePageAccessPolicyRoute,
+  getPageAccessOperationRoute,
 };

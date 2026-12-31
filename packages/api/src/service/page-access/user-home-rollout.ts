@@ -31,7 +31,8 @@ import {
   reclaimAuthorizationOperation,
 } from './authorization-operations';
 import { isFollowsDefaultHead } from './default-overlay';
-import { reconcilePointerOperation, USER_HOME_COMMAND } from './pointer-operation';
+import { USER_HOME_COMMAND } from './pointer-commands';
+import { reconcilePointerOperation } from './pointer-operation';
 import { type EnsureUserHomeResult, ensureUserHomeAccess, isSettledUserHomeCode, readHomeRow, resolveUserHomeOwner } from './user-home-access';
 
 const FOLLOW_UP_MS = 1_000;

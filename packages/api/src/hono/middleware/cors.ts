@@ -105,8 +105,9 @@ export const createCors = (crowi: Crowi): MiddlewareHandler => {
     // failing preflight. `X-Crowi-Page-Content-Type` (RFC-0020) is the
     // POST/PUT /pages artifact write discriminator. `Idempotency-Key` is
     // what a web page move, trash or restore resends to continue an
-    // operation; without it a split-origin web app cannot send one at all.
-    allowHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Crowi-Ast-Version', 'X-Crowi-Page-Content-Type', 'Idempotency-Key'],
+    // operation; without it a split-origin web app cannot send one at all. `Prefer` is how a permission change
+    // asks to be answered before it has finished.
+    allowHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Crowi-Ast-Version', 'X-Crowi-Page-Content-Type', 'Idempotency-Key', 'Prefer'],
     // RFC-0025 §9 Phase 2 — readability, not request permission: a
     // browser may READ the response header carrying the canonical request
     // ID, but this does not grant it permission to SEND the same header

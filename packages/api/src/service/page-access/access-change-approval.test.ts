@@ -1,14 +1,32 @@
-import { ALL_SCOPES, type AccessChangeCommand, type AccessChangePlan, type AccessChangeReview } from '@crowi/api-contract';
+import { type AccessChangeCommand, type AccessChangePlan, type AccessChangeReview, ALL_SCOPES } from '@crowi/api-contract';
 import { Types } from 'mongoose';
 import { type AccessChangePlanDocument, readAccessChangePlan } from 'src/models/access-change-plan';
 import { readAuthorizationAuditEventByOperationId } from 'src/models/authorization-audit-event';
 import * as authorizationOperationModel from 'src/models/authorization-operation';
 import { readAuthorizationOperationByIdentity, readAuthorizationOperationPrimary } from 'src/models/authorization-operation';
+import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
 import { readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
 import { readPointerOperationGate } from 'src/models/pointer-operation-gate';
 import * as roleModel from 'src/models/role';
 import { assessManagerLoss, compareAndSetRoleIds, readUserAuthorizationState } from 'src/models/user-authorization-state';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
+import {
+  adminUser,
+  approvalBody,
+  approve,
+  dispatcherOf as dispatcher,
+  nextPlanKey,
+  okOf,
+  operations,
+  ownedPage,
+  plans,
+  principal,
+  propose,
+  refusalOf,
+  reload,
+  replace,
+  review,
+} from 'src/test/access-change-plan-helpers';
 import {
   binding,
   clearCollections,
@@ -27,40 +45,31 @@ import {
   withPointerGateHeld,
 } from 'src/test/authorization-fixtures';
 import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
-import {
-  adminUser,
-  approvalBody,
-  approve,
-  dispatcherOf as dispatcher,
-  nextPlanKey,
-  okOf,
-  operations,
-  ownedPage,
-  plans,
-  principal,
-  propose,
-  refusalOf,
-  reload,
-  replace,
-  review,
-} from 'src/test/access-change-plan-helpers';
 import { crowi } from 'src/test/setup';
-import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
-import { AccessChangeRefusal, type AccessChangePrincipal, proposeAccessChange, readAccessChangeStatus } from './access-change-plans';
 import { approveAccessChange, rejectAccessChange, resumeAccessChangeExecution, reviewAccessChange } from './access-change-approval';
 import * as executionModule from './access-change-execution';
-import * as restoreModule from './access-change-restore';
-import * as linkClaimConfirmation from './link-claim-retirement-confirmation';
-import { type RestoreSourceCheck, projectAccessChangeExecution, registerRestoreSourceCheck, resetRestoreSourceCheckForTests } from './access-change-execution';
+import { projectAccessChangeExecution, type RestoreSourceCheck, registerRestoreSourceCheck, resetRestoreSourceCheckForTests } from './access-change-execution';
 import { acquireImpactEvaluationSlot } from './access-change-impact';
-import { createAdminAuthorizationDispatcher } from './admin-operations';
-import { sweepAuthorizationOperations } from './authorization-operations';
+import { type AccessChangePrincipal, AccessChangeRefusal, proposeAccessChange, readAccessChangeStatus } from './access-change-plans';
+import * as restoreModule from './access-change-restore';
 import * as adminOperations from './admin-operations';
+import { createAdminAuthorizationDispatcher } from './admin-operations';
+import { writePageAccessPolicyCommand } from './anchor-ops';
+import { sweepAuthorizationOperations } from './authorization-operations';
+import * as linkClaimConfirmation from './link-claim-retirement-confirmation';
 
 /**
  * Review, approve, resume and reject of a stored permission-change plan, against the real domain commands. A plan is
  * proposed through the plan service, so the evidence the approval checks against is the evidence a proposal stores.
  */
+
+/** A plan that did not complete says why: its operation's state and what the validation of the accepted plan found. */
+async function completedOf(plan: AccessChangePlanDocument, answer: AccessChangePlan | AccessChangeRefusal): Promise<AccessChangePlan> {
+  const done = okOf(answer);
+  if (done.state === 'completed') return done;
+  const operation = await collectionOf('authorizationoperations').findOne({ idempotencyKey: `accessplan_${hexOf(plan._id)}` });
+  throw new Error(`plan ${done.state}, operation ${operation?.state}, planValidation ${JSON.stringify(operation?.progress?.planValidation)}`);
+}
 
 describe('access change approval (service)', () => {
   beforeEach(async () => {
@@ -118,7 +127,7 @@ describe('access change approval (service)', () => {
       expect(current?.headRevision).not.toBe(head.headRevision);
       expect((await readCurrentPolicyGrants(crowi, current as NonNullable<typeof current>)).map((g) => g.level).sort()).toEqual(['manage']);
 
-      const again = okOf(await approve(who, plan, body));
+      const again = await completedOf(plan, await approve(who, plan, body));
       expect(again.state).toBe('completed');
       expect(await operations().countDocuments({ command: 'pages.access.policy.put' })).toBe(1);
     });
@@ -197,7 +206,7 @@ describe('access change approval (service)', () => {
       expect(Object.keys((await reload(plan)).latestReview as object).sort()).toEqual(
         ['approverId', 'digest', 'evaluatedAt', 'evidence', 'impact', 'reviewDigest', 'reviewId', 'risk', 'validUntil'].sort(),
       );
-      expect(okOf(await approve(who, plan, approvalBody(plan, reviewed)))).toMatchObject({ state: 'completed' });
+      expect(await completedOf(plan, await approve(who, plan, approvalBody(plan, reviewed)))).toMatchObject({ state: 'completed' });
     });
 
     it('answers a plan whose evidence moved after the proposal as stale, writing nothing', async () => {
@@ -410,7 +419,10 @@ describe('access change approval (service)', () => {
       const reviewed = await review(approver, plan);
       expect(reviewed.impact.counts).toMatchObject({ usersLosingRead: 2, governedPageCount: 2 });
       expect((await reload(plan)).state).toBe('proposed');
-      expect(okOf(await approve(approver, plan, approvalBody(plan, reviewed)))).toMatchObject({ state: 'completed', execution: { outcome: 'applied' } });
+      expect(await completedOf(plan, await approve(approver, plan, approvalBody(plan, reviewed)))).toMatchObject({
+        state: 'completed',
+        execution: { outcome: 'applied' },
+      });
     });
 
     it('still marks the plan stale when the policy, the Page or the direction of the change moved (AC-37)', async () => {
@@ -554,7 +566,7 @@ describe('access change approval (service)', () => {
       expect((await reload(plan)).state).toBe('proposed');
       expect(await operations().countDocuments({})).toBe(0);
 
-      const done = okOf(await approve(who, plan, approvalBody(plan, reviewed)));
+      const done = await completedOf(plan, await approve(who, plan, approvalBody(plan, reviewed)));
       expect(done).toMatchObject({ state: 'completed', execution: { outcome: 'applied' } });
       expect((await readPolicyByScope(crowi, { kind: 'page', anchorPageId: pageId }))?._id).toBeDefined();
     });
@@ -600,7 +612,7 @@ describe('access change approval (service)', () => {
       const reviewed = await review(who, plan);
       // The diff of a Role names no one; the review adds the proposer.
       expect(reviewed.userNames).toEqual({ [hexOf(admin._id)]: expect.objectContaining({ username: expect.any(String) }) });
-      const answer = okOf(await approve(who, plan, approvalBody(plan, reviewed)));
+      const answer = await completedOf(plan, await approve(who, plan, approvalBody(plan, reviewed)));
       expect(answer).toMatchObject({ state: 'completed', execution: { outcome: 'applied' } });
       expect(await collectionOf('roles').findOne({ _id: roleId })).toMatchObject({ order: 9 });
 
@@ -633,7 +645,10 @@ describe('access change approval (service)', () => {
       const user = await makeUser(crowi);
       const plan = await propose(who, { kind: 'membership.add', roleId: hexOf(roleId), userId: hexOf(user._id) });
       const reviewed = await review(who, plan);
-      expect(okOf(await approve(who, plan, approvalBody(plan, reviewed)))).toMatchObject({ state: 'completed', execution: { outcome: 'applied' } });
+      expect(await completedOf(plan, await approve(who, plan, approvalBody(plan, reviewed)))).toMatchObject({
+        state: 'completed',
+        execution: { outcome: 'applied' },
+      });
       expect(await collectionOf('rolememberships' as never).countDocuments({ roleId, userId: user._id })).toBeGreaterThan(0);
 
       // A plan whose user joined another Role after the proposal captured their roles is stale, not rejected by the command.
@@ -837,7 +852,7 @@ describe('access change approval (service)', () => {
       expect((await reload(plan)).execution?.operationId).toBeDefined();
 
       await plans().updateOne({ _id: plan._id }, { $set: { state: 'executing' }, $unset: { 'execution.operationId': '' } });
-      expect(okOf(await approve(who, plan, body)).state).toBe('completed');
+      expect((await completedOf(plan, await approve(who, plan, body))).state).toBe('completed');
       expect((await reload(plan)).execution?.operationId).toBeDefined();
     });
 
@@ -937,7 +952,7 @@ describe('access change approval (service)', () => {
       const plan = await propose(who, { kind: 'page-policy.inherit', pageId: hexOf(childId) });
       const reviewed = await review(who, plan);
       expect(reviewed.requiredAcknowledgements).toEqual(expect.arrayContaining(['inheritance-changes']));
-      const done = okOf(await approve(who, plan, approvalBody(plan, reviewed)));
+      const done = await completedOf(plan, await approve(who, plan, approvalBody(plan, reviewed)));
       expect(done).toMatchObject({ state: 'completed', execution: { outcome: 'applied' } });
       expect((await collectionOf('pages').findOne({ _id: childId }))?.effectiveAccessPolicyId).toEqual(parentHead._id);
       expect((await reload(plan)).execution?.domainIntent).toMatchObject({ mode: 'remove', planContext: { planId: hexOf(plan._id) } });
@@ -966,18 +981,29 @@ describe('access change approval (service)', () => {
       expect(refusalOf(await approve(who, plan, approvalBody(plan, reviewed))).code).toBe('AUTHORIZATION_OPERATION_IN_PROGRESS');
       expect((await reload(plan)).state).toBe('proposed');
       await operations().deleteMany({ idempotencyKey: /^other-/ });
-      expect(okOf(await approve(who, plan, approvalBody(plan, reviewed))).state).toBe('completed');
+      expect((await completedOf(plan, await approve(who, plan, approvalBody(plan, reviewed)))).state).toBe('completed');
     });
 
     it('a parent edit between the review and the approval makes the inherit plan stale, and nothing runs', async () => {
-      const { alice, bob, childId, parentId } = await inheritSetup();
+      const { alice, bob, childId, parentId, parentHead } = await inheritSetup();
       const who = principal(alice._id);
       const plan = await propose(who, { kind: 'page-policy.inherit', pageId: hexOf(childId) });
       const reviewed = await review(who, plan);
 
-      const edit = await propose(who, replace(parentId, [binding('user', alice._id, 'manage'), binding('user', bob._id, 'edit')]));
-      const editReviewed = await review(who, edit);
-      expect(okOf(await approve(who, edit, approvalBody(edit, editReviewed))).state).toBe('completed');
+      // Written directly: a second plan would add an impact evaluation, whose query deadline a loaded machine can miss.
+      const edit = await writePageAccessPolicyCommand(crowi, {
+        pageId: parentId,
+        actorId: alice._id,
+        idempotencyKey: `parent-edit-${hexOf(newId())}`,
+        dispatcher: dispatcher(),
+        source: 'web',
+        action: {
+          kind: 'put',
+          bindings: [binding('user', alice._id, 'manage'), binding('user', bob._id, 'edit')],
+          expectedRevision: parentHead.headRevision as string,
+        },
+      });
+      expect(edit.outcome).toBe('applied');
 
       expect(refusalOf(await approve(who, plan, approvalBody(plan, reviewed))).code).toBe('PLAN_STALE');
       expect(await reload(plan)).toMatchObject({ state: 'stale', staleReason: 'evidence-changed' });
