@@ -58,6 +58,8 @@ The top page (`/`) cannot have settings of its own. It follows the wiki-wide def
 
 Only users with **Manage** can change settings, and saving takes place in the Web interface. A change that would leave you unable to manage access, or leave nobody able to manage it, asks for confirmation before saving. The CLI and AI tools can propose changes; a person approves and applies them in the Web interface (see [CLI (command line)](./cli) / [Using Crowi from AI tools (MCP)](./mcp)).
 
+On a wiki with many pages, saving the settings can take a while. The screen then shows that the change is in progress, with the number of pages done out of all. The change continues if you close the screen; open the Access panel or the review screen again in the same browser to see where it stands. While it runs, the pages being changed are not shown to anyone, including the person who started it, and only that person sees the progress. If a server restart interrupts the change, it continues automatically within about 90 seconds.
+
 ## User pages
 
 You can always manage your own user page (`/user/<username>`) and every page below it, whatever the wiki-wide default permissions say and whatever permissions other people set there.

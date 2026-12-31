@@ -673,7 +673,12 @@ const pageActionOf = (kind: 'put' | 'delete'): PageAccessPolicyAction =>
  * Accept the stored command (the stored intent, never a new one) and let the plan follow its operation. A refusal that
  * created no operation would answer the same way again, so it ends the plan instead of being retried.
  */
-async function acceptExecution(crowi: Crowi, plan: AccessChangePlanDocument, dispatcher: AuthorizationOperationDispatcher): Promise<void> {
+async function acceptExecution(
+  crowi: Crowi,
+  plan: AccessChangePlanDocument,
+  dispatcher: AuthorizationOperationDispatcher,
+  onAccepted?: (operationId: string) => void,
+): Promise<void> {
   const execution = plan.execution as unknown as ExecutionRecord;
   const planCommand = readPlanCommand(plan);
   const isPage = planCommand.kind === 'page-policy.replace' || planCommand.kind === 'page-policy.inherit';
@@ -685,6 +690,14 @@ async function acceptExecution(crowi: Crowi, plan: AccessChangePlanDocument, dis
       idempotencyKey: execution.domainKey,
       action: pageActionOf(execution.domainAction === 'delete' ? 'delete' : 'put'),
       dispatcher,
+      // The operation is attached to the plan before it runs, so the screen can read its progress while it does.
+      onAccepted: async (operationId) => {
+        try {
+          await settlePlanFromOperation(crowi, new Types.ObjectId(operationId));
+        } finally {
+          onAccepted?.(operationId);
+        }
+      },
       planContext: {
         kind: execution.domainKind === 'policy-edit' ? 'policy-edit' : 'page-transition',
         intent: execution.domainIntent,
@@ -724,6 +737,7 @@ export async function approveAccessChange(
   plan: AccessChangePlanDocument,
   body: AccessChangeApprovalRequest,
   dispatcher: AuthorizationOperationDispatcher,
+  onAccepted?: (operationId: string) => void,
 ): Promise<AccessChangePlan | Refusal> {
   if (principal.credential.kind !== 'web') return refuse('WEB_APPROVAL_REQUIRED');
   // (a) An execution that is already fixed answers for the plan, whoever asks.
@@ -818,7 +832,7 @@ export async function approveAccessChange(
 
   // (d)-(g)
   const fixed = await readAccessChangePlan(crowi, plan._id);
-  if (fixed?.execution) await acceptExecution(crowi, fixed, dispatcher);
+  if (fixed?.execution) await acceptExecution(crowi, fixed, dispatcher, onAccepted);
   return statusOf(crowi, principal, plan._id);
 }
 
@@ -832,6 +846,7 @@ export async function resumeAccessChangeExecution(
   principal: AccessChangePrincipal,
   plan: AccessChangePlanDocument,
   dispatcher: AuthorizationOperationDispatcher,
+  onAccepted?: (operationId: string) => void,
 ): Promise<AccessChangePlan | Refusal> {
   if (principal.credential.kind !== 'web') return refuse('WEB_APPROVAL_REQUIRED');
   const execution = plan.execution as unknown as ExecutionRecord | null;
@@ -844,6 +859,6 @@ export async function resumeAccessChangeExecution(
   if (plan.state !== 'executing' || plan.execution?.admissionFailure) return statusOf(crowi, principal, plan._id);
   const operation = await readExecutionOperation(crowi, plan);
   if (operation && operation.state !== 'pending') return statusOf(crowi, principal, plan._id);
-  await acceptExecution(crowi, plan, dispatcher);
+  await acceptExecution(crowi, plan, dispatcher, onAccepted);
   return statusOf(crowi, principal, plan._id);
 }

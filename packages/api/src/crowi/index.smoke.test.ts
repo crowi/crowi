@@ -141,6 +141,7 @@ describe('the user page rollout starts behind a listening server', () => {
       expect(server.listening).toBe(true);
       expect(reached).toHaveBeenCalled();
       await crowi.userHomeRollout?.shutdown();
+      await crowi.pagePolicyResumeTimer?.shutdown();
       await crowi.authorizationInvalidation?.shutdown();
       await crowi.collabAttachment?.shutdown();
       await crowi.presenceAttachment?.shutdown();
@@ -149,6 +150,7 @@ describe('the user page rollout starts behind a listening server', () => {
     } finally {
       crowi.port = port;
       crowi.userHomeRollout = null;
+      crowi.pagePolicyResumeTimer = null;
       crowi.authorizationInvalidation = null;
       crowi.collabAttachment = null;
       crowi.presenceAttachment = null;

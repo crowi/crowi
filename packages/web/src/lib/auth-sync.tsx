@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect } from 'react';
 import { subscribeAuthTokenChange } from './auth-token-store';
 import { useConnection } from './connection-context';
+import { forgetOtherActorsRunningPageAccessOperations } from './page-access-running-operations';
 import { isReauthSuppressed } from './session-reauth-context';
 import { subscribeTokenRefreshed } from './token-refresh-notifier';
 import { authKeys } from './use-auth';
@@ -110,6 +111,7 @@ export function AuthSync(): null {
           return;
         }
         queryClient.clear();
+        forgetOtherActorsRunningPageAccessOperations(null);
         return;
       }
 
@@ -128,6 +130,7 @@ export function AuthSync(): null {
         // auth observer already holds the right user.
         if (prevUser == null || nextUser == null || prevUser === nextUser) return;
         // Genuinely different user: account switch.
+        forgetOtherActorsRunningPageAccessOperations(nextUser);
         handleAccountSwitch();
         return;
       }
@@ -152,10 +155,13 @@ export function AuthSync(): null {
   // and compare the userId claim to catch this.
   useEffect(() => {
     let lastUserId = currentUserId();
+    // A sign-in as someone else after a reload or an expired session is only visible as who is signed in now.
+    if (lastUserId) forgetOtherActorsRunningPageAccessOperations(lastUserId);
     return subscribeAuthTokenChange(() => {
       const prevUserId = lastUserId;
       const nextUserId = currentUserId();
       lastUserId = nextUserId;
+      if (nextUserId) forgetOtherActorsRunningPageAccessOperations(nextUserId);
       // Only a real user change matters. login (null → user) and logout (user →
       // null) are handled by the `enabled` flip / logout() path; a silent
       // refresh keeps the same userId.

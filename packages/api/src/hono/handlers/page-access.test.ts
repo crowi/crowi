@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { PageAccessOperationProgressSchema } from '@crowi/api-contract';
+import type { SearchDriver } from '@crowi/plugin-api';
 import { Types } from 'mongoose';
 import { canonicalizeBindings } from 'src/models/page-access-canonical';
 import { type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
@@ -9,9 +11,12 @@ import { ensureAccessPolicyBootstrap } from 'src/service/page-access/access-poli
 import * as anchorOps from 'src/service/page-access/anchor-ops';
 import * as anchorResolver from 'src/service/page-access/anchor-resolver';
 import * as operationsModule from 'src/service/page-access/authorization-operations';
+import { runPagePolicyResumeTick } from 'src/service/page-access/page-policy-resume-timer';
+import * as transitionModule from 'src/service/page-access/page-transition';
 import { ensureUserHomeAccess } from 'src/service/page-access/user-home-access';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import * as authorizationRead from 'src/service/page-authorization-read';
+import { openSearchMaintenanceContext, repairPageSearchWork } from 'src/service/page-search-work';
 import {
   binding,
   claimPageFor,
@@ -25,8 +30,10 @@ import {
   newId,
   pageUnder,
   publishPolicy,
+  withPointerGateHeld,
 } from 'src/test/authorization-fixtures';
 import { createRecordingPorts, expireLease, type RecordingPorts } from 'src/test/authorization-operation-fixtures';
+import { captureWarnings } from 'src/test/capture-warnings';
 import { withCutoverSnapshot } from 'src/test/cutover-fixtures';
 import { readyPage } from 'src/test/hierarchy-fixtures';
 import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
@@ -1957,6 +1964,369 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
       });
       expect([lowered.status, lowered.body.outcome]).toEqual([200, 'applied']);
       expect(bindingsOf(await policy(other, home))).toContainEqual(ownerManage(owner));
+    });
+  });
+
+  describe('a change that outlives the response budget (Prefer: respond-async)', () => {
+    let impatient: ReturnType<typeof createHonoApp>;
+    // A budget no test machine exceeds, for the answers that must arrive in time.
+    let patient: ReturnType<typeof createHonoApp>;
+    const searchWorks = () => collectionOf('pagesearchworks' as never);
+    const operationById = (id: string) => operations().findOne({ _id: new Types.ObjectId(id) });
+
+    beforeAll(() => {
+      impatient = createHonoApp();
+      impatient.use('/pages/*', createJwtAuth(crowi));
+      registerPageAccessRoutes(impatient, crowi, { responseBudgetMs: 30 });
+      patient = createHonoApp();
+      patient.use('/pages/*', createJwtAuth(crowi));
+      registerPageAccessRoutes(patient, crowi, { responseBudgetMs: 60_000 });
+    });
+
+    afterEach(async () => {
+      await searchWorks().deleteMany({});
+      await collectionOf('pagelinkshares' as never).deleteMany({});
+    });
+
+    const send = async (
+      target: ReturnType<typeof createHonoApp>,
+      actor: Actor | string,
+      method: string,
+      path: string,
+      options: { body?: unknown; prefer?: boolean; key?: string } = {},
+    ): Promise<Call> => {
+      const headers: Record<string, string> = authHeaders(typeof actor === 'string' ? actor : actor.token);
+      headers['idempotency-key'] = options.key ?? nextKey();
+      if (options.prefer !== false) headers.Prefer = 'respond-async';
+      const res = await target.request(path, { method, headers, body: options.body === undefined ? undefined : JSON.stringify(options.body) });
+      return { status: res.status, body: (await res.json()) as Body };
+    };
+
+    const installBody = async (actor: Actor, pageId: Types.ObjectId, extra: Record<string, unknown> = {}) => {
+      const state = await anchorOps.readPageAccessPolicyState(crowi, pageId);
+      if (!state || state.kind !== 'inherited') throw new Error('not inherited');
+      return { expectedRevision: null, expectedInheritedSource: sourceOf(state.effective), bindings: [binding('user', actor._id, 'manage')], ...extra };
+    };
+    const installPath = (pageId: Types.ObjectId) => `/pages/${String(pageId)}/access/policy`;
+    const progressOf = async (actor: Actor | string, operationId: string): Promise<Call> => {
+      const res = await hono.request(`/pages/access-operations/${operationId}`, { headers: authHeaders(typeof actor === 'string' ? actor : actor.token) });
+      return { status: res.status, body: (await res.json()) as Body };
+    };
+
+    /** A barrier a test opens; `reached` resolves once something waits at it. */
+    const barrier = () => {
+      let open: () => void = () => undefined;
+      let arrived: () => void = () => undefined;
+      const opened = new Promise<void>((resolve) => {
+        open = resolve;
+      });
+      const reached = new Promise<void>((resolve) => {
+        arrived = resolve;
+      });
+      return {
+        open: () => open(),
+        reached,
+        wait: async () => {
+          arrived();
+          await opened;
+        },
+      };
+    };
+
+    /** A search driver whose writes wait until `allowed` of them may go through, or all fail while `failing`. */
+    const gatedDriver = () => {
+      const state = { calls: 0, allowed: Number.POSITIVE_INFINITY, failing: false, waiting: [] as { n: number; go: () => void }[] };
+      const write = async () => {
+        const n = ++state.calls;
+        if (n > state.allowed) await new Promise<void>((go) => state.waiting.push({ n, go }));
+        if (state.failing) throw Object.assign(new Error('backend refused'), { code: 'SEARCH_INDEX_WRITE_FAILED' });
+      };
+      const allow = (count: number) => {
+        state.allowed = count;
+        for (const waiter of state.waiting.filter((w) => w.n <= count)) waiter.go();
+        state.waiting = state.waiting.filter((w) => w.n > count);
+      };
+      return { driver: { index: write, remove: write } as unknown as SearchDriver, state, allow };
+    };
+
+    const withDriver = async <T>(driver: SearchDriver, run: () => Promise<T>): Promise<T> => {
+      if (!crowi.pluginRegistries) throw new Error('pluginRegistries not initialized');
+      const original = crowi.pluginRegistries.active.search;
+      crowi.pluginRegistries.active.search = driver;
+      try {
+        return await run();
+      } finally {
+        crowi.pluginRegistries.active.search = original;
+      }
+    };
+
+    const until = async (done: () => Promise<boolean> | boolean) => {
+      for (let i = 0; i < 1000; i++) {
+        if (await done()) return;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      throw new Error('condition not reached');
+    };
+    const finished = (operationId: string) => until(async () => (await operationById(operationId))?.state !== 'pending');
+
+    it('waits for the end without the header, and answers the usual body when it ends in time with it', async () => {
+      const alice = await makeActor('ra');
+      const slow = await pageUnder(root, { path: `${PREFIX}ra-slow`, creator: alice._id });
+      const fast = await pageUnder(root, { path: `${PREFIX}ra-fast`, creator: alice._id });
+      const gated = gatedDriver();
+      gated.allow(0);
+      await withDriver(gated.driver, async () => {
+        const pending = send(impatient, alice, 'PUT', installPath(slow), { body: await installBody(alice, slow), prefer: false });
+        await until(() => gated.state.calls > 0);
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        gated.allow(Number.POSITIVE_INFINITY);
+        expect(await pending).toMatchObject({ status: 200, body: { outcome: 'applied', action: 'put' } });
+      });
+
+      const installed = await send(patient, alice, 'PUT', installPath(fast), { body: await installBody(alice, fast) });
+      expect(installed).toMatchObject({ status: 200, body: { outcome: 'applied', action: 'put' } });
+      const state = await anchorOps.readPageAccessPolicyState(crowi, fast);
+      if (!state || state.kind !== 'explicit' || !state.inherited) throw new Error('not explicit');
+      const removed = await send(patient, alice, 'DELETE', installPath(fast), {
+        body: { expectedRevision: state.own.headRevision, expectedInheritedSource: sourceOf(state.inherited.policy) },
+      });
+      expect(removed).toMatchObject({ status: 200, body: { outcome: 'applied', action: 'delete' } });
+    });
+
+    it('answers 202 running past the budget, then completes with the same pages, history and link claims as a 200', async () => {
+      const alice = await makeActor('rb');
+      const anchor = await anchorFixture(`${PREFIX}rb`, [binding('user', alice._id, 'manage'), binding('linkClaimant', '*', 'read')]);
+      const child = await pageUnder(anchor.head, { path: `${PREFIX}rb/child`, historyTracking: { state: 'ready' }, historySequence: 0 });
+      const holder = await makeUser(crowi);
+      await claimPageFor(crowi, holder._id, child);
+      const refused = await send(impatient, alice, 'PUT', installPath(child), { body: await installBody(alice, child) });
+      expect([refused.status, refused.body.error?.code]).toEqual([409, 'DESTRUCTIVE_CONFIRMATION_REQUIRED']);
+
+      const gated = gatedDriver();
+      gated.allow(0);
+      await withDriver(gated.driver, async () => {
+        const answer = await send(impatient, alice, 'PUT', installPath(child), { body: await installBody(alice, child, confirmLinkClaims(refused)) });
+        expect(answer).toEqual({ status: 202, body: { operationId: expect.any(String), outcome: 'running', code: 'AUTHORIZATION_OPERATION_RUNNING' } });
+        const operationId = answer.body.operationId as string;
+
+        // The Page is unreadable to everyone while it is held, and only the one who started the change sees its progress.
+        await until(() => gated.state.calls > 0);
+        const bob = await makeActor('rbbob');
+        expect((await policy(alice, child)).status).toBe(404);
+        expect((await policy(bob, child)).status).toBe(404);
+        expect((await progressOf(alice, operationId)).body).toEqual({ operationId, state: 'running', stage: 'releasing', done: 0, total: 1, code: null });
+
+        const adminUser = await makeActor('rbadmin');
+        await collectionOf('users').updateOne({ _id: adminUser._id }, { $set: { admin: true } });
+        const notFound = { status: 404, body: { error: { code: 'NOT_FOUND', message: 'Not found' } } };
+        expect(await progressOf(bob, operationId)).toEqual(notFound);
+        expect(await progressOf(adminUser, operationId)).toEqual(notFound);
+        expect(await progressOf(alice, hexOf(newId()))).toEqual(notFound);
+        const edit = await operations().insertOne({
+          kind: 'policy-edit',
+          state: 'pending',
+          actorKey: hexOf(alice._id),
+          command: 'pages.access.policy.put',
+          idempotencyKey: nextKey(),
+          progress: null,
+        });
+        expect(await progressOf(alice, String(edit.insertedId))).toEqual(notFound);
+        const token = createJwtUtil(crowi).signOauthAccessToken({ user: { _id: alice._id } as never, scopes: ['read'] as never, clientId: 'crowi-cli' });
+        expect((await progressOf(token, operationId)).body.error?.code).toBe('WEB_APPROVAL_REQUIRED');
+        expect((await progressOf(alice, 'not-an-id')).status).toBe(400);
+        expect((await hono.request(`/pages/access-operations/${operationId}`)).status).toBe(401);
+
+        gated.allow(Number.POSITIVE_INFINITY);
+        await finished(operationId);
+        const done = await progressOf(alice, operationId);
+        expect(PageAccessOperationProgressSchema.strict().parse(done.body)).toEqual({
+          operationId,
+          state: 'applied',
+          stage: null,
+          done: 1,
+          total: 1,
+          code: null,
+        });
+      });
+      const state = await anchorOps.readPageAccessPolicyState(crowi, child);
+      expect(state?.kind).toBe('explicit');
+      expect((await readUserAuthorizationState(crowi, holder._id)).claims).toEqual([]);
+      expect(await collectionOf('pagehistoryevents' as never).countDocuments({ page: child })).toBe(1);
+    });
+
+    it('answers a refusal before acceptance as before, however long it takes', async () => {
+      const alice = await makeActor('rc');
+      const bob = await makeActor('rcbob');
+      const page = await pageUnder(root, { path: `${PREFIX}rc`, creator: alice._id });
+      const restricted = await anchorFixture(`${PREFIX}rc-ro`, [binding('user', alice._id, 'manage'), binding('user', bob._id, 'read')]);
+      const forbidden = await send(impatient, bob, 'PUT', installPath(restricted.pageId), {
+        body: { expectedRevision: restricted.head.headRevision, bindings: [binding('user', bob._id, 'manage')] },
+      });
+      expect([forbidden.status, forbidden.body.error?.code]).toEqual([403, 'PAGE_NOT_GRANTED']);
+      const invalid = await send(impatient, alice, 'PUT', installPath(page), {
+        body: await installBody(alice, page, { bindings: [binding('user', newId(), 'manage')] }),
+      });
+      expect(invalid.status).toBe(400);
+      const stale = await send(impatient, alice, 'PUT', installPath(page), {
+        body: { expectedRevision: hexOf(newId()), bindings: [binding('user', alice._id, 'manage')] },
+      });
+      expect([stale.status, stale.body.error?.code]).toEqual([409, 'POLICY_REVISION_STALE']);
+      const body = await installBody(alice, page);
+      const busy = await withPointerGateHeld(crowi, () => send(impatient, alice, 'PUT', installPath(page), { body }));
+      expect([busy.status, busy.body.error?.code]).toEqual([409, 'AUTHORIZATION_OPERATION_IN_PROGRESS']);
+    });
+
+    it('counts 250 Pages from preparing to applied without ever going back', async () => {
+      const alice = await makeActor('rd');
+      const path = `${PREFIX}rd`;
+      const top = await pageUnder(root, { path, creator: alice._id });
+      for (let i = 1; i < 250; i++) await pageUnder(root, { path: `${path}/m${i}`, creator: alice._id });
+      const marking = barrier();
+      const writing = barrier();
+      const mark = transitionModule.setPageAccessTransitionsBatch;
+      jest.spyOn(transitionModule, 'setPageAccessTransitionsBatch').mockImplementationOnce(async (...args) => {
+        await marking.wait();
+        return mark(...args);
+      });
+      const write = transitionModule.writePagesUnderAccessTransitionBatch;
+      jest.spyOn(transitionModule, 'writePagesUnderAccessTransitionBatch').mockImplementationOnce(async (...args) => {
+        await writing.wait();
+        return write(...args);
+      });
+      const gated = gatedDriver();
+      gated.allow(0);
+      await withDriver(gated.driver, async () => {
+        const answer = await send(impatient, alice, 'PUT', installPath(top), { body: await installBody(alice, top) });
+        expect(answer.status).toBe(202);
+        const id = answer.body.operationId as string;
+        const read = async () => {
+          const { state, stage, done, total } = (await progressOf(alice, id)).body;
+          return [state, stage, done, total];
+        };
+        await marking.reached;
+        expect(await read()).toEqual(['running', 'preparing', null, null]);
+        marking.open();
+        await writing.reached;
+        expect(await read()).toEqual(['running', 'writing', 0, 250]);
+        writing.open();
+        await until(() => gated.state.calls >= 1);
+        expect(await read()).toEqual(['running', 'releasing', 0, 250]);
+        gated.allow(100);
+        await until(() => gated.state.calls >= 101);
+        expect(await read()).toEqual(['running', 'releasing', 100, 250]);
+        gated.allow(200);
+        await until(() => gated.state.calls >= 201);
+        expect(await read()).toEqual(['running', 'releasing', 200, 250]);
+        gated.allow(Number.POSITIVE_INFINITY);
+        await finished(id);
+        expect(await read()).toEqual(['applied', null, 250, 250]);
+      });
+    });
+
+    it('survives a throw after the 202, logs it without the path or the message, and is continued after the lease ran out', async () => {
+      const alice = await makeActor('re');
+      const page = await pageUnder(root, { path: `${PREFIX}re-secret`, creator: alice._id });
+      const warnings = captureWarnings();
+      const unhandled: unknown[] = [];
+      const onUnhandled = (reason: unknown) => unhandled.push(reason);
+      process.on('unhandledRejection', onUnhandled);
+      const held = barrier();
+      jest.spyOn(transitionModule, 'writePagesUnderAccessTransitionBatch').mockImplementationOnce(async () => {
+        await held.wait();
+        throw new Error(`boom ${PREFIX}re-secret ${hexOf(alice._id)}:manage`);
+      });
+      try {
+        const answer = await send(impatient, alice, 'PUT', installPath(page), { body: await installBody(alice, page) });
+        expect(answer.status).toBe(202);
+        const id = answer.body.operationId as string;
+        await held.reached;
+        held.open();
+        await until(() => warnings.some((w) => w.message.includes('after it was answered')));
+        await crowi.drainSideEffects();
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(unhandled).toEqual([]);
+        const logged = warnings.find((w) => w.message.includes('after it was answered'));
+        expect(logged?.data).toEqual({ errorName: 'Error', operationId: id });
+        expect(JSON.stringify(warnings)).not.toMatch(/re-secret|boom/);
+        expect((await operationById(id))?.state).toBe('pending');
+
+        await expireLease(operations(), new Types.ObjectId(id));
+        expect((await progressOf(alice, id)).body.state).toBe('waiting');
+        expect((await runPagePolicyResumeTick(crowi)).resumed).toBe(1);
+        expect((await progressOf(alice, id)).body.state).toBe('applied');
+      } finally {
+        process.off('unhandledRejection', onUnhandled);
+      }
+    });
+
+    const breakPage = async (child: Types.ObjectId) => {
+      await pages().updateOne({ _id: child }, { $set: { effectiveAccessPolicyId: null } });
+    };
+    const holdByAnotherChange = async (child: Types.ObjectId) => {
+      const other = await operations().insertOne({
+        kind: 'page-transition',
+        state: 'pending',
+        actorKey: hexOf(newId()),
+        command: 'pages.access.policy.put',
+        idempotencyKey: nextKey(),
+        progress: null,
+        lease: { owner: 'other', token: 't', until: new Date(Date.now() + 60_000) },
+      });
+      const set = await transitionModule.setPageAccessTransition(crowi, {
+        operationId: other.insertedId as unknown as Types.ObjectId,
+        kind: 'pointer',
+        targetDigest: 'f'.repeat(64),
+        pageId: child,
+      });
+      expect(set.kind).toBe('set');
+    };
+
+    it.each([
+      { name: 'an unreadable Page below', code: 'POLICY_UNUSABLE', broken: breakPage, left: 0 },
+      { name: "another change's marker below", code: 'CONFLICT', broken: holdByAnotherChange, left: 1 },
+    ])('reports a change given up after the 202 with the public code: $name', async ({ code, broken, left }) => {
+      const alice = await makeActor('rf');
+      const path = `${PREFIX}rf-${code.toLowerCase()}`;
+      const top = await pageUnder(root, { path, creator: alice._id });
+      const child = await pageUnder(root, { path: `${path}/child`, creator: alice._id });
+      const held = barrier();
+      const mark = transitionModule.setPageAccessTransitionsBatch;
+      jest.spyOn(transitionModule, 'setPageAccessTransitionsBatch').mockImplementationOnce(async (...args) => {
+        await held.wait();
+        return mark(...args);
+      });
+      const answer = await send(impatient, alice, 'PUT', installPath(top), { body: await installBody(alice, top) });
+      expect(answer.status).toBe(202);
+      const id = answer.body.operationId as string;
+      await held.reached;
+      await broken(child);
+      held.open();
+      await finished(id);
+
+      const progress = await progressOf(alice, id);
+      expect(progress.body).toMatchObject({ state: 'failed', code, stage: null });
+      expect(JSON.stringify(progress.body)).not.toContain(hexOf(child));
+      expect(JSON.stringify(progress.body)).not.toContain(path);
+      // Only the other change's own marker stays.
+      expect(await pages().countDocuments({ accessPolicyTransition: { $ne: null } })).toBe(left);
+      expect((await collectionOf('pointeroperationgates' as never).findOne({}))?.operationId ?? null).toBeNull();
+    });
+
+    it('answers 202 running when an accepted change comes back unfinished, and the resume finishes it once the search is repaired', async () => {
+      const alice = await makeActor('rg');
+      const page = await pageUnder(root, { path: `${PREFIX}rg`, creator: alice._id });
+      const gated = gatedDriver();
+      gated.state.failing = true;
+      await withDriver(gated.driver, async () => {
+        const answer = await send(hono, alice, 'PUT', installPath(page), { body: await installBody(alice, page) });
+        expect(answer).toMatchObject({ status: 202, body: { outcome: 'running', code: 'AUTHORIZATION_OPERATION_RUNNING' } });
+        const id = answer.body.operationId as string;
+        gated.state.failing = false;
+        expect((await repairPageSearchWork(crowi, { context: openSearchMaintenanceContext({ isolation: 'drained' }) })).kind).toBe('repaired');
+        await expireLease(operations(), new Types.ObjectId(id));
+        expect((await runPagePolicyResumeTick(crowi)).resumed).toBe(1);
+        expect((await progressOf(alice, id)).body).toMatchObject({ state: 'applied', done: 1, total: 1 });
+      });
     });
   });
 });

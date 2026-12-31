@@ -19,6 +19,7 @@ import {
 import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
 import { type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
 import { readPointerOperationGate } from 'src/models/pointer-operation-gate';
+import { createLogger } from 'src/util/logger';
 import { snapshotOfEvidence } from '../page-authorization';
 import { loadRawPageVersionEvidence, PageEvidenceMalformedError, type PageVersionEvidence, readRequestAuthority } from '../page-authorization-evaluator';
 import { authorizePageMutation } from '../page-authorization-write';
@@ -65,6 +66,7 @@ import {
 } from './authorization-operations';
 import { composeWithDefault, isFollowsDefaultHead } from './default-overlay';
 import { linkClaimConfirmationDigestOf, linkClaimRetirementTargetOf, requireLinkClaimRetirementConfirmation } from './link-claim-retirement-confirmation';
+import { USER_HOME_COMMAND } from './pointer-commands';
 import {
   beginPointerOperation,
   defaultHeadUnmoved,
@@ -77,7 +79,6 @@ import {
   reconcilePointerOperation,
   resumeExpiredHierarchyHolder,
   snapshotConfirmation,
-  USER_HOME_COMMAND,
 } from './pointer-operation';
 import { createSnapshot, type PageDestructiveReason, type UnvalidatedBinding, validatePageAccessBindings, validateUserHomeBindings } from './policy-bindings';
 import { accessPolicyChangedEvent } from './policy-history-sides';
@@ -96,6 +97,8 @@ export { readPreparedPolicySnapshotRef as readPreparedPagePolicySnapshot } from 
  * (`page-transition`). Replacing an existing anchor's bindings moves no pointer and runs as a `policy-edit` with
  * a page scope. Nothing here is the HTTP mapping; leaf 7 owns that.
  */
+
+const logger = () => createLogger('crowi:authorization:anchor-ops');
 
 export const PAGE_POLICY_PUT = 'pages.access.policy.put';
 export const PAGE_POLICY_DELETE = 'pages.access.policy.delete';
@@ -136,6 +139,11 @@ export interface PageAccessPolicyCommandInput {
    * below do not run, because the post-acceptance validation owns them.
    */
   planContext?: PageAccessPolicyPlanContext;
+  /**
+   * Called once an operation that moves pointers is accepted (created, or taken up again), before anything of it runs.
+   * A failure is logged and the operation runs on.
+   */
+  onAccepted?: (operationId: string) => void | Promise<void>;
 }
 
 export interface PageAccessPolicyPlanContext {
@@ -355,6 +363,16 @@ async function startOperation(crowi: Crowi, input: PageAccessPolicyCommandInput,
         portNotRegistered: () => undefined,
       };
       const permit = begun.kind === 'created' ? begun.freshStartPermit : null;
+      if (input.onAccepted && begun.operation.kind === 'page-transition') {
+        try {
+          await input.onAccepted(objectIdHex(begun.operation._id));
+        } catch (err) {
+          logger().warn('acceptance of a page policy operation could not be reported', {
+            errorName: err instanceof Error ? err.name : 'unknown',
+            operationId: objectIdHex(begun.operation._id),
+          });
+        }
+      }
       const executed = await executeHeld(crowi, begun.operation, begun.token, context, permit);
       const operationId = objectIdHex(begun.operation._id);
       const stored = await readAuthorizationOperationPrimary(crowi, begun.operation._id);
@@ -459,7 +477,7 @@ async function checkLinkClaimConfirmation(
   return details ? { outcome: 'link-claim-confirmation-required', details } : null;
 }
 
-/** A new request (never a resend): retire leftover link claims around the operation. */
+/** A new request (never a resend): retire leftover link claims around the operation (after it too, for an edit). */
 async function startNewOperation(crowi: Crowi, input: PageAccessPolicyCommandInput, request: StartRequest): Promise<PageAccessPolicyCommandOutcome> {
   // A plan's approval asked already; nothing is retired or started before the answer.
   if (!input.planContext) {
@@ -473,7 +491,8 @@ async function startNewOperation(crowi: Crowi, input: PageAccessPolicyCommandInp
     if (before.kind === 'incomplete') return { outcome: 'link-claims-pending' };
   }
   const outcome = await startOperation(crowi, input, request);
-  if (retirement && (outcome.outcome === 'applied' || outcome.outcome === 'applied-then-superseded')) {
+  // A pointer operation retires its own claims as it completes, whoever completes it.
+  if (retirement && request.kind === 'policy-edit' && (outcome.outcome === 'applied' || outcome.outcome === 'applied-then-superseded')) {
     await retireDisabledLinkClaimsUnder(crowi, { ...retirement.after, actorId: input.actorId });
   }
   return outcome;
