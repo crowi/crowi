@@ -4,7 +4,8 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { createElement } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { getStatus, postReview, postApprove, postResume, postReject, postCreate, useAuth } = vi.hoisted(() => ({
+const { getStatus, postReview, postApprove, postResume, postReject, postCreate, getProgress, useAuth } = vi.hoisted(() => ({
+  getProgress: vi.fn(),
   getStatus: vi.fn(),
   postReview: vi.fn(),
   postApprove: vi.fn(),
@@ -15,6 +16,7 @@ const { getStatus, postReview, postApprove, postResume, postReject, postCreate, 
 }));
 vi.mock('@/lib/api-client', () => ({
   apiClient: {
+    pages: { 'access-operations': { ':operationId': { $get: getProgress } } },
     'access-change-plans': {
       $post: postCreate,
       ':planId': {
@@ -179,7 +181,7 @@ const showing = (plan: unknown) => getStatus.mockResolvedValue(wire(200, plan));
 const text = (value: string) => screen.findByText(value, { exact: false });
 
 beforeEach(() => {
-  for (const fn of [getStatus, postReview, postApprove, postResume, postReject, postCreate]) fn.mockReset();
+  for (const fn of [getStatus, postReview, postApprove, postResume, postReject, postCreate, getProgress]) fn.mockReset();
   useAuth.mockReturnValue({ user: { id: ME } });
   reviews({ diff: pageDiff(), requiredAcknowledgements: ['scope-expands', 'inheritance-changes'] });
 });
@@ -1050,5 +1052,70 @@ describe('AccessChangePlanReview focus and button places (AC-47)', () => {
     recheck.focus();
     fireEvent.click(recheck);
     await waitFor(() => expect(document.activeElement).toBe(status()));
+  });
+});
+
+describe('the count of a running approval', () => {
+  const OPERATION = '9'.repeat(24);
+  const executing = (pendingReason: string) =>
+    planOf({
+      state: 'executing',
+      execution: executionOf({ operationId: OPERATION, pendingReason }),
+      capabilities: { canReview: false, canApprove: false, canResume: true, canReject: false },
+    });
+  const progressOf = (over: Record<string, unknown> = {}) =>
+    wire(200, { operationId: OPERATION, state: 'running', stage: 'releasing', done: 100, total: 250, code: null, ...over });
+  const resume = () => screen.queryByRole('button', { name: m['access_plan.resume_button']() });
+
+  it('shows the pages done, hides the retry while it runs, and reads the plan again once it ends', async () => {
+    showing(executing('in-progress'));
+    getProgress.mockResolvedValue(progressOf());
+    const { client } = mount();
+    await text(m['edit.page_access.held_progress']({ done: 100, total: 250 }));
+    expect(resume()).toBeNull();
+    expect(getProgress).toHaveBeenCalledWith({ param: { operationId: OPERATION } });
+
+    showing(planOf({ state: 'completed', execution: executionOf({ operationId: OPERATION, outcome: 'applied' }) }));
+    getProgress.mockResolvedValue(progressOf({ state: 'applied', stage: null, done: 250 }));
+    const reads = getStatus.mock.calls.length;
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['page-access', 'operation'] });
+    });
+    await waitFor(() => expect(getStatus.mock.calls.length).toBeGreaterThan(reads));
+    await waitFor(() => expect(screen.queryByTestId('access-plan-progress')).toBeNull());
+  });
+
+  it('tells the approver the content follows, not that they may not see it, while the change hides the Page', async () => {
+    showing({ ...executing('in-progress'), details: null });
+    getProgress.mockResolvedValue(progressOf());
+    mount();
+    await text(m['access_plan.content_after_execution']());
+    expect(screen.queryByText(m['access_plan.minimal_status']())).toBeNull();
+  });
+
+  it('still says anyone else may not see the content while it runs', async () => {
+    showing({ ...executing('in-progress'), details: null });
+    getProgress.mockResolvedValue(wire(404, { error: { code: 'NOT_FOUND' } }));
+    mount();
+    await text(m['access_plan.minimal_status']());
+    expect(screen.queryByText(m['access_plan.content_after_execution']())).toBeNull();
+  });
+
+  it('keeps the retry for a plan waiting for its impact to be evaluated', async () => {
+    showing(executing('evaluation-unavailable'));
+    getProgress.mockResolvedValue(progressOf({ state: 'waiting', stage: 'preparing', done: null, total: null }));
+    mount();
+    await waitFor(() => expect(getProgress).toHaveBeenCalled());
+    expect(resume()).not.toBeNull();
+    expect(screen.queryByTestId('access-plan-progress')).toBeNull();
+  });
+
+  it('shows no count to someone the progress is not answered to', async () => {
+    showing(executing('in-progress'));
+    getProgress.mockResolvedValue(wire(404, { error: { code: 'NOT_FOUND' } }));
+    mount();
+    await waitFor(() => expect(getProgress).toHaveBeenCalled());
+    await waitFor(() => expect(resume()).not.toBeNull());
+    expect(screen.queryByTestId('access-plan-progress')).toBeNull();
   });
 });

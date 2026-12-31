@@ -205,6 +205,23 @@ export async function readAccessChangePlans(crowi: Crowi, planIds: readonly Type
   );
 }
 
+/** The plans whose execution has not been settled, in `_id` order, `limit` at a time from `after`. */
+export async function readExecutingAccessChangePlans(
+  crowi: Crowi,
+  input: { after: Types.ObjectId | null; limit: number },
+): Promise<AccessChangePlanDocument[]> {
+  if (input.after !== null) requireObjectId(input.after, 'after');
+  return guarded(MODULE, async () =>
+    compileAccessChangePlan(crowi)
+      .find({ state: 'executing', ...(input.after ? { _id: { $gt: input.after } } : {}) })
+      .sort({ _id: 1 })
+      .limit(input.limit)
+      .read('primary')
+      .lean<AccessChangePlanDocument[]>()
+      .exec(),
+  );
+}
+
 /** How many of `planIds` still wait for approval: `proposed` and unexpired. */
 export async function countPendingAccessChangePlans(crowi: Crowi, planIds: readonly Types.ObjectId[], now: Date): Promise<number> {
   planIds.forEach((planId) => requireObjectId(planId, 'planIds'));

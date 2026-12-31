@@ -233,6 +233,8 @@ export interface OperationProgress {
   applyStarted?: boolean;
   /** Pointer and hierarchy operations: the last Page, in `_id` order, the strict reindex has finished. */
   strictCursor?: string;
+  /** Page transition: how many Pages were marked when the apply phase began, for the progress a caller reads. */
+  markedCount?: number;
   /** Page transition: every marked Page was observed at the final values. The HTTP-visible latch of a visibility change and a link claim. */
   domainApplied?: boolean;
   /** Visibility: the domain write under the marker landed (or was found already at the target). */

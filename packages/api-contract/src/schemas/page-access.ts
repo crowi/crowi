@@ -2,7 +2,13 @@ import { z } from '@hono/zod-openapi';
 import { DeletedUserMarkerSchema } from './user-public';
 import { DestructiveReasonSchema, PageAccessBindingSchema, PrincipalNamesSchema, UpdateRootPolicyRequestSchema } from './admin/access';
 import { PageOperationsSchema } from './page-caller-access';
-import { ADMIN_AUTHORIZATION_ERROR_CODES, AdminRoleErrorSchema, ConfirmationDigestSchema, PagePermissionLevelSchema } from './admin/roles';
+import {
+  ADMIN_AUTHORIZATION_ERROR_CODES,
+  AdminAuthorizationPendingSchema,
+  AdminRoleErrorSchema,
+  ConfirmationDigestSchema,
+  PagePermissionLevelSchema,
+} from './admin/roles';
 
 /**
  * Wire shapes of a Page's access policy (`/pages/{pageId}/access/*`): the summary and the policy every reader may
@@ -205,6 +211,35 @@ export const PageAccessMutationResultSchema = z.object({
   policyRevision: ObjectIdHexSchema,
 });
 export type PageAccessMutationResult = z.infer<typeof PageAccessMutationResultSchema>;
+
+/**
+ * The 202 of a policy write: the change is accepted and either an invalidation is still owed
+ * (`AUTHORIZATION_INVALIDATION_PENDING`, resend with the same key) or it is still running
+ * (`AUTHORIZATION_OPERATION_RUNNING`, only to a caller that sent `Prefer: respond-async`; read its progress).
+ */
+export const PageAccessPendingSchema = z.union([
+  AdminAuthorizationPendingSchema,
+  z.object({
+    operationId: ObjectIdHexSchema,
+    outcome: z.literal('running'),
+    code: z.literal('AUTHORIZATION_OPERATION_RUNNING'),
+  }),
+]);
+export type PageAccessPending = z.infer<typeof PageAccessPendingSchema>;
+
+/** `GET /pages/access-operations/{operationId}`: counts, stage and ending of one of the caller's own policy changes. */
+export const PageAccessOperationProgressSchema = z.object({
+  operationId: ObjectIdHexSchema,
+  state: z.enum(['running', 'waiting', 'needs-recovery', 'applied', 'applied-then-superseded', 'failed']),
+  /** Null once the change has ended. */
+  stage: z.enum(['preparing', 'writing', 'releasing', 'finishing']).nullable(),
+  /** Pages finished and pages in all; both null until the Pages are counted. */
+  done: z.number().int().nullable(),
+  total: z.number().int().nullable(),
+  /** The public code of a failed change. */
+  code: z.string().nullable(),
+});
+export type PageAccessOperationProgress = z.infer<typeof PageAccessOperationProgressSchema>;
 
 /** A Page named in the affected-pages read: only Pages the caller may read are named. */
 export const PageAccessAffectedPageSchema = z.object({

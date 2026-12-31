@@ -22,6 +22,7 @@ import { PluginManager, type PluginRegistries } from 'src/plugin';
 import { reportPasskeyCapabilityAtBoot } from 'src/service/passkey-capability';
 import { type AttachedPresence, attachPresenceServer } from 'src/presence/attach';
 import { type AuthorizationInvalidationRuntime, createAuthorizationInvalidationRuntime } from 'src/service/page-access/realtime-invalidation';
+import { startPagePolicyResumeTimer } from 'src/service/page-access/page-policy-resume-timer';
 import { startUserHomeRollout } from 'src/service/page-access/user-home-rollout';
 import { createRenderer, type Renderer } from 'src/renderer';
 import { MailService } from 'src/service/mail';
@@ -210,6 +211,9 @@ class Crowi {
 
   /** The background pass over the existing user pages, started once the server listens (`start()` only). */
   userHomeRollout: ReturnType<typeof startUserHomeRollout> | null = null;
+
+  /** The timer that continues page policy changes a stopped process left unfinished (`start()` only). */
+  pagePolicyResumeTimer: { shutdown(): Promise<void> } | null = null;
 
   /**
    * Presence WebSocket attach handle (RFC-0005). Built in `start()`
@@ -1046,6 +1050,7 @@ class Crowi {
 
     // Not awaited: it walks every user while the server already serves.
     this.userHomeRollout = startUserHomeRollout(this);
+    this.pagePolicyResumeTimer = startPagePolicyResumeTimer(this);
 
     return server as http.Server;
   };

@@ -617,7 +617,19 @@ describe('process boundary', () => {
             order.push('feedDelivery:attempted');
           }),
         };
+        const userHomeRollout = {
+          shutdown: jest.fn(async () => {
+            order.push('rollout:attempted');
+          }),
+        };
+        const pagePolicyResumeTimer = {
+          shutdown: jest.fn(async () => {
+            order.push('resume-timer:attempted');
+          }),
+        };
         const crowi = {
+          userHomeRollout,
+          pagePolicyResumeTimer,
           authorizationInvalidation,
           collabAttachment: collab,
           presenceAttachment: presence,
@@ -628,8 +640,16 @@ describe('process boundary', () => {
 
         await h.boundary.createShutdownHandler(crowi, exit)('SIGTERM');
 
-        // The invalidation runtime stops first: no re-check is queued against an attachment being shut down.
-        expect(order).toEqual(['invalidation:attempted', 'collab:attempted', 'presence:attempted', 'notifications:attempted', 'feedDelivery:attempted']);
+        // The background passes stop first, then the invalidation runtime: no re-check is queued against an attachment being shut down.
+        expect(order).toEqual([
+          'rollout:attempted',
+          'resume-timer:attempted',
+          'invalidation:attempted',
+          'collab:attempted',
+          'presence:attempted',
+          'notifications:attempted',
+          'feedDelivery:attempted',
+        ]);
         expect(exit).toHaveBeenCalledTimes(1);
         expect(exit).toHaveBeenCalledWith(0);
         const [shutdownLoggerDouble] = h.loggerDoubles;

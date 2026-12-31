@@ -31,13 +31,13 @@ import {
   reclaimAuthorizationOperation,
 } from './authorization-operations';
 import { followsDefaultOwnerOf, isFollowsDefaultHead, readEffectiveBindings } from './default-overlay';
+import { USER_HOME_COMMAND } from './pointer-commands';
 import {
   beginPointerOperation,
   findOverlappingPendingTopology,
   pointerTargetDigest,
   reconcilePointerOperation,
   USER_HOME_AUTHORIZATION,
-  USER_HOME_COMMAND,
 } from './pointer-operation';
 import type { UnvalidatedBinding } from './policy-bindings';
 
