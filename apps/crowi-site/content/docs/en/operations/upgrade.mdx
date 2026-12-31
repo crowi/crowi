@@ -219,7 +219,7 @@ When a permission change keeps answering 409 as pending, check `pointer-gate` an
 
 ### The search work queue
 
-Reflecting a page in search goes through a per-page work queue. When a write to the search engine fails or times out so its outcome is unknown, that page's work stays held, and time alone never releases it: the write whose outcome is unknown may still land later. Held pages are listed as `held-search-work` in the recovery listing.
+Reflecting a page in search goes through a per-page work queue. When a write to the search engine fails or times out so its outcome is unknown, that page's work stays held, and time alone never releases it: the write whose outcome is unknown may still land later. The same happens when the server is killed in the middle of a write. Held pages are listed as `held-search-work` in the recovery listing. Work with no recorded outcome after 5 minutes is shown as `SEARCH_WORK_UNFINISHED`. Most of it was left by a killed server, but a slow search engine can cause it too, and then it disappears from the listing when it finishes.
 
 Release them only during a maintenance stop:
 
@@ -231,7 +231,7 @@ Release them only during a maintenance stop:
    crowi-admin rebuild search-work
    ```
 
-4. Rewrite each held page from its current content, one page at a time, releasing only the pages whose rewrite succeeded. Pass `--drained` when you confirmed in step 2 that nothing is in flight, or `--isolated-index` when you switched to a new index:
+4. Rewrite each held page from its current content, one page at a time, releasing only the pages whose rewrite succeeded. This includes work left by a server that was only just killed, even when the listing does not show it yet. Pass `--drained` when you confirmed in step 2 that nothing is in flight, or `--isolated-index` when you switched to a new index:
 
    ```bash
    crowi-admin rebuild search-work --repair --drained

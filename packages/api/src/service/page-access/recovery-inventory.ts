@@ -19,6 +19,7 @@ import { STATUS_DELETED } from 'src/models/page-visibility';
 import { readPointerOperationGate } from 'src/models/pointer-operation-gate';
 import { isImportOperation } from 'src/service/import/authority';
 import { loadRawPageVersionEvidence, PageEvidenceMalformedError, readRequestAuthority } from 'src/service/page-authorization-evaluator';
+import { SEARCH_WORK_UNFINISHED } from 'src/service/page-search-work';
 import { AUTHORIZATION_OPERATION_KINDS, readOperationProgress } from './authorization-operations';
 import { registerBatchMoveExtension } from './batch-move-operations';
 import { composeStored, followsDefaultOwnerOf, isFollowsDefaultHead } from './default-overlay';
@@ -531,9 +532,14 @@ async function collectHeldSearchWork(crowi: Crowi, held: Collector<ItemOf<'held-
   for (;;) {
     const rows = await listHeldPageSearchWork(crowi, { after, limit: OPERATION_BATCH });
     for (const row of rows)
-      held.add({ pageId: objectIdHex(row.pageId), ticket: row.ownerTicket ?? row.requested, code: sanitizedCode(row.blockedCode) }, [
-        maintenance('search-work-repair'),
-      ]);
+      held.add(
+        {
+          pageId: objectIdHex(row.pageId),
+          ticket: row.ownerTicket ?? row.requested,
+          code: row.blockedCode === null ? SEARCH_WORK_UNFINISHED : sanitizedCode(row.blockedCode),
+        },
+        [maintenance('search-work-repair')],
+      );
     if (rows.length < OPERATION_BATCH) return;
     after = rows[rows.length - 1]._id;
   }
