@@ -1,5 +1,13 @@
 # @crowi/cli
 
+## 2.0.10
+
+### Patch Changes
+
+- 18867fa: Running a command again with the `--idempotency-key` it printed no longer fails with "argument missing" now and then. The generated key could start with `-`, which the command line read as another option.
+- Updated dependencies [3bb2d88]
+  - @crowi/api-contract@2.0.10
+
 ## 2.0.9
 
 ### Patch Changes
