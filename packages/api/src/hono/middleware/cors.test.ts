@@ -55,6 +55,8 @@ describe('Hono cors middleware', () => {
       expect(allowHeaders).toContain('Authorization');
       expect(allowHeaders).toContain('Content-Type');
       expect(allowHeaders).toContain('Idempotency-Key');
+      // A split-origin web app asks for an early answer to a long permission change.
+      expect(allowHeaders).toContain('Prefer');
     });
 
     it('lets an allow-listed origin send a credentialed PATCH', async () => {
