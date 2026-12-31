@@ -1,6 +1,18 @@
 import type { Types } from 'mongoose';
 import { type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
-import { binding, clearCollections, collectionOf, makeUser, newId, publishPolicy, resetNonRootPolicies } from 'src/test/authorization-fixtures';
+import type { PageDocument } from 'src/models/page';
+import * as gateModel from 'src/models/pointer-operation-gate';
+import {
+  binding,
+  clearCollections,
+  collectionOf,
+  damageOnceUnderGate,
+  damageRegionPage,
+  makeUser,
+  newId,
+  publishPolicy,
+  resetNonRootPolicies,
+} from 'src/test/authorization-fixtures';
 import { armOff, armOn, confirmationOf, loadUser, planFor, randomTag, rawStub, readyPage, runHierarchyCommand } from 'src/test/hierarchy-fixtures';
 import { crowi } from 'src/test/setup';
 import * as adminOperations from './admin-operations';
@@ -10,6 +22,7 @@ import {
   buildRestorePreview,
   buildTrashPreview,
   checkMoveConfirmation,
+  type MoveCommand,
   type MovePlan,
   toMovePreview,
   verifyMovePreviewToken,
@@ -860,5 +873,100 @@ describe('move preview (M) — landings, trashed pages and the order of a rename
       }
       await armOff();
     }
+  });
+});
+
+describe('move preview (M) — a broken row the move would re-point is refused', () => {
+  let alice: { _id: Types.ObjectId };
+
+  beforeEach(async () => {
+    alice = await makeUser(crowi);
+    await armOn('model');
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await armOff();
+    await clearCollections('pages', 'authorizationoperations', 'pagehistoryoperations');
+    await resetNonRootPolicies();
+  });
+
+  const breakRow = (pageId: Types.ObjectId) => damageRegionPage(crowi, pageId, 'a row that cannot be read');
+  const gateHolder = async () => (await gateModel.readPointerOperationGate(crowi)).operationId;
+  const markedPages = () => collectionOf('pages').countDocuments({ accessPolicyTransition: { $ne: null } });
+
+  async function anchorAt(path: string): Promise<{ page: PageDocument; own: PolicySnapshotHead }> {
+    const page = await readyPage(path, alice, { head: await rootHead() });
+    const own = await publishPolicy(crowi, [binding('user', alice._id, 'manage')], { kind: 'page', anchorPageId: page._id });
+    await collectionOf('pages').updateOne({ _id: page._id }, { $set: { effectiveAccessPolicyId: own._id } });
+    return { page, own };
+  }
+
+  const move = (command: MoveCommand, pageId: Types.ObjectId, newPath: string | null) => ({
+    command,
+    actor: alice,
+    pageId,
+    oldPath: null,
+    newPath,
+    includeDescendants: false,
+    createRedirect: command === 'trash',
+    strategy: null,
+  });
+
+  /** Each way a move re-points a Page it does not move, with that Page. */
+  const CASES = {
+    'a rename that leaves the page behind': async (tag: string) => {
+      const { page, own } = await anchorAt(`/mb-${tag}/a`);
+      const touched = await readyPage(`/mb-${tag}/a/x`, alice, { head: own });
+      return { request: move('rename', page._id, `/mb-${tag}/b`), touched: touched._id };
+    },
+    'a trash that leaves the page behind': async (tag: string) => {
+      const { page, own } = await anchorAt(`/mb-${tag}/a`);
+      const touched = await readyPage(`/mb-${tag}/a/x`, alice, { head: own });
+      return { request: move('trash', page._id, null), touched: touched._id };
+    },
+    'a rename that takes the page in': async (tag: string) => {
+      const { page } = await anchorAt(`/mb-${tag}/a`);
+      const touched = await readyPage(`/mb-${tag}/b/x`, alice, { head: await rootHead() });
+      return { request: move('rename', page._id, `/mb-${tag}/b`), touched: touched._id };
+    },
+    'a restore that takes the page in': async (tag: string) => {
+      const { page } = await anchorAt(`/mb-${tag}/a`);
+      const trashed = await planFor(move('trash', page._id, null));
+      expect(await runHierarchyCommand({ ...move('trash', page._id, null), ...confirmationOf(trashed) })).toMatchObject({ kind: 'completed' });
+      const touched = await readyPage(`/mb-${tag}/a/x`, alice, { head: await rootHead() });
+      return { request: move('restore', page._id, null), touched: touched._id };
+    },
+  };
+
+  it.each(Object.keys(CASES) as (keyof typeof CASES)[])('refuses %s whose row cannot be read, in the preview and in the execute', async (which) => {
+    const { request, touched } = await CASES[which](randomTag());
+    const before = await planFor(request);
+    expect(before.pages.map((p) => String(p.pageId))).toContain(String(touched));
+    await breakRow(touched);
+    const operationsBefore = await collectionOf('authorizationoperations').countDocuments({});
+
+    expect(await plan(request)).toEqual({ ok: false, refusal: { status: 409, code: 'POLICY_UNUSABLE' } });
+    expect(await runHierarchyCommand({ ...request, ...confirmationOf(before) })).toMatchObject({
+      kind: 'refused',
+      refusal: { status: 409, code: 'POLICY_UNUSABLE' },
+    });
+    expect(await gateHolder()).toBeNull();
+    expect(await markedPages()).toBe(0);
+    expect(await collectionOf('authorizationoperations').countDocuments({})).toBe(operationsBefore);
+  });
+
+  it.each([
+    'a rename that leaves the page behind',
+    'a rename that takes the page in',
+  ] as const)('ends %s unapplied, with the gate free, when the row breaks after it was accepted', async (which) => {
+    const { request, touched } = await CASES[which](randomTag());
+    const before = await planFor(request);
+    const spy = damageOnceUnderGate(() => breakRow(touched));
+
+    expect(await runHierarchyCommand({ ...request, ...confirmationOf(before) })).toMatchObject({ kind: 'failed', code: 'policy-unusable' });
+    expect(spy).toHaveBeenCalled();
+    expect(await gateHolder()).toBeNull();
+    expect(await markedPages()).toBe(0);
   });
 });

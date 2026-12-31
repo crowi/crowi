@@ -14,6 +14,7 @@ import { decodeAuthorizationSweepCursor, encodeAuthorizationSweepCursor, runAdmi
 import { readPageAccessPolicyState, writePageAccessPolicyCommand } from './anchor-ops';
 import type { AuthorizationOperationResumer } from './authorization-operations';
 import * as operationsModule from './authorization-operations';
+import * as transitionModule from './page-transition';
 import { AUTHORIZATION_OPERATION_KINDS, AuthorizationSweepCursorError, type AuthorizationSweepCursorV1 } from './authorization-operations';
 import { CreationNotPublishedError } from './hierarchy-creation';
 import { registerPageAccessOperationResumers } from './operation-registration';
@@ -204,16 +205,7 @@ describe('admin sweep — creations, page policy operations and search work (AC-
     const root = await readPolicyByScope(crowi, { kind: 'root' });
     if (!root) throw new Error('no root');
     const anchor = await pageUnder(root, { path: '/sweep9p', creator: actor._id });
-    const busy = await pageUnder(root, { path: '/sweep9p/busy' });
-    await pages().updateOne(
-      { _id: busy },
-      {
-        $set: {
-          accessPolicyTransition: { operationId: newId(), kind: 'visibility', fence: 'x', sourceDigestInputs: { sourceGeneration: 0 } },
-          accessGeneration: 1,
-        },
-      },
-    );
+    jest.spyOn(transitionModule, 'setPageAccessTransitionsBatch').mockResolvedValueOnce({ kind: 'pending' });
     const pending = await writePageAccessPolicyCommand(crowi, {
       pageId: anchor,
       actorId: actor._id,
@@ -229,7 +221,6 @@ describe('admin sweep — creations, page policy operations and search work (AC-
     });
     expect(pending).toMatchObject({ outcome: 'pending' });
     const operationId = new Types.ObjectId((pending as { operationId: string }).operationId);
-    await pages().updateOne({ _id: busy }, { $set: { accessPolicyTransition: null, accessGeneration: 2 } });
     await expireLease(operations(), operationId);
 
     const swept = await runAdminAuthorizationSweep(crowi, dispatcher(), { creationCursor: { done: true }, searchWorkCursor: { done: true } });

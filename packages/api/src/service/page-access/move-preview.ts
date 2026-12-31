@@ -21,6 +21,7 @@ import {
   isTopPagePath,
   isWithinSegment,
   nestedAnchors,
+  type RegionMember,
   type ResolvedAnchor,
   readOwnAnchorPolicy,
   readVerifiedBindings,
@@ -530,8 +531,8 @@ async function checkLandingOccupants(
 async function scanPointerMembers(
   crowi: Crowi,
   input: { rootPath: string; rootPageId: Types.ObjectId | null; pointer: string; exclude: ReadonlySet<string>; excludeRoot: boolean },
-): Promise<Types.ObjectId[] | 'too-many'> {
-  const out: Types.ObjectId[] = [];
+): Promise<RegionMember[] | 'too-many'> {
+  const out: RegionMember[] = [];
   let after: Types.ObjectId | null = null;
   for (;;) {
     const batch = await scanRegion(crowi, { rootPath: input.rootPath, rootPageId: input.rootPageId, excludeNestedAnchors: true, after });
@@ -540,7 +541,7 @@ async function scanPointerMembers(
       const hex = objectIdHex(member._id);
       if (input.exclude.has(hex)) continue;
       if (input.excludeRoot && input.rootPageId && member._id.equals(input.rootPageId)) continue;
-      if (member.effectiveAccessPolicyId && objectIdHex(member.effectiveAccessPolicyId) === input.pointer) out.push(member._id);
+      if (member.effectiveAccessPolicyId && objectIdHex(member.effectiveAccessPolicyId) === input.pointer) out.push(member);
       if (out.length > MAX_TARGETS) return 'too-many';
     }
     if (!batch.next) return out;
@@ -1157,35 +1158,38 @@ async function buildModelPlan(
     if (refusal) return refuse(refusal);
   }
   if (rule.remainderFrom && root) {
-    const ids = await scanPointerMembers(crowi, {
+    const members = await scanPointerMembers(crowi, {
       rootPath: rootFrom,
       rootPageId: root.page._id,
       pointer: rule.remainderFrom,
       exclude: moverHex,
       excludeRoot: true,
     });
-    if (ids === 'too-many') return badRequest('PAGE_RENAME_TREE_FAILED', 'Too many pages to move at once.', []);
-    for (const id of ids) {
-      const evidence = await readEvidence(crowi, id);
-      if (!evidence || evidence === 'malformed') continue;
-      if (!isRemainderOf(evidence.path, rule.remainderFrom, { rootFrom, rule })) continue;
+    if (members === 'too-many') return badRequest('PAGE_RENAME_TREE_FAILED', 'Too many pages to move at once.', []);
+    for (const member of members) {
+      // Judged by the scanned path: a row that cannot be read still has to be refused here, before it is marked.
+      if (!isRemainderOf(member.path, rule.remainderFrom, { rootFrom, rule })) continue;
+      const evidence = await readEvidence(crowi, member._id);
+      if (evidence === 'malformed') return refuse({ status: 409, code: 'POLICY_UNUSABLE' });
+      if (!evidence) continue;
       if (evidence.accessPolicyTransition || evidence.historyTransition) return refuse({ status: 409, code: 'PAGE_TRANSITION_IN_PROGRESS' });
       evidenceOf.set(objectIdHex(evidence.pageId), evidence);
       pages.push(planPage(evidence, evidence.path, 'remainder', null));
     }
   }
   if (rule.absorptionFrom && destinationPath !== null) {
-    const ids = await scanPointerMembers(crowi, {
+    const members = await scanPointerMembers(crowi, {
       rootPath: destinationPath,
       rootPageId: null,
       pointer: rule.absorptionFrom,
       exclude: moverHex,
       excludeRoot: false,
     });
-    if (ids === 'too-many') return badRequest('PAGE_RENAME_TREE_FAILED', 'Too many pages to move at once.', []);
-    for (const id of ids) {
-      const evidence = await readEvidence(crowi, id);
-      if (!evidence || evidence === 'malformed') continue;
+    if (members === 'too-many') return badRequest('PAGE_RENAME_TREE_FAILED', 'Too many pages to move at once.', []);
+    for (const member of members) {
+      const evidence = await readEvidence(crowi, member._id);
+      if (evidence === 'malformed') return refuse({ status: 409, code: 'POLICY_UNUSABLE' });
+      if (!evidence) continue;
       if (evidence.accessPolicyTransition || evidence.historyTransition) return refuse({ status: 409, code: 'PAGE_TRANSITION_IN_PROGRESS' });
       evidenceOf.set(objectIdHex(evidence.pageId), evidence);
       pages.push(planPage(evidence, evidence.path, 'absorption', null));

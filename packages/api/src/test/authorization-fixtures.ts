@@ -10,7 +10,9 @@ import { canonicalizeBindings, type LowercaseObjectIdHex } from 'src/models/page
 import type { PolicyScopeInput, PolicySnapshotHead } from 'src/models/page-access-policy';
 import { insertHeadedPolicy } from 'src/models/page-access-policy';
 import type { UserDocument } from 'src/models/user';
+import * as gateModel from 'src/models/pointer-operation-gate';
 import { acquirePointerOperationGate, releasePointerOperationGate } from 'src/models/pointer-operation-gate';
+import { setPageAccessTransition } from 'src/service/page-access/page-transition';
 import { createSnapshot, type UnvalidatedBinding, validatePageAccessBindings } from 'src/service/page-access/policy-bindings';
 import { Fixture } from './setup';
 
@@ -390,4 +392,27 @@ export async function withPointerGateHeld<T>(crowi: Crowi, fn: () => Promise<T>)
   } finally {
     await releasePointerOperationGate(crowi, { operationId: holder, epoch: held.epoch });
   }
+}
+
+/** The ways a Page below an anchor can be one a pointer operation is unable to mark, and that nothing finishes. */
+export const REGION_DAMAGE = ['a page without a pointer', 'a row that cannot be read', 'a marker whose operation is gone'] as const;
+
+export async function damageRegionPage(crowi: Crowi, pageId: Types.ObjectId, damage: (typeof REGION_DAMAGE)[number]): Promise<void> {
+  if (damage === 'a marker whose operation is gone') {
+    const set = await setPageAccessTransition(crowi, { operationId: newId(), kind: 'pointer', targetDigest: 'a'.repeat(64), pageId });
+    if (set.kind !== 'set') throw new Error(`fixture marker not set: ${set.kind}`);
+    return;
+  }
+  const fields = damage === 'a page without a pointer' ? { effectiveAccessPolicyId: null } : { accessGeneration: 'broken' };
+  await collectionOf('pages').updateOne({ _id: pageId }, { $set: fields });
+}
+
+/** Run `damage` after the next operation took the pointer gate, before it marks anything. */
+export function damageOnceUnderGate(damage: () => Promise<unknown>): jest.SpyInstance {
+  const acquire = gateModel.acquirePointerOperationGate;
+  return jest.spyOn(gateModel, 'acquirePointerOperationGate').mockImplementationOnce(async (...args) => {
+    const acquired = await acquire(...args);
+    await damage();
+    return acquired;
+  });
 }

@@ -619,8 +619,9 @@ describe('existing user pages are brought up to "the owner always manages"', () 
   }
 
   it.each([
-    { blocker: 'a history move nobody finishes' as const, failure: 'region-busy' },
-    { blocker: 'a marker whose operation is gone' as const, failure: 'region-busy' },
+    { blocker: 'a history move nobody finishes' as const, failure: 'region-unusable' },
+    { blocker: 'a marker whose operation is gone' as const, failure: 'region-unusable' },
+    { blocker: 'a history move still running' as const, failure: 'region-busy' },
     { blocker: 'no pointer' as const, failure: 'region-unusable' },
     { blocker: 'a row that cannot be read' as const, failure: 'region-unusable' },
   ])('gives back its markers and the gate when $blocker slips in after the check', async ({ blocker, failure }) => {
@@ -665,7 +666,13 @@ describe('existing user pages are brought up to "the owner always manages"', () 
       await heal();
       expect(await installs()).toHaveLength(attempt);
     }
+    const began = jest.spyOn(operationsModule, 'beginAuthorizationOperation');
     expect(await pass()).toMatchObject({ done: 1, pending: 0 });
+    // Every identity the call walks over asks for a policy revision of its own.
+    const revisions = began.mock.calls.map(([, input]) => (input.intent as { policy: { policyRevision: string } }).policy.policyRevision);
+    expect(revisions).toHaveLength(13);
+    expect(new Set(revisions).size).toBe(13);
+    began.mockRestore();
     expect(await installs()).toHaveLength(13);
     expect((await headOf(home)).headPrincipals).toContain('followsDefault');
   });

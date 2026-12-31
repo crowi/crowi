@@ -1,4 +1,4 @@
-import type { RecoveryRepairCommand } from '@crowi/api-contract';
+import { type RecoveryRepairCommand, RecoveryReportSchema } from '@crowi/api-contract';
 import { Types } from 'mongoose';
 import { readAuthorizationAuditEventByOperationId } from 'src/models/authorization-audit-event';
 import { readAuthorizationOperationPrimary, terminalize } from 'src/models/authorization-operation';
@@ -29,6 +29,7 @@ import { createAdminAuthorizationDispatcher, runMembershipChange, runRoleWrite }
 import { writePageAccessPolicyCommand } from './anchor-ops';
 import * as operationsModule from './authorization-operations';
 import { type AuthorizationOperationPorts, PortNotRegisteredError } from './authorization-operations';
+import * as transitionModule from './page-transition';
 import { setPageAccessTransition } from './page-transition';
 import { validatePageAccessBindings } from './policy-bindings';
 import { buildRecoveryReport } from './recovery-inventory';
@@ -1309,5 +1310,118 @@ describe('recovery repair protocol', () => {
       const present = await collectionOf('rolememberships').find({ userId: user._id, present: true }).toArray();
       expect(present.map((row) => hexOf(row.roleId as Types.ObjectId))).toEqual([hexOf(role)]);
     });
+  });
+});
+
+describe('a Page a change gave up on is found from the Page itself (AC-37)', () => {
+  const setUp = async () => {
+    await enableArmsForTest('page-marker-producers');
+    setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+  };
+  const listing = async () => {
+    const report = await buildRecoveryReport(crowi);
+    expect(() => RecoveryReportSchema.parse(report)).not.toThrow();
+    return report.categories;
+  };
+  const withoutPointer = async (path: string, extra: Record<string, unknown> = {}) => {
+    const pageId = await pageUnder(await rootHead(), { path });
+    await pages().updateOne({ _id: pageId }, { $set: { effectiveAccessPolicyId: null, ...extra } });
+    return pageId;
+  };
+
+  it('lists a page without a pointer and a broken row, with no operation stuck on them', async () => {
+    await setUp();
+    const open = await withoutPointer('/ac37/open', { grant: 1 });
+    const restricted = await withoutPointer('/ac37/restricted', { grant: 4 });
+    const broken = await pageUnder(await rootHead(), { path: '/ac37/broken' });
+    await pages().updateOne({ _id: broken }, { $set: { accessGeneration: 'broken' as never } });
+    for (const [path, extra] of [
+      ['/trash/ac37', { status: 'deleted' }],
+      ['/ac37/stub', { redirectTo: '/ac37/open' }],
+      ['/ac37/preparing', { creationReceipt: { state: 'prepared' } }],
+      ['/ac37/cancelled', { creationReceipt: { state: 'cancelled' } }],
+    ] as const) {
+      await withoutPointer(path, extra);
+    }
+
+    const categories = await listing();
+    expect(categories['dangling-pointer'].items.map((item) => [item.pageId, item.policyId, item.repairActions])).toEqual([
+      [hexOf(open), null, [{ kind: 'repoint-page', mode: 'maintenance', available: true }]],
+      [hexOf(restricted), null, [{ kind: 'repoint-page', mode: 'maintenance', available: false, code: 'REPAIR_EVIDENCE_UNPROVEN' }]],
+    ]);
+    expect(categories['malformed-marker-evidence'].items).toEqual([expect.objectContaining({ pageId: hexOf(broken), code: 'RESTORE_METADATA_REQUIRED' })]);
+  });
+
+  it('lists no page without a pointer under legacy authority', async () => {
+    await withoutPointer('/ac37/legacy', { grant: 1 });
+    expect((await listing())['dangling-pointer'].total).toBe(0);
+  });
+
+  it('leaves an operation a repair holds to that repair: a page it cannot mark keeps the operation and the gate', async () => {
+    await setUp();
+    const root = await rootHead();
+    const anchor = await pageUnder(root, { path: '/ac38', creator: admin._id, revision: newId() });
+    const child = await pageUnder(root, { path: '/ac38/child', revision: newId() });
+    const key = nextKey();
+    jest.spyOn(transitionModule, 'setPageAccessTransitionsBatch').mockResolvedValueOnce({ kind: 'pending' });
+    const started = await writePageAccessPolicyCommand(crowi, {
+      pageId: anchor,
+      actorId: admin._id,
+      idempotencyKey: key,
+      dispatcher: dispatcherOf(),
+      source: 'web',
+      action: {
+        kind: 'put',
+        bindings: [binding('user', admin._id, 'manage')],
+        expectedRevision: null,
+        expectedInheritedSource: { policyId: hexOf(root._id), headRevision: root.headRevision as string },
+      },
+    });
+    expect(started).toMatchObject({ outcome: 'pending' });
+    const held = (await operations().findOne({ idempotencyKey: key }))!;
+    await expireLease(operations(), held._id);
+    await pages().updateOne({ _id: child }, { $set: { effectiveAccessPolicyId: null } });
+
+    await apply({ kind: 'resume-operation', operationId: hexOf(held._id) }, admin._id);
+
+    expect(await operations().findOne({ _id: held._id })).toMatchObject({ state: 'pending', progress: { recoveryCode: 'region-pointer-missing' } });
+    expect(String((await gates().findOne({}))?.operationId)).toBe(hexOf(held._id));
+  });
+
+  it('repairs the listed page with repoint-page, after which the permission change goes through', async () => {
+    await setUp();
+    const root = await rootHead();
+    const anchor = await pageUnder(root, { path: '/ac37b', creator: admin._id, revision: newId() });
+    const child = await withoutPointer('/ac37b/child', { grant: 1 });
+    const send = (extra: Record<string, unknown> = {}) =>
+      writePageAccessPolicyCommand(crowi, {
+        pageId: anchor,
+        actorId: admin._id,
+        idempotencyKey: nextKey(),
+        dispatcher: dispatcherOf(),
+        source: 'web',
+        action: {
+          kind: 'put',
+          bindings: [binding('user', admin._id, 'manage')],
+          expectedRevision: null,
+          expectedInheritedSource: { policyId: hexOf(root._id), headRevision: root.headRevision as string },
+          ...extra,
+        },
+      });
+    // The pointerless child cannot be counted, so the link claim warning is confirmed first.
+    const put = async () => {
+      const first = await send();
+      if (first.outcome !== 'link-claim-confirmation-required') return first;
+      return send({ confirmDestructive: true, confirmationDigest: first.details.digest, confirmationReason: 'link-claims-retired' });
+    };
+    expect(await put()).toMatchObject({ outcome: 'failed', code: 'region-unusable' });
+
+    const [item] = (await listing())['dangling-pointer'].items;
+    expect(item.pageId).toBe(hexOf(child));
+    expect(resultOf(await apply({ kind: 'repoint-page', pageId: item.pageId, targetPolicyId: hexOf(root._id) }, admin._id))).toMatchObject({
+      outcome: 'repaired',
+    });
+    expect((await listing())['dangling-pointer'].total).toBe(0);
+    expect(await put()).toMatchObject({ outcome: 'applied' });
   });
 });

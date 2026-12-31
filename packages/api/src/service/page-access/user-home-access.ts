@@ -255,6 +255,18 @@ async function codeOfHistoryTransition(crowi: Crowi, operationId: string): Promi
 }
 
 /**
+ * What the marker or history move a Page carries means for an operation that has to mark it: `gate-busy` when it
+ * finishes by itself, `unusable` when it does not, `null` when the Page carries neither.
+ */
+export async function transitionBlockerOf(
+  crowi: Crowi,
+  evidence: Pick<PageVersionEvidence, 'accessPolicyTransition' | 'historyTransition'>,
+): Promise<'gate-busy' | 'unusable' | null> {
+  if (evidence.accessPolicyTransition) return codeOfMarker(crowi, evidence.accessPolicyTransition.operationId);
+  return evidence.historyTransition ? codeOfHistoryTransition(crowi, evidence.historyTransition.operationId) : null;
+}
+
+/**
  * Why the region of a user page cannot be marked now, or `null`. Asked before an install exists, so that one blocked
  * from the start never takes the gate. A prepared creation is a member the install fences, not a reason.
  */
@@ -277,11 +289,8 @@ async function findRegionBlocker(crowi: Crowi, path: string, rootPageId: Types.O
     for (const entry of entries.values()) {
       if (entry.kind === 'malformed') return 'unusable';
       if (entry.kind === 'missing' || entry.evidence.redirectTo !== null) continue;
-      const { effectiveAccessPolicyId, accessPolicyTransition, historyTransition } = entry.evidence;
-      if (!effectiveAccessPolicyId) return 'unusable';
-      let code: 'gate-busy' | 'unusable' | null = null;
-      if (accessPolicyTransition) code = await codeOfMarker(crowi, accessPolicyTransition.operationId);
-      else if (historyTransition) code = await codeOfHistoryTransition(crowi, historyTransition.operationId);
+      if (!entry.evidence.effectiveAccessPolicyId) return 'unusable';
+      const code = await transitionBlockerOf(crowi, entry.evidence);
       if (code === 'unusable') return code;
       busy ||= code !== null;
     }
@@ -311,57 +320,61 @@ async function installHomePolicy(crowi: Crowi, page: PageVersionEvidence, ownerI
 
   const retained = await readPolicyByScope(crowi, { kind: 'page', anchorPageId: page.pageId });
   const policyId = retained?._id ?? new Types.ObjectId();
-  const policyRevision = objectIdHex(new Types.ObjectId()) as LowercaseObjectIdHex;
   const mode = 'install';
   const sourceState = [objectIdHex(page.pageId), source.headRevision, page.accessGeneration];
-  const request = (identity: string): Parameters<typeof beginAuthorizationOperation>[1] => ({
-    kind: 'page-transition',
-    actorKey: ownerHex,
-    command: USER_HOME_COMMAND,
-    idempotencyKey: identity,
-    requestFingerprint: identity,
-    intent: {
-      version: 1,
-      mode,
-      transition: {
-        kind: 'pointer',
-        targetDigest: pointerTargetDigest({ mode, anchorPageId: page.pageId, anchorPath: page.path, targetPolicyId: policyId }),
-        region: { kind: 'path-prefix', prefix: page.path },
-      },
-      pointer: {
-        anchorPageId: objectIdHex(page.pageId),
-        anchorPath: page.path,
-        targetPolicyId: objectIdHex(policyId),
-        targetHeadRevision: policyRevision,
-        newPolicy: !retained,
-        expected: {
-          anchorPolicyId: null,
-          anchorHeadRevision: null,
-          inheritedPolicyId: objectIdHex(source._id),
-          inheritedHeadRevision: source.headRevision,
-          ...(root ? { defaultPolicyId: objectIdHex(root._id), defaultHeadRevision: root.headRevision } : {}),
+  // Each identity names its own operation, so each gets its own policy revision: the snapshot of a revision belongs to
+  // the operation that wrote it.
+  const request = (identity: string): Parameters<typeof beginAuthorizationOperation>[1] => {
+    const policyRevision = objectIdHex(new Types.ObjectId()) as LowercaseObjectIdHex;
+    return {
+      kind: 'page-transition',
+      actorKey: ownerHex,
+      command: USER_HOME_COMMAND,
+      idempotencyKey: identity,
+      requestFingerprint: identity,
+      intent: {
+        version: 1,
+        mode,
+        transition: {
+          kind: 'pointer',
+          targetDigest: pointerTargetDigest({ mode, anchorPageId: page.pageId, anchorPath: page.path, targetPolicyId: policyId }),
+          region: { kind: 'path-prefix', prefix: page.path },
         },
-        removalDigest: null,
-        actorId: ownerHex,
-        source: 'system',
-        historyAction: 'install',
-        linkClaimRetirement: null,
-        authorization: USER_HOME_AUTHORIZATION,
+        pointer: {
+          anchorPageId: objectIdHex(page.pageId),
+          anchorPath: page.path,
+          targetPolicyId: objectIdHex(policyId),
+          targetHeadRevision: policyRevision,
+          newPolicy: !retained,
+          expected: {
+            anchorPolicyId: null,
+            anchorHeadRevision: null,
+            inheritedPolicyId: objectIdHex(source._id),
+            inheritedHeadRevision: source.headRevision,
+            ...(root ? { defaultPolicyId: objectIdHex(root._id), defaultHeadRevision: root.headRevision } : {}),
+          },
+          removalDigest: null,
+          actorId: ownerHex,
+          source: 'system',
+          historyAction: 'install',
+          linkClaimRetirement: null,
+          authorization: USER_HOME_AUTHORIZATION,
+        },
+        policy: {
+          policyId: objectIdHex(policyId),
+          policyRevision,
+          expectedHeadRevision: retained?.headRevision ?? null,
+          ownerId: ownerHex,
+          ...(root ? { followsDefault: true } : {}),
+        },
+        bindings,
+        confirmation: { destructive: false },
+        audit: null,
+        invalidation: { kind: 'policy', policyId: objectIdHex(policyId) },
       },
-      policy: {
-        policyId: objectIdHex(policyId),
-        policyRevision,
-        expectedHeadRevision: retained?.headRevision ?? null,
-        ownerId: ownerHex,
-        ...(root ? { followsDefault: true } : {}),
-      },
-      bindings,
-      confirmation: { destructive: false },
-      audit: null,
-      invalidation: { kind: 'policy', policyId: objectIdHex(policyId) },
-    },
-    owner: newOwner(),
-  });
+      owner: newOwner(),
+    };
+  };
 
   let identity = sha256Hex(JSON.stringify(sourceState));
   let begun = await beginAuthorizationOperation(crowi, request(identity));
