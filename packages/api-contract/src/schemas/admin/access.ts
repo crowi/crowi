@@ -343,7 +343,8 @@ const category = <T extends z.ZodRawShape>(shape: T) =>
  */
 export const RecoveryReportSchema = z.object({
   categories: z.object({
-    'dangling-pointer': category({ pageId: ObjectIdHexSchema, policyId: ObjectIdHexSchema }),
+    // `policyId` is null for a page that holds no pointer at all.
+    'dangling-pointer': category({ pageId: ObjectIdHexSchema, policyId: ObjectIdHexSchema.nullable() }),
     'head-without-rows': category({ policyId: ObjectIdHexSchema, anchorPageId: ObjectIdHexSchema.nullable(), headRevision: ObjectIdHexSchema }),
     'manager-less': category({ policyId: ObjectIdHexSchema, anchorPageId: ObjectIdHexSchema.nullable(), headRevision: ObjectIdHexSchema }),
     'stale-marker': category({ pageId: ObjectIdHexSchema, operationId: ObjectIdHexSchema, code: z.string() }),
