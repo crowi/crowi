@@ -1,8 +1,11 @@
 import type { RecoveryRepairCommand } from '@crowi/api-contract';
 import { Types } from 'mongoose';
+import { AuthorizationModelValidationError } from 'src/models/authorization-model-support';
+import * as operationModel from 'src/models/authorization-operation';
 import { beginAuthorizationOperationRow, claimOperationForRepair, readAuthorizationOperationPrimary } from 'src/models/authorization-operation';
-import { type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
 import { canonicalizeBindings } from 'src/models/page-access-canonical';
+import { type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
+import * as gateModule from 'src/models/pointer-operation-gate';
 import { loadRawPageVersionEvidence, setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import * as eventCommandModule from 'src/service/page-history/page-event-command';
 import {
@@ -23,6 +26,7 @@ import { createAdminAuthorizationDispatcher } from './admin-operations';
 import { readPageAccessPolicyState, writePageAccessPolicyCommand } from './anchor-ops';
 import * as anchorResolverModule from './anchor-resolver';
 import type { AuthorizationOperationPorts } from './authorization-operations';
+import * as operationsModule from './authorization-operations';
 import * as transitionModule from './page-transition';
 import { computeFence, setPageAccessTransition } from './page-transition';
 import { previewRecoveryRepair } from './recovery-repair';
@@ -652,6 +656,148 @@ describe('recovery page repair', () => {
       const operationId = await orphanMark(pageId);
       await pages().updateOne({ _id: pageId }, { $unset: { 'accessPolicyTransition.fence': '' } });
       expect(await accessOf(adoptOf(pageId, operationId, above._id))).toEqual({ own: 'may-widen', inherited: 'may-widen' });
+    });
+
+    const resume = async (key: string) => {
+      const repair = await operations().findOne({ kind: 'recovery-repair', idempotencyKey: key });
+      if (!repair) throw new Error('setup: no repair');
+      for (const row of await operations().find({ state: 'pending' }).toArray()) await expireLease(operations(), row._id);
+      return resultOf(await resumeMaintenanceRecoveryRepair(crowi, { actorId: admin._id, dispatcher: dispatcher() }, repair._id, capability()));
+    };
+    const gateHolder = async () => (await gates().findOne({}))?.operationId ?? null;
+    /** Stop an adoption where 2.0.10 did: the gate is taken and writing the receipt throws. */
+    const stopAtReceipt = (error: Error) => {
+      const real = operationsModule.advanceOperationProgress;
+      let thrown = false;
+      jest.spyOn(operationsModule, 'advanceOperationProgress').mockImplementation(async (handle, patch) => {
+        if (thrown || !('adopt' in patch)) return real(handle, patch);
+        thrown = true;
+        throw error;
+      });
+    };
+    /** A Page whose own narrow policy an adoption restores without acknowledgement, until the one above cannot be compared. */
+    async function adoptable(fields: Record<string, unknown> = {}) {
+      const [alice, bob] = await users(2);
+      const set = await hierarchy([bind(alice), bind(bob)], [bind(alice)], fields);
+      await unsetPointer(set.pageId);
+      return set;
+    }
+    const spoil = (policyId: Types.ObjectId) => collectionOf('pageaccessgrants').deleteMany({ policyId });
+
+    it.each([0, 1, 3])('adopts a marker on a Page whose grantedUsers array holds %i entries', async (count) => {
+      const { pageId, ownHead } = await adoptable({ grantedUsers: Array.from({ length: count }, () => newId()) });
+      const operationId = await orphanMark(pageId);
+      expect(resultOf(await applyUnacknowledged(adoptOf(pageId, operationId, ownHead._id)))).toMatchObject({ outcome: 'repaired' });
+      expect(await pages().findOne({ _id: pageId })).toMatchObject({ effectiveAccessPolicyId: ownHead._id, accessPolicyTransition: null });
+      expect(await gateHolder()).toBeNull();
+    });
+
+    it('takes no gate when the receipt of an adoption could not be stored', async () => {
+      const { pageId, ownHead } = await adoptable({ grantedUsers: Array.from({ length: 4097 }, () => newId()) });
+      const operationId = await orphanMark(pageId);
+      const acquire = jest.spyOn(gateModule, 'acquirePointerOperationGate');
+      expect(resultOf(await applyUnacknowledged(adoptOf(pageId, operationId, ownHead._id)))).toMatchObject({ outcome: 'failed', partial: false });
+      expect(acquire).not.toHaveBeenCalled();
+    });
+
+    it('gives the gate back when the receipt is refused after it was taken', async () => {
+      const { pageId, ownHead } = await adoptable();
+      const operationId = await orphanMark(pageId);
+      stopAtReceipt(new AuthorizationModelValidationError('authorization-operation', 'envelope-depth'));
+      expect(resultOf(await applyUnacknowledged(adoptOf(pageId, operationId, ownHead._id)))).toMatchObject({ outcome: 'failed', partial: false });
+      expect(await gateHolder()).toBeNull();
+    });
+
+    it.each(['resume', 'the same key'])('finishes an adoption that stopped holding the gate with no receipt, by %s, and frees the gate', async (how) => {
+      const { pageId, ownHead } = await adoptable({ grantedUsers: [newId()] });
+      const command = adoptOf(pageId, await orphanMark(pageId), ownHead._id);
+      const { request } = await requestFor(command);
+      const key = nextKey();
+      const run = () => runMaintenanceRecoveryRepair(crowi, { actorId: admin._id, idempotencyKey: key, dispatcher: dispatcher() }, request, capability());
+      stopAtReceipt(new Error('stopped'));
+      await expect(run()).rejects.toThrow('stopped');
+      expect(await gateHolder()).not.toBeNull();
+      // 2.0.10 fixed no access.
+      await operations().updateOne({ idempotencyKey: key }, { $unset: { 'intent.repair.expected.access': '' } });
+      for (const row of await operations().find({ state: 'pending' }).toArray()) await expireLease(operations(), row._id);
+      expect(how === 'resume' ? await resume(key) : resultOf(await run())).toMatchObject({ outcome: 'repaired' });
+      expect(await gateHolder()).toBeNull();
+    });
+
+    it('frees the gate its repair holds when the stored receipt does not name it', async () => {
+      const { pageId, ownHead } = await adoptable();
+      const operationId = await orphanMark(pageId);
+      const real = operationsModule.advanceOperationProgress;
+      jest.spyOn(operationsModule, 'advanceOperationProgress').mockImplementation((handle, patch) => {
+        const { adoptGate: _dropped, ...rest } = patch as Record<string, unknown>;
+        return real(handle, rest);
+      });
+      expect(resultOf(await applyUnacknowledged(adoptOf(pageId, operationId, ownHead._id)))).toMatchObject({ outcome: 'repaired' });
+      expect(await gateHolder()).toBeNull();
+    });
+
+    it('finishes an adoption that stopped right after releasing its marker, and frees the gate', async () => {
+      const { pageId, ownHead } = await adoptable();
+      const { request } = await requestFor(adoptOf(pageId, await orphanMark(pageId), ownHead._id));
+      const key = nextKey();
+      const real = operationsModule.advanceOperationProgress;
+      jest.spyOn(operationsModule, 'advanceOperationProgress').mockImplementation(async (handle, patch) => {
+        if ((patch.adoptSteps as Record<string, unknown> | undefined)?.cleared === true) throw new Error('stopped');
+        return real(handle, patch);
+      });
+      await expect(
+        runMaintenanceRecoveryRepair(crowi, { actorId: admin._id, idempotencyKey: key, dispatcher: dispatcher() }, request, capability()),
+      ).rejects.toThrow('stopped');
+      jest.restoreAllMocks();
+      expect(await resume(key)).toMatchObject({ outcome: 'repaired' });
+      expect(await gateHolder()).toBeNull();
+    });
+
+    it.each([
+      'before',
+      'after',
+    ] as const)('judges a confirmed not-wider adoption again on resume, and leaves a waiting owner flagged when stopped %s claiming it', async (stage) => {
+      const { pageId, above, ownHead } = await adoptable();
+      const owner = await pendingLifecycle([pageId]);
+      const command = adoptOf(pageId, owner, ownHead._id);
+      const { request } = await requestFor(command);
+      const key = nextKey();
+      if (stage === 'before') jest.spyOn(operationModel, 'claimOperationForRepair').mockRejectedValueOnce(new Error('stopped'));
+      else stopAtReceipt(new Error('stopped'));
+      await expect(
+        runMaintenanceRecoveryRepair(crowi, { actorId: admin._id, idempotencyKey: key, dispatcher: dispatcher() }, request, capability()),
+      ).rejects.toThrow('stopped');
+      jest.restoreAllMocks();
+      await spoil(above._id);
+      const before = await pages().findOne({ _id: pageId });
+      expect(await resume(key)).toMatchObject({ outcome: 'failed', partial: false });
+      expect(await pages().findOne({ _id: pageId })).toEqual(before);
+      expect(await gateHolder()).toBeNull();
+      expect((await operations().findOne({ _id: owner }))?.progress).toMatchObject({ recovery: 'required', recoveryCode: 'marker-source-mismatch' });
+      for (const row of await operations().find({ state: 'pending' }).toArray()) await expireLease(operations(), row._id);
+      expect(await previewRecoveryRepair(crowi, command)).toMatchObject({ executable: true, code: 'REPAIR_ACCESS_MAY_WIDEN' });
+    });
+
+    it('judges a confirmed not-wider re-point again on resume', async () => {
+      const { pageId, above, ownHead } = await adoptable();
+      const { request } = await requestFor(repointOf(pageId, ownHead._id));
+      const key = nextKey();
+      jest.spyOn(pageModule, 'repointSinglePage').mockRejectedValueOnce(new Error('stopped'));
+      await expect(
+        runMaintenanceRecoveryRepair(crowi, { actorId: admin._id, idempotencyKey: key, dispatcher: dispatcher() }, request, capability()),
+      ).rejects.toThrow('stopped');
+      jest.restoreAllMocks();
+      await spoil(above._id);
+      const before = await pages().findOne({ _id: pageId });
+      expect(await resume(key)).toMatchObject({ outcome: 'failed', partial: false });
+      expect(await pages().findOne({ _id: pageId })).toEqual(before);
+    });
+
+    it('does not count the portal twin of a Page among the Pages below it', async () => {
+      const { pageId, path, ownHead } = await adoptable();
+      await pageUnder(ownHead, { path: `${path}/` });
+      await pageUnder(ownHead, { path: `${path}/child` });
+      expect((await previewRecoveryRepair(crowi, repointOf(pageId, ownHead._id))).evidence).toMatchObject({ pagesFollowingOwn: 1 });
     });
 
     it('refuses a restricted legacy Page with no pointer and no policy of its own, and takes a public one without acknowledgement', async () => {

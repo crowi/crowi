@@ -11,7 +11,14 @@ import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { nullOrValue } from 'src/models/access-components';
 import { type AuthorizationAuditKind, appendAuthorizationAuditEvent, readAuthorizationAuditEventByOperationId } from 'src/models/authorization-audit-event';
-import { canonicalJson, isObjectId, isRecord, SnapshotIntegrityError, sha256Hex } from 'src/models/authorization-model-support';
+import {
+  AuthorizationModelValidationError,
+  canonicalJson,
+  isObjectId,
+  isRecord,
+  SnapshotIntegrityError,
+  sha256Hex,
+} from 'src/models/authorization-model-support';
 import {
   type AuthorizationOperationDocument,
   claimOperationForRepair,
@@ -26,6 +33,7 @@ import {
   readRepairCorrelation,
   renewLease,
   terminalize,
+  validateEnvelopeField,
 } from 'src/models/authorization-operation';
 import { isLowercaseObjectIdHex, type LowercaseObjectIdHex, objectIdHex } from 'src/models/page-access-canonical';
 import { readCurrentPolicy } from 'src/models/page-access-policy';
@@ -35,8 +43,8 @@ import { reconcileActorRelations } from 'src/models/user-authorization-state';
 import { loadRawPageVersionEvidence, type PageVersionEvidence, readRequestAuthority } from 'src/service/page-authorization-evaluator';
 import { indexPageInSearchByIdStrict } from 'src/util/page-search-index';
 import { getActivationSnapshot } from './activation-snapshot';
-import { resolveRepairTarget } from './anchor-resolver';
 import { recordRecoveryPolicyHistory } from './anchor-ops';
+import { resolveRepairTarget } from './anchor-resolver';
 import type { AuthorizationOperationPorts, DurableIntentEvidence, DurableIntentEvidenceInspector } from './authorization-operation-types';
 import {
   type AuthorizationOperationDispatcher,
@@ -90,11 +98,11 @@ import {
   isCreationMarker,
   isLiveRealPage,
   judgeRepairTargets,
+  REPAIR_CHILD_COMMAND,
   type RepairTarget,
   readPointerHealth,
   readRecoveryPageMetadata,
   readRepairEvidence,
-  REPAIR_CHILD_COMMAND,
   repairDivergedPageUnderAccessTransition,
   repointChildKey,
   repointSinglePage,
@@ -1297,8 +1305,8 @@ async function repointPage(
     if (child && child.state !== 'pending') return settleRepointChild(child);
   }
   if (typeof fixed.path !== 'string' || fixed.observedPointer === undefined) return settled({ outcome: 'failed', partial: false });
-  // A repair stored without its access was confirmed before the widening was judged: judged again before its child begins.
-  const unjudged = expected.access === undefined && !(await hasRepointChild(crowi, repair));
+  // An access confirmed without the acknowledgement is judged again before the child begins.
+  const unjudged = expected.access !== 'may-widen' && !(await hasRepointChild(crowi, repair));
   if (unjudged && !(await mayApplyUnacknowledged(crowi, id(fixed.pageId), id(fixed.targetPolicyId)))) return settled({ outcome: 'failed', partial: false });
   const context = repairContextOf(repair, deps);
   const outcome = await repointSinglePage(crowi, {
@@ -1548,7 +1556,11 @@ type AdoptReceipt = {
 };
 
 const readAdoptReceipt = (progress: RecoveryRepairProgress): AdoptReceipt | null => {
-  const raw = progress.adopt;
+  const stored = progress.adopt;
+  if (!isRecord(stored)) return null;
+  // The sealed source sits beside the receipt: inside it, a Page's `grantedUsers` array is deeper than the envelope takes.
+  // A receipt that holds its own source is one written before that.
+  const raw: Record<string, unknown> = { ...stored, source: progress.adoptSource ?? stored.source };
   if (!isRecord(raw) || !isLowercaseObjectIdHex(raw.pageId) || !isLowercaseObjectIdHex(raw.oldOperationId) || typeof raw.observedGeneration !== 'number')
     return null;
   if (!isRecord(raw.final) || !isRecord(raw.source)) return null;
@@ -1595,6 +1607,28 @@ async function adoptMarker(
   const owner = await readAuthorizationOperationPrimary(crowi, oldId);
   const ownerPending = !!owner && owner.state === 'pending';
   if (owner?.kind === 'recovery-repair') return stopped(false);
+  const ownerRecoveryCode = owner && readOperationProgress(owner).recovery === 'required' ? readOperationProgress(owner).recoveryCode : undefined;
+
+  // Nothing is written before the receipt, so a stop there gives back what this repair took: the gate, and the waiting
+  // flag its claim removed from the old owner.
+  const abandon = async (): Promise<RepairDomainOutcome> => {
+    const held = await readAuthorizationOperationPrimary(crowi, oldId);
+    if (held?.state === 'pending' && readRepairCorrelation(held)?.repairOperationId.equals(repair.id) && readOperationProgress(held).recovery !== 'required') {
+      if (!ownerToken) {
+        const claimed = await claimTargetForRepair(repair, deps, oldId);
+        if (claimed.kind !== 'claimed') return pending('REPAIR_BUSY');
+        ownerToken = claimed.token;
+      }
+      const code = ownerRecoveryCode ?? 'marker-source-mismatch';
+      if ((await markRecoveryRequired(crowi, { id: oldId, token: ownerToken, code })) === 'lease-lost') return pending('REPAIR_BUSY');
+    }
+    const gate = await readPointerOperationGate(crowi);
+    if (gate.operationId?.equals(repair.id)) await releasePointerOperationGate(crowi, { operationId: repair.id, epoch: gate.epoch });
+    return stopped(false);
+  };
+
+  // An access confirmed without the acknowledgement is judged again: what the Page followed may have changed since.
+  if (!receipt && expected.access !== 'may-widen' && !(await mayApplyUnacknowledged(crowi, pageId, id(fixed.targetPolicyId)))) return abandon();
 
   if (ownerPending) {
     const claimed = await claimTargetForRepair(repair, deps, oldId);
@@ -1608,16 +1642,27 @@ async function adoptMarker(
 
   if (!receipt) {
     const meta = await readRecoveryPageMetadata(crowi, pageId);
-    if (meta.kind !== 'readable') return stopped(false);
-    if (!meta.markerOperationId?.equals(oldId) || meta.evidence.accessGeneration !== expected.pageGeneration) return stopped(false);
-    if (!isLiveRealPage(meta.evidence) || meta.evidence.historyTransition !== null || meta.creationReceiptState === 'prepared') return stopped(false);
-    if (!(await contentPointersAreOwn(crowi, meta.evidence))) return stopped(false);
+    if (meta.kind !== 'readable') return abandon();
+    if (!meta.markerOperationId?.equals(oldId) || meta.evidence.accessGeneration !== expected.pageGeneration) return abandon();
+    if (!isLiveRealPage(meta.evidence) || meta.evidence.historyTransition !== null || meta.creationReceiptState === 'prepared') return abandon();
+    if (!(await contentPointersAreOwn(crowi, meta.evidence))) return abandon();
     const premise = await adoptionPremise(crowi, meta, owner, repair.id);
-    if (premise && !(ownerPending && ownerToken)) return stopped(false);
+    if (premise && !(ownerPending && ownerToken)) return abandon();
     const target = await resolveRepairTarget(crowi, { pageId, path: meta.evidence.path, policyId: id(fixed.targetPolicyId) });
-    if (target.kind !== 'ok' || !target.policy._id.equals(id(fixed.targetPolicyId)) || target.policy.headRevision !== expected.targetRevision)
-      return stopped(false);
-    if (expected.access === undefined && !(await mayApplyUnacknowledged(crowi, pageId, id(fixed.targetPolicyId)))) return stopped(false);
+    if (target.kind !== 'ok' || !target.policy._id.equals(id(fixed.targetPolicyId)) || target.policy.headRevision !== expected.targetRevision) return abandon();
+    receipt = {
+      pageId: fixed.pageId,
+      oldOperationId: fixed.operationId,
+      observedGeneration: meta.evidence.accessGeneration,
+      final: { policyId: fixed.targetPolicyId, headRevision: expected.targetRevision, authorizationPath: meta.evidence.path },
+      source: adoptionSourceOf(meta.evidence, meta.evidence.accessGeneration) as unknown as Record<string, unknown>,
+      keepsLinkClaims: followsBeforeAndNow(meta, id(fixed.targetPolicyId)),
+    };
+    const { source, ...adopt } = receipt;
+    const record = { firstDurableStep: true, adopt, adoptSource: source, repairPartial: true, repairPhase: 'domain' as const };
+    // A receipt the envelope refuses is found before the gate is taken: a gate held with no receipt stops the whole Wiki.
+    if (validateEnvelopeField({ ...repair.progress, ...record, adoptGate: { epoch: 0, holder: 'self' } })) return abandon();
+
     // The gate: free, or the old owner's (kept while this maintenance run works); anyone else's is never taken.
     const gate = await readPointerOperationGate(crowi);
     let gateRecord: { epoch: number; holder: 'self' | 'owner' } | null = null;
@@ -1628,25 +1673,19 @@ async function adoptMarker(
       gateRecord = { epoch: acquired.epoch, holder: 'self' };
     } else if (gate.operationId.equals(oldId)) {
       gateRecord = { epoch: gate.epoch, holder: 'owner' };
-    } else if (!gate.operationId.equals(repair.id)) {
+    } else if (gate.operationId.equals(repair.id)) {
+      // Taken by an earlier run of this repair that stopped before its receipt.
+      gateRecord = { epoch: gate.epoch, holder: 'self' };
+    } else {
       return pending('REPAIR_BUSY');
     }
-    receipt = {
-      pageId: fixed.pageId,
-      oldOperationId: fixed.operationId,
-      observedGeneration: meta.evidence.accessGeneration,
-      final: { policyId: fixed.targetPolicyId, headRevision: expected.targetRevision, authorizationPath: meta.evidence.path },
-      source: adoptionSourceOf(meta.evidence, meta.evidence.accessGeneration) as unknown as Record<string, unknown>,
-      keepsLinkClaims: followsBeforeAndNow(meta, id(fixed.targetPolicyId)),
-    };
-    const recorded = await advanceOperationProgress(repair, {
-      firstDurableStep: true,
-      adopt: receipt,
-      repairPartial: true,
-      repairPhase: 'domain',
-      ...(gateRecord ? { adoptGate: gateRecord } : {}),
-    });
-    if (recorded === 'lease-lost') return LEASE_LOST;
+    try {
+      const recorded = await advanceOperationProgress(repair, { ...record, ...(gateRecord ? { adoptGate: gateRecord } : {}) });
+      if (recorded === 'lease-lost') return LEASE_LOST;
+    } catch (err) {
+      if (err instanceof AuthorizationModelValidationError) return abandon();
+      throw err;
+    }
   }
 
   // The latch on a pending owner precedes the Page compare-and-set, and is confirmed on the primary.
@@ -1752,7 +1791,9 @@ async function adoptMarker(
     }
     if (!(await step({ cleared: true }))) return LEASE_LOST;
   } else if (adoptSteps(repair.progress as RecoveryRepairProgress).cleared !== true) {
-    return stopped(true);
+    // Past the reindex only this repair's release removes its marker: a stop before the step was recorded is finished here.
+    if (adoptSteps(repair.progress as RecoveryRepairProgress).strict !== true || !current || held) return stopped(true);
+    if (!(await step({ cleared: true }))) return LEASE_LOST;
   }
 
   // A pending owner goes back to waiting for a person, under this repair: it is never resumed to a success.
@@ -1764,9 +1805,13 @@ async function adoptMarker(
   }
 
   // The gate this repair took is given back by it; the old owner's only once none of its markers is left.
+  // A receipt that names no gate can still belong to a repair that holds it (one resumed before this was recorded).
+  const holding = await readPointerOperationGate(crowi);
   const gate = isRecord((repair.progress as RecoveryRepairProgress).adoptGate)
     ? ((repair.progress as RecoveryRepairProgress).adoptGate as { epoch: number; holder: string })
-    : null;
+    : holding.operationId?.equals(repair.id)
+      ? { epoch: holding.epoch, holder: 'self' }
+      : null;
   if (gate && adoptSteps(repair.progress as RecoveryRepairProgress).gateReleased !== true) {
     if (gate.holder === 'self') {
       await releasePointerOperationGate(crowi, { operationId: repair.id, epoch: gate.epoch });

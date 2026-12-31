@@ -1,5 +1,5 @@
-import type { RecoveryRepairAccess, RecoveryRepairEvidence } from '@crowi/api-contract';
 import { createHash } from 'node:crypto';
+import type { RecoveryRepairAccess, RecoveryRepairEvidence } from '@crowi/api-contract';
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { CREATION_MARKER_KIND, type PageAccessTransition, type PageTransitionSourceDigestInputs } from 'src/models/access-components';
@@ -393,7 +393,8 @@ export async function readRepairEvidence(
     ? await guarded('page', () =>
         Page.collection.countDocuments(
           {
-            ...segmentFilter('path', base || '/'),
+            // The Page itself and its portal twin are not below it.
+            $and: [segmentFilter('path', base || '/'), { path: { $nin: [base, `${base}/`] } }],
             _id: { $ne: input.pageId },
             effectiveAccessPolicyId: input.ownPolicyId,
             redirectTo: null,
