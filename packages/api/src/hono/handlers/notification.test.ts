@@ -1,20 +1,25 @@
-import { ALL_SCOPES, type AccessChangeCommand } from '@crowi/api-contract';
+import { type AccessChangeCommand, ALL_SCOPES } from '@crowi/api-contract';
 import { Types } from 'mongoose';
-import request from 'supertest';
+import { readAccessChangePlan } from 'src/models/access-change-plan';
 
 import type { ActivityDocument } from 'src/models/activity';
 import type { NotificationDocument } from 'src/models/notification';
-import { readAccessChangePlan } from 'src/models/access-change-plan';
-import { createAdminAuthorizationDispatcher } from 'src/service/page-access/admin-operations';
+import type { LowercaseObjectIdHex } from 'src/models/page-access-canonical';
+import { readPolicyByScope, swapHead } from 'src/models/page-access-policy';
+import { readEveryoneRole } from 'src/models/role';
 import { approveAccessChange, rejectAccessChange, reviewAccessChange } from 'src/service/page-access/access-change-approval';
 import * as accessChangeExecution from 'src/service/page-access/access-change-execution';
 import { type AccessChangePrincipal, AccessChangeRefusal, proposeAccessChange } from 'src/service/page-access/access-change-plans';
+import { createAdminAuthorizationDispatcher } from 'src/service/page-access/admin-operations';
+import { validatePageAccessBindings } from 'src/service/page-access/policy-bindings';
+import { ensureUserHomeAccess } from 'src/service/page-access/user-home-access';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import * as authorizationRead from 'src/service/page-authorization-read';
 import {
   binding,
   clearCollections,
   collectionOf,
+  createConfirmedSnapshot,
   hexOf,
   joinRole,
   makeRole,
@@ -25,8 +30,10 @@ import {
   resetNonRootPolicies,
 } from 'src/test/authorization-fixtures';
 import { type MongoOp, projectionOf, recordMongoOps } from 'src/test/mongo-ops';
+import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
 import { app, crowi } from 'src/test/setup';
-import { authHeaders, createTestUser, createPageViaApi } from 'src/test/test-helpers';
+import { authHeaders, createPageViaApi, createTestUser } from 'src/test/test-helpers';
+import request from 'supertest';
 
 /**
  * RFC-0006 Phase 4 Batch 3 — integration tests for the migrated
@@ -670,6 +677,53 @@ describe('Routes /api/notifications (Hono)', () => {
       expect((await list())[0].accessChange).toMatchObject({ path: null });
       decision.mockRejectedValue(new Error('authorization unavailable'));
       expect((await list())[0].accessChange).toMatchObject({ kind: 'page-policy.replace', path: null, state: 'proposed' });
+    });
+
+    it('names a page following the default to its owner and to whoever the default lets read, and to nobody it refuses', async () => {
+      const root = (await readPolicyByScope(crowi, { kind: 'root' }))!;
+      const setRoot = async (bindings: ReturnType<typeof binding>[]) => {
+        const current = (await readPolicyByScope(crowi, { kind: 'root' }))!;
+        const validated = await validatePageAccessBindings(crowi, bindings);
+        if (validated.kind !== 'ok') throw new Error('bindings');
+        const snapshot = await createConfirmedSnapshot(crowi, {
+          policyId: current._id,
+          policyRevision: hexOf(newId()) as LowercaseObjectIdHex,
+          ownerOperationId: newId(),
+          expectedHeadRevision: current.headRevision,
+          bindings: validated.bindings,
+          scope: { kind: 'root' },
+        });
+        if (snapshot.kind !== 'complete') throw new Error(snapshot.kind);
+        expect(await swapHead(crowi, current._id, current.headRevision, snapshot.ref)).toBe('ok');
+      };
+      const everyone = (await readEveryoneRole(crowi))!._id;
+      const other = await makeUser(crowi);
+      const otherName = (await crowi.model('User').findById(other._id).select('username').lean<{ username: string }>())!.username;
+      const own = await pageUnder(root, { path: '/user/honoNotifAdmin' });
+      const theirs = await pageUnder(root, { path: `/user/${otherName}` });
+      await enableArmsForTest('page-marker-producers');
+      crowi.authorizationInvalidation = { publish: async () => undefined } as never;
+      try {
+        await setRoot([binding('role', everyone, 'manage')]);
+        for (const username of ['honoNotifAdmin', otherName]) expect(await ensureUserHomeAccess(crowi, username)).toEqual({ state: 'done' });
+        for (const pageId of [own, theirs]) {
+          await proposeByToken(admin._id, {
+            kind: 'page-policy.replace',
+            pageId: hexOf(pageId),
+            bindings: [{ principalType: 'user', principalId: hexOf(admin._id), level: 'manage' }],
+          });
+        }
+        const paths = async () => (await list()).map((n: { accessChange: { path: string | null } }) => n.accessChange.path).sort();
+        expect(await paths()).toEqual(['/user/honoNotifAdmin', `/user/${otherName}`].sort());
+
+        await setRoot([binding('role', everyone, 'manage'), binding('user', admin._id, 'none')]);
+        expect(await paths()).toEqual(['/user/honoNotifAdmin', null].sort());
+      } finally {
+        await setRoot([binding('role', everyone, 'manage')]);
+        crowi.authorizationInvalidation = null;
+        await resetArmsForTest();
+        await collectionOf('pages').deleteMany({ _id: { $in: [own, theirs] } });
+      }
     });
 
     it('counts a proposal only while it waits for approval', async () => {

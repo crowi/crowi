@@ -69,6 +69,8 @@ export function existingIncreasesOf(
     const pages: ExistingAccessLevel[] = [];
     const claimExceptions: ExistingAccessLevel[] = [];
     for (const page of scope.pages) {
+      // The owner manages their user page before and after, whatever the default says.
+      if (page.homeOwnerId === userId) continue;
       const creator = page.creatorId === null ? null : new Types.ObjectId(page.creatorId);
       if (isHiddenByLifecycle({ status: page.status, creator }, new Types.ObjectId(userId), 'any')) continue;
       const before = evaluate(beforeRoles, page.pageId);

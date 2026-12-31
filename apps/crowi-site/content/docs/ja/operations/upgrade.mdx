@@ -264,7 +264,7 @@ CLI の終了コードは、0 が修復済み (または実行できる preview)
 
 #### 一覧の行ごとの対処
 
-- `dangling-pointer`: `repoint-page`。
+- `dangling-pointer`: `repoint-page`。`policyId: -` と表示される行は、ポリシーの参照を持たないページです。旧方式の公開範囲が全体公開でないページは `REPAIR_EVIDENCE_UNPROVEN` と表示され、付け直しはできません (付け直すと非公開だった内容が見えるようになります)。バックアップから参照を復元してください。
 - `head-without-rows`・`manager-less`: `add-manager`。行のあるスナップショットが壊れている (`healthIssues` で `SNAPSHOT_REPAIR_REQUIRED`) ときは、バックアップから復元してから行う。
 - `stale-marker`: 操作がない・不明・内容が合わない印は `adopt-marker`、終了した操作の印は `repair-marker`、回復待ちの操作の印は `resume-operation`。修復自身の印は、その修復の `resume` で続ける。
 - `expired-operation`・`recovery-required-operation`: `resume-operation`、判定できなければ `close-unproven-operation`。一部の印を `adopt-marker` で引き取った操作は、再開できず、残りの印を片付けてから `close-unproven-operation` で終える。
@@ -273,6 +273,8 @@ CLI の終了コードは、0 が修復済み (または実行できる preview)
 - `held-search-work`: 上の「検索の作業キュー」の `crowi-admin rebuild search-work --repair`。時間が経っても解放されません。
 - `pointer-gate`: ゲートを持つ操作の `resume-operation`、終了した操作なら `repair-marker`。
 - `malformed-marker-evidence`: ページの権限に関わる値を読めません。バックアップから復元してから、改めて一覧を確認します。
+
+あるページやその下のページの権限の変更が「権限の情報を確認できないものがある」として失敗するのに、一覧に該当するページが無いときは、止まったページの移動の印が残っている可能性があります。全レプリカを止めて `crowi-admin page-history repair --transitions` を実行してください。
 
 停止をアプリケーションの側で証明する仕組みはありません。止め忘れたレプリカや、同時に動かしたデータベースのツールが同じ対象へ書き込む余地は、運用の手順で避けるものとして残ります。
 

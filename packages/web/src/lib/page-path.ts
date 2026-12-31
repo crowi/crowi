@@ -26,6 +26,11 @@ export function isUserHomePath(path: string): boolean {
   return /^\/user\/[^/]+\/?$/.test(path);
 }
 
+/** The username whose user page range `path` lies in (`/user/<name>` or anything below it), or null. */
+export function userHomeNameOf(path: string): string | null {
+  return /^\/user\/([^/]+)(?:\/|$)/.exec(path)?.[1] ?? null;
+}
+
 /**
  * An all-digit path segment — the atom of Crowi's date-hierarchy idiom
  * (`/日報/2026/05/23`). Exported so the page sidebar's month detection

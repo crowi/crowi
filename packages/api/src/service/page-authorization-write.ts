@@ -43,10 +43,11 @@ import {
   publishProtectedRevision,
   stageProtectedRevision,
 } from './page-access/revision-staging';
+import { isUserHomePagePath } from './page-access/user-home-access';
 import type { AccessVector, AuthorizationPageSnapshot, AuthorizePageReadOptions, Decision } from './page-authorization';
 import { AuthorizationUnstableError, getPageAuthorizationService } from './page-authorization';
 import type { PageVersionEvidence } from './page-authorization-evaluator';
-import { readRequestAuthority } from './page-authorization-evaluator';
+import { readActiveUserPrimary, readRequestAuthority } from './page-authorization-evaluator';
 import { authorizePageRead } from './page-authorization-read';
 
 /**
@@ -123,7 +124,7 @@ export async function authorizeHierarchyCreateScope(crowi: Crowi, path: string, 
   const resolved = await service.resolveAccessContext(actorId, { kind: 'page', pageIds: [] });
   if (resolved.kind === 'unstable') throw new AuthorizationUnstableError();
   if (resolved.kind !== 'ok') return { decision: 'deny-hidden', scope: null };
-  const decision = await service.decidePolicyLevel(bindings, resolved.context, 'edit');
+  const decision = (await isOwnUserPageCreation(crowi, path, actorId)) ? 'allow' : await service.decidePolicyLevel(bindings, resolved.context, 'edit');
   return {
     decision,
     scope: Object.freeze({
@@ -135,6 +136,18 @@ export async function authorizeHierarchyCreateScope(crowi: Crowi, path: string, 
       manifestDigest: parent.anchor.manifestDigest,
     }),
   };
+}
+
+/**
+ * Every active user may create their own user page, whatever the parent scope says: exactly `/user/<their username>`,
+ * and only while no Page is stored there.
+ */
+export async function isOwnUserPageCreation(crowi: Crowi, path: string, actorId: Types.ObjectId): Promise<boolean> {
+  if (!isUserHomePagePath(path)) return false;
+  if (!(await readActiveUserPrimary(crowi, actorId))) return false;
+  const user = await crowi.model('User').findById(actorId).select('username').read('primary').lean<{ username?: string } | null>().exec();
+  if (!user?.username || path !== `/user/${user.username}`) return false;
+  return (await crowi.model('Page').collection.findOne({ path }, { projection: { _id: 1 }, readPreference: 'primary' })) === null;
 }
 
 /** Whether two creation scopes name the same authority and, for model authority, the same anchor, policy, head, epoch and manifest. */

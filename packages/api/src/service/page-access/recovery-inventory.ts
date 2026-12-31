@@ -15,14 +15,16 @@ import { isLowercaseObjectIdHex, objectIdHex } from 'src/models/page-access-cano
 import { countGrantsForHead, readCurrentPolicyGrants } from 'src/models/page-access-grant';
 import { readCurrentPolicy, scanPolicyHeadsForInventory } from 'src/models/page-access-policy';
 import { listHeldPageSearchWork } from 'src/models/page-search-work';
+import { STATUS_DELETED } from 'src/models/page-visibility';
 import { readPointerOperationGate } from 'src/models/pointer-operation-gate';
 import { isImportOperation } from 'src/service/import/authority';
-import { loadRawPageVersionEvidence, PageEvidenceMalformedError } from 'src/service/page-authorization-evaluator';
+import { loadRawPageVersionEvidence, PageEvidenceMalformedError, readRequestAuthority } from 'src/service/page-authorization-evaluator';
 import { readUnpublishedImportPageIds } from './hierarchy-creation';
-import { isCreationMarker, readRecoveryPageMetadata } from './recovery-repair-page';
 import { AUTHORIZATION_OPERATION_KINDS, readOperationProgress } from './authorization-operations';
+import { composeStored, followsDefaultOwnerOf, isFollowsDefaultHead } from './default-overlay';
 import { markerFenceMatches, markerOwnedBy, readPageTransitionIntent } from './page-transition';
-import { computeActionableManagers } from './policy-bindings';
+import { computeActionableManagers, isLegacyPublicGrant } from './policy-bindings';
+import { isCreationMarker, judgeRecoveryPageRow, RECOVERY_METADATA_PROJECTION, readRecoveryPageMetadata } from './recovery-repair-page';
 import { loadStagedCreationSeed } from './revision-staging';
 
 /**
@@ -65,7 +67,8 @@ export type OperationKindLabel = (typeof AUTHORIZATION_OPERATION_KINDS)[number] 
 
 export type RecoveryReport = {
   categories: {
-    'dangling-pointer': RecoveryCategory<{ pageId: string; policyId: string }>;
+    /** A pointer that names no policy, or (`policyId` null) a Page that has no pointer under model authority. */
+    'dangling-pointer': RecoveryCategory<{ pageId: string; policyId: string | null }>;
     'head-without-rows': RecoveryCategory<{ policyId: string; anchorPageId: string | null; headRevision: string }>;
     'manager-less': RecoveryCategory<{ policyId: string; anchorPageId: string | null; headRevision: string }>;
     'stale-marker': RecoveryCategory<{ pageId: string; operationId: string; code: string }>;
@@ -172,24 +175,26 @@ async function hasMarkersOf(crowi: Crowi, operationId: Types.ObjectId): Promise<
   return row !== null;
 }
 
-type PageRow = { _id: Types.ObjectId; effectiveAccessPolicyId?: Types.ObjectId | null };
+type PageRow = Record<string, unknown> & { _id: Types.ObjectId; effectiveAccessPolicyId?: Types.ObjectId | null };
 
 /**
  * One batch of Pages for the listing, from the primary in `_id` order, with only the fields the listing
- * reads: the real Pages that point at a policy, or the Pages that carry an operation marker.
+ * reads: the real Pages (under legacy authority, those that point at a policy; a missing pointer is the legacy state),
+ * or the Pages that carry an operation marker.
  */
 export async function scanRecoveryPages(
   crowi: Crowi,
   input: { kind: 'pointer' | 'marker'; after: Types.ObjectId | null; limit?: number },
 ): Promise<{ items: readonly PageRow[]; next: Types.ObjectId | null }> {
   const limit = Math.min(input.limit ?? PAGE_BATCH, PAGE_BATCH);
+  const pointerFilter = readRequestAuthority(crowi).mode === 'model' ? { redirectTo: null } : { effectiveAccessPolicyId: { $ne: null }, redirectTo: null };
   const filter: Record<string, unknown> =
     input.kind === 'pointer'
-      ? { effectiveAccessPolicyId: { $ne: null }, redirectTo: null }
+      ? pointerFilter
       : // Any stored marker, readable or not. A creation marker names its creation, which the pending-creation category lists.
         { accessPolicyTransition: { $ne: null }, 'accessPolicyTransition.kind': { $ne: CREATION_MARKER_KIND } };
   if (input.after) filter._id = { $gt: input.after };
-  const projection = input.kind === 'pointer' ? { _id: 1, effectiveAccessPolicyId: 1 } : { _id: 1 };
+  const projection = input.kind === 'pointer' ? RECOVERY_METADATA_PROJECTION : { _id: 1 };
   const rows = (await guarded('page', () =>
     crowi
       .model('Page')
@@ -218,22 +223,39 @@ async function collectPolicies(
       const anchorPageId = head.anchorPageId ? objectIdHex(head.anchorPageId) : null;
       // Every revision reported for a policy comes from this one captured head.
       const zeroRows = head.headRevision !== null && (await countGrantsForHead(crowi, head)) === 0;
+      // A "follows the default" head that does not name one owner cannot be rebuilt, with or without rows.
+      const ownerless = isFollowsDefaultHead(head) && followsDefaultOwnerOf(head) === null;
       if (zeroRows && head.headRevision !== null) {
-        report.headWithoutRows.add({ policyId, anchorPageId, headRevision: head.headRevision }, [maintenance('add-manager')]);
+        report.headWithoutRows.add({ policyId, anchorPageId, headRevision: head.headRevision }, [
+          maintenance('add-manager', !ownerless, ownerless ? 'SNAPSHOT_REPAIR_REQUIRED' : undefined),
+        ]);
       }
       let grants: Awaited<ReturnType<typeof readCurrentPolicyGrants>>;
       try {
         grants = await readCurrentPolicyGrants(crowi, head);
       } catch (err) {
         if (!(err instanceof SnapshotIntegrityError) || err.code === 'scope-mismatch') throw err;
-        // A head without a revision, or a revision without rows, is rebuilt by adding a manager; a broken non-empty snapshot is not.
-        const rebuildable = head.headRevision === null || zeroRows;
+        // A head without a revision, or a revision without rows, is rebuilt by adding a manager, and so is a "follows the
+        // default" head that names its owner, which needs nothing from its snapshot. Another broken snapshot is not.
+        const rebuildable = !ownerless && (head.headRevision === null || zeroRows || followsDefaultOwnerOf(head) !== null);
         report.health.add({ policyId, headRevision: head.headRevision, code: err.code }, [
           maintenance('add-manager', rebuildable, rebuildable ? undefined : 'SNAPSHOT_REPAIR_REQUIRED'),
         ]);
         continue;
       }
-      if ((await computeActionableManagers(crowi, grants)).length === 0 && head.headRevision !== null) {
+      let deciding: typeof grants;
+      try {
+        deciding = await composeStored(crowi, head, grants);
+      } catch (err) {
+        if (!(err instanceof SnapshotIntegrityError) || err.code === 'scope-mismatch') throw err;
+        // A marked head without one owner is its own problem. A broken default is the root's: it is listed on the root's
+        // row, not once per user page.
+        if (ownerless) {
+          report.health.add({ policyId, headRevision: head.headRevision, code: err.code }, [maintenance('add-manager', false, 'SNAPSHOT_REPAIR_REQUIRED')]);
+        }
+        continue;
+      }
+      if ((await computeActionableManagers(crowi, deciding)).length === 0 && head.headRevision !== null) {
         report.managerLess.add({ policyId, anchorPageId, headRevision: head.headRevision }, [maintenance('add-manager')]);
       }
     }
@@ -248,22 +270,38 @@ async function collectDanglingPointers(
   listedMalformed: Set<string>,
 ): Promise<void> {
   const exists = new Map<string, boolean>();
+  const model = readRequestAuthority(crowi).mode === 'model';
+  const listMalformed = (pageId: string, operationId: Types.ObjectId | null) => {
+    if (!listedMalformed.has(pageId))
+      malformed.add({ pageId, ...(operationId ? { operationId: objectIdHex(operationId) } : {}), code: 'RESTORE_METADATA_REQUIRED' }, []);
+    listedMalformed.add(pageId);
+  };
   let after: Types.ObjectId | null = null;
   do {
     const batch = await scanRecoveryPages(crowi, { kind: 'pointer', after });
     for (const row of batch.items) {
+      const pageHex = objectIdHex(row._id);
+      const meta = judgeRecoveryPageRow(row);
       const pointer = row.effectiveAccessPolicyId;
-      if (!pointer) continue;
-      // A pointer that is not an id is never cast or looked up: its Page needs its metadata restored.
-      if (!isObjectId(pointer)) {
-        const pageHex = objectIdHex(row._id);
-        if (!listedMalformed.has(pageHex)) malformed.add({ pageId: pageHex, code: 'RESTORE_METADATA_REQUIRED' }, []);
-        listedMalformed.add(pageHex);
+      // A row that cannot be read, or a pointer that is not an id (never cast or looked up), needs its metadata restored.
+      // The row's shape is judged under model authority only: legacy rows the cutover still migrates do not all pass it,
+      // and listing one here would hold the cutover back.
+      if ((model && meta.kind === 'malformed') || (pointer && !isObjectId(pointer))) {
+        listMalformed(pageHex, meta.markerOperationId);
+        continue;
+      }
+      if (!pointer) {
+        if (!model || meta.kind === 'malformed') continue;
+        const { status, grant } = meta.evidence;
+        if (status === STATUS_DELETED || meta.creationReceiptState === 'prepared' || meta.creationReceiptState === 'cancelled') continue;
+        // Re-pointing a Page whose legacy grant restricts it would publish what that grant kept private.
+        const open = isLegacyPublicGrant(grant);
+        dangling.add({ pageId: pageHex, policyId: null }, [maintenance('repoint-page', open, open ? undefined : 'REPAIR_EVIDENCE_UNPROVEN')]);
         continue;
       }
       const key = objectIdHex(pointer);
       if (!exists.has(key)) exists.set(key, (await readCurrentPolicy(crowi, pointer)) !== null);
-      if (!exists.get(key)) dangling.add({ pageId: objectIdHex(row._id), policyId: key }, [maintenance('repoint-page')]);
+      if (!exists.get(key)) dangling.add({ pageId: pageHex, policyId: key }, [maintenance('repoint-page')]);
     }
     after = batch.next;
   } while (after);

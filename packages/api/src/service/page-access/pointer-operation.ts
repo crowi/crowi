@@ -14,13 +14,14 @@ import {
 } from 'src/models/authorization-operation';
 import { canonicalizeBindings, isLowercaseObjectIdHex, type LowercaseObjectIdHex, objectIdHex, type PrincipalKey } from 'src/models/page-access-canonical';
 import { readSnapshotGrants } from 'src/models/page-access-grant';
-import { insertHeadedPolicy, type PolicySnapshotHead, readCurrentPolicy } from 'src/models/page-access-policy';
+import { insertHeadedPolicy, type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
 import { readSnapshotManifest } from 'src/models/page-access-snapshot-manifest';
 import type { PageHistoryEventSource, StoredPageHistoryPayloadByKind } from 'src/models/page-history-event';
 import { acquirePointerOperationGate, readPointerOperationGate, releasePointerOperationGate } from 'src/models/pointer-operation-gate';
 import {
   loadRawPageVersionEvidence,
   loadRawPageVersionEvidenceByAccessTransition,
+  loadRawPageVersionEvidenceMany,
   PageEvidenceMalformedError,
   type PageVersionEvidence,
   readRequestAuthority,
@@ -108,6 +109,8 @@ import {
   type PolicyPublisher,
   type UnvalidatedBinding,
   validatePageAccessBindings,
+  validateCopiedBindings,
+  validateUserHomeBindings,
 } from './policy-bindings';
 import {
   accessPolicyChangedEvent,
@@ -118,6 +121,7 @@ import {
   pointerChangeOf,
 } from './policy-history-sides';
 import { createThrottledRenewer } from './throttled-renew';
+import { resolveUserHomeOwner, transitionBlockerOf } from './user-home-access';
 
 /**
  * The topology coordinator (O): every operation that moves authorization pointers across a region — installing an
@@ -173,6 +177,9 @@ export interface PointerOperationIntent {
     expectedHeadRevision: LowercaseObjectIdHex | null;
     newPolicy: boolean;
     bindings: UnvalidatedBinding[];
+    /** The user page's owner, whose server-added `manage` skips the active-user check. */
+    ownerId?: string;
+    followsDefault?: boolean;
   } | null;
   confirmation: OperationConfirmation;
   /** What the request compared against; compared again under the gate before the first marker. */
@@ -181,6 +188,9 @@ export interface PointerOperationIntent {
     anchorHeadRevision: LowercaseObjectIdHex | null;
     inheritedPolicyId: Types.ObjectId | null;
     inheritedHeadRevision: LowercaseObjectIdHex | null;
+    /** The root head the request compared, when what it saw was the default composed for a user page. */
+    defaultPolicyId?: Types.ObjectId;
+    defaultHeadRevision?: LowercaseObjectIdHex | null;
   };
   /** For a removal: the inherited source's bindings digest the request confirmed against, when it needed confirming. */
   removalDigest: string | null;
@@ -197,7 +207,7 @@ export interface PointerOperationIntent {
    * authorized by RFC §9's metadata repair (an active administrator, the maintenance capability and the repair's own
    * fixed request), never by MANAGE over the broken pointer, and marks with the pointer it observed.
    */
-  authorization: 'manage' | typeof RECOVERY_POINTER_AUTHORIZATION;
+  authorization: 'manage' | typeof RECOVERY_POINTER_AUTHORIZATION | typeof USER_HOME_AUTHORIZATION;
   /** `recovery-pointer` only: the pointer the repair observed, as the marker's source, and the repair that owns it. */
   recovery: { observedPointer: Types.ObjectId | null; repairOperationId: Types.ObjectId; expectedGeneration: number } | null;
   /** Set when the operation executes a stored permission-change plan; null for a raw request. */
@@ -205,6 +215,10 @@ export interface PointerOperationIntent {
 }
 
 export const RECOVERY_POINTER_AUTHORIZATION = 'recovery-pointer' as const;
+
+/** The server giving a user page its owner's access: it checks who owns the page rather than anyone's MANAGE. */
+export const USER_HOME_AUTHORIZATION = 'user-home' as const;
+export const USER_HOME_COMMAND = 'pages.access.user-home';
 
 const hexOrNull = (value: unknown): LowercaseObjectIdHex | null => (isLowercaseObjectIdHex(value) ? (value as LowercaseObjectIdHex) : null);
 const idOf = (value: unknown): Types.ObjectId | null => (isLowercaseObjectIdHex(value) ? new Types.ObjectId(value as string) : null);
@@ -236,6 +250,11 @@ export function readIntentConfirmation(raw: unknown): OperationConfirmation | nu
   return null;
 }
 
+const publishExtrasOf = (policy: Record<string, unknown>): { ownerId?: string; followsDefault?: boolean } => ({
+  ...(isLowercaseObjectIdHex(policy.ownerId) ? { ownerId: policy.ownerId as string } : {}),
+  ...(policy.followsDefault === true ? { followsDefault: true } : {}),
+});
+
 /** Read a pointer operation's intent back; `null` when anything it needs is missing or malformed. */
 export function readPointerOperationIntent(operation: Pick<AuthorizationOperationDocument, 'intent' | 'command'>): PointerOperationIntent | null {
   const intent = operation.intent;
@@ -263,6 +282,7 @@ export function readPointerOperationIntent(operation: Pick<AuthorizationOperatio
       expectedHeadRevision: hexOrNull(intent.policy.expectedHeadRevision),
       newPolicy: pointer.newPolicy === true,
       bindings,
+      ...publishExtrasOf(intent.policy),
     };
   }
   const historyAction = pointer.historyAction === 'install' || pointer.historyAction === 'remove' ? pointer.historyAction : null;
@@ -278,6 +298,8 @@ export function readPointerOperationIntent(operation: Pick<AuthorizationOperatio
     if (typeof generation !== 'number' || !Number.isSafeInteger(generation) || generation < 0) return null;
     authorization = RECOVERY_POINTER_AUTHORIZATION;
     recovery = { observedPointer: observed, repairOperationId, expectedGeneration: generation };
+  } else if (pointer.authorization === USER_HOME_AUTHORIZATION) {
+    authorization = USER_HOME_AUTHORIZATION;
   } else if (pointer.authorization !== undefined && pointer.authorization !== 'manage') {
     return null;
   }
@@ -296,6 +318,9 @@ export function readPointerOperationIntent(operation: Pick<AuthorizationOperatio
       anchorHeadRevision: hexOrNull(expected.anchorHeadRevision),
       inheritedPolicyId: idOf(expected.inheritedPolicyId),
       inheritedHeadRevision: hexOrNull(expected.inheritedHeadRevision),
+      ...(idOf(expected.defaultPolicyId)
+        ? { defaultPolicyId: idOf(expected.defaultPolicyId) as Types.ObjectId, defaultHeadRevision: hexOrNull(expected.defaultHeadRevision) }
+        : {}),
     },
     removalDigest: typeof pointer.removalDigest === 'string' ? pointer.removalDigest : null,
     actorId,
@@ -461,6 +486,7 @@ export function readExtensionOperationIntent(
       expectedHeadRevision: hexOrNull(intent.policy.expectedHeadRevision),
       newPolicy: pointer.newPolicy === true,
       bindings,
+      ...publishExtrasOf(intent.policy),
     };
   }
   return {
@@ -638,13 +664,26 @@ async function abandonMarkers(exec: Execution, code: string, details?: { digest?
   return failBeforeMarkers(exec, code, details);
 }
 
+/** A Page still carrying this operation's marker, whether or not its row can be read. */
+async function findMarkedPageId(exec: Execution): Promise<Types.ObjectId | null> {
+  const { handle } = exec;
+  const row = await guarded('page', () =>
+    handle.crowi.model('Page').collection.findOne({ 'accessPolicyTransition.operationId': handle.id }, { projection: { _id: 1 }, readPreference: 'primary' }),
+  );
+  return (row?._id as Types.ObjectId | undefined) ?? null;
+}
+
 /** {@link abandonMarkers} a batch at a time, reading again until no marker of this operation is left. */
 async function abandonMarkerBatches(exec: Execution, code: string, details?: { digest?: string; reason?: string }): Promise<Step> {
   const { handle, intent } = exec;
   let failures = 0;
   for (let pass = 1; ; pass++) {
     const marked = await loadMarkedPages(handle.crowi, handle.id);
-    if (marked.length === 0) return failBeforeMarkers(exec, code, details);
+    if (marked.length === 0) {
+      // An unreadable Page is left out of `marked`, and the gate must not be handed back over its marker.
+      const stranded = givesUpWhenBlocked(exec) ? await findMarkedPageId(exec) : null;
+      return stranded ? stopForRecovery(exec, 'marker-source-mismatch', stranded) : failBeforeMarkers(exec, code, details);
+    }
     if (pass > REGION_PASSES) return stop('pending');
     for (const unit of unitsOf(marked)) {
       const cleared = await clearPageAccessTransitionsBatch(handle.crowi, {
@@ -662,6 +701,59 @@ async function abandonMarkerBatches(exec: Execution, code: string, details?: { d
   }
 }
 
+/**
+ * Every other topology change waits for the gate, so an install or a removal that cannot mark its region gives its
+ * markers and the gate back and fails, as long as it has written nothing but markers. One a recovery repair holds is
+ * that repair's to judge.
+ */
+const givesUpWhenBlocked = (exec: Execution): boolean =>
+  isBatched(exec) && exec.handle.progress.applyStarted !== true && readRepairCorrelation(exec.handle.operation) === null;
+
+/** Refuse before the writes began. A resumed operation can find markers already placed, which this takes off too. */
+const refuseUnapplied = (exec: Execution, code: string, details?: { digest?: string; reason?: string }): Promise<Step> =>
+  givesUpWhenBlocked(exec) ? abandonMarkers(exec, code, details) : failBeforeMarkers(exec, code, details);
+
+async function giveUpRegion(exec: Execution, code: 'region-busy' | 'region-unusable', pageId?: Types.ObjectId): Promise<Stopped> {
+  // The page is named to the operator only: a caller may not be allowed to know it exists.
+  createLogger('crowi:authorization:pointer-operation').warn('operation gave up on its region', {
+    operationId: objectIdHex(exec.handle.id),
+    ...(pageId ? { pageId: objectIdHex(pageId) } : {}),
+    code,
+  });
+  const step = await abandonMarkers(exec, code);
+  return step.kind === 'stop' ? step : stop('pending');
+}
+
+/** A marker or a history move that will clear by itself is worth waiting for; any other needs repair. */
+async function giveUpHeldMember(exec: Execution, pageId: Types.ObjectId): Promise<Stopped> {
+  const entry = (await loadRawPageVersionEvidenceMany(exec.handle.crowi, [pageId])).get(String(pageId));
+  const unusable = entry?.kind === 'malformed' || (entry?.kind === 'evidence' && (await transitionBlockerOf(exec.handle.crowi, entry.evidence)) === 'unusable');
+  return giveUpRegion(exec, unusable ? 'region-unusable' : 'region-busy', pageId);
+}
+
+/** Whether an unreadable Page carries this operation's marker, which {@link abandonMarkers} would not see. */
+async function holdsUnreadableMarker(exec: Execution, pageId: Types.ObjectId): Promise<boolean> {
+  const { handle } = exec;
+  const marked = await guarded('page', () =>
+    handle.crowi.model('Page').collection.countDocuments({ _id: pageId, 'accessPolicyTransition.operationId': handle.id }, { readPreference: 'primary' }),
+  );
+  return marked > 0;
+}
+
+/** {@link giveUpRegion} for a Page that cannot be read. The gate is not handed back over one whose marker cannot be taken off. */
+async function giveUpUnreadable(exec: Execution, pageId: Types.ObjectId): Promise<Stopped> {
+  if (await holdsUnreadableMarker(exec, pageId)) return stopForRecovery(exec, 'marker-source-mismatch', pageId);
+  return giveUpRegion(exec, 'region-unusable', pageId);
+}
+
+/** The anchor itself cannot be read. A user page install reports its region; anyone else gets the usual refusal. */
+async function refuseUnreadableAnchor(exec: Execution, pageId: Types.ObjectId): Promise<Step> {
+  if (!givesUpWhenBlocked(exec)) return failBeforeMarkers(exec, 'page-hidden');
+  if (exec.intent.authorization === USER_HOME_AUTHORIZATION) return giveUpUnreadable(exec, pageId);
+  if (await holdsUnreadableMarker(exec, pageId)) return stopForRecovery(exec, 'marker-source-mismatch', pageId);
+  return abandonMarkers(exec, 'page-hidden');
+}
+
 /** O-1: take the gate, or wait. A gate this operation already holds is kept. */
 async function holdGate(exec: Execution): Promise<Step> {
   const { handle } = exec;
@@ -670,6 +762,17 @@ async function holdGate(exec: Execution): Promise<Step> {
   if (acquired.kind === 'busy') return stop('pending');
   const recorded = await advanceOperationProgress(handle, { gate: { epoch: acquired.epoch, released: false } });
   return recorded === 'recorded' ? CONTINUE : stop('lease-lost');
+}
+
+/** Whether the user a user-home operation acts for still owns the range its anchor lies in. */
+async function ownsUserHome(crowi: Crowi, intent: { anchorPath: string; actorId: Types.ObjectId }): Promise<boolean> {
+  return (await resolveUserHomeOwner(crowi, intent.anchorPath))?.equals(intent.actorId) === true;
+}
+
+/** Whether the root head a request compared still is the root's head. */
+export async function defaultHeadUnmoved(crowi: Crowi, policyId: Types.ObjectId, headRevision: string | null): Promise<boolean> {
+  const root = await readPolicyByScope(crowi, { kind: 'root' });
+  return !!root && root._id.equals(policyId) && root.headRevision === headRevision;
 }
 
 /** P-2 under the gate: the anchor and the inherited source still are what the request compared against. */
@@ -684,33 +787,37 @@ async function recheckExpected(exec: Execution): Promise<Step> {
     // The extension sealed what it was accepted on under the gate; a resume never seals again.
     return (await advanceOperationProgress(handle, { extensionSealed: true })) === 'recorded' ? CONTINUE : stop('lease-lost');
   }
+  const refuse = (code: string): Promise<Step> => refuseUnapplied(exec, code);
   // An install rooted at `/` from any caller must not reach its region, which is the whole wiki.
-  if (intent.mode === 'install' && isTopPagePath(intent.anchorPath)) return failBeforeMarkers(exec, ROOT_PAGE_FOLLOWS_DEFAULT);
+  if (intent.mode === 'install' && isTopPagePath(intent.anchorPath)) return refuse(ROOT_PAGE_FOLLOWS_DEFAULT);
   if (intent.authorization === RECOVERY_POINTER_AUTHORIZATION) return recheckRecoveryPointer(exec, 'before-mark');
+  if (intent.authorization === USER_HOME_AUTHORIZATION && !(await ownsUserHome(crowi, intent))) return refuse('policy-revision-stale');
+  if (intent.expected.defaultPolicyId && !(await defaultHeadUnmoved(crowi, intent.expected.defaultPolicyId, intent.expected.defaultHeadRevision ?? null)))
+    return refuse('policy-revision-stale');
   let page: PageVersionEvidence | null;
   try {
     page = await loadRawPageVersionEvidence(crowi, intent.anchorPageId);
   } catch (err) {
-    if (err instanceof PageEvidenceMalformedError) return failBeforeMarkers(exec, 'page-hidden');
-    throw err;
+    if (!(err instanceof PageEvidenceMalformedError)) throw err;
+    return refuseUnreadableAnchor(exec, intent.anchorPageId);
   }
-  if (!page || page.redirectTo !== null || page.path !== intent.anchorPath) return failBeforeMarkers(exec, 'policy-revision-stale');
+  if (!page || page.redirectTo !== null || page.path !== intent.anchorPath) return refuse('policy-revision-stale');
   const pointer = page.effectiveAccessPolicyId;
   const head = pointer ? await readCurrentPolicy(crowi, pointer) : null;
   const isAnchor = !!head && !!head.anchorPageId?.equals(intent.anchorPageId);
   if (intent.mode === 'install') {
     if (intent.expected.anchorPolicyId) {
       if (!isAnchor || !head?._id.equals(intent.expected.anchorPolicyId) || head.headRevision !== intent.expected.anchorHeadRevision)
-        return failBeforeMarkers(exec, 'policy-revision-stale');
+        return refuse('policy-revision-stale');
     } else {
-      if (isAnchor) return failBeforeMarkers(exec, 'policy-revision-stale');
+      if (isAnchor) return refuse('policy-revision-stale');
       if (
         !head ||
         !intent.expected.inheritedPolicyId ||
         !head._id.equals(intent.expected.inheritedPolicyId) ||
         head.headRevision !== intent.expected.inheritedHeadRevision
       )
-        return failBeforeMarkers(exec, 'policy-revision-stale');
+        return refuse('policy-revision-stale');
     }
   } else if (intent.mode === 'remove') {
     if (
@@ -720,7 +827,7 @@ async function recheckExpected(exec: Execution): Promise<Step> {
       !head._id.equals(intent.expected.anchorPolicyId) ||
       head.headRevision !== intent.expected.anchorHeadRevision
     )
-      return failBeforeMarkers(exec, 'policy-revision-stale');
+      return refuse('policy-revision-stale');
     const inherited = await resolveNearestAnchor(crowi, intent.anchorPath, { ignoreAnchorPageIds: [objectIdHex(intent.anchorPageId)] });
     if (
       inherited.kind !== 'ok' ||
@@ -728,7 +835,7 @@ async function recheckExpected(exec: Execution): Promise<Step> {
       !inherited.anchor.policy._id.equals(intent.expected.inheritedPolicyId) ||
       inherited.anchor.policy.headRevision !== intent.expected.inheritedHeadRevision
     ) {
-      return failBeforeMarkers(exec, 'policy-revision-stale');
+      return refuse('policy-revision-stale');
     }
   }
   return (await checkRestoreSourceUnderGate(exec)) ?? CONTINUE;
@@ -745,8 +852,8 @@ async function checkRestoreSourceUnderGate(exec: Execution): Promise<Step | null
   if (restoreOfOperationId === null || (intent.mode !== 'install' && intent.mode !== 'remove')) return null;
   if (handle.progress.restoreGateCheck === 'passed') return null;
   const checked = await checkRestoreSource(handle.crowi, { restoreOfOperationId }, newRestoreCheckBudget());
-  if (checked.kind === 'conflict') return failBeforeMarkers(exec, 'plan-stale');
-  if (checked.kind === 'incomplete') return failBeforeMarkers(exec, 'evaluation-unavailable');
+  if (checked.kind === 'conflict') return refuseUnapplied(exec, 'plan-stale');
+  if (checked.kind === 'incomplete') return refuseUnapplied(exec, 'evaluation-unavailable');
   return (await advanceOperationProgress(handle, { restoreGateCheck: 'passed' })) === 'recorded' ? null : stop('lease-lost');
 }
 
@@ -754,8 +861,10 @@ async function checkRestoreSourceUnderGate(exec: Execution): Promise<Step | null
  * Who publishes an operation's policy change: the person a manage-authorised install or removal acts for, whose own
  * loss of MANAGE needs confirming; a recovery repair and a move publish as the system and never ask it.
  */
-const publisherOf = (intent: Pick<CoordinatorIntent, 'authorization' | 'extension' | 'actorId'>): PolicyPublisher =>
-  intent.authorization === 'manage' && !intent.extension ? { actorId: intent.actorId } : 'system';
+const publisherOf = (intent: Pick<CoordinatorIntent, 'authorization' | 'extension' | 'actorId'>): PolicyPublisher => {
+  if (intent.authorization === USER_HOME_AUTHORIZATION) return 'user-home';
+  return intent.authorization === 'manage' && !intent.extension ? { actorId: intent.actorId } : 'system';
+};
 
 /**
  * The terminal result keeps only a failure's code, never the reason of a missing confirmation. A plan operation that
@@ -769,8 +878,13 @@ async function prepareSnapshot(exec: Execution): Promise<Step> {
   const { handle, intent } = exec;
   const publish = intent.publish;
   if (!publish || !intent.anchorPageId) return CONTINUE;
-  const validation = await validatePageAccessBindings(handle.crowi, publish.bindings);
-  if (validation.kind !== 'ok') return failBeforeMarkers(exec, 'validation-error');
+  // A move publishes a copy of what is stored; an install publishes what was asked for.
+  const validation = intent.extension
+    ? await validateCopiedBindings(handle.crowi, publish.bindings)
+    : intent.authorization === USER_HOME_AUTHORIZATION && publish.ownerId
+      ? await validateUserHomeBindings(handle.crowi, publish.bindings, publish.ownerId)
+      : await validatePageAccessBindings(handle.crowi, publish.bindings, { ownerId: publish.ownerId });
+  if (validation.kind !== 'ok') return refuseUnapplied(exec, 'validation-error');
   if (exec.permit) consumeFreshStartPermit(exec.permit);
   if ((await renewOperation(handle)) === 'lease-lost') return stop('lease-lost');
   const snapshot = await createSnapshot(handle.crowi, {
@@ -781,10 +895,11 @@ async function prepareSnapshot(exec: Execution): Promise<Step> {
     bindings: validation.bindings,
     scope: { kind: 'page', anchorPageId: intent.anchorPageId, publisher: publisherOf(intent) },
     confirmation: snapshotConfirmation(intent.confirmation),
+    followsDefault: publish.followsDefault,
   });
   if (snapshot.kind === 'destructive-confirmation-required')
-    return failBeforeMarkers(exec, confirmationFailureCode(intent, snapshot.reason), { digest: snapshot.digest, reason: snapshot.reason });
-  if (snapshot.kind === 'conflict') return failBeforeMarkers(exec, 'policy-snapshot-conflict');
+    return refuseUnapplied(exec, confirmationFailureCode(intent, snapshot.reason), { digest: snapshot.digest, reason: snapshot.reason });
+  if (snapshot.kind === 'conflict') return refuseUnapplied(exec, 'policy-snapshot-conflict');
   const recorded = await advanceOperationProgress(handle, { snapshot: { complete: true } });
   return recorded === 'recorded' ? CONTINUE : stop('lease-lost');
 }
@@ -797,14 +912,14 @@ async function checkRemovalConfirmation(exec: Execution): Promise<Step> {
   const { handle, intent } = exec;
   if (intent.extension || intent.mode !== 'remove') return CONTINUE;
   const head = await readCurrentPolicy(handle.crowi, intent.targetPolicyId);
-  if (!head) return failBeforeMarkers(exec, 'policy-revision-stale');
+  if (!head) return refuseUnapplied(exec, 'policy-revision-stale');
   const bindings = await readVerifiedBindings(handle.crowi, head);
-  if (!bindings) return failBeforeMarkers(exec, 'policy-unusable');
+  if (!bindings) return refuseUnapplied(exec, 'policy-unusable');
   const reason = await managerLossReason(handle.crowi, bindings, publisherOf(intent));
   if (!reason) return CONTINUE;
   const digest = canonicalizeBindings(bindings).digest;
   const confirmed = intent.confirmation.destructive && intent.confirmation.digest === digest && intent.confirmation.reason === reason;
-  if (!confirmed) return failBeforeMarkers(exec, confirmationFailureCode(intent, reason), { digest, reason });
+  if (!confirmed) return refuseUnapplied(exec, confirmationFailureCode(intent, reason), { digest, reason });
   return CONTINUE;
 }
 
@@ -847,19 +962,25 @@ async function markBatch(exec: Execution, members: readonly RegionMember[]): Pro
         placed += set.placed;
         return null;
       case 'busy':
+        return givesUpWhenBlocked(exec) ? await giveUpHeldMember(exec, set.pageId) : { kind: 'stop', outcome: 'pending' };
       case 'pending':
         return { kind: 'stop', outcome: 'pending' };
       case 'lease-lost':
         return { kind: 'stop', outcome: 'lease-lost' };
       case 'malformed':
-        return await stopForRecovery(exec, 'malformed-page-evidence', set.pageId);
+        return givesUpWhenBlocked(exec) ? await giveUpUnreadable(exec, set.pageId) : await stopForRecovery(exec, 'malformed-page-evidence', set.pageId);
       case 'source-mismatch-exhausted':
-        return await stopForRecovery(exec, 'marker-source-mismatch', set.pageId);
+        return givesUpWhenBlocked(exec)
+          ? await giveUpRegion(exec, 'region-unusable', set.pageId)
+          : await stopForRecovery(exec, 'marker-source-mismatch', set.pageId);
     }
   };
   for (const member of members) {
     if (member.kind === 'page' && !member.effectiveAccessPolicyId) {
-      return (await flush()) ?? (await stopForRecovery(exec, 'region-pointer-missing', member._id));
+      return (
+        (await flush()) ??
+        (givesUpWhenBlocked(exec) ? await giveUpRegion(exec, 'region-unusable', member._id) : await stopForRecovery(exec, 'region-pointer-missing', member._id))
+      );
     }
     if (member.kind !== 'creation') {
       segment.push(member._id);
@@ -869,7 +990,7 @@ async function markBatch(exec: Execution, members: readonly RegionMember[]): Pro
     if (stopped) return stopped;
     if ((await exec.renew()) === 'lease-lost') return { kind: 'stop', outcome: 'lease-lost' };
     const fenced = await fenceProvisionalCreation(handle.crowi, { pageId: member._id, operationId: handle.id });
-    if (fenced.kind === 'contended') return { kind: 'stop', outcome: 'pending' };
+    if (fenced.kind === 'contended') return givesUpWhenBlocked(exec) ? giveUpRegion(exec, 'region-busy', member._id) : { kind: 'stop', outcome: 'pending' };
     if ((fenced.kind === 'fenced' && !fenced.replay) || fenced.kind === 'published') placed += 1;
   }
   return (await flush()) ?? { kind: 'marked', placed };
@@ -935,8 +1056,9 @@ async function markRegion(exec: Execution): Promise<Step> {
     }
     if (placed === 0) return CONTINUE;
   }
-  // Members kept arriving: the region is not stable yet. What is marked stays; the next resume continues.
-  return stop('pending');
+  // Members kept arriving: the region is not stable yet. What is marked stays and the next resume continues, unless
+  // the operation gives up.
+  return givesUpWhenBlocked(exec) ? giveUpRegion(exec, 'region-busy') : stop('pending');
 }
 
 /** R-3 under the gate: the actor holds MANAGE over every pre-change policy (or legacy ACL) of what this operation marked. */
@@ -954,6 +1076,9 @@ async function recheckStructure(exec: Execution): Promise<Step> {
   // A region that left out its own anchor would publish a policy nothing follows and still report it applied.
   if ((intent.mode === 'install' || intent.mode === 'remove') && !marked.some((page) => page.pageId.equals(intent.anchorPageId))) {
     return abandonMarkers(exec, 'policy-revision-stale');
+  }
+  if (intent.authorization === USER_HOME_AUTHORIZATION) {
+    return (await ownsUserHome(handle.crowi, intent)) ? CONTINUE : abandonMarkers(exec, 'policy-revision-stale');
   }
   const targets: StructuralTarget[] = [];
   const heads = new Map<string, PolicySnapshotHead>();

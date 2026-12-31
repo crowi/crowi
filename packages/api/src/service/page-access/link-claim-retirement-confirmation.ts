@@ -24,6 +24,7 @@ import {
 } from './access-change-capture';
 import { IMPACT_DEADLINE_MS, IMPACT_EVIDENCE_BYTES, IMPACT_LIMITS, IMPACT_QUERY_MAX_TIME_MS, linkShareOf } from './access-change-impact';
 import { authorizeStructuralPolicy, type RegionMember, type StructuralTarget } from './anchor-resolver';
+import { composeStored } from './default-overlay';
 import { POINTER_OPERATION_COMMANDS, readIntentBindings, readPointerOperationIntent } from './pointer-operation';
 import { policyPointerChange } from './policy-history-sides';
 
@@ -45,14 +46,19 @@ const unreadableIntent = (): never => {
 };
 
 /** What a page policy command retires link access from, or `null` when it takes none away. */
-export function linkClaimRetirementTargetOf(input: { command: string; intent: Record<string, unknown> }): LinkClaimRetirementTarget | null {
+export function linkClaimRetirementTargetOf(input: {
+  command: string;
+  intent: Record<string, unknown>;
+  /** The bindings a replacement decides with, when they are not the ones it stores (a "follows the default" publication). */
+  decidingBindings?: readonly { principalType: string; level: string }[] | null;
+}): LinkClaimRetirementTarget | null {
   const { command, intent } = input;
   if (command !== PUT_COMMAND && command !== DELETE_COMMAND) return null;
   if (intent.mode === 'replace') {
     const bindings = readIntentBindings(intent.bindings);
     const policyId = isRecord(intent.policy) ? intent.policy.policyId : null;
     if (!bindings || !isLowercaseObjectIdHex(policyId)) return unreadableIntent();
-    return linkShareOf(bindings) === null ? { kind: 'replace', policyId: new Types.ObjectId(policyId) } : null;
+    return linkShareOf(input.decidingBindings ?? bindings) === null ? { kind: 'replace', policyId: new Types.ObjectId(policyId) } : null;
   }
   if (intent.mode !== 'install' && intent.mode !== 'remove') return null;
   const pointer = readPointerOperationIntent({ intent, command });
@@ -112,7 +118,7 @@ async function readBindingsOf(crowi: Crowi, head: PolicySnapshotHead, budget: Ca
   const verified = await captureVerifiedBindings(crowi, { heads: [head], budget });
   if ('incomplete' in verified) return null;
   const read = verified.bindings.get(verifiedBindingsKey(head));
-  return read?.kind === 'ok' ? read.bindings : null;
+  return read?.kind === 'ok' ? composeStored(crowi, head, read.bindings) : null;
 }
 
 async function countForReplacement(crowi: Crowi, target: LinkClaimRetirementTarget & { kind: 'replace' }, budget: CaptureBudget): Promise<LinkClaimantCount> {

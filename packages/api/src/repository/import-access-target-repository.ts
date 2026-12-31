@@ -11,6 +11,8 @@ export type ExistingAccessPage = Readonly<{
   path: string;
   status: null | 'published' | 'deleted' | 'wip' | 'deprecated' | 'draft';
   creatorId: TargetId | null;
+  /** On a Page that follows the default: the user who manages it whatever the default says. */
+  homeOwnerId?: TargetId;
 }>;
 
 export interface ImportAccessTargetReader {
@@ -21,6 +23,6 @@ export interface ImportAccessTargetReader {
   /** Every user id whose authorization state holds the Role, whatever became of the user or the Role. */
   scanRoleWitnessStateUserIds(roleId: TargetId): AsyncIterable<TargetId>;
   readAccessPolicy(policyId: TargetId): Promise<AccessPolicyFact>;
-  /** The Pages under the policy, redirect stubs and Pages mid-move left out, in no particular order. */
+  /** The Pages the policy decides (for the root, those that follow the default too), redirect stubs and Pages mid-move left out, in no particular order. */
   scanAccessScopePages(policyId: TargetId): AsyncIterable<ExistingAccessPage>;
 }
