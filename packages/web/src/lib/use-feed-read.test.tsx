@@ -14,15 +14,8 @@ import { markLinkShareLanding } from './link-share-landing';
 import { pageKeys } from './page-query-keys';
 import { makeFeedPage } from './test-utils/feed-factories';
 import { makeApiResponse } from './test-utils/mocks';
-import {
-  canMarkPageRead,
-  FEED_READ_ALL_MAX_CALLS,
-  feedReadKeys,
-  runFeedReadAll,
-  useFeedUnreadCounts,
-  useMarkPageReadOnView,
-  useMarkPageUnread,
-} from './use-feed-read';
+import { canMarkPageRead, feedReadKeys, useFeedUnreadCounts, useMarkPageReadOnView } from './use-feed-read';
+import { FEED_READ_ALL_MAX_CALLS, runFeedReadAll, useMarkPageUnread } from './use-feed-read-actions';
 import { feedKeys } from './use-feeds';
 
 const answer = (marked: boolean, revisionId = 'r2') =>

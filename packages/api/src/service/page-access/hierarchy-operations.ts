@@ -141,6 +141,11 @@ export const HIERARCHY_OPERATION_COMMANDS: Readonly<Record<HierarchyCommandName,
   'hard-delete': 'pages.hierarchy.hard-delete',
 });
 
+/** Whether a stored operation command is a path operation (rename, move, trash, restore, hard delete). */
+export function isHierarchyOperationCommand(command: string): boolean {
+  return Object.values(HIERARCHY_OPERATION_COMMANDS).includes(command);
+}
+
 const MAX_DELETION_TARGETS = 4096;
 const stubWriter = acquirePageWriteSite('service/page-access/hierarchy-operations.ts#markRedirectStub');
 
@@ -1891,6 +1896,8 @@ export interface HierarchyCommandRequest extends MoveExecuteConfirmation {
   includeDescendants: boolean;
   createRedirect: boolean;
   dispatcher: AuthorizationOperationDispatcher;
+  /** Called once this request has taken the operation on, just before it runs it; never for a refusal or a replay. */
+  onAccepted?: (operationId: string) => void;
 }
 
 export type HierarchyCommandOutcome =
@@ -2120,6 +2127,17 @@ async function finishUserPageAccess(crowi: Crowi, operation: AuthorizationOperat
   if (name) await ensureUserHomeAccessQuietly(crowi, name);
 }
 
+/**
+ * What follows the end of a path operation, run by the request that drove it, a resend and the resume timer alike:
+ * the children end as their parent did and, after a success, a move into a user page's range gives its owner access.
+ * Nothing for an operation that has not ended; running it again changes nothing.
+ */
+export async function finishHierarchyOperation(crowi: Crowi, operation: AuthorizationOperationDocument): Promise<void> {
+  if (operation.state === 'pending') return;
+  await settleJointChildrenAfterParent(crowi, operation);
+  if (operation.state === 'succeeded') await finishUserPageAccess(crowi, operation);
+}
+
 async function drive(
   crowi: Crowi,
   request: HierarchyCommandRequest,
@@ -2139,15 +2157,15 @@ async function drive(
     }
     case 'created':
     case 'resume': {
+      request.onAccepted?.(objectIdHex(begun.operation._id));
       const context: DispatchContext = { ports: request.dispatcher.ports ?? createDefaultAuthorizationPorts(), portNotRegistered: () => undefined };
       let executed: PointerExecution;
       if (begun.kind === 'created') executed = await beginPointerOperation(crowi, begun.operation, begun.token, begun.freshStartPermit, context);
       else executed = await reconcilePointerOperation(crowi, begun.operation, begun.token, context);
       const operationId = objectIdHex(begun.operation._id);
       const stored = await readAuthorizationOperationPrimary(crowi, begun.operation._id);
-      if (stored && stored.state !== 'pending') await settleJointChildrenAfterParent(crowi, stored);
+      if (stored) await finishHierarchyOperation(crowi, stored);
       if (executed.outcome === 'completed') {
-        await finishUserPageAccess(crowi, begun.operation);
         return { kind: 'completed', operationId, replay: begun.kind === 'resume' };
       }
       if (executed.outcome === 'failed') {
@@ -2172,7 +2190,8 @@ export async function executeHierarchyCommand(crowi: Crowi, request: HierarchyCo
   const existing = await readAuthorizationOperationByIdentity(crowi, { actorKey, command, idempotencyKey: request.idempotencyKey });
   if (existing) {
     if (existing.requestFingerprint !== request.fingerprint) return { kind: 'idempotency-conflict' };
-    if (existing.state !== 'pending') await settleJointChildrenAfterParent(crowi, existing);
+    // A process can stop between the recorded result and what follows it, and this resend is then what finishes it.
+    await finishHierarchyOperation(crowi, existing);
     const begun = await beginAuthorizationOperation(crowi, {
       kind: 'page-transition',
       actorKey,

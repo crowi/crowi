@@ -35,7 +35,7 @@ import {
 import { createRecordingPorts, expireLease, type RecordingPorts } from 'src/test/authorization-operation-fixtures';
 import { captureWarnings } from 'src/test/capture-warnings';
 import { withCutoverSnapshot } from 'src/test/cutover-fixtures';
-import { readyPage } from 'src/test/hierarchy-fixtures';
+import { confirmationOf as moveConfirmationOf, hierarchyKey, planFor, readyPage, runHierarchyCommand } from 'src/test/hierarchy-fixtures';
 import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
@@ -2320,6 +2320,40 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
       // Only the other change's own marker stays.
       expect(await pages().countDocuments({ accessPolicyTransition: { $ne: null } })).toBe(left);
       expect((await collectionOf('pointeroperationgates' as never).findOne({}))?.operationId ?? null).toBeNull();
+    });
+
+    it("answers where one of the caller's own moves stands, counting its Pages and naming no path", async () => {
+      const alice = await makeActor('rm');
+      const bob = await makeActor('rmbob');
+      const path = `${PREFIX}rm-source`;
+      const first = await readyPage(path, alice, { head: root });
+      for (const n of [1, 2]) await readyPage(`${path}/m${n}`, alice, { head: root });
+      const move = {
+        command: 'subtree-rename' as const,
+        actor: alice,
+        pageId: first._id as Types.ObjectId,
+        oldPath: null,
+        newPath: `${PREFIX}rm-target`,
+        includeDescendants: true,
+        createRedirect: false,
+        strategy: null,
+      };
+      const request = { ...move, ...moveConfirmationOf(await planFor(move)), idempotencyKey: hierarchyKey() };
+      const gated = gatedDriver();
+      gated.allow(0);
+      await withDriver(gated.driver, async () => {
+        const running = runHierarchyCommand(request);
+        await until(() => gated.state.calls > 0);
+        const id = String((await operations().findOne({ idempotencyKey: request.idempotencyKey }))?._id);
+        const during = await progressOf(alice, id);
+        expect(during.body).toEqual({ operationId: id, state: 'running', stage: 'releasing', done: 0, total: 3, code: null });
+        expect(await progressOf(bob, id)).toEqual({ status: 404, body: { error: { code: 'NOT_FOUND', message: 'Not found' } } });
+        gated.allow(Number.POSITIVE_INFINITY);
+        expect((await running).kind).toBe('completed');
+        const done = await progressOf(alice, id);
+        expect(PageAccessOperationProgressSchema.strict().parse(done.body)).toMatchObject({ state: 'applied', done: 3, total: 3 });
+        expect(JSON.stringify(done.body)).not.toContain('rm-');
+      });
     });
 
     it('answers 202 running when an accepted change comes back unfinished, and the resume finishes it once the search is repaired', async () => {

@@ -1,6 +1,7 @@
 import type { FeedUnreadCountsResponse } from '@crowi/api-contract';
 import { describe, expect, it } from 'vitest';
-import { feedCountOf, feedEntryHref, formatUnreadCount, limitUnreadRows, readerHref, sumUnreadCounts } from './feed-unread';
+import { feedEntryHref, formatUnreadCount, readerHref } from './feed-unread';
+import { feedCountOf, limitUnreadRows, sumUnreadCounts } from './feed-unread-counts';
 
 const response = (counts: FeedUnreadCountsResponse['counts'], truncated = false): FeedUnreadCountsResponse => ({ counts, truncated });
 const entry = (count: number, truncated = false, feedId = 'f1') => ({ feedId, count, truncated });

@@ -23,7 +23,14 @@ import { useAppInfo } from '@/lib/use-app-info';
 import { useAuth } from '@/lib/use-auth';
 import { canMarkPageRead, useBodyShown, useMarkPageReadOnView } from '@/lib/use-feed-read';
 import { usePage } from '@/lib/use-page';
-import { invalidateAfterPageAccessChange, useChangesEndedElsewhere, usePageAccessSummary, useRunningPageAccessOperations } from '@/lib/use-page-access';
+import {
+  invalidateAfterPageAccessChange,
+  useChangesEndedElsewhere,
+  useIsMoveRunningAt,
+  usePageAccessSummary,
+  useRunningPageAccessOperations,
+} from '@/lib/use-page-access';
+import { CommentDraftContext, useHeldThroughMove } from '@/lib/use-hold-through-move';
 import { useCanEditPageBodyInWeb } from '@/lib/use-page-level-gate';
 import { usePageChildren } from '@/lib/use-page-children';
 import { commentKeys } from '@/lib/use-page-comments';
@@ -41,6 +48,7 @@ import { initialLiveSyncBannerState, isDisplayingOld, type LiveSyncBannerEvent, 
 import { isHeadNewer, isLifecycleChanged, mergePageLevelFields, pageLevelFieldsChanged, pageUserDisplayName } from './live-sync-reconcile';
 import { PageContent } from './page-content';
 import { PageHeader } from './page-header';
+import { PageMovedNotice, PageMoveProgress } from './page-move-progress';
 import { PageReadForbidden } from './page-read-forbidden';
 import { useTocScrollSpy } from './page-toc';
 import { PageTocColumns } from './page-toc-columns';
@@ -96,9 +104,30 @@ interface PageViewProps {
   revisionId?: string;
 }
 
-export function PageView({ path, revisionId }: PageViewProps) {
+/**
+ * The move banner sits outside everything the Page's state switches between, so it outlives the not-found view a
+ * Page shows while it is being moved.
+ */
+export function PageView(props: PageViewProps) {
+  const { user } = useAuth();
+  const [unsent, setUnsent] = useState(false);
+  return (
+    <CommentDraftContext.Provider value={setUnsent}>
+      <PageMoveProgress path={props.path} actorId={user?.id ?? null} />
+      <PageViewBody {...props} unsent={unsent} />
+    </CommentDraftContext.Provider>
+  );
+}
+
+function PageViewBody({ path, revisionId, unsent }: PageViewProps & { unsent: boolean }) {
   const router = useRouter();
-  const { page, isLoading, isError, isFetching, error, notFound, notGranted, redirectTo, isDeleted, refetch } = usePage({ path, revision_id: revisionId });
+  const { isAuthenticated, user } = useAuth();
+  const read = usePage({ path, revision_id: revisionId });
+  const readable = read.page && !read.redirectTo && !read.notFound && !read.isError ? read.page : null;
+  const hold = useHeldThroughMove(user?.id ?? null, path, readable, unsent);
+  const { page, isLoading, isError, isFetching, error, notFound, notGranted, redirectTo, isDeleted, refetch } = hold.held
+    ? { ...read, page: hold.held, isError: false, error: null, notFound: false, notGranted: false, redirectTo: null, isDeleted: false }
+    : read;
   // RFC-0026 M: restore reviews first and asks for confirmation when the review does; a 202 keeps this trashed view.
   const restore = useReviewedRestore((restored) => router.replace(pagePathToHref(restored.path)));
 
@@ -172,7 +201,6 @@ export function PageView({ path, revisionId }: PageViewProps) {
   // `/presence` WebSocket is shared with PageHeader / LivePresenceRow via
   // the `presence` prop — opening a second socket here would regress the
   // 2-3s viewer-list lag the header lift originally fixed.
-  const { isAuthenticated, user } = useAuth();
   const queryClient = useQueryClient();
 
   // U-5: under model authority the share banner follows the Page's policy, read from the summary — and only for
@@ -208,6 +236,8 @@ export function PageView({ path, revisionId }: PageViewProps) {
     (runningAccessOperations.some((record) => record.pagePath === path) ||
       accessStore.heldAtPath(actorId, path).some((entry) => entry.outcome?.kind === 'running' || entry.outcome?.kind === 'in-progress'));
   useChangesEndedElsewhere(() => invalidateAfterPageAccessChange(queryClient));
+  // The same for a move: the path is in between, so there is nothing to create at it.
+  const moveRunningHere = useIsMoveRunningAt(actorId, path);
   const [bannerState, dispatchBanner] = useReducer(reduceLiveSyncBanner, initialLiveSyncBannerState);
   // Mirrors `bannerState` synchronously (dispatch alone is not enough — a
   // reconcile flight awaits the head-GET and must re-check the CURRENT
@@ -732,23 +762,29 @@ export function PageView({ path, revisionId }: PageViewProps) {
   if (notFound) {
     return (
       <NotFoundCard
-        title={changeRunningHere ? m['page.access_change_title']() : m['page.not_found_title']()}
+        title={moveRunningHere ? m['page.move_running_title']() : changeRunningHere ? m['page.access_change_title']() : m['page.not_found_title']()}
         icon={FilePlus2}
         iconClassName="text-primary"
         description={
           <>
-            <code className="bg-muted px-2 py-0.5 rounded">{path}</code>
-            <span className="ml-1">{changeRunningHere ? m['page.access_change_description']() : m['page.not_found_description']()}</span>
+            <code className="bg-muted px-2 py-0.5 rounded wrap-anywhere">{path}</code>
+            <span className="ml-1">
+              {moveRunningHere
+                ? m['page.move_running_description']()
+                : changeRunningHere
+                  ? m['page.access_change_description']()
+                  : m['page.not_found_description']()}
+            </span>
           </>
         }
-        body={changeRunningHere ? undefined : m['page.not_found_body']()}
+        body={changeRunningHere || moveRunningHere ? undefined : m['page.not_found_body']()}
         actions={
           <div className="space-y-3">
             {recoverablePageIds.map((pageId) => (
               <PageAccessOperationRecovery key={pageId} actorId={actorId} pageId={pageId} />
             ))}
             <div className="flex gap-2">
-              {!changeRunningHere && (
+              {!changeRunningHere && !moveRunningHere && (
                 <Button variant="default" onClick={() => router.push(`/_edit?path=${encodeURIComponent(path)}`)}>
                   <FilePlus2 className="h-4 w-4 mr-2" />
                   {m['page.create_page']()}
@@ -863,6 +899,7 @@ export function PageView({ path, revisionId }: PageViewProps) {
       // RFC-0020 — an artifact has nothing for the TOC rail, so the whole
       // page column takes the rail's width.
       <PageTocColumns toc={toc} activeTocId={activeTocId} railActions={railActions} wide={isArtifact} readingWidthEnabled>
+        {hold.ended && <PageMovedNotice move={hold.ended} path={path} redirectTo={read.redirectTo} />}
         <LiveSyncBanner state={bannerState} onReadOld={handleReadOld} onShowLatest={handleShowLatest} onDismiss={handleDismiss} />
         <article className="space-y-12">
           {isStaleRevision && page.revision?._id && (

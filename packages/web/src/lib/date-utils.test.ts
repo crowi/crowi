@@ -2,7 +2,8 @@
 import * as m from '@paraglide/messages.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { formatDate, formatDayHeading, formatDateTime, formatDistanceToNow, formatHistoryDate } from './date-utils';
+import { formatDate, formatDateTime, formatDistanceToNow, formatHistoryDate } from './date-utils';
+import { formatDayHeading } from './day-heading';
 
 afterEach(() => {
   vi.useRealTimers();

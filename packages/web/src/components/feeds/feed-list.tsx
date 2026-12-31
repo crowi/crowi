@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { ErrorAlert } from '@/components/ui/error-alert';
 import type { FeedScope } from '@/lib/feed-definition';
-import { feedCountOf } from '@/lib/feed-unread';
+import { feedCountOf } from '@/lib/feed-unread-counts';
 import { useAuth } from '@/lib/use-auth';
 import { useFeedUnreadCounts } from '@/lib/use-feed-read';
 import { FEED_LIST_PAGE_SIZE, FeedNotFoundError, useFeedsInfinite, useOwnFeedCount } from '@/lib/use-feeds';
