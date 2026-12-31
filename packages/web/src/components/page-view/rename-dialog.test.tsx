@@ -559,6 +559,48 @@ describe('RenameDialog — an answer that does not say how the move ended', () =
     expect(previewAsync).toHaveBeenCalledTimes(1);
   });
 
+  it('does not resend the unanswered move once the strategy was changed', async () => {
+    const { MoveUnconfirmedError } = await errors();
+    const unchosen: MovePreview = {
+      ...legacyPreview,
+      mode: 'model',
+      sameScope: false,
+      canExecute: false,
+      allowedStrategies: [
+        { strategy: 'adopt-destination', allowed: true, reason: null },
+        { strategy: 'keep-original', allowed: true, reason: null },
+      ],
+    };
+    const chosen: MovePreview = {
+      ...unchosen,
+      canExecute: true,
+      previewToken: 'v1.token',
+      confirmation: { destructive: { digest: 'gone-digest', reason: 'predecessor-unreadable' } },
+    };
+    previewAsync.mockResolvedValueOnce(unchosen).mockResolvedValue(chosen);
+    mutateAsync.mockReset();
+    mutateAsync.mockRejectedValueOnce(new MoveUnconfirmedError()).mockResolvedValue({ page: { ...page, path: '/docs/renamed' }, renamedCount: 1 });
+    render(<RenameDialog page={page} open onOpenChange={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText(m['page.rename.new_path']()), { target: { value: '/docs/renamed' } });
+    const submit = () => screen.getByRole('button', { name: m['page.hierarchy.confirm']() }) as HTMLButtonElement;
+    const acknowledge = () => fireEvent.click(screen.getByLabelText(m['page.hierarchy.destructive_label']()));
+    fireEvent.click(screen.getByRole('button', { name: m['page.rename.submit']() }));
+    await waitFor(() => expect(screen.getByTestId('hierarchy-review')).toBeTruthy());
+    fireEvent.click(screen.getByLabelText(m['page.hierarchy.strategy_adopt']()));
+    await waitFor(() => expect(screen.getByLabelText(m['page.hierarchy.destructive_label']())).toBeTruthy());
+    acknowledge();
+    fireEvent.click(submit());
+    await screen.findByText(m['page.rename.unconfirmed']());
+
+    fireEvent.click(screen.getByLabelText(m['page.hierarchy.strategy_keep']()));
+    await waitFor(() => expect(previewAsync).toHaveBeenCalledTimes(3));
+    acknowledge();
+    await waitFor(() => expect(submit().disabled).toBe(false));
+    fireEvent.click(submit());
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+    expect(mutateAsync.mock.calls[1][0]).toMatchObject({ strategy: 'keep-original' });
+  });
+
   it('records that the pages under it move too', async () => {
     const { HierarchyPendingError } = await errors();
     usePageList.mockReturnValue({ data: { pages: [{ _id: 'c', path: '/docs/original/child' }] } });

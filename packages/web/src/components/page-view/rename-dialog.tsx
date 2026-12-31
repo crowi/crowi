@@ -335,6 +335,8 @@ function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOp
 
   const chooseStrategy = async (chosen: MoveStrategy) => {
     setStrategy(chosen);
+    // The unanswered move carries the other choice: sending it again would not be what is on screen.
+    setUnconfirmed(null);
     setDestructiveAcknowledged(false);
     try {
       setReview(await previewMutation.mutateAsync(previewRequest(chosen)));
