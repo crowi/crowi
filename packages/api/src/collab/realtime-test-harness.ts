@@ -206,15 +206,18 @@ async function main(): Promise<void> {
 
   const server = http.createServer();
   const wss = new WebSocketServer({ noServer: true });
+  let openTransports = 0;
   server.on('upgrade', (request, socket, head) => {
     wss.handleUpgrade(request, socket, head, (ws: WsWebSocket) => {
       const transportClosed = engine.registerTransport(request, ws);
+      openTransports += 1;
       const clientConnection = hocuspocus.handleConnection(ws as never, request as never);
       ws.on('message', (data: Buffer | ArrayBuffer) => {
         clientConnection.handleMessage(data instanceof ArrayBuffer ? new Uint8Array(data) : data);
       });
       ws.on('close', (code: number, reason: Buffer) => {
         transportClosed();
+        openTransports -= 1;
         clientConnection.handleClose({ code, reason: reason?.toString?.() ?? '' });
       });
     });
@@ -284,6 +287,9 @@ async function main(): Promise<void> {
         destroyed: document.isDestroyed,
         text: document.getText('content').toString(),
       }));
+    },
+    openTransports() {
+      return openTransports;
     },
     capCalls() {
       return capCalls;
