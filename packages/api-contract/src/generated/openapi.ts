@@ -17250,6 +17250,7 @@ export interface paths {
                 query?: never;
                 header: {
                     "idempotency-key": string;
+                    prefer?: string;
                 };
                 path: {
                     pageId: string;
@@ -17307,7 +17308,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Accepted and not finished yet; resend with the same key to learn how it ended */
+                /** @description Accepted and not finished yet: `AUTHORIZATION_INVALIDATION_PENDING` (resend with the same key to learn how it ended) or, only with `Prefer: respond-async`, `AUTHORIZATION_OPERATION_RUNNING` (read the operation progress) */
                 202: {
                     headers: {
                         [name: string]: unknown;
@@ -17319,6 +17320,12 @@ export interface paths {
                             outcome: "pending";
                             /** @enum {string} */
                             code: "AUTHORIZATION_INVALIDATION_PENDING";
+                        } | {
+                            operationId: string;
+                            /** @enum {string} */
+                            outcome: "running";
+                            /** @enum {string} */
+                            code: "AUTHORIZATION_OPERATION_RUNNING";
                         };
                     };
                 };
@@ -17509,6 +17516,7 @@ export interface paths {
                 query?: never;
                 header: {
                     "idempotency-key": string;
+                    prefer?: string;
                 };
                 path: {
                     pageId: string;
@@ -17549,7 +17557,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Accepted and not finished yet; resend with the same key to learn how it ended */
+                /** @description Accepted and not finished yet: `AUTHORIZATION_INVALIDATION_PENDING` (resend with the same key to learn how it ended) or, only with `Prefer: respond-async`, `AUTHORIZATION_OPERATION_RUNNING` (read the operation progress) */
                 202: {
                     headers: {
                         [name: string]: unknown;
@@ -17561,6 +17569,12 @@ export interface paths {
                             outcome: "pending";
                             /** @enum {string} */
                             code: "AUTHORIZATION_INVALIDATION_PENDING";
+                        } | {
+                            operationId: string;
+                            /** @enum {string} */
+                            outcome: "running";
+                            /** @enum {string} */
+                            code: "AUTHORIZATION_OPERATION_RUNNING";
                         };
                     };
                 };
@@ -18153,6 +18167,208 @@ export interface paths {
                 };
                 /** @description POLICY_MODEL_REQUIRED / POLICY_REVISION_STALE */
                 409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/pages/access-operations/{operationId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The progress of one of the caller's own page policy changes (Web session only) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    operationId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Where the change stands */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            operationId: string;
+                            /** @enum {string} */
+                            state: "running" | "waiting" | "needs-recovery" | "applied" | "applied-then-superseded" | "failed";
+                            /** @enum {string|null} */
+                            stage: "preparing" | "writing" | "releasing" | "finishing" | null;
+                            done: number | null;
+                            total: number | null;
+                            code: string | null;
+                        };
+                    };
+                };
+                /** @description VALIDATION_ERROR (operation id) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description WEB_APPROVAL_REQUIRED (any OAuth / PAT credential) / INSUFFICIENT_SCOPE */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "WEB_APPROVAL_REQUIRED";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description NOT_FOUND: an unknown operation, one of another user, or one that is not a page policy change */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -25843,7 +26059,9 @@ export interface paths {
         post: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    prefer?: string;
+                };
                 path: {
                     planId: string;
                 };
@@ -27263,7 +27481,9 @@ export interface paths {
         post: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    prefer?: string;
+                };
                 path: {
                     planId: string;
                 };

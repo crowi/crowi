@@ -443,6 +443,7 @@ describe('authorization model boundary', () => {
       'readAccessChangePlan',
       'readAccessChangePlanByCreationKey',
       'readAccessChangePlans',
+      'readExecutingAccessChangePlans',
       'rejectAccessChangePlan',
       'settleAccessChangePlan',
       'staleAccessChangePlan',
