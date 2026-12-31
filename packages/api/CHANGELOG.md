@@ -73,6 +73,20 @@
   - @crowi/plugin-api@2.1.0-rc.0
   - @crowi/runner@0.1.1-rc.0
 
+## 2.0.11
+
+### Patch Changes
+
+- 8798e12: Saving, moving or deleting a page no longer reads every backlink in the wiki to find the ones that page made. The server adds the index it needs when it starts.
+- ca3a980: Fixed: a permission change that took longer than the browser waits showed as failed while it was still running. It now shows its progress (pages done out of all) on the permission panel and the change review screen, keeps going if you close the screen, and continues automatically after a server restart.
+- e4d0d08: `crowi-admin access-repair` no longer quietly moves a page onto wider permissions. `repoint-page` and `adopt-marker` can now point a page at its own policy as well as the one above it, and a target that may let more people read the page needs `acknowledgeWiden` in the apply request. The preview lists the targets it compared and the evidence for choosing between them.
+  
+  Fix `adopt-marker` failing on ordinary pages while keeping the wiki-wide permission gate, which blocked page creation and permission changes until it was released. A repair stopped this way by 2.0.10 is finished by `resume`, or by applying the same request with the same idempotency key.
+- Updated dependencies [ca3a980]
+- Updated dependencies [e4d0d08]
+  - @crowi/api-contract@2.0.11
+  - @crowi/plugin-api@2.0.11
+
 ## 2.0.10
 
 ### Patch Changes
