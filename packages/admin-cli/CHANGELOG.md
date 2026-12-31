@@ -54,6 +54,18 @@
 - Updated dependencies [a74b606]
   - @crowi/api@2.1.0-rc.0
 
+## 2.0.11
+
+### Patch Changes
+
+- e4d0d08: `crowi-admin access-repair` no longer quietly moves a page onto wider permissions. `repoint-page` and `adopt-marker` can now point a page at its own policy as well as the one above it, and a target that may let more people read the page needs `acknowledgeWiden` in the apply request. The preview lists the targets it compared and the evidence for choosing between them.
+  
+  Fix `adopt-marker` failing on ordinary pages while keeping the wiki-wide permission gate, which blocked page creation and permission changes until it was released. A repair stopped this way by 2.0.10 is finished by `resume`, or by applying the same request with the same idempotency key.
+- Updated dependencies [8798e12]
+- Updated dependencies [ca3a980]
+- Updated dependencies [e4d0d08]
+  - @crowi/api@2.0.11
+
 ## 2.0.10
 
 ### Patch Changes
