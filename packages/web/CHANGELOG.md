@@ -1,5 +1,12 @@
 # @crowi/web
 
+## 2.0.12
+
+### Patch Changes
+
+- Updated dependencies [fbb0bda]
+  - @crowi/api-contract@2.0.12
+
 ## 2.0.11
 
 ### Patch Changes
