@@ -112,7 +112,7 @@ describe('roles plan', () => {
   it('prints the key before the POST under --quiet and --json, with no Target-Page line', async () => {
     fetchMock.mockImplementation(async () => jsonResponse(201, plan()));
     await run(['roles', 'plan', 'delete', '--file', file({ roleId: ROLE }), '--quiet', '--json']);
-    expect(err()).toMatch(/Idempotency-Key: [A-Za-z0-9_-]{22}\n/);
+    expect(err()).toMatch(/Idempotency-Key: [0-9a-f]{32}\n/);
     expect(err()).not.toContain('Target-Page');
     expect(stderr.mock.invocationCallOrder[0]).toBeLessThan(fetchMock.mock.invocationCallOrder[0]);
   });

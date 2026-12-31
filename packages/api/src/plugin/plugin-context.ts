@@ -1,18 +1,18 @@
-import Debug from 'debug';
 import type { CrowiPlugin, PageAccessAccessor, PageMetadataAccessor, PluginContext, PluginLogger, StateCell } from '@crowi/plugin-api';
+import Debug from 'debug';
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { isObjectId } from 'src/models/authorization-model-support';
-import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
 import { readCurrentPolicy } from 'src/models/page-access-policy';
 import { compareLevel } from 'src/models/page-permission-level';
+import { createPluginMetadataNamespace } from 'src/models/plugin-metadata-namespace';
 import { readEveryoneRole } from 'src/models/role';
+import { readEffectiveBindings } from 'src/service/page-access/default-overlay';
+import { getPagePluginMetadata, removePagePluginMetadata, setPagePluginMetadata } from 'src/service/page-access/plugin-page-metadata';
 import { decideLegacyPoint } from 'src/service/page-authorization';
 import { readRequestAuthority } from 'src/service/page-authorization-evaluator';
 import { authorizationModelNamesList, isAuthorizationModel } from './authorization-models';
 import { credentialVaultModelNamesList, isCredentialVaultModel } from './credential-vault-models';
-import { createPluginMetadataNamespace } from 'src/models/plugin-metadata-namespace';
-import { getPagePluginMetadata, removePagePluginMetadata, setPagePluginMetadata } from 'src/service/page-access/plugin-page-metadata';
 import { formatPluginConfigKey, pluginConfigKeyPrefix } from './plugin-namespace';
 
 /**
@@ -221,7 +221,7 @@ export async function isPageReadableByEveryone(crowi: Crowi, pageId: string): Pr
     const [everyone, head] = await Promise.all([readEveryoneRole(crowi), readCurrentPolicy(crowi, row.effectiveAccessPolicyId)]);
     if (!everyone || !head) return false;
     const everyoneHex = everyone._id.toHexString();
-    const bindings = await readCurrentPolicyGrants(crowi, head);
+    const bindings = await readEffectiveBindings(crowi, head);
     const everyoneReads = bindings.some(
       (binding) => binding.principalType === 'role' && binding.principalId === everyoneHex && compareLevel(binding.level, 'read') >= 0,
     );

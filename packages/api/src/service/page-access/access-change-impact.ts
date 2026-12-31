@@ -9,7 +9,6 @@ import type {
   AccessChangeRoleAttributes,
 } from '@crowi/api-contract';
 import { Types } from 'mongoose';
-import type { z } from 'zod';
 import type Crowi from 'src/crowi';
 import { CREATION_MARKER_KIND } from 'src/models/access-components';
 import {
@@ -20,13 +19,20 @@ import {
   readBudgetMaxTimeMs,
   SnapshotIntegrityError,
 } from 'src/models/authorization-model-support';
-import { type CanonicalPageAccessBinding, canonicalizeBindings, objectIdHex as hex, type PrincipalKey, principalKeyOf } from 'src/models/page-access-canonical';
+import {
+  type CanonicalPageAccessBinding,
+  canonicalizeBindings,
+  FOLLOWS_DEFAULT_KEY,
+  objectIdHex as hex,
+  type PrincipalKey,
+  principalKeyOf,
+} from 'src/models/page-access-canonical';
 import { type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
 import { compareLevel, type PagePermissionLevel } from 'src/models/page-permission-level';
 import { isDraftStatusHiddenFrom, STATUS_DELETED } from 'src/models/page-visibility';
-import { normalizeRoleName, readActiveRoles, type RoleSnapshot } from 'src/models/role';
+import { normalizeRoleName, type RoleSnapshot, readActiveRoles } from 'src/models/role';
+import type { z } from 'zod';
 import { loadRawPageVersionEvidence, PageEvidenceMalformedError, readRequestAuthority } from '../page-authorization-evaluator';
-import { anchorCandidatePaths, anchorCovers, isTopPagePath } from './anchor-resolver';
 import {
   type CaptureBudget,
   type CapturedActiveUser,
@@ -46,8 +52,11 @@ import {
   verifiedBindingsKey,
   type WitnessRequest,
 } from './access-change-capture';
+import { anchorCandidatePaths, anchorCovers, isTopPagePath } from './anchor-resolver';
+import { composeWithDefault, followsDefaultOwnerOf, isFollowsDefaultHead } from './default-overlay';
 import { type BindingActor, evaluateBindingLevel } from './effective-binding-level';
-import { type BindingValidationErrorCode, checkPageAccessBindingShapes, type UnvalidatedBinding } from './policy-bindings';
+import { type BindingValidationErrorCode, checkPageAccessBindingShapes, MAX_BINDINGS_PER_POLICY, type UnvalidatedBinding } from './policy-bindings';
+import { isPreviousOwnersPage, isUserHomePagePath, resolveUserHomeOwner, withOwnerBinding } from './user-home-access';
 
 /**
  * The evaluation of one permission-change command: what it would change (diff), who and what that reaches (impact),
@@ -165,6 +174,8 @@ export interface EvidencePolicy {
   anchorPath: string | null;
   /** `null` when the snapshot could not be verified. */
   bindings: CanonicalPageAccessBinding[] | null;
+  /** Set on a "follows the default" policy, whose `bindings` above are the current default composed for this owner. */
+  followsDefault?: { ownerId: string };
 }
 
 export interface EvidencePage {
@@ -175,6 +186,8 @@ export interface EvidencePage {
   accessGeneration: number;
   policyId: string | null;
   transitioning: boolean;
+  /** A Page under a "follows the default" policy, counted under the root (`policyId`) with this user always managing it. */
+  homeOwnerId?: string;
 }
 
 export interface EvidenceUser {
@@ -204,8 +217,14 @@ export interface EvidenceTarget {
   accessGeneration: number;
   pointer: string | null;
   transitioning: boolean;
-  /** replace: edit an own policy; install: give an inheriting Page its own; inherit: drop an own policy; noop: inherit on a Page that already does. */
-  mode: 'replace' | 'install' | 'inherit' | 'noop';
+  /**
+   * replace: edit an own policy; install: give an inheriting Page its own; inherit: drop an own policy; noop: inherit on a
+   * Page that already does. On a user page's own policy, without re-pointing anything: individualize turns a "follows the
+   * default" policy into an individual one, restore-default rewrites an individual one back.
+   */
+  mode: 'replace' | 'install' | 'inherit' | 'noop' | 'individualize' | 'restore-default';
+  /** The owner of the user page range the target lies in: every individual policy written there gives them `manage`. */
+  homeOwnerId?: string;
   governingPolicyId: string;
   /** What an inherit lands on: the nearest ancestor policy. */
   parentPolicyId: string | null;
@@ -238,6 +257,8 @@ export interface AccessChangeEvidence {
   limit: ImpactLimit | null;
   /** Whether the command changes anything the scans need to look at; `false` skips the scans. */
   scanned: boolean;
+  /** The root head the "follows the default" policies here were composed from. */
+  defaultPolicy?: { policyId: string; headRevision: string | null; epoch: number };
 }
 
 /** Two captures describe the same world when everything but the witnesses and the verdict matches. */
@@ -392,7 +413,7 @@ const policyByKey = (evidence: Pick<AccessChangeEvidence, 'policies'>): Map<stri
  */
 export function authorizeStructuralFromEvidence(evidence: AccessChangeEvidence): 'allow' | 'forbidden' | 'unavailable' {
   const target = evidence.target;
-  if (!target || target.mode === 'replace' || target.mode === 'noop') return 'allow';
+  if (!target || (target.mode !== 'install' && target.mode !== 'inherit')) return 'allow';
   if (!evidence.proposer) return 'forbidden';
   const policies = policyByKey(evidence);
   const required = new Set(evidence.pages.map((p) => p.policyId).filter((id): id is string => id !== null));
@@ -443,15 +464,31 @@ function pageTargetBindings(
   const policies = policyByKey(evidence);
   const governing = policies.get(target.governingPolicyId);
   if (!governing?.bindings) return null;
-  const stateBefore = target.mode === 'install' || target.mode === 'noop' ? 'inherited' : 'explicit';
+  const stateBefore = target.mode === 'install' || target.mode === 'noop' || target.mode === 'individualize' ? 'inherited' : 'explicit';
   if (intent.kind === 'page-policy.replace') {
-    return { before: governing.bindings, after: intent.bindings, stateBefore, stateAfter: 'explicit' };
+    return { before: governing.bindings, after: ownedBindings(intent.bindings, target.homeOwnerId), stateBefore, stateAfter: 'explicit' };
   }
   // inherit
-  if (target.mode !== 'inherit') return { before: governing.bindings, after: governing.bindings, stateBefore: 'inherited', stateAfter: 'inherited' };
+  if (target.mode !== 'inherit' && target.mode !== 'restore-default') {
+    return { before: governing.bindings, after: governing.bindings, stateBefore: 'inherited', stateAfter: 'inherited' };
+  }
   const parent = target.parentPolicyId ? policies.get(target.parentPolicyId) : undefined;
   if (!parent?.bindings) return null;
-  return { before: governing.bindings, after: parent.bindings, stateBefore, stateAfter: 'inherited' };
+  if (target.mode === 'inherit' || !target.homeOwnerId) return { before: governing.bindings, after: parent.bindings, stateBefore, stateAfter: 'inherited' };
+  // The user page itself: back on the default under the root, and under an ancestor anchor an individual copy of it.
+  const followsDefault = parent.anchorPageId === null;
+  return {
+    before: governing.bindings,
+    after: followsDefault ? [...composeWithDefault(parent.bindings, target.homeOwnerId)] : ownedBindings(parent.bindings, target.homeOwnerId),
+    stateBefore,
+    stateAfter: followsDefault ? 'inherited' : 'explicit',
+  };
+}
+
+/** `bindings` as an individual policy under a user page stores them: with the range's owner at `manage`. */
+export function ownedBindings(bindings: readonly CanonicalPageAccessBinding[], ownerId: string | undefined): CanonicalPageAccessBinding[] {
+  if (!ownerId) return [...bindings];
+  return [...canonicalizeBindings(withOwnerBinding(bindings, ownerId) as CanonicalPageAccessBinding[]).sorted];
 }
 
 function buildScenario(evidence: AccessChangeEvidence, intent: AccessChangeIntent): Scenario {
@@ -503,8 +540,12 @@ function buildScenario(evidence: AccessChangeEvidence, intent: AccessChangeInten
 const toWireBindings = (bindings: readonly CanonicalPageAccessBinding[]) =>
   canonicalizeBindings(bindings).sorted.map((b) => ({ principalType: b.principalType, principalId: b.principalId, level: b.level }));
 
-const sourceOf = (policy: EvidencePolicy | undefined): AccessChangeInheritedSource | null =>
-  policy ? { policyId: policy.policyId, kind: policy.anchorPageId === null ? 'root' : 'page', path: policy.anchorPath } : null;
+/** Where a state inherits from; a "follows the default" policy inherits from the root. */
+const sourceOf = (policy: EvidencePolicy | undefined, evidence: Pick<AccessChangeEvidence, 'defaultPolicy'>): AccessChangeInheritedSource | null => {
+  if (!policy) return null;
+  if (policy.followsDefault && evidence.defaultPolicy) return { policyId: evidence.defaultPolicy.policyId, kind: 'root', path: null };
+  return { policyId: policy.policyId, kind: policy.anchorPageId === null ? 'root' : 'page', path: policy.anchorPath };
+};
 
 const roleAttributesOf = (role: EvidenceRole): AccessChangeRoleAttributes => ({
   displayName: role.displayName,
@@ -562,8 +603,11 @@ export function buildAccessChangeDiff(evidence: AccessChangeEvidence, intent: Ac
       policyState: { before: sides.stateBefore, after: sides.stateAfter },
       bindings: { before: toWireBindings(sides.before), after: toWireBindings(sides.after) },
       inheritedSource: {
-        before: sides.stateBefore === 'inherited' ? sourceOf(governing) : null,
-        after: sides.stateAfter === 'inherited' ? sourceOf(intent.kind === 'page-policy.inherit' && target.mode === 'inherit' ? parent : governing) : null,
+        before: sides.stateBefore === 'inherited' ? sourceOf(governing, evidence) : null,
+        after:
+          sides.stateAfter === 'inherited'
+            ? sourceOf(intent.kind === 'page-policy.inherit' && (target.mode === 'inherit' || target.mode === 'restore-default') ? parent : governing, evidence)
+            : null,
       },
       linkShare: { before, after, change, explanation: linkShareExplanation(change, after) },
     };
@@ -630,7 +674,9 @@ export function assessAccessChangeManagerGuard(evidence: AccessChangeEvidence, i
         ? target.mode === 'install'
           ? (target.retainedPolicyId ?? target.governingPolicyId)
           : target.governingPolicyId
-        : (target.parentPolicyId ?? target.governingPolicyId);
+        : target.mode === 'restore-default'
+          ? target.governingPolicyId
+          : (target.parentPolicyId ?? target.governingPolicyId);
     if (witnessRule === 'exact-user') {
       const active = new Set(evidence.activeUserIds);
       const ok = sides.after.some((b) => b.principalType === 'user' && b.level === 'manage' && active.has(b.principalId));
@@ -778,6 +824,8 @@ function aggregate(evidence: AccessChangeEvidence, scenario: Scenario, intent: A
     const entry = page.policyId ? entryByPolicy.get(page.policyId) : undefined;
     if (!entry) continue;
     for (const { user, before, after } of actors) {
+      // The owner manages their user page's range before and after, whatever the default says.
+      if (page.homeOwnerId === user.userId) continue;
       if (isDraftStatusHiddenFrom(page.status, page.creator, user.userId)) continue;
       const l0 = evaluateBindingLevel(before, entry.before, page.pageId);
       const l1 = evaluateBindingLevel(after, entry.after, page.pageId);
@@ -1000,7 +1048,7 @@ export type CaptureEvidenceOutcome =
   | { kind: 'unavailable' }
   | { kind: 'forbidden' }
   | { kind: 'region-incomplete'; limit: ImpactLimit }
-  | { kind: 'invalid-bindings'; errors: Array<{ index: number; code: BindingValidationErrorCode }> };
+  | { kind: 'invalid-bindings'; errors: Array<{ index: number; code: BindingValidationErrorCode | 'limit-exceeded' }> };
 
 interface CaptureInput {
   crowi: Crowi;
@@ -1194,18 +1242,37 @@ async function addPolicies(input: CaptureInput, ev: AccessChangeEvidence, heads:
     trip(ev, read.incomplete);
     return false;
   }
+  const marked = fresh.some(isFollowsDefaultHead) ? await captureDefaultBindings(input, ev) : null;
   for (const head of fresh) {
     const entry = read.bindings.get(verifiedBindingsKey(head));
+    const owner = followsDefaultOwnerOf(head);
+    let bindings = entry?.kind === 'ok' ? entry.bindings.map((b) => ({ ...b })) : null;
+    if (isFollowsDefaultHead(head)) bindings = bindings && owner && marked ? composeWithDefault(marked, owner).map((b) => ({ ...b })) : null;
     ev.policies.push({
       policyId: hex(head._id),
       headRevision: head.headRevision,
       epoch: head.authorizationEpoch,
       anchorPageId: head.anchorPageId ? hex(head.anchorPageId) : null,
       anchorPath: null,
-      bindings: entry?.kind === 'ok' ? entry.bindings.map((b) => ({ ...b })) : null,
+      bindings,
+      ...(owner ? { followsDefault: { ownerId: owner } } : {}),
     });
   }
   return true;
+}
+
+/** The root's bindings the marked policies are composed from, recording the head they were read at. `null` when unreadable. */
+async function captureDefaultBindings(input: CaptureInput, ev: AccessChangeEvidence): Promise<readonly CanonicalPageAccessBinding[] | null> {
+  const root = await readPolicyByScope(input.crowi, { kind: 'root' }, input.budget);
+  if (!root) return null;
+  ev.defaultPolicy = { policyId: hex(root._id), headRevision: root.headRevision, epoch: root.authorizationEpoch };
+  const read = await captureVerifiedBindings(input.crowi, { heads: [root], budget: input.budget });
+  if ('incomplete' in read) {
+    trip(ev, read.incomplete);
+    return null;
+  }
+  const entry = read.bindings.get(verifiedBindingsKey(root));
+  return entry?.kind === 'ok' ? entry.bindings : null;
 }
 
 async function fillAnchorPaths(input: CaptureInput, ev: AccessChangeEvidence): Promise<void> {
@@ -1241,7 +1308,19 @@ async function capturePageStages(
   const governing = await readCurrentPolicy(crowi, page.effectiveAccessPolicyId, budget);
   if (!governing) return { kind: 'target-unavailable' };
   const own = !!governing.anchorPageId?.equals(pageId);
-  const mode: EvidenceTarget['mode'] = intent.kind === 'page-policy.replace' ? (own ? 'replace' : 'install') : own ? 'inherit' : 'noop';
+  const marked = isFollowsDefaultHead(governing);
+  let homeOwner = await resolveUserHomeOwner(crowi, page.path);
+  if (
+    homeOwner &&
+    intent.kind === 'page-policy.replace' &&
+    (await isPreviousOwnersPage(crowi, { pageId, path: page.path, ownHead: own ? governing : null, ownerId: homeOwner }))
+  ) {
+    homeOwner = null;
+  }
+  let mode: EvidenceTarget['mode'];
+  if (intent.kind === 'page-policy.replace') mode = !own ? 'install' : marked ? 'individualize' : 'replace';
+  else if (!own || marked) mode = 'noop';
+  else mode = homeOwner && isUserHomePagePath(page.path) ? 'restore-default' : 'inherit';
   const target: EvidenceTarget = {
     pageId: hex(pageId),
     path: page.path,
@@ -1255,12 +1334,13 @@ async function capturePageStages(
     parentPolicyId: null,
     retainedPolicyId: null,
     retainedReferenced: false,
+    ...(homeOwner ? { homeOwnerId: hex(homeOwner) } : {}),
   };
   ev.target = target;
   const heads: PolicySnapshotHead[] = [governing];
 
   let parent: PolicySnapshotHead | null = null;
-  if (mode === 'inherit') {
+  if (mode === 'inherit' || mode === 'restore-default') {
     const found = await captureParentPolicy(crowi, budget, { pageId, path: page.path });
     if (found.kind === 'unavailable') return { kind: 'unavailable' };
     parent = found.head;
@@ -1305,7 +1385,8 @@ async function capturePageStages(
   if (regionMode && ev.policies.some((p) => p.bindings === null)) return { kind: 'region-incomplete', limit: 'unstable' };
 
   const all = ev.policies.flatMap((p) => p.bindings ?? []);
-  const newBindings = intent.kind === 'page-policy.replace' ? intent.bindings : [];
+  const newBindings = intent.kind === 'page-policy.replace' ? ownedBindings(intent.bindings, target.homeOwnerId) : [];
+  if (newBindings.length > MAX_BINDINGS_PER_POLICY) return { kind: 'invalid-bindings', errors: [{ index: MAX_BINDINGS_PER_POLICY, code: 'limit-exceeded' }] };
   const named = rolesAndUsersOf([...all, ...newBindings]);
   await loadPrincipals(input, ev, { roleIds: [...named.roleIds, ...(ev.proposer?.roleIds ?? [])], userIds: named.userIds });
   if (ev.limit && regionMode) return { kind: 'region-incomplete', limit: ev.limit };
@@ -1317,7 +1398,11 @@ async function capturePageStages(
   }
   if (intent.kind === 'page-policy.replace') {
     if (!ev.everyone) return { kind: 'unavailable' };
-    const errors = validateBindingsAgainstEvidence(intent.requested, ev);
+    // The server's own binding for the range's owner is not held to the active-user check.
+    const errors = validateBindingsAgainstEvidence(
+      intent.requested.filter(({ binding }) => !(binding.principalType === 'user' && binding.principalId === target.homeOwnerId)),
+      ev,
+    );
     if (errors.length > 0) return { kind: 'invalid-bindings', errors };
   }
   if (ev.limit) return { kind: 'ok', evidence: finishEvidence(ev) };
@@ -1327,7 +1412,7 @@ async function capturePageStages(
   ev.scanned = scenario.hasChanges && mode !== 'noop';
   if (!ev.scanned) return { kind: 'ok', evidence: finishEvidence(ev) };
 
-  if (mode === 'replace') {
+  if (mode === 'replace' || mode === 'individualize' || mode === 'restore-default') {
     const references = await capturePolicyReferences(crowi, { policyId: governing._id, after: null, limit: IMPACT_LIMITS.pages, budget });
     if (references.limitExceeded) trip(ev, 'pages');
     else if (references.incomplete) trip(ev, references.incomplete);
@@ -1400,7 +1485,7 @@ async function captureRoleStages(
   }
   ev.scanned = true;
 
-  const heads = await captureHeadsOfRole(input, ev, roleId);
+  const heads = await captureHeadsByPrincipal(input, ev, `role:${hex(roleId)}` as PrincipalKey, IMPACT_LIMITS.policies, 'policies');
   if (!heads) return { kind: 'ok', evidence: finishEvidence(ev) };
   if (!(await addPolicies(input, ev, heads))) return { kind: 'ok', evidence: finishEvidence(ev) };
   if (ev.policies.some((p) => p.bindings === null)) {
@@ -1427,6 +1512,7 @@ async function captureRoleStages(
     if (pages.size > IMPACT_LIMITS.pages) trip(ev, 'pages');
     if (ev.limit) return { kind: 'ok', evidence: finishEvidence(ev) };
   }
+  if (!(await addDefaultFollowingPages(input, ev, heads, pages))) return { kind: 'ok', evidence: finishEvidence(ev) };
   ev.pages = [...pages.values()];
 
   if (intent.kind === 'role.delete') {
@@ -1457,20 +1543,64 @@ async function captureRoleStages(
   return { kind: 'ok', evidence: finishEvidence(ev) };
 }
 
-/** Every current policy head that names the Role, walked to the end; more than 256 is a limit, not a guess. */
-async function captureHeadsOfRole(input: CaptureInput, ev: AccessChangeEvidence, roleId: Types.ObjectId): Promise<PolicySnapshotHead[] | null> {
+/**
+ * When the root names the Role, its change reaches the Pages under the "follows the default" policies too. They are
+ * counted as Pages of the root's policy with their owner always managing them, and add no policy of their own.
+ * Returns false when a limit stopped the read.
+ */
+async function addDefaultFollowingPages(
+  input: CaptureInput,
+  ev: AccessChangeEvidence,
+  heads: readonly PolicySnapshotHead[],
+  pages: Map<string, EvidencePage>,
+): Promise<boolean> {
+  const root = heads.find((head) => head.scopeKey === 'root');
+  if (!root) return true;
+  const marked = await captureHeadsByPrincipal(input, ev, FOLLOWS_DEFAULT_KEY, IMPACT_LIMITS.pages, 'pages');
+  if (!marked || ev.limit) return false;
+  if (marked.length === 0) return true;
+  ev.defaultPolicy = { policyId: hex(root._id), headRevision: root.headRevision, epoch: root.authorizationEpoch };
+  const owners = new Map<string, string>();
+  for (const head of marked) {
+    const owner = followsDefaultOwnerOf(head);
+    if (!owner) {
+      trip(ev, 'unstable');
+      return false;
+    }
+    owners.set(hex(head._id), owner);
+  }
+  const references = await capturePolicyReferences(input.crowi, {
+    policyId: marked.map((head) => head._id),
+    after: null,
+    limit: IMPACT_LIMITS.pages + 1 - pages.size,
+    budget: input.budget,
+  });
+  if (references.limitExceeded) trip(ev, 'pages');
+  else if (references.incomplete) trip(ev, references.incomplete);
+  for (const reference of references.items) {
+    if (reference.isStub || reference.transitioning) continue;
+    const page = pageEvidence(reference);
+    pages.set(page.pageId, { ...page, policyId: hex(root._id), homeOwnerId: owners.get(page.policyId as string) as string });
+  }
+  if (pages.size > IMPACT_LIMITS.pages) trip(ev, 'pages');
+  return !ev.limit;
+}
+
+/** Every current policy head naming the principal key, walked to the end; more than `limit` is a limit, not a guess. */
+async function captureHeadsByPrincipal(
+  input: CaptureInput,
+  ev: AccessChangeEvidence,
+  principalKey: PrincipalKey,
+  limit: number,
+  limitName: ImpactLimit,
+): Promise<PolicySnapshotHead[] | null> {
   const heads: PolicySnapshotHead[] = [];
   let after: Types.ObjectId | null = null;
   for (;;) {
-    const page = await capturePolicyHeads(input.crowi, {
-      principalKeys: [`role:${hex(roleId)}` as PrincipalKey],
-      after,
-      limit: IMPACT_LIMITS.policies,
-      budget: input.budget,
-    });
+    const page = await capturePolicyHeads(input.crowi, { principalKeys: [principalKey], after, limit, budget: input.budget });
     heads.push(...page.items);
     if (page.limitExceeded) {
-      trip(ev, 'policies');
+      trip(ev, limitName);
       return null;
     }
     if (page.incomplete) {

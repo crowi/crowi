@@ -42,7 +42,7 @@ import { linkClaimRetirementCopy } from '@/lib/link-claim-retirement-copy';
 import { type BindingRow, withEveryoneFirst } from '@/lib/page-access-bindings';
 import { levelLabel, levelsFor, principalLabel } from '@/lib/page-access-labels';
 import type { HeldPageAccessOperation, PageAccessOutcome, PageAccessRequest } from '@/lib/page-access-operation-store';
-import { pageDisplayName, pageDisplayParent, pagePathToHref } from '@/lib/page-path';
+import { pageDisplayName, pageDisplayParent, pagePathToHref, userHomeNameOf } from '@/lib/page-path';
 import { ADMIN_ROLE_LIST_LIMIT, useAdminRoles } from '@/lib/use-admin-access';
 import { useAuth } from '@/lib/use-auth';
 import { useMyRoles } from '@/lib/use-my-roles';
@@ -278,6 +278,15 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
   const policy = modelSummary ? (ready?.policy ?? null) : null;
   const manageable = policy?.view === 'manager';
   const portal = isPortalPagePath(pagePath);
+  // In a user page's range that user's own row is fixed: the server keeps their `manage` whatever is sent.
+  const homeName = userHomeNameOf(pagePath);
+  const ownerId = policy ? ownerRowId(policy, homeName) : null;
+  // Following the default with the owner added reads as "inherited from the default", which alone would hide that row.
+  const followsDefaultForOwner =
+    ownerId !== null &&
+    policy?.policyState === 'inherited' &&
+    modelSummary?.inheritedFrom?.kind === 'root' &&
+    policy.bindings.some((binding) => binding.principalId === ownerId && binding.level === 'manage');
   // Read as soon as the summary says the caller manages a portal, alongside the policy; a cycle that turns out not
   // to manage it drops the list, and every new cycle reads the region afresh.
   const showAffected = portal && summary?.authorityMode === 'model' && summary.canManage && cycle.status !== 'error' && !(ready && !manageable);
@@ -445,7 +454,9 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
           </StatusRow>
           <StatusRow label={m['edit.page_access.status_state']()}>
             {modelSummary.ownPolicyAllowed ? (
-              modelSummary.policyState !== 'explicit' ? (
+              followsDefaultForOwner && homeName ? (
+                m['edit.page_access.state_follows_default_owner']({ name: homeName })
+              ) : modelSummary.policyState !== 'explicit' ? (
                 m['edit.page_access.state_inherited']()
               ) : portal ? (
                 m['edit.page_access.state_explicit_portal']()
@@ -485,9 +496,10 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
           </h3>
           {policy.view === 'reader' ? (
             // A reader who cannot manage the Page sees the bindings only; their copy of the policy carries nothing an edit needs.
-            <BindingList bindings={policy.bindings} names={policy} />
+            <BindingList bindings={policy.bindings} names={policy} lockedUserId={ownerId} />
           ) : (
             <PolicyEditor
+              ownerId={ownerId}
               pageId={pageId}
               policy={policy}
               ownPolicyAllowed={modelSummary.ownPolicyAllowed}
@@ -641,8 +653,15 @@ function RecoveryGuidance({ admin }: { admin: boolean }) {
   );
 }
 
+/** The refusals that keep the edit: the caller can send it again, or take it to an administrator. */
+function failedText(code: string): string {
+  if (code === 'CONFLICT') return m['edit.page_access.conflict']();
+  if (code === 'POLICY_UNUSABLE') return m['edit.page_access.unusable']();
+  return m['edit.page_access.failed']({ code });
+}
+
 function NoticeLine({ notice, onReview }: { notice: Notice; onReview: () => void }) {
-  const text = notice.kind === 'failed' ? m['edit.page_access.failed']({ code: notice.code }) : NOTICE_TEXT[notice.kind]();
+  const text = notice.kind === 'failed' ? failedText(notice.code) : NOTICE_TEXT[notice.kind]();
   const variant =
     notice.kind === 'saved' ? 'success' : notice.kind === 'failed' || notice.kind === 'forbidden' || notice.kind === 'not-found' ? 'destructive' : 'default';
   return (
@@ -659,7 +678,21 @@ function NoticeLine({ notice, onReview }: { notice: Notice; onReview: () => void
   );
 }
 
+/**
+ * The user row of the page range's own user, by the name the policy read gives it. Only a `manage` row is theirs to keep:
+ * a lower one is on a Page the server did not give them, where it may be changed and removed like any other.
+ */
+function ownerRowId(policy: PageAccessPolicy, homeName: string | null): string | null {
+  if (homeName === null) return null;
+  const owner = policy.bindings.find(
+    (binding) => binding.principalType === 'user' && binding.level === 'manage' && policy.userNames[binding.principalId]?.username === homeName,
+  );
+  return owner?.principalId ?? null;
+}
+
 interface PolicyEditorProps {
+  /** The user whose row stays as it is, or null. */
+  ownerId: string | null;
   pageId: string;
   policy: ManagerPolicy;
   /** From the summary: whether this Page may hold a policy of its own. */
@@ -677,6 +710,7 @@ interface PolicyEditorProps {
 }
 
 function PolicyEditor({
+  ownerId,
   pageId,
   policy,
   ownPolicyAllowed,
@@ -702,7 +736,7 @@ function PolicyEditor({
       <section className="space-y-3" aria-label={m['edit.page_access.revert_preview_title']()} data-testid="page-access-removal-preview">
         <p className="text-sm font-medium">{m['edit.page_access.revert_preview_title']()}</p>
         <p className="text-sm">{inheritedFromText(removal.preview.inheritedFrom)}</p>
-        <BindingList bindings={removal.preview.bindings} names={policy} resolveUser={knownUsers.resolve} />
+        <BindingList bindings={removal.preview.bindings} names={policy} resolveUser={knownUsers.resolve} lockedUserId={ownerId} />
         <div className="flex gap-2">
           <Button type="button" size="sm" variant="destructive" disabled={locked} onClick={onRemove}>
             {m['edit.page_access.revert_confirm']()}
@@ -718,7 +752,7 @@ function PolicyEditor({
   if (!draft) {
     return (
       <section className="space-y-3">
-        <BindingList bindings={policy.bindings} names={policy} resolveUser={knownUsers.resolve} />
+        <BindingList bindings={policy.bindings} names={policy} resolveUser={knownUsers.resolve} lockedUserId={ownerId} />
         {policy.bindings.some((binding) => binding.principalType === 'linkClaimant') && <PageLinkShareSection pageId={pageId} />}
         <div className="flex flex-wrap gap-2">
           {policy.policyState === 'inherited' ? (
@@ -821,6 +855,21 @@ function PolicyEditor({
         {rows.map((row, index) => {
           // Everyone has its own field above; the link holder its own toggle below.
           if (index === 0 || row.principalType === 'linkClaimant') return null;
+          if (row.principalType === 'user' && row.principalId === ownerId) {
+            return (
+              <div key={`owner-${row.principalId}`} className="space-y-1" data-testid="page-access-owner-row">
+                <div className={cn('grid items-center gap-2', ROW_GRID)}>
+                  <FixedCell muted={false}>{m['edit.page_access.principal_user']()}</FixedCell>
+                  <div className="order-last col-span-3 min-w-0 sm:order-none sm:col-span-1">
+                    <FixedCell muted={false}>{principalLabel(row, policy, knownUsers.resolve)}</FixedCell>
+                  </div>
+                  <FixedCell muted={false}>{levelLabel(row.level)}</FixedCell>
+                  <RemoveColumnSpacer />
+                </div>
+                <p className="text-muted-foreground text-xs">{m['edit.page_access.owner_locked']()}</p>
+              </div>
+            );
+          }
           const levels = levelsFor(row.principalType);
           const error = errorFor(index);
           return (
@@ -936,7 +985,17 @@ function PolicyEditor({
  * The bindings as a reader sees them, laid out like the editor: everyone's level apart above the role and user rows,
  * and the link holder apart below them.
  */
-function BindingList({ bindings, names, resolveUser }: { bindings: readonly Row[]; names: PrincipalNames; resolveUser?: (id: string) => ResolvedUser }) {
+function BindingList({
+  bindings,
+  names,
+  resolveUser,
+  lockedUserId = null,
+}: {
+  bindings: readonly Row[];
+  names: PrincipalNames;
+  resolveUser?: (id: string) => ResolvedUser;
+  lockedUserId?: string | null;
+}) {
   const [everyone, ...rest] = withEveryoneAtNone(bindings, names.everyoneRoleId);
   const linkHolder = rest.find((row) => row.principalType === 'linkClaimant');
   const rows = rest.filter((row) => row.principalType !== 'linkClaimant');
@@ -951,7 +1010,10 @@ function BindingList({ bindings, names, resolveUser }: { bindings: readonly Row[
           <ul className="divide-y rounded-md border">
             {rows.map((binding) => (
               <li key={`${binding.principalType}:${binding.principalId}`} className="flex justify-between gap-2 px-3 py-1.5">
-                <span className="truncate">{principalLabel(binding, names, resolveUser)}</span>
+                <span className="min-w-0">
+                  <span className="block truncate">{principalLabel(binding, names, resolveUser)}</span>
+                  {binding.principalId === lockedUserId && <span className="text-muted-foreground block text-xs">{m['edit.page_access.owner_locked']()}</span>}
+                </span>
                 <span>{levelLabel(binding.level)}</span>
               </li>
             ))}

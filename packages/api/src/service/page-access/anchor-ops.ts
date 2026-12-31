@@ -9,13 +9,21 @@ import {
   readAuthorizationOperationPrimary,
   readRepairCorrelation,
 } from 'src/models/authorization-operation';
-import { canonicalizeBindings, isLowercaseObjectIdHex, type LowercaseObjectIdHex, objectIdHex } from 'src/models/page-access-canonical';
+import {
+  type CanonicalPageAccessBinding,
+  canonicalizeBindings,
+  isLowercaseObjectIdHex,
+  type LowercaseObjectIdHex,
+  objectIdHex,
+} from 'src/models/page-access-canonical';
+import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
 import { type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
 import { readPointerOperationGate } from 'src/models/pointer-operation-gate';
 import { snapshotOfEvidence } from '../page-authorization';
 import { loadRawPageVersionEvidence, PageEvidenceMalformedError, type PageVersionEvidence, readRequestAuthority } from '../page-authorization-evaluator';
 import { authorizePageMutation } from '../page-authorization-write';
 import { runPageEventCommand, toPageHistoryEventSource } from '../page-history/page-event-command';
+import { runPlanValidationGate } from './access-change-execution';
 import { linkShareOf } from './access-change-impact';
 import {
   authorizeStructuralPolicy,
@@ -29,9 +37,7 @@ import {
   type StructuralTarget,
   scanRegion,
 } from './anchor-resolver';
-import { runPlanValidationGate } from './access-change-execution';
 import type { AuthorizationOperationPorts, DurableIntentEvidenceInspector } from './authorization-operation-types';
-import { linkClaimConfirmationDigestOf, linkClaimRetirementTargetOf, requireLinkClaimRetirementConfirmation } from './link-claim-retirement-confirmation';
 import {
   type AuthorizationOperationDispatcher,
   type AuthorizationOperationResumer,
@@ -46,18 +52,22 @@ import {
   failAuthorizationOperationBeforeStart,
   failAuthorizationOperationInvalidIntent,
   inspectPolicyIntentEvidence,
+  isHeldForPerson,
   type OperationHandle,
   parseCommonIntent,
+  type RestoreReceipt,
   readPlanContext,
   readPolicyEditIntent,
   renewOperation,
-  type RestoreReceipt,
   runPolicyHeadStep,
   type SettleResult,
   settleOperationFromEvidence,
 } from './authorization-operations';
+import { composeWithDefault, isFollowsDefaultHead } from './default-overlay';
+import { linkClaimConfirmationDigestOf, linkClaimRetirementTargetOf, requireLinkClaimRetirementConfirmation } from './link-claim-retirement-confirmation';
 import {
   beginPointerOperation,
+  defaultHeadUnmoved,
   findOverlappingPendingTopology,
   type OperationConfirmation,
   type PointerExecution,
@@ -67,9 +77,11 @@ import {
   reconcilePointerOperation,
   resumeExpiredHierarchyHolder,
   snapshotConfirmation,
+  USER_HOME_COMMAND,
 } from './pointer-operation';
-import { createSnapshot, type PageDestructiveReason, type UnvalidatedBinding, validatePageAccessBindings } from './policy-bindings';
+import { createSnapshot, type PageDestructiveReason, type UnvalidatedBinding, validatePageAccessBindings, validateUserHomeBindings } from './policy-bindings';
 import { accessPolicyChangedEvent } from './policy-history-sides';
+import { isPreviousOwnersPage, isUserHomePagePath, resolveUserHomeOwner, withOwnerBinding } from './user-home-access';
 
 export { readPreparedPolicySnapshotRef as readPreparedPagePolicySnapshot } from './pointer-operation';
 
@@ -182,7 +194,11 @@ export function pageAccessPolicyFingerprint(input: { pageId: Types.ObjectId; act
 // ---------------------------------------------------------------------------------------------
 
 export type PageAccessPolicyState =
-  | { kind: 'inherited'; page: PageVersionEvidence; effective: PolicySnapshotHead }
+  /**
+   * `effective` is the head the caller is told it inherits and compares against. Under a "follows the default" policy that
+   * is the root, and `overlay` holds the policy the Page points at (`own`: the user page's own, which is not re-pointed).
+   */
+  | { kind: 'inherited'; page: PageVersionEvidence; effective: PolicySnapshotHead; overlay: { policy: PolicySnapshotHead; own: boolean } | null }
   | { kind: 'explicit'; page: PageVersionEvidence; own: PolicySnapshotHead; inherited: ResolvedAnchor | null };
 
 /**
@@ -206,14 +222,60 @@ export async function readPageAccessPolicyState(crowi: Crowi, pageId: Types.Obje
     if (err instanceof SnapshotIntegrityError) return null;
     throw err;
   }
-  if (own) {
+  if (own && !isFollowsDefaultHead(own)) {
     // `/` never holds its own policy: one found there is unverifiable state, hidden like a broken snapshot.
     if (isTopPagePath(page.path)) return null;
     const inherited = await resolveNearestAnchor(crowi, page.path, { ignoreAnchorPageIds: [objectIdHex(page.pageId)] });
     return { kind: 'explicit', page, own, inherited: inherited.kind === 'ok' ? inherited.anchor : null };
   }
-  const effective = await readCurrentPolicy(crowi, page.effectiveAccessPolicyId);
-  return effective ? { kind: 'inherited', page, effective } : null;
+  const effective = own ?? (await readCurrentPolicy(crowi, page.effectiveAccessPolicyId));
+  if (!effective) return null;
+  if (!isFollowsDefaultHead(effective)) return { kind: 'inherited', page, effective, overlay: null };
+  const root = await readPolicyByScope(crowi, { kind: 'root' });
+  return root ? { kind: 'inherited', page, effective: root, overlay: { policy: effective, own: !!own } } : null;
+}
+
+/** What a removal of the Page's own policy lands on: what the caller is shown and confirms, before anything moves. */
+export type RemovalLanding = Readonly<{
+  /** The head the caller compares against. */
+  head: PolicySnapshotHead;
+  anchorPageId: Types.ObjectId | null;
+  /** The bindings that decide once the removal is done. */
+  bindings: readonly CanonicalPageAccessBinding[];
+  /**
+   * Set for a user page itself with an owner: nothing is re-pointed, its own policy is rewritten, either to follow the
+   * default again (`followsDefault`) or, under an ancestor anchor, to that anchor's bindings with the owner added.
+   */
+  home: { ownerHex: string; followsDefault: boolean } | null;
+}>;
+
+/** `null` when the landing cannot be read. */
+export async function readRemovalLanding(crowi: Crowi, page: { path: string }, inherited: ResolvedAnchor): Promise<RemovalLanding | null> {
+  const owner = isUserHomePagePath(page.path) ? await resolveUserHomeOwner(crowi, page.path) : null;
+  const target = inherited.policy;
+  if (owner) {
+    const stored = await readCurrentPolicyGrants(crowi, target).catch((err) => {
+      if (err instanceof SnapshotIntegrityError) return null;
+      throw err;
+    });
+    if (!stored) return null;
+    const ownerHex = objectIdHex(owner);
+    const followsDefault = inherited.kind === 'root';
+    const bindings = followsDefault
+      ? composeWithDefault(stored, ownerHex)
+      : canonicalizeBindings(
+          withOwnerBinding(
+            stored.map((b) => ({ ...b })),
+            ownerHex,
+          ) as CanonicalPageAccessBinding[],
+        ).sorted;
+    return { head: target, anchorPageId: inherited.anchorPageId, bindings, home: { ownerHex, followsDefault } };
+  }
+  const bindings = await readVerifiedBindings(crowi, target);
+  if (!bindings) return null;
+  if (!isFollowsDefaultHead(target)) return { head: target, anchorPageId: inherited.anchorPageId, bindings, home: null };
+  const root = await readPolicyByScope(crowi, { kind: 'root' });
+  return root ? { head: root, anchorPageId: null, bindings, home: null } : null;
 }
 
 const sameSource = (head: PolicySnapshotHead | null, source: InheritedSource): boolean =>
@@ -307,6 +369,17 @@ async function startOperation(crowi: Crowi, input: PageAccessPolicyCommandInput,
   }
 }
 
+/** The bindings an intent's publication decides with: for a marked publication, the current default composed for its owner. */
+export async function decidingBindingsOfIntent(crowi: Crowi, intent: Record<string, unknown>): Promise<readonly UnvalidatedBinding[] | null> {
+  const bindings = readIntentBindings(intent.bindings);
+  const policy = isRecord(intent.policy) ? intent.policy : null;
+  if (!bindings || policy?.followsDefault !== true || !isLowercaseObjectIdHex(policy.ownerId)) return bindings;
+  const root = await readPolicyByScope(crowi, { kind: 'root' });
+  const stored = root ? await readVerifiedBindings(crowi, root) : null;
+  // An unreadable default is treated as not sharing by link, so the change asks before taking access away.
+  return stored ? composeWithDefault(stored, policy.ownerId as string) : bindings;
+}
+
 /**
  * Which Pages an edit retires link claims on, before it starts and after it applied (the Pages are chosen by the
  * policy they follow). `before` runs only when the policy the edit leaves behind shares by link: it is what keeps
@@ -316,7 +389,7 @@ async function linkRetirementOf(
   crowi: Crowi,
   intent: Record<string, unknown>,
 ): Promise<{ sharesAfter: boolean; before: LinkRetirementTarget; after: LinkRetirementTarget } | null> {
-  const bindings = readIntentBindings(intent.bindings);
+  const bindings = await decidingBindingsOfIntent(crowi, intent);
   const id = (value: unknown): Types.ObjectId | null => (isLowercaseObjectIdHex(value) ? new Types.ObjectId(value as string) : null);
   const shares = (list: readonly UnvalidatedBinding[]): boolean => linkShareOf(list) !== null;
   if (intent.mode === 'replace') {
@@ -354,7 +427,11 @@ async function checkLinkClaimConfirmation(
   input: PageAccessPolicyCommandInput,
   request: StartRequest,
 ): Promise<Extract<PageAccessPolicyCommandOutcome, { outcome: 'link-claim-confirmation-required' }> | null> {
-  const target = linkClaimRetirementTargetOf({ command: request.command, intent: request.intent });
+  const target = linkClaimRetirementTargetOf({
+    command: request.command,
+    intent: request.intent,
+    decidingBindings: await decidingBindingsOfIntent(crowi, request.intent),
+  });
   if (!target) return null;
   const {
     confirmDestructive: _destructive,
@@ -500,8 +577,14 @@ export async function writePageAccessPolicyCommand(crowi: Crowi, input: PageAcce
 
   // PUT validates its bindings before anything else is compared.
   let validated: Awaited<ReturnType<typeof validatePageAccessBindings>> | null = null;
+  let owner = action.kind === 'put' ? await resolveUserHomeOwner(crowi, evidence.path) : null;
+  if (owner) {
+    const ownHead = await readOwnAnchorPolicy(crowi, { _id: evidence.pageId, effectiveAccessPolicyId: evidence.effectiveAccessPolicyId });
+    if (await isPreviousOwnersPage(crowi, { pageId: evidence.pageId, path: evidence.path, ownHead, ownerId: owner })) owner = null;
+  }
+  const ownerHex = owner ? objectIdHex(owner) : undefined;
   if (action.kind === 'put') {
-    validated = await validatePageAccessBindings(crowi, action.bindings);
+    validated = await validatePageAccessBindings(crowi, ownerHex ? withOwnerBinding(action.bindings, ownerHex) : action.bindings, { ownerId: ownerHex });
     if (validated.kind === 'invalid')
       return { outcome: 'invalid-request', code: 'validation-error', bindingErrors: validated.errors.map((e) => ({ index: e.index, code: e.code })) };
     if (validated.kind === 'limit-exceeded')
@@ -526,13 +609,12 @@ export async function writePageAccessPolicyCommand(crowi: Crowi, input: PageAcce
   const audit = null;
   const source = input.source ?? 'system';
   const pageHex = objectIdHex(input.pageId);
-
-  if (action.kind === 'put' && action.expectedRevision !== null) {
-    // Replace the bindings of the Page's own policy.
-    if (state.kind !== 'explicit' || state.own.headRevision !== action.expectedRevision)
-      return { outcome: 'failed', code: 'policy-revision-stale', replay: false };
-    const policyHex = objectIdHex(state.own._id);
-    const ok = validated as Extract<NonNullable<typeof validated>, { kind: 'ok' }>;
+  /** A rewrite of the Page's own policy that re-points nothing. */
+  const editOwnPolicy = (
+    head: PolicySnapshotHead,
+    edit: { bindings: UnvalidatedBinding[]; digest: string; policy: object; expectedDefault?: object | null },
+  ) => {
+    const policyHex = objectIdHex(head._id);
     return startNewOperation(crowi, input, {
       kind: 'policy-edit',
       command,
@@ -540,14 +622,24 @@ export async function writePageAccessPolicyCommand(crowi: Crowi, input: PageAcce
       intent: {
         version: 1,
         mode: 'replace',
-        policy: { policyId: policyHex, policyRevision: objectIdHex(new Types.ObjectId()), expectedHeadRevision: state.own.headRevision },
-        bindings: ok.bindings.map(storedBinding),
-        confirmation: confirmationOf(action, ok.digest),
+        policy: { policyId: policyHex, policyRevision: objectIdHex(new Types.ObjectId()), expectedHeadRevision: head.headRevision, ...edit.policy },
+        bindings: edit.bindings,
+        confirmation: confirmationOf(action, edit.digest),
         anchor: { pageId: pageHex, actorId: objectIdHex(input.actorId), source },
         audit,
         invalidation: { kind: 'policy', policyId: policyHex },
+        ...(edit.expectedDefault ? { expectedDefault: edit.expectedDefault } : {}),
       },
     });
+  };
+  const ownerPolicy = ownerHex ? { ownerId: ownerHex } : {};
+
+  if (action.kind === 'put' && action.expectedRevision !== null) {
+    // Replace the bindings of the Page's own policy.
+    if (state.kind !== 'explicit' || state.own.headRevision !== action.expectedRevision)
+      return { outcome: 'failed', code: 'policy-revision-stale', replay: false };
+    const ok = validated as Extract<NonNullable<typeof validated>, { kind: 'ok' }>;
+    return editOwnPolicy(state.own, { bindings: ok.bindings.map(storedBinding), digest: ok.digest, policy: ownerPolicy });
   }
 
   if (action.kind === 'put') {
@@ -555,6 +647,15 @@ export async function writePageAccessPolicyCommand(crowi: Crowi, input: PageAcce
     if (state.kind !== 'inherited' || !sameSource(state.effective, action.expectedInheritedSource as InheritedSource)) {
       return { outcome: 'failed', code: 'policy-revision-stale', replay: false };
     }
+    const ok = validated as Extract<NonNullable<typeof validated>, { kind: 'ok' }>;
+    // The head the Page points at: the inherited source, or under a user page the marked policy composed from it.
+    const pointerHead = state.overlay?.policy ?? state.effective;
+    const expectedDefault = state.overlay ? { policyId: objectIdHex(state.effective._id), headRevision: state.effective.headRevision } : null;
+    if (state.overlay?.own) {
+      // The user page itself keeps its policy: it is edited into an individual one, and nothing is re-pointed.
+      return editOwnPolicy(pointerHead, { bindings: ok.bindings.map(storedBinding), digest: ok.digest, policy: ownerPolicy, expectedDefault });
+    }
+
     const retained = await readPolicyByScope(crowi, { kind: 'page', anchorPageId: input.pageId });
     if (retained) {
       // R-4: a retained policy still referenced elsewhere (trash, stubs, other Pages) needs MANAGE over its head too.
@@ -569,7 +670,6 @@ export async function writePageAccessPolicyCommand(crowi: Crowi, input: PageAcce
     if (region === 'forbidden') return { outcome: 'forbidden' };
     if (region === 'unavailable') return { outcome: 'hidden' };
 
-    const ok = validated as Extract<NonNullable<typeof validated>, { kind: 'ok' }>;
     const policyId = retained?._id ?? new Types.ObjectId();
     const policyRevision = objectIdHex(new Types.ObjectId()) as LowercaseObjectIdHex;
     const mode = 'install';
@@ -594,8 +694,9 @@ export async function writePageAccessPolicyCommand(crowi: Crowi, input: PageAcce
           expected: {
             anchorPolicyId: null,
             anchorHeadRevision: null,
-            inheritedPolicyId: objectIdHex(state.effective._id),
-            inheritedHeadRevision: state.effective.headRevision,
+            inheritedPolicyId: objectIdHex(pointerHead._id),
+            inheritedHeadRevision: pointerHead.headRevision,
+            ...(expectedDefault ? { defaultPolicyId: expectedDefault.policyId, defaultHeadRevision: expectedDefault.headRevision } : {}),
           },
           removalDigest: null,
           actorId: objectIdHex(input.actorId),
@@ -603,7 +704,12 @@ export async function writePageAccessPolicyCommand(crowi: Crowi, input: PageAcce
           historyAction: 'install',
           linkClaimRetirement: 'policy-changed',
         },
-        policy: { policyId: objectIdHex(policyId), policyRevision, expectedHeadRevision: retained?.headRevision ?? null },
+        policy: {
+          policyId: objectIdHex(policyId),
+          policyRevision,
+          expectedHeadRevision: retained?.headRevision ?? null,
+          ...ownerPolicy,
+        },
         bindings: ok.bindings.map(storedBinding),
         confirmation: confirmationOf(action, ok.digest),
         audit,
@@ -616,10 +722,24 @@ export async function writePageAccessPolicyCommand(crowi: Crowi, input: PageAcce
   if (state.kind !== 'explicit' || state.own.headRevision !== action.expectedRevision || !state.inherited) {
     return { outcome: 'failed', code: 'policy-revision-stale', replay: false };
   }
-  if (!sameSource(state.inherited.policy, action.expectedInheritedSource)) return { outcome: 'failed', code: 'policy-revision-stale', replay: false };
-  const inheritedBindings = await readVerifiedBindings(crowi, state.inherited.policy);
-  if (!inheritedBindings) return { outcome: 'hidden' };
-  const removalDigest = canonicalizeBindings(inheritedBindings).digest;
+  const landing = await readRemovalLanding(crowi, evidence, state.inherited);
+  if (!landing) return { outcome: 'hidden' };
+  if (!sameSource(landing.head, action.expectedInheritedSource)) return { outcome: 'failed', code: 'policy-revision-stale', replay: false };
+  const removalDigest = canonicalizeBindings(landing.bindings).digest;
+  const expectedDefault =
+    landing.home?.followsDefault || isFollowsDefaultHead(state.inherited.policy)
+      ? { policyId: objectIdHex(landing.head._id), headRevision: landing.head.headRevision }
+      : null;
+  if (landing.home) {
+    const { ownerHex: home, followsDefault } = landing.home;
+    return editOwnPolicy(state.own, {
+      // I-3: never a copy of the root; an ancestor's bindings are copied, since nothing composes them.
+      bindings: followsDefault ? [{ principalType: 'user', principalId: home, level: 'manage' }] : landing.bindings.map(storedBinding),
+      digest: removalDigest,
+      policy: { ownerId: home, ...(followsDefault ? { followsDefault: true } : { preserve: true }) },
+      expectedDefault,
+    });
+  }
   const target = state.inherited.policy;
   const mode = 'remove';
   return startNewOperation(crowi, input, {
@@ -645,6 +765,7 @@ export async function writePageAccessPolicyCommand(crowi: Crowi, input: PageAcce
           anchorHeadRevision: state.own.headRevision,
           inheritedPolicyId: objectIdHex(target._id),
           inheritedHeadRevision: target.headRevision,
+          ...(expectedDefault ? { defaultPolicyId: expectedDefault.policyId, defaultHeadRevision: expectedDefault.headRevision } : {}),
         },
         removalDigest,
         actorId: objectIdHex(input.actorId),
@@ -688,7 +809,19 @@ type PagePolicyEditIntent = {
   pageId: Types.ObjectId;
   actorId: Types.ObjectId;
   source: string;
+  ownerId?: string;
+  /** Publish a "follows the default" snapshot: `bindings` are the owner's `manage` alone. */
+  followsDefault: boolean;
+  /** Keep every stored binding as it is (inactive ones included) and only add the owner's. */
+  preserve: boolean;
+  /** The root head the request compared, compared again right before publishing. */
+  expectedDefault: { policyId: Types.ObjectId; headRevision: string } | null;
 };
+
+function readExpectedDefault(raw: unknown): PagePolicyEditIntent['expectedDefault'] {
+  if (!isRecord(raw) || !isLowercaseObjectIdHex(raw.policyId) || typeof raw.headRevision !== 'string') return null;
+  return { policyId: new Types.ObjectId(raw.policyId as string), headRevision: raw.headRevision };
+}
 
 function readPagePolicyEditIntent(operation: Pick<AuthorizationOperationDocument, 'intent'>): PagePolicyEditIntent | null {
   const policy = readPolicyEditIntent(operation);
@@ -707,12 +840,18 @@ function readPagePolicyEditIntent(operation: Pick<AuthorizationOperationDocument
     pageId: new Types.ObjectId(intent.anchor.pageId as string),
     actorId: new Types.ObjectId(intent.anchor.actorId as string),
     source: typeof intent.anchor.source === 'string' ? intent.anchor.source : 'system',
+    ...(isRecord(intent.policy) && isLowercaseObjectIdHex(intent.policy.ownerId) ? { ownerId: intent.policy.ownerId as string } : {}),
+    followsDefault: isRecord(intent.policy) && intent.policy.followsDefault === true,
+    preserve: isRecord(intent.policy) && intent.policy.preserve === true,
+    expectedDefault: readExpectedDefault(intent.expectedDefault),
   };
 }
 
+const PAGE_POLICY_EDIT_COMMANDS: readonly string[] = [PAGE_POLICY_PUT, PAGE_POLICY_DELETE, USER_HOME_COMMAND];
+
 /** Whether a stored policy-edit operation is a page policy replacement (as opposed to the root replacement). */
 export const isPagePolicyEdit = (operation: Pick<AuthorizationOperationDocument, 'command' | 'intent'>): boolean =>
-  operation.command === PAGE_POLICY_PUT && isRecord(operation.intent) && operation.intent.mode === 'replace';
+  PAGE_POLICY_EDIT_COMMANDS.includes(operation.command) && isRecord(operation.intent) && operation.intent.mode === 'replace';
 
 /** S-3 for a replacement: the anchor's history entry, written once (its operation id makes a resend idempotent). */
 async function recordReplacement(handle: OperationHandle, edit: PagePolicyEditIntent): Promise<'done' | 'pending' | 'lease-lost'> {
@@ -819,7 +958,15 @@ function replaceReceipt(handle: OperationHandle, edit: PagePolicyEditIntent): Re
 }
 
 function pagePolicyResults(handle: OperationHandle, edit: PagePolicyEditIntent): { applied: SettleResult; appliedSuperseded: SettleResult } {
-  const base = { operationId: objectIdHex(handle.id), action: 'put', policyId: objectIdHex(edit.policyId), policyRevision: edit.policyRevision };
+  const removal = handle.operation.command === PAGE_POLICY_DELETE;
+  // A user page put back on the default answers as a removal does: with the source it now inherits.
+  const followed = removal && edit.followsDefault ? edit.expectedDefault : null;
+  const base = {
+    operationId: objectIdHex(handle.id),
+    action: removal ? 'delete' : 'put',
+    policyId: followed ? objectIdHex(followed.policyId) : objectIdHex(edit.policyId),
+    policyRevision: followed ? followed.headRevision : edit.policyRevision,
+  };
   return { applied: { kind: 'applied', ...base }, appliedSuperseded: { kind: 'applied-then-superseded', ...base } };
 }
 
@@ -870,7 +1017,16 @@ async function executePagePolicyEdit(
   const evidence = permit ? { kind: 'absent' as const } : await inspectPolicyIntentEvidence(crowi, operation);
   if (evidence.kind === 'applied-current' || evidence.kind === 'applied-superseded') return finish();
 
-  const validation = await validatePageAccessBindings(crowi, edit.bindings);
+  const userHome = operation.command === USER_HOME_COMMAND;
+  if (userHome) {
+    const page = await loadRawPageVersionEvidence(crowi, edit.pageId);
+    const owner = page ? await resolveUserHomeOwner(crowi, page.path) : null;
+    if (!owner?.equals(edit.actorId)) return fail('policy-revision-stale');
+  }
+  const validation =
+    (userHome || edit.preserve) && edit.ownerId
+      ? await validateUserHomeBindings(crowi, edit.bindings, edit.ownerId)
+      : await validatePageAccessBindings(crowi, edit.bindings, { ownerId: edit.ownerId });
   if (validation.kind !== 'ok') return fail('validation-error');
   if (permit) consumeFreshStartPermit(permit);
   if ((await renewOperation(handle)) === 'lease-lost') return { outcome: 'lease-lost', details: null };
@@ -880,8 +1036,9 @@ async function executePagePolicyEdit(
     ownerOperationId: handle.id,
     expectedHeadRevision: edit.expectedHeadRevision,
     bindings: validation.bindings,
-    scope: { kind: 'page', anchorPageId: edit.pageId, publisher: { actorId: edit.actorId } },
+    scope: { kind: 'page', anchorPageId: edit.pageId, publisher: userHome ? 'user-home' : { actorId: edit.actorId } },
     confirmation: snapshotConfirmation(edit.confirmation),
+    followsDefault: edit.followsDefault,
   });
   if (snapshot.kind === 'destructive-confirmation-required') {
     // The terminal result keeps only the failure code, so a plan's missing self-loss acknowledgement is told apart from
@@ -892,6 +1049,9 @@ async function executePagePolicyEdit(
   if (snapshot.kind === 'conflict') return fail('policy-snapshot-conflict');
 
   if ((await renewOperation(handle)) === 'lease-lost') return { outcome: 'lease-lost', details: null };
+  if (edit.expectedDefault && !(await defaultHeadUnmoved(crowi, edit.expectedDefault.policyId, edit.expectedDefault.headRevision))) {
+    return fail('policy-revision-stale');
+  }
   const published = await runPolicyHeadStep(handle, { policyId: edit.policyId, expectedHeadRevision: edit.expectedHeadRevision, ref: snapshot.ref });
   switch (published.kind) {
     case 'published':
@@ -918,4 +1078,69 @@ export function createPagePolicyEditResumer(options: { ports?: AuthorizationOper
       return (await executePagePolicyEdit(crowi, operation, token, effective, null)).outcome;
     },
   };
+}
+
+/**
+ * Add the owner's `manage` to one anchor under a user page, as a system write on the owner's behalf. Identified by the
+ * anchor, the head it was read at and the Page's generation, so a repeated call reaches the operation it already made.
+ * `failed` is a settled refusal a repeated call would only replay, or an operation only a person can move on; one
+ * caused by someone else's concurrent change is `unfinished`, since the head has moved and the next call is a new
+ * operation.
+ */
+export async function runUserHomePolicyEdit(
+  crowi: Crowi,
+  input: {
+    pageId: Types.ObjectId;
+    ownerId: Types.ObjectId;
+    head: PolicySnapshotHead;
+    accessGeneration: number;
+    bindings: readonly UnvalidatedBinding[];
+  },
+): Promise<'done' | 'failed' | 'unfinished'> {
+  const ownerHex = objectIdHex(input.ownerId);
+  const policyHex = objectIdHex(input.head._id);
+  const identity = sha256Hex(JSON.stringify([objectIdHex(input.pageId), input.head.headRevision, input.accessGeneration]));
+  const outcome = await startOperation(
+    crowi,
+    { pageId: input.pageId, actorId: input.ownerId, idempotencyKey: identity, action: { kind: 'put', bindings: [], expectedRevision: '' } },
+    {
+      kind: 'policy-edit',
+      command: USER_HOME_COMMAND,
+      fingerprint: identity,
+      intent: {
+        version: 1,
+        mode: 'replace',
+        policy: {
+          policyId: policyHex,
+          policyRevision: objectIdHex(new Types.ObjectId()),
+          expectedHeadRevision: input.head.headRevision,
+          ownerId: ownerHex,
+          preserve: true,
+        },
+        bindings: input.bindings.map(storedBinding),
+        confirmation: { destructive: false },
+        anchor: { pageId: objectIdHex(input.pageId), actorId: ownerHex, source: 'system' },
+        audit: null,
+        invalidation: { kind: 'policy', policyId: policyHex },
+      },
+    },
+  );
+  switch (outcome.outcome) {
+    case 'applied':
+    case 'applied-then-superseded':
+      return 'done';
+    case 'failed':
+      return outcome.code === 'policy-revision-stale' ? 'unfinished' : 'failed';
+    case 'invalid-request':
+    case 'idempotency-conflict':
+    case 'internal-error':
+      return 'failed';
+    case 'busy':
+    case 'pending': {
+      const held = await readAuthorizationOperationPrimary(crowi, new Types.ObjectId(outcome.operationId));
+      return held && isHeldForPerson(held) ? 'failed' : 'unfinished';
+    }
+    default:
+      return 'unfinished';
+  }
 }

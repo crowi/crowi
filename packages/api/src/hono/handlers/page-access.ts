@@ -13,19 +13,19 @@
  * head.
  */
 import {
+  checkPageAccessRoute,
   getPageAccessAffectedPagesRoute,
   getPageAccessPolicyRoute,
-  checkPageAccessRoute,
   getPageAccessSummaryRoute,
+  getPageLinkClaimantsRoute,
+  getPageLinkShareRoute,
   PAGE_OPERATION_REQUIREMENTS,
   type PageAccessCheck,
   type PageAccessInheritedPolicy,
   type PageAccessPolicy,
+  regeneratePageLinkShareRoute,
   removePageAccessPolicyRoute,
   replacePageAccessPolicyRoute,
-  getPageLinkClaimantsRoute,
-  getPageLinkShareRoute,
-  regeneratePageLinkShareRoute,
   revokePageLinkClaimRoute,
 } from '@crowi/api-contract';
 import type { Context } from 'hono';
@@ -44,6 +44,7 @@ import {
   type PageAccessPolicyCommandOutcome,
   type PageAccessPolicyState,
   readPageAccessPolicyState,
+  readRemovalLanding,
   writePageAccessPolicyCommand,
 } from 'src/service/page-access/anchor-ops';
 import { isTopPagePath, readVerifiedBindings } from 'src/service/page-access/anchor-resolver';
@@ -67,11 +68,11 @@ import { createLogger } from 'src/util/logger';
 import type { CrowiHonoBindings, CrowiRouteApp } from '../app';
 import { AUTH_REQUIRED_BODY } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
-import { isWebSession } from './federated-auth';
-import { errorBody, internalError, publicCodeOf, readIdempotencyKey, reply, validationError } from './_helpers/admin-authorization';
 import { refuseUnlessRolesReader } from './_helpers/access-read-gate';
+import { errorBody, internalError, publicCodeOf, readIdempotencyKey, reply, validationError } from './_helpers/admin-authorization';
 import { callerCredentialOf } from './_helpers/caller-credential';
 import { PAGE_NOT_FOUND_BODY, USER_NOT_FOUND_BODY } from './_helpers/errors';
+import { isWebSession } from './federated-auth';
 import { PAGE_NOT_GRANTED_BODY } from './page-hierarchy-responses';
 
 const logger = () => createLogger('crowi:hono:handlers:page-access');
@@ -114,8 +115,18 @@ const stale = (): never => {
   throw new ViewRefusal(409);
 };
 
-/** The head a Page's state rests on: its own policy when it is an anchor, the inherited one otherwise. */
-const headOfState = (state: PageAccessPolicyState): PolicySnapshotHead => (state.kind === 'explicit' ? state.own : state.effective);
+/** The head a Page's decision rests on: its own policy when it is an anchor, the one it points at otherwise. */
+const headOfState = (state: PageAccessPolicyState): PolicySnapshotHead => {
+  if (state.kind === 'explicit') return state.own;
+  return state.overlay?.policy ?? state.effective;
+};
+
+/** The identity a state is told to the caller under: the root's for a composed default, the snapshot's head otherwise. */
+const reportedHead = (state: PageAccessPolicyState, view: AllowedView): PolicySnapshotHead =>
+  state.kind === 'inherited' && state.overlay ? state.effective : view.head;
+
+const inheritedAnchorOf = (state: PageAccessPolicyState, view: AllowedView): Types.ObjectId | null =>
+  state.kind === 'inherited' && state.overlay ? null : view.head.anchorPageId;
 
 const sameHead = (a: PolicySnapshotHead, b: PolicySnapshotHead): boolean =>
   a._id.equals(b._id) && a.headRevision === b.headRevision && a.authorizationEpoch === b.authorizationEpoch;
@@ -182,7 +193,7 @@ async function buildSummary(crowi: Crowi, pageId: Types.ObjectId, actorId: Types
   const state = await readRestingState(crowi, pageId, view);
   const bindings = await readVerifiedBindings(crowi, view.head);
   if (!bindings) return notFound();
-  const inheritedFrom = state.kind === 'explicit' ? null : await readInheritedFrom(crowi, view.head.anchorPageId, actorId);
+  const inheritedFrom = state.kind === 'explicit' ? null : await readInheritedFrom(crowi, inheritedAnchorOf(state, view), actorId);
   await readRestingState(crowi, pageId, view);
   const access = callerAccessOf(view, state.page.path, credential);
   return {
@@ -207,7 +218,7 @@ async function buildCheck(crowi: Crowi, pageId: Types.ObjectId, callerId: Types.
   const view = await readPageAccessView(crowi, pageId, callerId);
   if (view === 'forbidden') return notFound();
   const state = await readRestingState(crowi, pageId, view);
-  const inheritedFrom = state.kind === 'explicit' ? null : await readInheritedFrom(crowi, view.head.anchorPageId, callerId);
+  const inheritedFrom = state.kind === 'explicit' ? null : await readInheritedFrom(crowi, inheritedAnchorOf(state, view), callerId);
 
   let level: Pick<PageAccessCheck, 'evaluation' | 'accountLevel' | 'effectiveLevel' | 'operations' | 'canManage'>;
   if (targetId.equals(callerId)) {
@@ -244,19 +255,21 @@ async function buildCheck(crowi: Crowi, pageId: Types.ObjectId, callerId: Types.
   };
 }
 
-type RemovalTarget = NonNullable<Extract<PageAccessPolicyState, { kind: 'explicit' }>['inherited']>;
-
 /** The policy a removal lands on and its confirmation digests, resolved with the Page itself ignored. */
-async function readRemovalTarget(crowi: Crowi, target: RemovalTarget, actorId: Types.ObjectId): Promise<PageAccessInheritedPolicy> {
-  if (target.policy.headRevision === null) return notFound();
-  const bindings = await readVerifiedBindings(crowi, target.policy);
-  if (!bindings) return notFound();
+async function readRemovalTarget(
+  crowi: Crowi,
+  page: { path: string },
+  inherited: NonNullable<Extract<PageAccessPolicyState, { kind: 'explicit' }>['inherited']>,
+  actorId: Types.ObjectId,
+): Promise<PageAccessInheritedPolicy> {
+  const landing = await readRemovalLanding(crowi, page, inherited);
+  if (!landing || landing.head.headRevision === null) return notFound();
   return {
-    policyId: objectIdHex(target.policy._id),
-    headRevision: target.policy.headRevision,
-    authorizationEpoch: target.policy.authorizationEpoch,
-    inheritedFrom: await readInheritedFrom(crowi, target.anchorPageId, actorId),
-    bindings: bindings.map(bindingToWire),
+    policyId: objectIdHex(landing.head._id),
+    headRevision: landing.head.headRevision,
+    authorizationEpoch: landing.head.authorizationEpoch,
+    inheritedFrom: await readInheritedFrom(crowi, landing.anchorPageId, actorId),
+    bindings: landing.bindings.map(bindingToWire),
   };
 }
 
@@ -272,19 +285,22 @@ async function buildPolicy(crowi: Crowi, pageId: Types.ObjectId, actorId: Types.
   if (!bindings || view.head.headRevision === null) return notFound();
 
   const target = view.canManage && state.kind === 'explicit' ? (state.inherited ?? notFound()) : null;
-  const inheritedPolicy = target ? await readRemovalTarget(crowi, target, actorId) : null;
+  const inheritedPolicy = target ? await readRemovalTarget(crowi, state.page, target, actorId) : null;
   // Only the principals this policy (or, for its manager, its removal target) binds are named.
   const names = await readPrincipalNames(crowi, [...bindings, ...(inheritedPolicy?.bindings ?? [])]);
   if (!names) return notFound();
 
   const final = await readRestingState(crowi, pageId, view);
   if (target && !(final.kind === 'explicit' && final.inherited && sameHead(target.policy, final.inherited.policy))) return stale();
+  const reported = reportedHead(state, view);
+  if (state.kind === 'inherited' && !(final.kind === 'inherited' && sameHead(state.effective, final.effective))) return stale();
+  if (reported.headRevision === null) return notFound();
 
   const shared = {
     policyState: state.kind,
-    policyId: objectIdHex(view.head._id),
-    headRevision: view.head.headRevision,
-    authorizationEpoch: view.head.authorizationEpoch,
+    policyId: objectIdHex(reported._id),
+    headRevision: reported.headRevision,
+    authorizationEpoch: reported.authorizationEpoch,
     bindings: bindings.map(bindingToWire),
     ...names,
   };

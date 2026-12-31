@@ -21,6 +21,7 @@ import { readActiveRoles, readAllActiveRoles, readEveryoneRole } from 'src/model
 import { findActiveUserIdsPrimary } from 'src/models/user';
 import { findActiveEveryoneManageWitness, findActiveRoleManageWitness } from 'src/models/user-authorization-state';
 import { actorManagesBindings } from './anchor-resolver';
+import { isFollowsDefaultHead, followsDefaultOwnerOf, composeWithDefault, readDefaultHead } from './default-overlay';
 
 export type { CanonicalBindingDigest, CanonicalPageAccessBinding, LowercaseObjectIdHex, PrincipalKey, ValidatedPageAccessBindings };
 
@@ -82,7 +83,8 @@ export type PageDestructiveReason = DestructiveReason | 'caller-loses-manage';
  * Who publishes a page policy: a person, whose own loss of MANAGE needs confirming, or the system (a recovery repair,
  * a move, the legacy migration), which has no MANAGE to lose.
  */
-export type PolicyPublisher = { actorId: Types.ObjectId } | 'system';
+/** `user-home`: the server giving a user page its owner's MANAGE, which asks for no confirmation even with no other manager. */
+export type PolicyPublisher = { actorId: Types.ObjectId } | 'system' | 'user-home';
 
 /** Where a snapshot is published. A page scope names its publisher; the root's is always the system. */
 export type SnapshotScope = { kind: 'root' } | { kind: 'page'; anchorPageId: Types.ObjectId; publisher: PolicyPublisher };
@@ -230,7 +232,11 @@ async function acceptedBindings(
 export async function validatePageAccessBindings(
   crowi: Crowi,
   input: readonly UnvalidatedBinding[],
-  options: { scope?: PolicyScopeInput } = {},
+  options: {
+    scope?: PolicyScopeInput;
+    /** The user page's owner: the server's own binding for them is not held to the active-user check. */
+    ownerId?: string | null;
+  } = {},
 ): Promise<ValidateBindingsResult> {
   const shapes = checkPageAccessBindingShapes(input);
   if (shapes.kind !== 'ok') return shapes;
@@ -251,11 +257,32 @@ export async function validatePageAccessBindings(
   if (userCandidates.length > 0) {
     const ids = userCandidates.map((c) => new Types.ObjectId(c.binding.principalId));
     const activeUsers = new Set((await findActiveUserIdsPrimary(crowi, { ids, limit: ids.length })).map(hex));
-    for (const c of userCandidates) if (!activeUsers.has(c.binding.principalId)) errors.push({ index: c.index, code: 'inactive-principal' });
+    for (const c of userCandidates) {
+      const owners = c.binding.principalId === options.ownerId && c.binding.level === 'manage';
+      if (!activeUsers.has(c.binding.principalId) && !owners) errors.push({ index: c.index, code: 'inactive-principal' });
+    }
   }
   if (errors.length > 0) return { kind: 'invalid', errors: errors.sort((a, b) => a.index - b.index) };
 
   return acceptedBindings(crowi, candidates);
+}
+
+/**
+ * The producer for a copy of bindings already stored: every one is kept as it is (a suspended user or an inactive Role
+ * included), and only the shape is checked.
+ */
+export async function validateCopiedBindings(crowi: Crowi, input: readonly UnvalidatedBinding[]): Promise<ValidateBindingsResult> {
+  const shapes = checkPageAccessBindingShapes(input);
+  return shapes.kind === 'ok' ? acceptedBindings(crowi, shapes.candidates) : shapes;
+}
+
+/** The producer for the server's own user-page writes: a copy in which the owner's `manage` must already be. */
+export async function validateUserHomeBindings(crowi: Crowi, input: readonly UnvalidatedBinding[], ownerId: string): Promise<ValidateBindingsResult> {
+  const shapes = checkPageAccessBindingShapes(input);
+  if (shapes.kind !== 'ok') return shapes;
+  const owned = shapes.candidates.some((c) => c.binding.principalType === 'user' && c.binding.principalId === ownerId && c.binding.level === 'manage');
+  if (!owned) return { kind: 'invalid', errors: [{ index: 0, code: 'no-bindings' }] };
+  return acceptedBindings(crowi, shapes.candidates);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -387,6 +414,8 @@ export interface CreateSnapshotInput {
   bindings: ValidatedPageAccessBindings;
   scope: SnapshotScope;
   confirmation: SnapshotConfirmation;
+  /** Publish as a "follows the default" snapshot: `bindings` must be the owner's `manage` alone. */
+  followsDefault?: boolean;
 }
 
 const everyoneLevelIn = (bindings: readonly CanonicalPageAccessBinding[], everyoneHex: string): PagePermissionLevel =>
@@ -402,6 +431,7 @@ export async function managerLossReason(
   bindings: readonly CanonicalPageAccessBinding[],
   publisher: PolicyPublisher,
 ): Promise<'no-actionable-manager' | 'caller-loses-manage' | null> {
+  if (publisher === 'user-home') return null;
   if ((await computeActionableManagers(crowi, bindings)).length === 0) return 'no-actionable-manager';
   if (publisher !== 'system' && !(await actorManagesBindings(crowi, publisher.actorId, bindings))) return 'caller-loses-manage';
   return null;
@@ -467,6 +497,13 @@ export async function destructiveConfirmationFor(
   return reason === null ? null : { digest: canonical.digest, reason };
 }
 
+/** The current default composed for the one owner a marked snapshot stores. */
+async function composedForOwner(crowi: Crowi, stored: readonly CanonicalPageAccessBinding[]): Promise<readonly CanonicalPageAccessBinding[]> {
+  const [owner] = stored;
+  if (stored.length !== 1 || owner.principalType !== 'user' || owner.level !== 'manage') throw new SnapshotIntegrityError('principal-mismatch');
+  return composeWithDefault(await readCurrentPolicyGrants(crowi, await readDefaultHead(crowi)), owner.principalId);
+}
+
 /**
  * Build one complete, immutable policy snapshot: gate on the destructive confirmation first (without
  * claiming anything when it is missing), then claim the manifest, write the grant rows, read them back
@@ -475,14 +512,13 @@ export async function destructiveConfirmationFor(
  * owner or content is turned away as a conflict before it can write a row.
  */
 export async function createSnapshot(crowi: Crowi, input: CreateSnapshotInput): Promise<CreateSnapshotResult> {
-  const canonical = canonicalizeBindings(input.bindings);
+  const canonical = canonicalizeBindings(input.bindings, { followsDefault: input.followsDefault });
+  // A marked snapshot is confirmed on what it decides, the composed bindings; the manifest keeps what it stores.
+  const judged = input.followsDefault ? canonicalizeBindings(await composedForOwner(crowi, canonical.sorted)) : canonical;
 
-  const reason = await destructiveReason(crowi, input, canonical.sorted);
-  if (
-    reason !== null &&
-    !(input.confirmation?.destructive === true && input.confirmation.digest === canonical.digest && input.confirmation.reason === reason)
-  ) {
-    return { kind: 'destructive-confirmation-required', digest: canonical.digest, reason };
+  const reason = await destructiveReason(crowi, input, judged.sorted);
+  if (reason !== null && !(input.confirmation?.destructive === true && input.confirmation.digest === judged.digest && input.confirmation.reason === reason)) {
+    return { kind: 'destructive-confirmation-required', digest: judged.digest, reason };
   }
 
   const claimed = await claimSnapshotManifest(crowi, {
@@ -538,7 +574,9 @@ export type RecoveryManagerAdditionResult =
  * deactivated since, a User suspended since, an exact-user override, a link-claimant grant), and only the selected
  * principal goes through the active-principal check and becomes `manage`. The merged set must give that principal an
  * actionable MANAGE witness. A head with no revision, or a revision with no grant rows, starts from empty; a non-empty
- * snapshot that does not verify is never rebuilt here. Ordinary producers keep `validatePageAccessBindings`.
+ * snapshot that does not verify is never rebuilt here. A "follows the default" head starts from what it decides — the
+ * current default composed for the owner its head names — so that nobody else's access changes, and its own snapshot is
+ * not read. Ordinary producers keep `validatePageAccessBindings`.
  */
 export async function validateRecoveryManagerAddition(
   crowi: Crowi,
@@ -564,9 +602,14 @@ export async function validateRecoveryManagerAddition(
   if (input.expectedEpoch !== undefined && head.authorizationEpoch !== input.expectedEpoch) return { kind: 'stale' };
 
   let predecessor: readonly CanonicalPageAccessBinding[] = [];
-  if (head.headRevision !== null && (await countGrantsForHead(crowi, head)) > 0) {
+  const followed = isFollowsDefaultHead(head);
+  const owner = followsDefaultOwnerOf(head);
+  if (followed && !owner) return { kind: 'snapshot-repair-required' };
+  if (owner || (head.headRevision !== null && (await countGrantsForHead(crowi, head)) > 0)) {
     try {
-      predecessor = await readCurrentPolicyGrants(crowi, head);
+      predecessor = owner
+        ? composeWithDefault(await readCurrentPolicyGrants(crowi, await readDefaultHead(crowi)), owner)
+        : await readCurrentPolicyGrants(crowi, head);
     } catch (err) {
       if (err instanceof SnapshotIntegrityError) return { kind: 'snapshot-repair-required' };
       throw err;

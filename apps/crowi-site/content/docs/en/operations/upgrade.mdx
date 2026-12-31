@@ -264,7 +264,7 @@ Not every repair finishes within one restart. When the target operation's notifi
 
 #### What to do for each row
 
-- `dangling-pointer`: `repoint-page`.
+- `dangling-pointer`: `repoint-page`. A row shown with `policyId: -` is a page that holds no policy pointer. A page whose legacy visibility was not public is shown with `REPAIR_EVIDENCE_UNPROVEN` and cannot be repointed (that would show content that was private); restore its pointer from a backup.
 - `head-without-rows` and `manager-less`: `add-manager`. When a snapshot with rows is broken (`SNAPSHOT_REPAIR_REQUIRED` in `healthIssues`), restore it from a backup first.
 - `stale-marker`: `adopt-marker` for a marker whose operation is missing, unknown or does not match; `repair-marker` for a marker of an ended operation; `resume-operation` for a marker of an operation waiting for recovery. A repair's own marker is continued with that repair's `resume`.
 - `expired-operation` and `recovery-required-operation`: `resume-operation`, or `close-unproven-operation` when the outcome cannot be judged. An operation whose markers were partly taken over with `adopt-marker` cannot be resumed; settle its remaining markers, then end it with `close-unproven-operation`.
@@ -273,6 +273,8 @@ Not every repair finishes within one restart. When the target operation's notifi
 - `held-search-work`: `crowi-admin rebuild search-work --repair` as described in "The search work queue" above. Time alone never releases it.
 - `pointer-gate`: `resume-operation` for the operation holding the gate, or `repair-marker` when that operation has ended.
 - `malformed-marker-evidence`: the page's permission values cannot be read. Restore them from a backup, then check the listing again.
+
+If a permission change keeps failing because a page cannot be verified and the listing shows no such page, a stopped page move may have left its marker behind. Stop every replica and run `crowi-admin page-history repair --transitions`.
 
 Nothing in the application proves that everything is stopped. A replica left running, or database tooling run at the same time, can still write to the same target; that window is avoided by following the procedure.
 

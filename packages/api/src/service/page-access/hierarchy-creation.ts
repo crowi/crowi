@@ -26,14 +26,15 @@ import {
   authorizeHierarchyCreateScope,
   type CommittedContentPointerWrite,
   commitContentPointerWrite,
+  isOwnUserPageCreation,
   issueCreationPublicationContentWrite,
   PageWriteIndeterminateError,
   ProtectedPageWriteDeniedError,
   sameCreationScope,
 } from '../page-authorization-write';
 import { getActivationSnapshot } from './activation-snapshot';
-import { assertLegacyAuthorizationWritable, getCutoverSnapshot } from './cutover-state';
 import { readVerifiedBindings, resolveNearestAnchor } from './anchor-resolver';
+import { assertLegacyAuthorizationWritable, getCutoverSnapshot } from './cutover-state';
 import { computeFence } from './page-transition';
 import {
   beginCreationPublicationWrite,
@@ -43,6 +44,7 @@ import {
   ProtectedPageWriteConflictError,
 } from './protected-page-write';
 import { loadStagedCreationSeed, stageProtectedRevision } from './revision-staging';
+import { ensureUserHomeAccessQuietly, isUserHomePagePath, userHomeNameOf } from './user-home-access';
 
 /**
  * Creation without a lease (C): a new Page is staged and inserted where nothing can see it — at an internal path,
@@ -452,6 +454,7 @@ async function reauthorizeCreation(
     const resolved = await service.resolveAccessContext(input.context.actorId, { kind: 'page', pageIds: [] });
     if (resolved.kind === 'unstable') return { ok: false, refusal: 'unstable' };
     decision = resolved.kind === 'ok' ? await service.decidePolicyLevel(bindings, resolved.context, 'edit') : 'deny-hidden';
+    if (await isOwnUserPageCreation(crowi, input.receipt.requestedPath, input.context.actorId)) decision = 'allow';
   }
   const after = await captureCreationOwners(crowi, input.receipt, input.context);
   if (before !== after) return { ok: false, refusal: 'unstable' };
@@ -564,6 +567,8 @@ export async function finishHierarchyCreation(
       .findById(context.kind === 'user' ? context.actorId : context.userId)
       .exec();
     if (row.receipt.command !== 'drafts.create') crowi.event('Page').emit('create', page, actor);
+    // The user page's own access is in place before the creation is answered; an unfinished one is retried later.
+    if (isUserHomePagePath(row.receipt.requestedPath)) await ensureUserHomeAccessQuietly(crowi, userHomeNameOf(row.receipt.requestedPath) as string);
     return { kind: 'created', pageId, page };
   }
   return { kind: 'pending', pageId, code: 'contended' };
