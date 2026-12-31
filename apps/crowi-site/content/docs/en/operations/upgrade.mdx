@@ -290,9 +290,8 @@ Not every repair finishes within one restart. When the target operation's notifi
 - `expired-operation` and `recovery-required-operation`: `resume-operation`, or `close-unproven-operation` when the outcome cannot be judged. An operation whose markers were partly taken over with `adopt-marker` cannot be resumed; settle its remaining markers, then end it with `close-unproven-operation`.
 - `marker-value-diverged`: `resume-operation`, or `adopt-marker` when that cannot fix it.
 - `pending-creation`: resume or cancel it as described in "Pages waiting to be created" above.
-- `pointer-gate`: the holder of the lock that lets only one operation rewrite page permission pointers at a time. When it shows `gate-holder-terminal` and the holder is a finished repair, `resume` that repair (with `--maintenance --confirm-quiesced`) to give the lock back. It is not given back while a marker of that repair is left; settle its `stale-marker` row first.
+- `pointer-gate`: the holder of the lock that lets only one operation rewrite page permission pointers at a time. When it shows `gate-holder-terminal` and the holder is a finished repair, `resume` that repair (with `--maintenance --confirm-quiesced`) to give the lock back. It is not given back while a marker of that repair is left; settle its `stale-marker` row first. When the holder is not a repair, use `resume-operation`, or `repair-marker` when that operation has ended.
 - `held-search-work`: `crowi-admin rebuild search-work --repair` as described in "The search work queue" above. Time alone never releases it.
-- `pointer-gate`: `resume-operation` for the operation holding the gate, or `repair-marker` when that operation has ended.
 - `malformed-marker-evidence`: the page's permission values cannot be read. Restore them from a backup, then check the listing again.
 
 If a permission change keeps failing because a page cannot be verified and the listing shows no such page, a stopped page move may have left its marker behind. Stop every replica and run `crowi-admin page-history repair --transitions`.
