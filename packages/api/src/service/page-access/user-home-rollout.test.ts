@@ -459,6 +459,37 @@ describe('existing user pages are brought up to "the owner always manages"', () 
     expect(writes).toEqual([]);
   });
 
+  it.each([
+    { portal: 'follows the root', individual: false },
+    { portal: 'has its own policy', individual: true },
+  ])('creates the user page for a user who only has a portal that $portal', async ({ individual }) => {
+    const alice = await user();
+    const reader = await user();
+    const outsider = await user();
+    const path = `/user/${alice.username}/`;
+    const portal = individual
+      ? await anchoredPage(path, alice._id, [binding('user', reader._id, 'read')])
+      : await pageUnder(await rootHead(), { path, creator: alice._id, revision: newId() });
+
+    expect(await pass()).toMatchObject({ pending: 0, retry: false });
+    expect(await homeRowsOf(alice.username)).toBe(1);
+    const home = (await pages().findOne({ path: `/user/${alice.username}` }))!._id as Types.ObjectId;
+
+    await setRoot([await everyoneAt('read')]);
+    const others = individual ? ['read', 'none'] : ['read', 'read'];
+    for (const pageId of [home, portal]) {
+      expect(await levelOf(alice, pageId)).toBe('manage');
+      expect([await levelOf(reader, pageId), await levelOf(outsider, pageId)]).toEqual(others);
+    }
+
+    let second: Awaited<ReturnType<typeof pass>> | undefined;
+    const writes = await writesOf(async () => {
+      second = await pass();
+    });
+    expect(second).toMatchObject({ pending: 0, retry: false });
+    expect(writes).toEqual([]);
+  });
+
   it('writes nothing under legacy authority, and applies after the switch', async () => {
     const alice = await user();
     const { home } = await legacyHome(alice);
