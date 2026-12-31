@@ -1,5 +1,18 @@
 # @crowi/api
 
+## 2.0.10
+
+### Patch Changes
+
+- 9c7a563: Fixed: on a wiki installed with 2.0 or later, one page that had lost its access policy kept both the server and `crowi-admin access-repair` from starting, so it could not be repaired. `crowi-admin access-repair` now starts in that state, and the startup error names the pages and says how to repair them. A proposed permission change that fails because of such a page now says so as well. The repair no longer connects such a page to the permissions above it when the page still has permissions of its own, which could have made a private page visible.
+- 3bb2d88: Fixed: when the permission information of a single page was broken, changing permissions above it could leave page creation, moves and permission changes stopped across the whole wiki. Such a change now fails on its own and changes nothing, and "Permission data that needs attention" under Admin > Access shows the page to repair.
+- cc64cb2: Updated `ws`, the WebSocket library used for realtime editing, presence and live notifications, to 8.23.4, which fixes several denial-of-service vulnerabilities reported in it (GHSA-w7p6-25gg-jppr, GHSA-rx28-c24h-x234, GHSA-25qv-j4h4-x525, GHSA-8862-65x6-997w). Update if your server can be reached by people you do not trust.
+- cb67568: You can now always manage your own user page (`/user/<username>`) and every page below it, even when the wiki-wide default permissions are narrowed. Where no individual permission is set there, other people keep getting exactly the default permissions. This also applies to the user pages you already have: after upgrading, the server updates them in the background once it is running, keeping the individual permissions set on them.
+- 4b7279a: Fixed: when someone's account was activated while the permissions of many pages were being changed, their user page could stay missing until an administrator retried it. The server now finishes it by itself shortly afterwards, and also finishes the ones left over when it starts.
+- Updated dependencies [3bb2d88]
+  - @crowi/api-contract@2.0.10
+  - @crowi/plugin-api@2.0.10
+
 ## 2.0.9
 
 ### Patch Changes
