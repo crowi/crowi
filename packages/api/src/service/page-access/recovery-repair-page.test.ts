@@ -1,19 +1,25 @@
 import type { RecoveryRepairCommand } from '@crowi/api-contract';
-import { Types } from 'mongoose';
+import mongoose, { Types } from 'mongoose';
 import { AuthorizationModelValidationError } from 'src/models/authorization-model-support';
 import * as operationModel from 'src/models/authorization-operation';
 import { beginAuthorizationOperationRow, claimOperationForRepair, readAuthorizationOperationPrimary } from 'src/models/authorization-operation';
 import { canonicalizeBindings } from 'src/models/page-access-canonical';
 import { type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
 import * as gateModule from 'src/models/pointer-operation-gate';
+import { readEveryoneRole } from 'src/models/role';
 import { loadRawPageVersionEvidence, setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import * as eventCommandModule from 'src/service/page-history/page-event-command';
 import {
   binding,
+  claimPageFor,
   clearCollections,
   collectionOf,
+  failQueriesOf,
   hexOf,
+  joinRole,
+  makeRole,
   makeUser,
+  newDriverFailure,
   newId,
   pageUnder,
   publishPolicy,
@@ -22,6 +28,7 @@ import {
 import { expireLease } from 'src/test/authorization-operation-fixtures';
 import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
 import { crowi } from 'src/test/setup';
+import * as captureModule from './access-change-capture';
 import { createAdminAuthorizationDispatcher } from './admin-operations';
 import { readPageAccessPolicyState, writePageAccessPolicyCommand } from './anchor-ops';
 import * as anchorResolverModule from './anchor-resolver';
@@ -507,10 +514,9 @@ describe('recovery page repair', () => {
     const bind = (user: { _id: Types.ObjectId }, level: Level = 'manage') => binding('user', user._id, level);
 
     /** An anchor above, and a Page below it that has a policy of its own. */
-    async function hierarchy(upper: Bindings, own: Bindings, fields: Record<string, unknown> = {}) {
+    async function hierarchy(upper: Bindings, own: Bindings, fields: Record<string, unknown> = {}, base = uniquePath('choose')) {
       const anchorId = newId();
       const above = await publishPolicy(crowi, upper, { kind: 'page', anchorPageId: anchorId });
-      const base = uniquePath('choose');
       await pageUnder(above, { _id: anchorId, path: base });
       const pageId = newId();
       const ownHead = await publishPolicy(crowi, own, { kind: 'page', anchorPageId: pageId });
@@ -558,6 +564,156 @@ describe('recovery page repair', () => {
           .toArray()
       ).map((entry) => entry.payload as { before?: { source: string }; after?: { source: string } });
     const tracked = { historyTracking: { state: 'ready', trackingStartedAt: new Date() }, historySequence: 0 };
+
+    describe('the readers a preview counts for each target', () => {
+      const readersOf = async (command: RecoveryRepairCommand) => {
+        const preview = await previewRecoveryRepair(crowi, command);
+        return Object.fromEntries((preview.targets ?? []).map((target) => [target.source, target.readers]));
+      };
+      const activeUsers = () => collectionOf('users').countDocuments({ status: crowi.model('User').STATUS_ACTIVE });
+      const roleBinding = (roleId: Types.ObjectId, level: Level = 'manage') => binding('role', roleId, level);
+      const everyoneReads = async () => roleBinding((await readEveryoneRole(crowi))?._id as Types.ObjectId, 'read');
+
+      it('tells apart two targets that both may widen, for both repairs', async () => {
+        const [owner] = await users(3);
+        for (const repair of ['repoint', 'adopt'] as const) {
+          const { pageId, ownHead } = await hierarchy([await everyoneReads()], [bind(owner)]);
+          await unsetPointer(pageId);
+          const operationId = repair === 'adopt' ? await orphanMark(pageId) : null;
+          const command = operationId ? adoptOf(pageId, operationId, ownHead._id) : repointOf(pageId, ownHead._id);
+          const everyone = await activeUsers();
+          expect({ repair, access: await accessOf(command), readers: await readersOf(command) }).toEqual({
+            repair,
+            access: { own: 'may-widen', inherited: 'may-widen' },
+            readers: {
+              own: { total: 1, onlyHere: 0, byLink: false },
+              inherited: { total: everyone, onlyHere: everyone - 1, byLink: false },
+            },
+          });
+        }
+      });
+
+      it('counts a named user against the Roles above, leaving out inactive Roles, suspended users and exact none', async () => {
+        const [keeper, alice, bob, carol] = await users(4);
+        const suspended = await makeUser(crowi, { status: crowi.model('User').STATUS_SUSPENDED });
+        for (const inRole of [true, false]) {
+          const active = await makeRole(crowi);
+          const retired = await makeRole(crowi);
+          for (const member of [carol, suspended, ...(inRole ? [alice] : [])]) await joinRole(crowi, active, member._id);
+          await joinRole(crowi, retired, bob._id);
+          const { pageId, ownHead } = await hierarchy(
+            [bind(keeper), roleBinding(active, 'read'), roleBinding(retired, 'read'), binding('user', carol._id, 'none')],
+            [bind(keeper), bind(alice, 'read')],
+          );
+          await collectionOf('roles').updateOne({ _id: retired }, { $set: { status: 'deleted' } });
+          await unsetPointer(pageId);
+          const readers = await readersOf(repointOf(pageId, ownHead._id));
+          expect({ inRole, readers }).toEqual({
+            inRole,
+            readers: {
+              own: { total: 2, onlyHere: inRole ? 0 : 1, byLink: false },
+              inherited: { total: inRole ? 2 : 1, onlyHere: 0, byLink: false },
+            },
+          });
+        }
+      });
+
+      it('gives the owner of a user page no exception, and counts a draft like a published Page', async () => {
+        const [keeper, owner] = await users(2);
+        for (const status of ['published', 'draft']) {
+          const base = uniquePath('user/owner');
+          const { pageId, ownHead } = await hierarchy([bind(keeper)], [bind(keeper), bind(owner)], { status, creator: owner._id }, base);
+          await unsetPointer(pageId);
+          expect({ status, readers: await readersOf(repointOf(pageId, ownHead._id)) }).toEqual({
+            status,
+            readers: { own: { total: 2, onlyHere: 1, byLink: false }, inherited: { total: 1, onlyHere: 0, byLink: false } },
+          });
+        }
+      });
+
+      it('marks only a link-shared target byLink, and does not count who only reads through the link', async () => {
+        const [alice, visitor] = await users(2);
+        const { pageId, ownHead } = await hierarchy([bind(alice)], [bind(alice), binding('linkClaimant', '*', 'read')]);
+        await claimPageFor(crowi, visitor._id, pageId);
+        await unsetPointer(pageId);
+        expect(await readersOf(repointOf(pageId, ownHead._id))).toEqual({
+          own: { total: 1, onlyHere: 0, byLink: true },
+          inherited: { total: 1, onlyHere: 0, byLink: false },
+        });
+      });
+
+      it('has no onlyHere for a single target, and nothing for bindings it cannot verify', async () => {
+        const [alice, bob] = await users(2);
+        const single = await hierarchy([bind(alice), bind(bob)], [bind(alice)]);
+        const operationId = await orphanMark(single.pageId);
+        expect(await readersOf(adoptOf(single.pageId, operationId, single.ownHead._id))).toEqual({ own: { total: 1, onlyHere: null, byLink: false } });
+
+        const broken = await hierarchy([bind(alice), bind(bob)], [bind(alice)]);
+        await unsetPointer(broken.pageId);
+        await collectionOf('pageaccessgrants').deleteMany({ policyId: broken.above._id });
+        expect(await readersOf(repointOf(broken.pageId, broken.ownHead._id))).toEqual({ own: { total: 1, onlyHere: null, byLink: false }, inherited: null });
+      });
+
+      it('returns the same preview without counts when the users, the memberships, the time or everyone cannot be had', async () => {
+        const [alice, bob] = await users(2);
+        const { pageId, ownHead } = await hierarchy([bind(alice), bind(bob)], [bind(alice)]);
+        await unsetPointer(pageId);
+        const command = repointOf(pageId, ownHead._id);
+        const counted = await previewRecoveryRepair(crowi, command);
+        expect(counted.targets?.map((target) => target.readers?.total)).toEqual([1, 2]);
+        const uncounted = { ...counted, targets: counted.targets?.map((target) => ({ ...target, readers: null })) };
+
+        const realBudget = captureModule.newCaptureBudget;
+        const everyoneRole = await readEveryoneRole(crowi);
+        const setEveryone = (isProtected: boolean) => collectionOf('roles').updateOne({ _id: everyoneRole?._id }, { $set: { protected: isProtected } });
+        const failures: Record<string, () => Promise<() => unknown>> = {
+          users: async () => {
+            // `find` answers with a cursor, not a promise, so this failure has to be thrown.
+            const proto = mongoose.mongo.Collection.prototype;
+            const find = proto.find;
+            const spy = jest.spyOn(proto, 'find').mockImplementation(function (this: { collectionName: string }, ...args: unknown[]) {
+              if (this.collectionName === 'users') throw newDriverFailure();
+              return find.apply(this, args as never) as never;
+            } as never);
+            return () => spy.mockRestore();
+          },
+          memberships: async () => failQueriesOf('UserAuthorizationState').restore,
+          deadline: async () => {
+            const spy = jest.spyOn(captureModule, 'newCaptureBudget').mockImplementation((input) => realBudget({ ...input, deadline: Date.now() - 1 }));
+            return () => spy.mockRestore();
+          },
+          everyone: async () => {
+            await setEveryone(false);
+            return () => setEveryone(true);
+          },
+        };
+        for (const [failure, arrange] of Object.entries(failures)) {
+          const restore = await arrange();
+          try {
+            expect({ failure, preview: await previewRecoveryRepair(crowi, command) }).toEqual({ failure, preview: uncounted });
+          } finally {
+            await restore();
+          }
+        }
+      });
+
+      it('counts every active user past the first batch', async () => {
+        const ids = Array.from({ length: 101 }, () => newId());
+        await collectionOf('users').insertMany(
+          ids.map((id) => ({ _id: id, username: `r${hexOf(id)}`, email: `r${hexOf(id)}@example.com`, status: crowi.model('User').STATUS_ACTIVE })),
+        );
+        try {
+          const [alice] = await users(1);
+          const { pageId, ownHead } = await hierarchy([await everyoneReads()], [bind(alice)]);
+          await unsetPointer(pageId);
+          const everyone = await activeUsers();
+          expect(everyone).toBeGreaterThan(101);
+          expect((await readersOf(repointOf(pageId, ownHead._id))).inherited).toMatchObject({ total: everyone, onlyHere: everyone - 1 });
+        } finally {
+          await collectionOf('users').deleteMany({ _id: { $in: ids } });
+        }
+      });
+    });
 
     it('takes an orphaned marker off a Page that follows its own policy, offering no other target, even under a broken ancestor', async () => {
       const [alice, bob] = await users(2);
@@ -942,14 +1098,20 @@ describe('recovery page repair', () => {
       const command = repointOf(pageId, above._id);
       const first = await previewRecoveryRepair(crowi, command);
       expect(first.targets).toEqual([
-        { policyId: hexOf(ownHead._id), source: 'own', access: 'not-wider', bindings: [bind(alice)] },
-        { policyId: hexOf(above._id), source: 'inherited', access: 'may-widen', bindings: expect.arrayContaining([bind(alice), bind(bob)]) },
+        { policyId: hexOf(ownHead._id), source: 'own', access: 'not-wider', bindings: [bind(alice)], readers: { total: 1, onlyHere: 0, byLink: false } },
+        {
+          policyId: hexOf(above._id),
+          source: 'inherited',
+          access: 'may-widen',
+          bindings: expect.arrayContaining([bind(alice), bind(bob)]),
+          readers: { total: 2, onlyHere: 1, byLink: false },
+        },
       ]);
-      expect(first.evidence).toEqual({ lastChange: null, pagesFollowingOwn: 1 });
+      expect(first.evidence).toEqual({ lastChange: null, pagesFollowingOwn: 1, unusableOwnPolicyId: null });
       expect(JSON.stringify(first)).not.toContain('choose');
       resultOf(await apply(command));
       await setPointer(pageId, newId());
-      expect((await previewRecoveryRepair(crowi, command)).evidence).toEqual({ lastChange: 'follow', pagesFollowingOwn: 1 });
+      expect((await previewRecoveryRepair(crowi, command)).evidence).toEqual({ lastChange: 'follow', pagesFollowingOwn: 1, unusableOwnPolicyId: null });
     });
 
     it('counts the Pages following its own policy even when the scope of that row is broken', async () => {
@@ -958,7 +1120,72 @@ describe('recovery page repair', () => {
       await pageUnder(ownHead, { path: `${path}/child` });
       await unsetPointer(pageId);
       await collectionOf('pageaccesspolicies').updateOne({ _id: ownHead._id }, { $unset: { anchorPageId: '' } });
-      expect((await previewRecoveryRepair(crowi, repointOf(pageId, above._id))).evidence).toEqual({ lastChange: null, pagesFollowingOwn: 1 });
+      expect((await previewRecoveryRepair(crowi, repointOf(pageId, above._id))).evidence).toEqual({
+        lastChange: null,
+        pagesFollowingOwn: 1,
+        unusableOwnPolicyId: hexOf(ownHead._id),
+      });
+    });
+
+    const unusableOf = async (command: RecoveryRepairCommand) => {
+      const preview = await previewRecoveryRepair(crowi, command);
+      return { sources: preview.targets?.map((target) => target.source), unusable: preview.evidence?.unusableOwnPolicyId };
+    };
+
+    it('names its own policy when that row is too broken to be chosen, for both repairs, until add-manager mends it', async () => {
+      const [alice, bob] = await users(2);
+      const breakage = {
+        scope: (id: Types.ObjectId) => collectionOf('pageaccesspolicies').updateOne({ _id: id }, { $unset: { anchorPageId: '' } }),
+        bindings: (id: Types.ObjectId) => collectionOf('pageaccessgrants').deleteMany({ policyId: id }),
+      };
+      for (const [label, damage] of Object.entries(breakage)) {
+        for (const repair of ['repoint', 'adopt'] as const) {
+          const { pageId, above, ownHead } = await hierarchy([bind(alice), bind(bob)], [bind(alice)]);
+          if (repair === 'repoint') await unsetPointer(pageId);
+          const operationId = repair === 'adopt' ? await orphanMark(pageId) : null;
+          const commandFor = (target: Types.ObjectId) => (operationId ? adoptOf(pageId, operationId, target) : repointOf(pageId, target));
+          await damage(ownHead._id);
+          expect({ label, repair, ...(await unusableOf(commandFor(above._id))) }).toEqual({
+            label,
+            repair,
+            sources: ['inherited'],
+            unusable: hexOf(ownHead._id),
+          });
+          if (label !== 'bindings') continue;
+
+          const mended = resultOf(await apply({ kind: 'add-manager', policyId: hexOf(ownHead._id), principalType: 'user', principalId: hexOf(alice._id) }));
+          const after = await unusableOf(commandFor(ownHead._id));
+          if (!operationId) {
+            expect({ mended, after }).toMatchObject({ mended: { outcome: 'repaired' }, after: { sources: ['own', 'inherited'], unusable: null } });
+            continue;
+          }
+          // The rows are written at once, but the operation waits for the marker the adoption takes off.
+          expect({ mended, after }).toMatchObject({
+            mended: { outcome: 'pending', code: 'REPAIR_CHILD_PENDING' },
+            after: { sources: ['own'], unusable: null },
+          });
+          expect(resultOf(await apply(commandFor(ownHead._id)))).toMatchObject({ outcome: 'repaired' });
+          for (const row of await operations().find({ state: 'pending' }).toArray()) await expireLease(operations(), row._id);
+          const resumed = await resumeMaintenanceRecoveryRepair(crowi, { actorId: admin._id, dispatcher: dispatcher() }, oid(mended.operationId), capability());
+          expect(resumed).toMatchObject({ kind: 'result', result: { outcome: 'repaired' } });
+        }
+      }
+    });
+
+    it('names no unusable policy on a Page whose own policy can be chosen, that has no row of its own, or at the top', async () => {
+      const [alice, bob] = await users(2);
+      const healthy = await hierarchy([bind(alice), bind(bob)], [bind(alice)]);
+      await unsetPointer(healthy.pageId);
+      expect(await unusableOf(repointOf(healthy.pageId, healthy.ownHead._id))).toEqual({ sources: ['own', 'inherited'], unusable: null });
+
+      const bare = await pageUnder(healthy.above, { path: `${healthy.base}/bare`, effectiveAccessPolicyId: newId() });
+      expect(await unusableOf(repointOf(bare, healthy.above._id))).toEqual({ sources: ['inherited'], unusable: null });
+
+      const root = await rootHead();
+      const top = await pageUnder(root, { path: '/', effectiveAccessPolicyId: newId() });
+      const topOwn = await publishPolicy(crowi, [bind(alice)], { kind: 'page', anchorPageId: top });
+      await collectionOf('pageaccessgrants').deleteMany({ policyId: topOwn._id });
+      expect(await unusableOf(repointOf(top, root._id))).toEqual({ sources: ['inherited'], unusable: null });
     });
 
     it('takes the last change from a history entry that is not written out yet', async () => {

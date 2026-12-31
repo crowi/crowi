@@ -2193,10 +2193,11 @@ describe('subtree move under the activation arm (RFC-0026 M / J / E-1)', () => {
     };
     const plan = await planFor(request);
     const events = await import('src/service/page-history/page-event-command');
-    const real = events.runPageEventCommand;
-    jest.spyOn(events, 'runPageEventCommand').mockImplementation(async (c, input) => {
+    const real = events.runMarkerReleaseEventBatch;
+    jest.spyOn(events, 'runMarkerReleaseEventBatch').mockImplementation(async (c, input) => {
       // A field the marker sealed changes under the marker: the release CAS can no longer match.
-      if (input.pageId.equals(diverged._id)) await collectionOf('pages').updateOne({ _id: diverged._id }, { $set: { creator: newId() } });
+      if (input.items.some((item) => item.pageId.equals(diverged._id)))
+        await collectionOf('pages').updateOne({ _id: diverged._id }, { $set: { creator: newId() } });
       return real(c, input);
     });
     const key = hierarchy.hierarchyKey();
@@ -2283,7 +2284,7 @@ describe('subtree move under the activation arm (RFC-0026 M / J / E-1)', () => {
     void dest;
   });
 
-  it('AC-6: every Page whose pointer changes is reindexed strictly before its marker goes; one failure keeps every marker', async () => {
+  it('AC-6: every Page whose pointer changes is reindexed strictly before its marker goes; a failure keeps the marker of the Page it could not index', async () => {
     const tag = randomTag();
     const anchor = await anchorAt(`/sj-${tag}/a`, alice);
     const remainder = await readyPage(`/sj-${tag}/a/child`, alice, { head: anchor.head });
@@ -2314,10 +2315,11 @@ describe('subtree move under the activation arm (RFC-0026 M / J / E-1)', () => {
     expect(outcome.kind).toBe('pending');
     const reindexed = new Set(strict.mock.calls.map(([, id]) => id));
     expect(reindexed.has(String(remainder._id)) || reindexed.has(String(landing._id))).toBe(true);
-    // The domain is written, yet every changed Page keeps its marker until all of them are reindexed.
-    expect(await collectionOf('pages').countDocuments({ _id: { $in: [anchor.id, remainder._id, landing._id] }, accessPolicyTransition: { $ne: null } })).toBe(
-      3,
-    );
+    // The domain is written; the Pages indexed are released, the one that was not keeps its marker.
+    const marked = await collectionOf('pages')
+      .find({ _id: { $in: [anchor.id, remainder._id, landing._id] }, accessPolicyTransition: { $ne: null } })
+      .toArray();
+    expect(marked.map((page) => String(page._id))).toEqual([String(landing._id)]);
 
     strict.mockImplementation(async () => ({ ok: true }));
     await collectionOf('authorizationoperations').updateMany({ state: 'pending' }, { $set: { 'lease.until': new Date(0) } });
