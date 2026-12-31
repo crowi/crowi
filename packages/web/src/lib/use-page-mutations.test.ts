@@ -677,7 +677,7 @@ describe('useRenameSubtree — subpages invalidation via onSettled (feature-user
 
     expect(renameSubtree).toHaveBeenCalledWith({
       json: { old_path: '/old', new_path: '/new' },
-      header: { 'idempotency-key': expect.stringMatching(/^[0-9a-f]{32}$/) },
+      header: { 'idempotency-key': expect.stringMatching(/^[0-9a-f]{32}$/), prefer: 'respond-async' },
     });
     expect(wasSubpagesInvalidated(invalidateSpy)).toBe(true);
     expect(wasQueryKeyInvalidated(invalidateSpy, pageHistoryKeys.all)).toBe(true);

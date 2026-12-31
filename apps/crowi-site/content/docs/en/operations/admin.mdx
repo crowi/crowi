@@ -343,9 +343,9 @@ When page-marker-producers is enabled, a permanent delete writes its deletion re
 
 ## When a page move or delete is pending
 
-When page-marker-producers is enabled, moving a page (a rename or a move with its subtree), moving it to the trash, restoring it and permanently deleting it are recorded as authorization operations before they start. The affected pages are hidden while they are rewritten, every changed page is reindexed in search before it is shown again, and then the page history is recorded. An operation that stopped partway answers 202 with `{ "outcome": "pending", "operationId": "..." }`, which is not a success.
+When page-marker-producers is enabled, moving a page (a rename or a move with its subtree), moving it to the trash, restoring it and permanently deleting it are recorded as authorization operations before they start. The affected pages are hidden while they are rewritten, every changed page is reindexed in search before it is shown again, and then the page history is recorded. An operation that stopped partway answers 202 with `{ "outcome": "pending", "operationId": "..." }`, which is not a success. A move from the web UI that takes longer than 2 seconds receives the same 202, shows its progress, and runs to the end on the server.
 
-A stopped operation is continued from where it stopped by any of the following. Nothing resumes it automatically at startup or on a schedule.
+The server resumes a stopped operation from where it stopped by itself, within about 90 seconds (only while the wiki runs on per-page permissions). Operations waiting for recovery and operations under repair are not resumed automatically. Nor does an operation finish by itself while the search update of one of its pages is held, including when the server was killed in the middle of that update: repair it during a maintenance stop as described under "The search work queue" in [Upgrading](./upgrade). Any of the following continues one too.
 
 - The user sends the same request again with the same Idempotency-Key (the web UI and the CLI keep and print that key).
 - An administrator checks the recovery list and runs the sweep (`POST /api/admin/access/recovery/sweep`).

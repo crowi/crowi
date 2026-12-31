@@ -1862,6 +1862,17 @@ describe('a change the server is still carrying out (202 running)', () => {
     expect(api.put).toHaveBeenCalledTimes(1);
   });
 
+  it('lists no move of this Page among its policy changes', async () => {
+    window.localStorage.setItem(
+      'crowi.pageAccess.runningOperations',
+      JSON.stringify([{ kind: 'move', actorId: 'u1', pageId: 'page1', pagePath: '/docs', toPath: '/archive', operationId: OPERATION }]),
+    );
+    renderPanel();
+    await ready();
+    expect(screen.queryByTestId('page-access-held-operation')).toBeNull();
+    expect(api.progress).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['applied', { state: 'applied', stage: null, done: 250 }, () => m['edit.page_access.earlier_applied']()],
     ['failed', { state: 'failed', stage: null, code: 'CONFLICT' }, () => m['edit.page_access.earlier_failed']()],
