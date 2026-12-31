@@ -212,7 +212,10 @@ export function openSearchMaintenanceContext(input: { isolation: 'drained' | 'is
 export const isSearchMaintenanceContext = (value: unknown): value is SearchMaintenanceContext =>
   typeof value === 'object' && value !== null && maintenanceContexts.has(value);
 
-export type HeldSearchWork = { pageId: string; ticket: number; code: string | null };
+/** The code shown for a row whose worker has not said for long how its write ended: most likely it was killed. */
+export const SEARCH_WORK_UNFINISHED = 'SEARCH_WORK_UNFINISHED';
+
+export type HeldSearchWork = { pageId: string; ticket: number; code: string };
 
 /** The held rows: page id, the ticket its owner captured and the recorded code. Read-only. */
 export async function inspectHeldPageSearchWork(
@@ -220,7 +223,7 @@ export async function inspectHeldPageSearchWork(
   input: { after: Types.ObjectId | null; limit?: number } = { after: null },
 ): Promise<HeldSearchWork[]> {
   const rows = await listHeldPageSearchWork(crowi, { after: input.after, limit: Math.min(input.limit ?? DRAIN_BATCH, DRAIN_BATCH) });
-  return rows.map((row) => ({ pageId: objectIdHex(row.pageId), ticket: row.ownerTicket ?? row.requested, code: row.blockedCode }));
+  return rows.map((row) => ({ pageId: objectIdHex(row.pageId), ticket: row.ownerTicket ?? row.requested, code: row.blockedCode ?? SEARCH_WORK_UNFINISHED }));
 }
 
 export type RepairPageSearchWorkResult =
@@ -247,7 +250,7 @@ export async function repairPageSearchWork(crowi: Crowi, input: { context: unkno
   } else {
     let after: Types.ObjectId | null = null;
     for (;;) {
-      const rows = await listHeldPageSearchWork(crowi, { after, limit: DRAIN_BATCH });
+      const rows = await listHeldPageSearchWork(crowi, { after, limit: DRAIN_BATCH, everyOwner: true });
       for (const row of rows)
         if (row.ownerToken && row.ownerTicket !== null) targets.push({ pageId: row.pageId, token: row.ownerToken, ticket: row.ownerTicket });
       if (rows.length < DRAIN_BATCH) break;
