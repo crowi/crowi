@@ -435,7 +435,42 @@ async function addOwnerToAnchor(
  */
 export async function ensureUserHomeAccess(crowi: Crowi, username: string): Promise<EnsureUserHomeResult> {
   if (readRequestAuthority(crowi).mode !== 'model') return DONE;
-  return asUnusable(() => applyUserHomeAccess(crowi, username));
+  return inTurn(crowi, () => asUnusable(() => applyUserHomeAccess(crowi, username)));
+}
+
+const TURN_WAIT_MS = 2_000;
+/** The last call of each instance's queue; it never rejects. */
+const turns = new WeakMap<Crowi, Promise<unknown>>();
+
+/**
+ * One call at a time in this process. They share the wiki-wide gate, and one that loses it to another leaves an
+ * operation nobody can take over until its lease lapses, so users activated together would all wait for that. A call
+ * whose turn does not come soon ends as `gate-busy`: somebody may be waiting for the answer.
+ */
+async function inTurn(crowi: Crowi, run: () => Promise<EnsureUserHomeResult>): Promise<EnsureUserHomeResult> {
+  let state: 'waiting' | 'running' | 'given-up' = 'waiting';
+  const turn = (turns.get(crowi) ?? Promise.resolve()).then(() => {
+    if (state === 'given-up') return pending('gate-busy');
+    state = 'running';
+    return run();
+  });
+  turns.set(
+    crowi,
+    turn.catch(() => undefined),
+  );
+  let timer: NodeJS.Timeout | undefined;
+  const patience = new Promise<EnsureUserHomeResult>((resolve) => {
+    timer = setTimeout(() => {
+      if (state === 'running') return;
+      state = 'given-up';
+      resolve(pending('gate-busy'));
+    }, TURN_WAIT_MS);
+  });
+  try {
+    return await Promise.race([turn, patience]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** A stored row that cannot be read is an outcome of the call, not a failure of it. */

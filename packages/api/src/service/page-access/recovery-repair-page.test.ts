@@ -19,8 +19,8 @@ import { expireLease } from 'src/test/authorization-operation-fixtures';
 import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
 import { crowi } from 'src/test/setup';
 import { createAdminAuthorizationDispatcher } from './admin-operations';
-import * as anchorResolverModule from './anchor-resolver';
 import { readPageAccessPolicyState, writePageAccessPolicyCommand } from './anchor-ops';
+import * as anchorResolverModule from './anchor-resolver';
 import type { AuthorizationOperationPorts } from './authorization-operations';
 import * as transitionModule from './page-transition';
 import { computeFence, setPageAccessTransition } from './page-transition';
@@ -365,6 +365,21 @@ describe('recovery page repair', () => {
       expect(await previewRecoveryRepair(crowi, { kind: 'repoint-page', pageId: hexOf(open), targetPolicyId: hexOf(root._id) })).toMatchObject({
         executable: true,
       });
+    });
+
+    it('refuses to re-point a Page with no pointer that has a policy of its own, rather than drop what that policy restricts', async () => {
+      const root = await rootHead();
+      const own = newId();
+      await publishPolicy(crowi, [binding('user', admin._id, 'manage')], { kind: 'page', anchorPageId: own });
+      await pageUnder(null, { _id: own, path: uniquePath('own-private'), grant: 1 });
+      const command: RecoveryRepairCommand = { kind: 'repoint-page', pageId: hexOf(own), targetPolicyId: hexOf(root._id) };
+      expect(await previewRecoveryRepair(crowi, command)).toMatchObject({ executable: false, code: 'REPAIR_EVIDENCE_UNPROVEN' });
+      expect(await apply(command)).not.toMatchObject({ kind: 'result', result: { outcome: 'repaired' } });
+      expect((await pages().findOne({ _id: own }))?.effectiveAccessPolicyId ?? null).toBeNull();
+
+      // The same when its pointer names a policy that does not exist.
+      await pages().updateOne({ _id: own }, { $set: { effectiveAccessPolicyId: newId() } });
+      expect(await previewRecoveryRepair(crowi, command)).toMatchObject({ executable: false, code: 'REPAIR_EVIDENCE_UNPROVEN' });
     });
 
     it('refuses a non-admin, a missing capability, a healthy pointer and a target that is not canonical', async () => {
