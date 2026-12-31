@@ -179,10 +179,31 @@ export async function createJointRedirectStub(
  * RFC-0026: what a rename does to the Page once a joint path operation moved it under its own marker (the epoch moved
  * with the path in the same write): the reload prompt, and the display-only `revision.path` sync. Idempotent.
  */
-export async function runJointRenameEffects(crowi: Crowi, input: { pageId: Types.ObjectId; fromPath: string; toPath: string }): Promise<void> {
+export async function runJointRenameEffects(crowi: Crowi, input: VacatedRevisionPath): Promise<void> {
   crowi.model('Page').invalidateLiveCollabDoc(input.pageId, 'page-renamed');
-  // By Page too: a drive that lost its lease may run this after another Page has arrived at `fromPath`.
-  await crowi.model('Revision').updateRevisionListByPath(input.fromPath, { path: input.toPath }, input.pageId);
+  await syncVacatedRevisionPaths(crowi, [input]);
+}
+
+/** One moved Page's display path sync. */
+export interface VacatedRevisionPath {
+  pageId: Types.ObjectId;
+  fromPath: string;
+  toPath: string;
+}
+
+/**
+ * The display-only `revision.path` of moved Pages, in one write. By Page too (an old Revision may name none): a resume,
+ * or a drive that lost its lease, may run this after a redirect stub or another Page has arrived at `fromPath`, whose
+ * Revisions keep the path they name.
+ */
+export async function syncVacatedRevisionPaths(crowi: Crowi, moves: readonly VacatedRevisionPath[]): Promise<void> {
+  if (moves.length === 0) return;
+  await crowi.model('Revision').bulkWrite(
+    moves.map(({ pageId, fromPath, toPath }) => ({
+      updateMany: { filter: { path: fromPath, page: { $in: [pageId, null] } }, update: { $set: { path: toPath } } },
+    })),
+    { ordered: false },
+  );
 }
 
 export async function renamePageCommand(crowi: Crowi, input: RenamePageCommandInput): Promise<RenamePageCommandOutcome> {

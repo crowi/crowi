@@ -296,6 +296,55 @@ describe('move preview (M) — AC-1', () => {
     });
     expect(await collectionOf('pages').countDocuments({})).toBe(before);
   });
+
+  it('counts the anchors under a root that keeps its access as a policy created by the move', async () => {
+    const tag = randomTag();
+    const otherId = newId();
+    const other = await publishPolicy(crowi, [binding('user', alice._id, 'manage'), binding('user', bob._id, 'manage')], {
+      kind: 'page',
+      anchorPageId: otherId,
+    });
+    await collectionOf('pages').insertOne({
+      _id: otherId,
+      path: `/mp-${tag}/dest`,
+      status: 'published',
+      grant: 1,
+      redirectTo: null,
+      effectiveAccessPolicyId: other._id,
+      accessGeneration: 1,
+      creator: alice._id,
+    });
+    const top = await readyPage(`/mp-${tag}/top`, alice, { head: root });
+    const child = await readyPage(`/mp-${tag}/top/mine`, alice, { head: root });
+    await armOn('model');
+    const request = {
+      command: 'subtree-rename' as const,
+      actor: alice,
+      pageId: top._id,
+      oldPath: null,
+      newPath: `/mp-${tag}/dest/top`,
+      includeDescendants: true,
+      createRedirect: false,
+      strategy: 'keep-original' as const,
+    };
+    const plain = await planFor(request);
+    expect(toMovePreview(plain)).toMatchObject({ visibleAnchorCount: 0 });
+
+    const own = await publishPolicy(crowi, [binding('user', alice._id, 'manage')], { kind: 'page', anchorPageId: child._id });
+    await collectionOf('pages').updateOne({ _id: child._id }, { $set: { effectiveAccessPolicyId: own._id } });
+    const built = await planFor(request);
+    const preview = toMovePreview(built);
+    expect(preview.visibleAnchorCount).toBe(1);
+    expect(preview.effects).toContainEqual({ kind: 'flatten', visiblePageCount: 1 });
+    expect(built.previewToken).not.toBe(plain.previewToken);
+    // Removing that policy takes MANAGE over it.
+    await expect(plan({ ...request, actor: bob })).resolves.toEqual({ ok: false, refusal: { status: 403 } });
+
+    const outcome = await runHierarchyCommand({ ...request, ...confirmationOf(built) });
+    expect(outcome).toMatchObject({ kind: 'completed' });
+    const moved = await collectionOf('pages').findOne({ _id: top._id });
+    expect(await collectionOf('pages').findOne({ _id: child._id })).toMatchObject({ effectiveAccessPolicyId: moved?.effectiveAccessPolicyId });
+  });
 });
 
 describe('move preview token (M-6 / M-7) — AC-3', () => {
@@ -968,5 +1017,55 @@ describe('move preview (M) — a broken row the move would re-point is refused',
     expect(spy).toHaveBeenCalled();
     expect(await gateHolder()).toBeNull();
     expect(await markedPages()).toBe(0);
+  });
+});
+
+describe('move preview (M) — a subtree of more than one read', () => {
+  afterEach(async () => {
+    await armOff();
+    await clearCollections('pages', 'authorizationoperations', 'pagehistoryoperations');
+    await resetNonRootPolicies();
+  });
+
+  it('lists the destinations that are taken, and the redirects in them, in the order of the moved Pages', async () => {
+    const alice = await makeUser(crowi);
+    const root = await rootHead();
+    const tag = randomTag();
+    const top = await readyPage(`/mp-${tag}/a`, alice, { head: root });
+    for (let i = 1; i <= 101; i++) await readyPage(`/mp-${tag}/a/m${String(i).padStart(3, '0')}`, alice, { head: root });
+    await armOn('model');
+    const move = {
+      command: 'subtree-rename' as const,
+      actor: alice,
+      pageId: top._id,
+      oldPath: null,
+      newPath: `/mp-${tag}/b`,
+      includeDescendants: true,
+      createRedirect: false,
+      strategy: null,
+    };
+    const taken = ['m101', 'm002', 'm100'].map((name) => `/mp-${tag}/b/${name}`);
+    const real = [];
+    for (const path of taken) real.push((await readyPage(path, alice, { head: root }))._id);
+
+    const refused = await plan(move);
+    const order = async (paths: string[]) => {
+      const moved = (
+        await collectionOf('pages')
+          .find({ path: { $regex: `^/mp-${tag}/a` } }, { sort: { _id: 1 } })
+          .toArray()
+      ).map((page) => page.path);
+      return [...paths].sort((a, b) => moved.indexOf(a.replace('/b', '/a')) - moved.indexOf(b.replace('/b', '/a')));
+    };
+    expect(refused).toMatchObject({ ok: false, refusal: { status: 400, body: { error: { code: 'PAGE_RENAME_TREE_FAILED' } } } });
+    const conflicts = (refused as { refusal: { body: { error: { conflicts: { path: string }[] } } } }).refusal.body.error.conflicts;
+    expect(conflicts.map((conflict) => conflict.path)).toEqual(await order(taken));
+
+    await collectionOf('pages').deleteMany({ _id: { $in: real } });
+    for (const path of taken) await rawStub(path, `/mp-${tag}/elsewhere`, { head: root, creator: alice._id });
+    const built = await plan(move);
+    if (!built.ok) throw new Error(JSON.stringify(built.refusal));
+    expect(built.plan.pages).toHaveLength(102);
+    expect(built.plan.replacedStubs.map((stub) => stub.path)).toEqual(await order(taken));
   });
 });

@@ -17,6 +17,7 @@ import {
   publishPolicy,
   resetNonRootPolicies,
 } from 'src/test/authorization-fixtures';
+import { withFixedDate } from 'src/test/fixed-date';
 import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
 import { crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
@@ -296,17 +297,19 @@ describe('Routes /api/access-change-plans review, approve, resume and reject (Ho
 
     it('reviews after the proposal budget is spent, and refuses the 31st review of a minute with a retry time', async () => {
       const { carol, planId, digest } = await proposedPlan();
-      const spent = await accessChangeProposalRateLimiter(crowi).hit(String(carol._id));
-      for (let i = spent.count; i <= spent.limit; i++) await accessChangeProposalRateLimiter(crowi).hit(String(carol._id));
-      expect((await accessChangeProposalRateLimiter(crowi).hit(String(carol._id))).allowed).toBe(false);
+      await withFixedDate(async () => {
+        const spent = await accessChangeProposalRateLimiter(crowi).hit(String(carol._id));
+        for (let i = spent.count; i <= spent.limit; i++) await accessChangeProposalRateLimiter(crowi).hit(String(carol._id));
+        expect((await accessChangeProposalRateLimiter(crowi).hit(String(carol._id))).allowed).toBe(false);
 
-      const first = await review(carol.token, planId);
-      expect(first.status).toBe(200);
-      expect(first.body.digest).toBe(digest);
-      for (let i = 0; i < 29; i++) await accessChangeReviewRateLimiter(crowi).hit(String(carol._id));
-      const limited = await review(carol.token, planId);
-      expect([limited.status, limited.body.error.code]).toEqual([429, 'RATE_LIMITED']);
-      expect(typeof limited.body.error.details.retryAt).toBe('string');
+        const first = await review(carol.token, planId);
+        expect(first.status).toBe(200);
+        expect(first.body.digest).toBe(digest);
+        for (let i = 0; i < 29; i++) await accessChangeReviewRateLimiter(crowi).hit(String(carol._id));
+        const limited = await review(carol.token, planId);
+        expect([limited.status, limited.body.error.code]).toEqual([429, 'RATE_LIMITED']);
+        expect(typeof limited.body.error.details.retryAt).toBe('string');
+      });
     });
   });
 
