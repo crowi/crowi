@@ -21,7 +21,7 @@ import { readActiveRoles, readAllActiveRoles, readEveryoneRole } from 'src/model
 import { findActiveUserIdsPrimary } from 'src/models/user';
 import { findActiveEveryoneManageWitness, findActiveRoleManageWitness } from 'src/models/user-authorization-state';
 import { actorManagesBindings } from './anchor-resolver';
-import { composeWithDefault, readDefaultHead } from './default-overlay';
+import { isFollowsDefaultHead, followsDefaultOwnerOf, composeWithDefault, readDefaultHead } from './default-overlay';
 
 export type { CanonicalBindingDigest, CanonicalPageAccessBinding, LowercaseObjectIdHex, PrincipalKey, ValidatedPageAccessBindings };
 
@@ -574,7 +574,9 @@ export type RecoveryManagerAdditionResult =
  * deactivated since, a User suspended since, an exact-user override, a link-claimant grant), and only the selected
  * principal goes through the active-principal check and becomes `manage`. The merged set must give that principal an
  * actionable MANAGE witness. A head with no revision, or a revision with no grant rows, starts from empty; a non-empty
- * snapshot that does not verify is never rebuilt here. Ordinary producers keep `validatePageAccessBindings`.
+ * snapshot that does not verify is never rebuilt here. A "follows the default" head starts from what it decides — the
+ * current default composed for the owner its head names — so that nobody else's access changes, and its own snapshot is
+ * not read. Ordinary producers keep `validatePageAccessBindings`.
  */
 export async function validateRecoveryManagerAddition(
   crowi: Crowi,
@@ -600,9 +602,14 @@ export async function validateRecoveryManagerAddition(
   if (input.expectedEpoch !== undefined && head.authorizationEpoch !== input.expectedEpoch) return { kind: 'stale' };
 
   let predecessor: readonly CanonicalPageAccessBinding[] = [];
-  if (head.headRevision !== null && (await countGrantsForHead(crowi, head)) > 0) {
+  const followed = isFollowsDefaultHead(head);
+  const owner = followsDefaultOwnerOf(head);
+  if (followed && !owner) return { kind: 'snapshot-repair-required' };
+  if (owner || (head.headRevision !== null && (await countGrantsForHead(crowi, head)) > 0)) {
     try {
-      predecessor = await readCurrentPolicyGrants(crowi, head);
+      predecessor = owner
+        ? composeWithDefault(await readCurrentPolicyGrants(crowi, await readDefaultHead(crowi)), owner)
+        : await readCurrentPolicyGrants(crowi, head);
     } catch (err) {
       if (err instanceof SnapshotIntegrityError) return { kind: 'snapshot-repair-required' };
       throw err;

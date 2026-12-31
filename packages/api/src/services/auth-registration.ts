@@ -28,6 +28,7 @@ import { UsernameSchema } from '@crowi/api-contract';
 import { Types } from 'mongoose';
 import type { FederatedProfileTerminal, FederatedProfileTerminalRequest, FederatedProfileTerminalResult } from 'src/auth/federated-profile-terminal';
 import type Crowi from 'src/crowi';
+import { CREATION_MARKER_KIND } from 'src/models/access-components';
 import { type PendingAuthRegistrationDocument, TERMINAL_TTL_MS } from 'src/models/pending-auth-registration';
 import { USER_UNIQUE_COLLATION, type UserDocument, type UserModel } from 'src/models/user';
 import type { UserIdentityModel } from 'src/models/user-identity';
@@ -52,11 +53,16 @@ async function readHomeRow(crowi: Crowi, path: string): Promise<Record<string, u
   return (await crowi.model('Page').collection.findOne({ path }, { readPreference: 'primary' })) as Record<string, unknown> | null;
 }
 
-/** Whether an existing row at the home path is a real home this user can use: live, not a stub, not held, seeded and readable. */
+/** A real Page at the home path: live, not a stub, seeded. */
+const isLiveSeededHome = (row: Record<string, unknown>): boolean =>
+  (row.redirectTo === undefined || row.redirectTo === null) &&
+  (row.status === undefined || row.status === null || row.status === 'published') &&
+  row.revision !== undefined &&
+  row.revision !== null;
+
+/** Whether an existing row at the home path is a real home this user can use: live, not held, seeded and readable. */
 async function isUsableHome(crowi: Crowi, row: Record<string, unknown>, user: UserDocument): Promise<boolean> {
-  const live = (row.redirectTo === undefined || row.redirectTo === null) && (row.status === undefined || row.status === null || row.status === 'published');
-  const settled = (row.accessPolicyTransition === undefined || row.accessPolicyTransition === null) && row.revision !== undefined && row.revision !== null;
-  if (!live || !settled) return false;
+  if (!isLiveSeededHome(row) || (row.accessPolicyTransition ?? null) !== null) return false;
   const { authorizePageRead } = await import('src/service/page-authorization-read');
   return (await authorizePageRead(crowi, row as never, user._id, 'read')) === 'allow';
 }
@@ -74,7 +80,7 @@ export async function ensureUserPage(
   const Page = crowi.model('Page');
   const userPagePath = Page.getUserPagePath(user);
   const { getActivationSnapshot } = await import('src/service/page-access/activation-snapshot');
-  const { ensureUserHomeAccessQuietly } = await import('src/service/page-access/user-home-access');
+  const { ensureUserHomeAccessQuietly, resolveUserHomeOwner } = await import('src/service/page-access/user-home-access');
   // The page exists once it is created; its owner's access is what a `pending` marker still has to finish.
   const withAccess = async (creationPageId: Types.ObjectId | null): Promise<UserHomeOutcome> => {
     const access = await ensureUserHomeAccessQuietly(crowi, user.username);
@@ -99,14 +105,18 @@ export async function ensureUserPage(
     return withAccess(created._id as Types.ObjectId);
   }
 
-  const existing = await readHomeRow(crowi, userPagePath);
+  let existing = await readHomeRow(crowi, userPagePath);
   if (existing) {
-    // The page this activation created itself, whose access was left unfinished.
-    if (createdHere(existing._id)) {
-      const access = await withAccess(existing._id as Types.ObjectId);
+    // The user's own page from before may be unreadable only because the owner's access is not applied yet. A
+    // creation's marker is left to the creation; any other transition ends as `pending` inside the access step.
+    const marker = (existing.accessPolicyTransition ?? null) as { kind?: unknown } | null;
+    if (isLiveSeededHome(existing) && marker?.kind !== CREATION_MARKER_KIND && (await resolveUserHomeOwner(crowi, userPagePath))?.equals(user._id)) {
+      const access = await withAccess(createdHere(existing._id) ? (existing._id as Types.ObjectId) : null);
       if (access.state !== 'done') return access;
+      // Applying the access moves the Page's pointer.
+      existing = await readHomeRow(crowi, userPagePath);
     }
-    return (await isUsableHome(crowi, existing, user)) ? { state: 'done' } : { state: 'blocked', code: HOME_PATH_OCCUPIED, creationPageId: null };
+    return existing && (await isUsableHome(crowi, existing, user)) ? { state: 'done' } : { state: 'blocked', code: HOME_PATH_OCCUPIED, creationPageId: null };
   }
 
   const hierarchy = await import('src/service/page-access/hierarchy-creation');

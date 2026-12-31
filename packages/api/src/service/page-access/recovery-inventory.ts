@@ -21,6 +21,7 @@ import { isCreationMarker, readRecoveryPageMetadata } from './recovery-repair-pa
 import { AUTHORIZATION_OPERATION_KINDS, readOperationProgress } from './authorization-operations';
 import { markerFenceMatches, markerOwnedBy, readPageTransitionIntent } from './page-transition';
 import { computeActionableManagers } from './policy-bindings';
+import { composeStored, followsDefaultOwnerOf, isFollowsDefaultHead } from './default-overlay';
 import { loadStagedCreationSeed } from './revision-staging';
 
 /**
@@ -209,14 +210,27 @@ async function collectPolicies(
         grants = await readCurrentPolicyGrants(crowi, head);
       } catch (err) {
         if (!(err instanceof SnapshotIntegrityError) || err.code === 'scope-mismatch') throw err;
-        // A head without a revision, or a revision without rows, is rebuilt by adding a manager; a broken non-empty snapshot is not.
-        const rebuildable = head.headRevision === null || zeroRows;
+        // A head without a revision, or a revision without rows, is rebuilt by adding a manager, and so is a "follows the
+        // default" head that names its owner, which needs nothing from its snapshot. Another broken snapshot is not.
+        const rebuildable = head.headRevision === null || zeroRows || followsDefaultOwnerOf(head) !== null;
         report.health.add({ policyId, headRevision: head.headRevision, code: err.code }, [
           maintenance('add-manager', rebuildable, rebuildable ? undefined : 'SNAPSHOT_REPAIR_REQUIRED'),
         ]);
         continue;
       }
-      if ((await computeActionableManagers(crowi, grants)).length === 0 && head.headRevision !== null) {
+      let deciding: typeof grants;
+      try {
+        deciding = await composeStored(crowi, head, grants);
+      } catch (err) {
+        if (!(err instanceof SnapshotIntegrityError) || err.code === 'scope-mismatch') throw err;
+        // A marked head without one owner is its own problem. A broken default is the root's: it is listed on the root's
+        // row, not once per user page.
+        if (isFollowsDefaultHead(head) && followsDefaultOwnerOf(head) === null) {
+          report.health.add({ policyId, headRevision: head.headRevision, code: err.code }, [maintenance('add-manager', false, 'SNAPSHOT_REPAIR_REQUIRED')]);
+        }
+        continue;
+      }
+      if ((await computeActionableManagers(crowi, deciding)).length === 0 && head.headRevision !== null) {
         report.managerLess.add({ policyId, anchorPageId, headRevision: head.headRevision }, [maintenance('add-manager')]);
       }
     }

@@ -3,13 +3,16 @@ import { Types } from 'mongoose';
 import { readAuthorizationAuditEventByOperationId } from 'src/models/authorization-audit-event';
 import { readAuthorizationOperationPrimary, terminalize } from 'src/models/authorization-operation';
 import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
-import { type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
+import { type LowercaseObjectIdHex } from 'src/models/page-access-canonical';
+import { type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope, swapHead } from 'src/models/page-access-policy';
+import { readEveryoneRole } from 'src/models/role';
 import { readUserAuthorizationState } from 'src/models/user-authorization-state';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import {
   binding,
   clearCollections,
   collectionOf,
+  createConfirmedSnapshot,
   hexOf,
   makeRole,
   makeUser,
@@ -27,8 +30,11 @@ import { writePageAccessPolicyCommand } from './anchor-ops';
 import * as operationsModule from './authorization-operations';
 import { type AuthorizationOperationPorts, PortNotRegisteredError } from './authorization-operations';
 import { setPageAccessTransition } from './page-transition';
+import { validatePageAccessBindings } from './policy-bindings';
+import { buildRecoveryReport } from './recovery-inventory';
 import { previewRecoveryRepair, readRecoveryRepairResult, resumeRecoveryRepair } from './recovery-repair';
 import { openRecoveryMaintenance, resumeMaintenanceRecoveryRepair, runMaintenanceRecoveryRepair } from './recovery-repair-maintenance';
+import { ensureUserHomeAccess } from './user-home-access';
 
 /**
  * The recovery repair protocol (D-2 … D-11): the preview, the repair operation and its idempotency, the domain of each
@@ -133,6 +139,114 @@ afterEach(async () => {
   await clearCollections('pages', 'authorizationoperations', 'authorizationauditevents', 'userauthorizationstates', 'rolememberships', 'pagelinkclaims');
   await gates().deleteMany({});
   await resetNonRootPolicies();
+});
+
+/** A user page whose policy follows the default, as the automatic install leaves it. */
+async function followingHome(status?: number) {
+  const owner = await makeUser(crowi);
+  const { username } = (await crowi.model('User').findById(owner._id).select('username').lean<{ username: string }>().exec()) as { username: string };
+  const home = await pageUnder(await rootHead(), { path: `/user/${username}`, creator: owner._id, revision: newId() });
+  await enableArmsForTest('page-marker-producers');
+  setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+  crowi.authorizationInvalidation = { publish: async () => undefined } as never;
+  try {
+    expect(await ensureUserHomeAccess(crowi, username)).toEqual({ state: 'done' });
+  } finally {
+    crowi.authorizationInvalidation = null;
+  }
+  if (status !== undefined) await collectionOf('users').updateOne({ _id: owner._id }, { $set: { status } });
+  const pointer = (await pages().findOne({ _id: home }))?.effectiveAccessPolicyId as Types.ObjectId;
+  return { owner, home, head: (await readCurrentPolicy(crowi, pointer)) as PolicySnapshotHead };
+}
+
+const everyoneLevel = async (level: string) => binding('role', (await readEveryoneRole(crowi))!._id, level);
+
+async function setRoot(bindings: ReturnType<typeof binding>[]): Promise<void> {
+  const root = await rootHead();
+  const validated = await validatePageAccessBindings(crowi, bindings);
+  if (validated.kind !== 'ok') throw new Error(JSON.stringify(validated));
+  const snapshot = await createConfirmedSnapshot(crowi, {
+    policyId: root._id,
+    policyRevision: hexOf(newId()) as LowercaseObjectIdHex,
+    ownerOperationId: newId(),
+    expectedHeadRevision: root.headRevision,
+    bindings: validated.bindings,
+    scope: { kind: 'root' },
+  });
+  if (snapshot.kind !== 'complete') throw new Error(snapshot.kind);
+  expect(await swapHead(crowi, root._id, root.headRevision, snapshot.ref)).toBe('ok');
+}
+
+const sortedGrants = async (policyId: Types.ObjectId) => {
+  const head = (await readCurrentPolicy(crowi, policyId)) as PolicySnapshotHead;
+  return (await readCurrentPolicyGrants(crowi, head)).map((g) => `${g.principalType}:${g.principalId}:${g.level}`).sort();
+};
+
+describe('"follows the default" policies', () => {
+  afterEach(async () => {
+    await setRoot([await everyoneLevel('manage')]);
+  });
+
+  it('is listed as manager-less only by what it decides, and a broken default is listed once, on the root', async () => {
+    const active = await followingHome();
+    const suspended = await followingHome(3);
+    const managerless = async () => (await buildRecoveryReport(crowi)).categories['manager-less'].items.map((item) => item.policyId);
+
+    expect(await managerless()).not.toEqual(expect.arrayContaining([hexOf(active.head._id)]));
+    expect(await managerless()).not.toEqual(expect.arrayContaining([hexOf(suspended.head._id)]));
+
+    // With nobody left on the default either, only the suspended owner's page has no manager.
+    await setRoot([await everyoneLevel('read')]);
+    const listed = await managerless();
+    expect(listed).toContain(hexOf(suspended.head._id));
+    expect(listed).not.toContain(hexOf(active.head._id));
+
+    const root = await rootHead();
+    const saved = await collectionOf('pageaccessgrants').find({ policyId: root._id, policyRevision: root.headRevision }).toArray();
+    await collectionOf('pageaccessgrants').deleteMany({ policyId: root._id, policyRevision: root.headRevision });
+    try {
+      const report = await buildRecoveryReport(crowi);
+      expect(report.healthIssues.items.map((item) => item.policyId)).toEqual([hexOf(root._id)]);
+      expect(report.categories['manager-less'].items.map((item) => item.policyId)).not.toContain(hexOf(active.head._id));
+    } finally {
+      await collectionOf('pageaccessgrants').insertMany(saved);
+    }
+  });
+
+  it('publishes what the policy decides plus the selected manager, leaving what others see as it was', async () => {
+    await setRoot([await everyoneLevel('read')]);
+    const { owner, head } = await followingHome();
+    const result = resultOf(await apply({ kind: 'add-manager', policyId: hexOf(head._id), principalType: 'user', principalId: hexOf(admin._id) }, admin._id));
+    expect(result).toMatchObject({ outcome: 'repaired', resolution: 'applied' });
+
+    const after = (await readCurrentPolicy(crowi, head._id)) as PolicySnapshotHead;
+    expect(after.headPrincipals).not.toContain('followsDefault');
+    const everyone = (await readEveryoneRole(crowi))!;
+    expect(await sortedGrants(head._id)).toEqual(
+      [`role:${hexOf(everyone._id)}:read`, `user:${hexOf(admin._id)}:manage`, `user:${hexOf(owner._id)}:manage`].sort(),
+    );
+  });
+
+  it('repairs a broken snapshot by adding a manager, with or without rows left', async () => {
+    await setRoot([await everyoneLevel('read')]);
+    const everyone = (await readEveryoneRole(crowi))!;
+    for (const damage of ['rows-changed', 'rows-gone'] as const) {
+      const { owner, head } = await followingHome();
+      const rows = { policyId: head._id, policyRevision: head.headRevision };
+      if (damage === 'rows-gone') await collectionOf('pageaccessgrants').deleteMany(rows);
+      else await collectionOf('pageaccessgrants').updateMany(rows, { $set: { level: 'read' } });
+
+      const report = await buildRecoveryReport(crowi);
+      const entry = [...report.healthIssues.items, ...report.categories['head-without-rows'].items].find((item) => item.policyId === hexOf(head._id));
+      expect(entry?.repairActions).toEqual([expect.objectContaining({ kind: 'add-manager', available: true })]);
+
+      const result = resultOf(await apply({ kind: 'add-manager', policyId: hexOf(head._id), principalType: 'user', principalId: hexOf(admin._id) }, admin._id));
+      expect(result).toMatchObject({ outcome: 'repaired' });
+      expect(await sortedGrants(head._id)).toEqual(
+        [`role:${hexOf(everyone._id)}:read`, `user:${hexOf(admin._id)}:manage`, `user:${hexOf(owner._id)}:manage`].sort(),
+      );
+    }
+  });
 });
 
 describe('recovery repair protocol', () => {

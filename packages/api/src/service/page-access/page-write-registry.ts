@@ -449,6 +449,12 @@ export const PAGE_WRITE_SITES: readonly PageWriteSite[] = [
   ),
 
   siteWriter(
+    'service/page-access/user-home-rollout.ts#repointUserHomeStubs',
+    true,
+    "a user page's redirect stub from the root pointer to the page's own policy, pinned to the stub, the root pointer and both transitions null",
+    { ownerLeaf: PHASE4, interlocked: true },
+  ),
+  siteWriter(
     'service/page-access/hierarchy-creation.ts#fenceProvisionalCreation',
     true,
     'C-3 fence: generation + 1 and the fencing operation, pinned to the prepared receipt, its creation marker, the captured generation and no content pointer',

@@ -1082,6 +1082,8 @@ export function createPagePolicyEditResumer(options: { ports?: AuthorizationOper
 /**
  * Add the owner's `manage` to one anchor under a user page, as a system write on the owner's behalf. Identified by the
  * anchor, the head it was read at and the Page's generation, so a repeated call reaches the operation it already made.
+ * `failed` is a settled refusal a repeated call would only replay; one caused by someone else's concurrent change is
+ * `unfinished`, since the head has moved and the next call is a new operation.
  */
 export async function runUserHomePolicyEdit(
   crowi: Crowi,
@@ -1092,7 +1094,7 @@ export async function runUserHomePolicyEdit(
     accessGeneration: number;
     bindings: readonly UnvalidatedBinding[];
   },
-): Promise<boolean> {
+): Promise<'done' | 'failed' | 'unfinished'> {
   const ownerHex = objectIdHex(input.ownerId);
   const policyHex = objectIdHex(input.head._id);
   const identity = sha256Hex(JSON.stringify([objectIdHex(input.pageId), input.head.headRevision, input.accessGeneration]));
@@ -1121,5 +1123,17 @@ export async function runUserHomePolicyEdit(
       },
     },
   );
-  return outcome.outcome === 'applied' || outcome.outcome === 'applied-then-superseded';
+  switch (outcome.outcome) {
+    case 'applied':
+    case 'applied-then-superseded':
+      return 'done';
+    case 'failed':
+      return outcome.code === 'policy-revision-stale' ? 'unfinished' : 'failed';
+    case 'invalid-request':
+    case 'idempotency-conflict':
+    case 'internal-error':
+      return 'failed';
+    default:
+      return 'unfinished';
+  }
 }

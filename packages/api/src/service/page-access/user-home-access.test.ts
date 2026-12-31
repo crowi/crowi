@@ -121,7 +121,8 @@ async function homeFor(owner: User): Promise<{ home: Types.ObjectId; child: Type
   const root = await rootHead();
   const home = await pageUnder(root, { path: `/user/${owner.username}`, creator: owner._id });
   const child = await pageUnder(root, { path: `/user/${owner.username}/notes`, creator: owner._id });
-  expect(await ensureUserHomeAccess(crowi, owner.username)).toEqual({ state: 'done' });
+  // A range holding a previous owner's page reports how many it left.
+  expect(await ensureUserHomeAccess(crowi, owner.username)).toMatchObject({ state: 'done' });
   return { home, child };
 }
 
@@ -397,7 +398,7 @@ describe('a user always manages their user page and below', () => {
     const later = await pageUnder(await headOf(secret.id), { path: `/user/${successor.username}/secret/later`, creator: bob._id, createdAt: new Date() });
     expect(await individualize(bob, later, [binding('user', bob._id, 'manage')])).toMatchObject({ outcome: 'applied' });
     expect(await save(later)).toMatchObject({ outcome: 'applied' });
-    expect(await ensureUserHomeAccess(crowi, successor.username)).toEqual({ state: 'done' });
+    expect(await ensureUserHomeAccess(crowi, successor.username)).toEqual({ state: 'done', heldBack: 2 });
     expect(await levelOf(successor, later)).toBe('none');
   });
 

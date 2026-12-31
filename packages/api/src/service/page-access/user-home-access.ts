@@ -59,7 +59,8 @@ async function readUserRow(crowi: Crowi, filter: Record<string, unknown>): Promi
   );
 }
 
-async function readHomeRow(crowi: Crowi, name: string): Promise<Record<string, unknown> | null> {
+/** The user page of `name` as the primary stores it, whatever its state. */
+export async function readHomeRow(crowi: Crowi, name: string): Promise<Record<string, unknown> | null> {
   return guarded('page', () => crowi.model('Page').collection.findOne({ path: `/user/${name}` }, { readPreference: 'primary' })) as Promise<Record<
     string,
     unknown
@@ -166,19 +167,37 @@ export function withOwnerBinding<T extends UnvalidatedBinding>(bindings: readonl
 const hasOwnerManage = (bindings: readonly UnvalidatedBinding[], ownerHex: string): boolean =>
   bindings.some((b) => b.principalType === 'user' && b.principalId === ownerHex && b.level === 'manage');
 
-export type EnsureUserHomeResult = { state: 'done' } | { state: 'pending'; code: 'gate-busy' | 'search-failed' | 'obligation-pending' };
+/**
+ * `heldBack` counts the Pages left without the owner because they are a previous owner's. `operation-failed` (also an
+ * operation flagged for a person) and `unusable` (a stored row that cannot be read) stay as they are however often the
+ * call is repeated.
+ */
+export type EnsureUserHomeResult =
+  | { state: 'done'; heldBack?: number }
+  | { state: 'pending'; code: 'gate-busy' | 'search-failed' | 'obligation-pending' | 'operation-failed' | 'unusable' };
+
+type PendingCode = Extract<EnsureUserHomeResult, { state: 'pending' }>['code'];
 
 const DONE: EnsureUserHomeResult = { state: 'done' };
-const pending = (code: Extract<EnsureUserHomeResult, { state: 'pending' }>['code']): EnsureUserHomeResult => ({ state: 'pending', code });
+const HELD_BACK: EnsureUserHomeResult = { state: 'done', heldBack: 1 };
+const pending = (code: PendingCode): EnsureUserHomeResult => ({ state: 'pending', code });
+
+/** A failure caused by someone else's concurrent change is retried: the head it was judged on has moved. */
+function codeOfFailure(result: unknown): EnsureUserHomeResult {
+  const code = isRecord(result) && isRecord(result.failure) ? result.failure.code : null;
+  return pending(code === 'policy-revision-stale' ? 'obligation-pending' : 'operation-failed');
+}
 
 const newOwner = (): string => `user-home:${objectIdHex(new Types.ObjectId())}`;
 
 const context = (): DispatchContext => ({ ports: createDefaultAuthorizationPorts(), portNotRegistered: () => undefined });
 
 async function codeOfPending(crowi: Crowi, operationId: Types.ObjectId): Promise<EnsureUserHomeResult> {
+  const operation = await readAuthorizationOperationPrimary(crowi, operationId);
+  if (operation?.state === 'failed') return codeOfFailure(operation.result);
+  if (operation && readOperationProgress(operation).recovery === 'required') return pending('operation-failed');
   const holder = (await readPointerOperationGate(crowi)).operationId;
   if (holder && !holder.equals(operationId)) return pending('gate-busy');
-  const operation = await readAuthorizationOperationPrimary(crowi, operationId);
   return pending(operation && isRecord(readOperationProgress(operation).strictFailure) ? 'search-failed' : 'obligation-pending');
 }
 
@@ -188,6 +207,8 @@ async function resumePendingInstall(crowi: Crowi, path: string): Promise<EnsureU
     if (candidate.prefix !== path) continue;
     const operation = await readAuthorizationOperationPrimary(crowi, candidate.id);
     if (!operation || operation.command !== USER_HOME_COMMAND || operation.state !== 'pending') continue;
+    // Flagged for a person: theirs to move on, so it is not taken over.
+    if (readOperationProgress(operation).recovery === 'required') return codeOfPending(crowi, operation._id);
     const reclaimed = await reclaimAuthorizationOperation(crowi, operation._id, newOwner());
     // Still leased (running now, or ended moments ago): a later call takes it over once the lease lapses.
     if (reclaimed.kind !== 'ok') return codeOfPending(crowi, operation._id);
@@ -199,10 +220,10 @@ async function resumePendingInstall(crowi: Crowi, path: string): Promise<EnsureU
 
 /** Install the home's own policy, moving every Page below that follows the same source. */
 async function installHomePolicy(crowi: Crowi, page: PageVersionEvidence, ownerId: Types.ObjectId): Promise<EnsureUserHomeResult> {
-  if (!page.effectiveAccessPolicyId) return pending('obligation-pending');
+  if (!page.effectiveAccessPolicyId) return pending('unusable');
   const source = await readCurrentPolicy(crowi, page.effectiveAccessPolicyId);
   const resolved = await resolveNearestAnchor(crowi, page.path, { ignoreAnchorPageIds: [objectIdHex(page.pageId)] });
-  if (!source?.headRevision || resolved.kind !== 'ok') return pending('obligation-pending');
+  if (!source?.headRevision || resolved.kind !== 'ok') return pending('unusable');
 
   const ownerHex = objectIdHex(ownerId);
   const root = resolved.anchor.kind === 'root' ? resolved.anchor.policy : null;
@@ -268,8 +289,8 @@ async function installHomePolicy(crowi: Crowi, page: PageVersionEvidence, ownerI
   });
 
   if (begun.kind === 'busy') return pending('gate-busy');
-  if (begun.kind === 'replay') return begun.state === 'succeeded' ? DONE : pending('obligation-pending');
-  if (begun.kind !== 'created' && begun.kind !== 'resume') return pending('obligation-pending');
+  if (begun.kind === 'replay') return begun.state === 'succeeded' ? DONE : codeOfFailure(begun.result);
+  if (begun.kind !== 'created' && begun.kind !== 'resume') return pending('operation-failed');
   const executed =
     begun.kind === 'created'
       ? await beginPointerOperation(crowi, begun.operation, begun.token, begun.freshStartPermit, context())
@@ -284,17 +305,12 @@ async function addOwnerToAnchor(
   ownerId: Types.ObjectId,
 ): Promise<EnsureUserHomeResult> {
   if (isFollowsDefaultHead(anchor.head)) return DONE;
-  let stored: Awaited<ReturnType<typeof readCurrentPolicyGrants>>;
-  try {
-    stored = await readCurrentPolicyGrants(crowi, anchor.head);
-  } catch (err) {
-    if (err instanceof SnapshotIntegrityError) return pending('obligation-pending');
-    throw err;
-  }
+  const stored = await readCurrentPolicyGrants(crowi, anchor.head);
   const ownerHex = objectIdHex(ownerId);
   if (hasOwnerManage(stored, ownerHex)) return DONE;
   const page = await loadRawPageVersionEvidence(crowi, anchor._id);
-  if (!page || (await isPreviousOwnersPage(crowi, { pageId: anchor._id, path: page.path, ownHead: anchor.head, ownerId }))) return DONE;
+  if (!page) return DONE;
+  if (await isPreviousOwnersPage(crowi, { pageId: anchor._id, path: page.path, ownHead: anchor.head, ownerId })) return HELD_BACK;
   const applied = await runUserHomePolicyEdit(crowi, {
     pageId: anchor._id,
     ownerId,
@@ -305,7 +321,8 @@ async function addOwnerToAnchor(
       ownerHex,
     ),
   });
-  return applied ? DONE : pending('obligation-pending');
+  if (applied === 'done') return DONE;
+  return pending(applied === 'failed' ? 'operation-failed' : 'obligation-pending');
 }
 
 /**
@@ -314,6 +331,15 @@ async function addOwnerToAnchor(
  */
 export async function ensureUserHomeAccess(crowi: Crowi, username: string): Promise<EnsureUserHomeResult> {
   if (readRequestAuthority(crowi).mode !== 'model') return DONE;
+  try {
+    return await applyUserHomeAccess(crowi, username);
+  } catch (err) {
+    if (err instanceof SnapshotIntegrityError || err instanceof PageEvidenceMalformedError) return pending('unusable');
+    throw err;
+  }
+}
+
+async function applyUserHomeAccess(crowi: Crowi, username: string): Promise<EnsureUserHomeResult> {
   const path = `/user/${username}`;
   const row = await readHomeRow(crowi, username);
   if (!row || (row.redirectTo ?? null) !== null || row.status === STATUS_DELETED) return DONE;
@@ -325,13 +351,7 @@ export async function ensureUserHomeAccess(crowi: Crowi, username: string): Prom
   if (resumed) return resumed;
   if ((await readPointerOperationGate(crowi)).operationId || (await findOverlappingPendingTopology(crowi, path))) return pending('gate-busy');
 
-  let page: PageVersionEvidence | null;
-  try {
-    page = await loadRawPageVersionEvidence(crowi, pageId);
-  } catch (err) {
-    if (err instanceof PageEvidenceMalformedError) return pending('obligation-pending');
-    throw err;
-  }
+  const page = await loadRawPageVersionEvidence(crowi, pageId);
   if (!page) return DONE;
   if (page.accessPolicyTransition !== null) return pending('gate-busy');
 
@@ -339,6 +359,7 @@ export async function ensureUserHomeAccess(crowi: Crowi, username: string): Prom
   const home = own ? await addOwnerToAnchor(crowi, { _id: page.pageId, head: own }, ownerId) : await installHomePolicy(crowi, page, ownerId);
   if (home.state !== 'done') return home;
 
+  let heldBack = home.heldBack ?? 0;
   // Shallowest first: what an anchor was given decides for the ones below it.
   const below = (await nestedAnchors(crowi, path, page.pageId)).sort((a, b) => a.path.length - b.path.length);
   for (const anchor of below) {
@@ -347,8 +368,9 @@ export async function ensureUserHomeAccess(crowi: Crowi, username: string): Prom
     if (!head) continue;
     const added = await addOwnerToAnchor(crowi, { _id: anchor._id, head }, ownerId);
     if (added.state !== 'done') return added;
+    heldBack += added.heldBack ?? 0;
   }
-  return DONE;
+  return heldBack > 0 ? { state: 'done', heldBack } : DONE;
 }
 
 /** `ensureUserHomeAccess` for a caller whose own work has already happened: a failure is logged, never thrown. */

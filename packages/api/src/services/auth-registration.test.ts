@@ -3,14 +3,20 @@ process.env.WS_TOKEN_SECRET = process.env.WS_TOKEN_SECRET ?? 'test-ws-token-secr
 import { faker } from '@faker-js/faker';
 import { Types } from 'mongoose';
 import { unlinkFederatedIdentity } from 'src/auth/auth-provider-linking';
+import type { LowercaseObjectIdHex } from 'src/models/page-access-canonical';
+import { type PolicySnapshotHead, readPolicyByScope, swapHead } from 'src/models/page-access-policy';
+import { readEveryoneRole } from 'src/models/role';
 import type { UserDocument } from 'src/models/user';
+import { validatePageAccessBindings } from 'src/service/page-access/policy-bindings';
 import { ProtectedPageWriteConflictError } from 'src/service/page-access/protected-page-write';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import { createAuthRegistrationTerminal, drainUserActivation, ensureUserPage, provisionPendingRegistration } from 'src/services/auth-registration';
 import {
   binding,
   collectionOf,
+  createConfirmedSnapshot,
   deletePageRowAfterPrepareRevision,
+  hexOf,
   makeUser,
   newId,
   pageUnder,
@@ -2270,5 +2276,80 @@ describe('model user-homeの既定PUBLIC継承、shared system入口の非PUBLIC
 
     expect(await drainUserActivation(crowi, user._id)).toEqual({ state: 'done' });
     expect(await Page().collection.countDocuments({ path: Page().getUserPagePath(user), revision: { $ne: null } })).toBe(1);
+  });
+});
+
+describe('drainUserActivation — a user page from before, under a default that lets its owner read nothing', () => {
+  const Page = () => crowi.model('Page');
+  const UserActivation = () => crowi.model('UserActivation');
+
+  beforeEach(async () => {
+    await enableArmsForTest('page-marker-producers');
+    setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+    crowi.authorizationInvalidation = { publish: async () => undefined } as never;
+  });
+
+  afterEach(async () => {
+    await crowi.drainSideEffects();
+    crowi.authorizationInvalidation = null;
+    setRequestAuthorityForTests(crowi, null);
+    await resetArmsForTest();
+    await collectionOf('pointeroperationgates' as never).deleteMany({});
+    await resetNonRootPolicies();
+    // A published head cannot be unpublished; give the root its default back under a new one.
+    await shutOutOnRoot((await makeUser(crowi))._id);
+  });
+
+  /** Publish the root's next head, leaving `ownerId` able to do nothing on the pages that follow it. */
+  async function shutOutOnRoot(ownerId: Types.ObjectId): Promise<PolicySnapshotHead> {
+    const root = (await readPolicyByScope(crowi, { kind: 'root' })) as PolicySnapshotHead;
+    const everyone = (await readEveryoneRole(crowi))!;
+    const validated = await validatePageAccessBindings(crowi, [binding('role', everyone._id, 'manage'), binding('user', ownerId, 'none')]);
+    if (validated.kind !== 'ok') throw new Error(JSON.stringify(validated));
+    const snapshot = await createConfirmedSnapshot(crowi, {
+      policyId: root._id,
+      policyRevision: hexOf(newId()) as LowercaseObjectIdHex,
+      ownerOperationId: newId(),
+      expectedHeadRevision: root.headRevision,
+      bindings: validated.bindings,
+      scope: { kind: 'root' },
+    });
+    if (snapshot.kind !== 'complete') throw new Error(snapshot.kind);
+    expect(await swapHead(crowi, root._id, root.headRevision, snapshot.ref)).toBe('ok');
+    return (await readPolicyByScope(crowi, { kind: 'root' })) as PolicySnapshotHead;
+  }
+
+  async function accountAwaitingHome(): Promise<UserDocument> {
+    const { _id } = await makeUser(crowi);
+    await UserActivation().ensurePendingMarker(_id);
+    return (await crowi.model('User').findById(_id)) as UserDocument;
+  }
+
+  it('is done for the user own page, which the retry makes them able to manage', async () => {
+    const user = await accountAwaitingHome();
+    const root = await shutOutOnRoot(user._id);
+    await pageUnder(root, { path: Page().getUserPagePath(user), creator: user._id, revision: newId() });
+    expect(await drainUserActivation(crowi, user._id)).toEqual({ state: 'done' });
+  });
+
+  it.each([
+    ['a stub', { redirectTo: '/elsewhere' }],
+    ['in the trash', { status: 'deleted' }],
+    ['held by a creation marker', { accessPolicyTransition: { kind: 'creation' } }],
+  ])('stays blocked when the page is %s', async (_label, fields) => {
+    const user = await accountAwaitingHome();
+    const root = await shutOutOnRoot(user._id);
+    await pageUnder(root, { path: Page().getUserPagePath(user), creator: user._id, revision: newId(), ...fields });
+    expect(await drainUserActivation(crowi, user._id)).toMatchObject({ state: 'blocked', code: 'HOME_PATH_OCCUPIED' });
+  });
+
+  it("stays blocked on a previous owner's page, which gets no access added", async () => {
+    const author = await makeUser(crowi);
+    const user = await accountAwaitingHome();
+    const pageId = newId();
+    const own = await publishPolicy(crowi, [binding('user', author._id, 'manage')], { kind: 'page', anchorPageId: pageId });
+    // Written by someone else before this account existed.
+    await pageUnder(own, { _id: pageId, path: Page().getUserPagePath(user), creator: author._id, revision: newId(), createdAt: new Date(0) });
+    expect(await drainUserActivation(crowi, user._id)).toMatchObject({ state: 'blocked', code: 'HOME_PATH_OCCUPIED' });
   });
 });
