@@ -414,11 +414,11 @@ function PortalFallbackHeader({
           title already say "this is a folder without a portal", so the
           PORTAL chip (reserved for an actual portal document) is omitted. */}
       <PortalOverline path={path} />
-      <div className="mt-3 flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <h1 className="text-3xl font-bold flex items-center gap-2">
-            <Folder className="h-7 w-7 text-muted-foreground shrink-0" aria-hidden="true" />
-            <span>
+      <div className="mt-3 flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0 max-w-full">
+          <h1 className="text-2xl sm:text-3xl font-bold flex items-start gap-2">
+            <Folder className="mt-0.5 h-6 w-6 sm:mt-1 sm:h-7 sm:w-7 text-muted-foreground shrink-0" aria-hidden="true" />
+            <span className="min-w-0 wrap-anywhere">
               {title}
               {!isRoot && '/'}
             </span>
@@ -427,7 +427,7 @@ function PortalFallbackHeader({
         </div>
         {draftPortalId ? (
           canContinueDraft && (
-            <Button size="sm" className="shrink-0" onClick={() => router.push(draftEditHref(draftPortalId))}>
+            <Button size="sm" className="ml-auto shrink-0" onClick={() => router.push(draftEditHref(draftPortalId))}>
               <Pencil className="mr-1 h-4 w-4" />
               {m['page_list.continue_portal_draft']()}
             </Button>
@@ -436,7 +436,7 @@ function PortalFallbackHeader({
           // Layout: [?] [Create Portal] [⋮]. The help icon sits left of the
           // CTA it explains; the overflow menu (rename) takes the conventional
           // far-right slot.
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="ml-auto flex shrink-0 items-center gap-1">
             {showCreatePortal && <PortalHelpButton />}
             {showCreatePortal && <CreatePortalButton path={path} />}
             {explainAccess && <PageAccessEntry kind="folder" createPortal={showCreatePortal && <CreatePortalButton path={path} />} />}

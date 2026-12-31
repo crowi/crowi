@@ -96,9 +96,9 @@ interface PageListSectionHeaderProps {
  */
 export function PageListSectionHeader({ icon: Icon = List, label, labelAction, action }: PageListSectionHeaderProps) {
   return (
-    <div className="flex items-center gap-1.5 px-1 text-sm text-muted-foreground">
-      <Icon className="h-4 w-4" />
-      <span>{label}</span>
+    <div className="flex flex-wrap items-center gap-1.5 px-1 text-sm text-muted-foreground">
+      <Icon className="h-4 w-4 shrink-0" />
+      <span className="whitespace-nowrap">{label}</span>
       {labelAction}
       {action && <div className="ml-auto">{action}</div>}
     </div>
