@@ -104,6 +104,16 @@ describe('access repair command', () => {
       expect(teardown).toHaveBeenCalledTimes(2);
     });
 
+    it('prints the targets and the evidence a preview returns', async () => {
+      const targets = [{ policyId: REPAIR, source: 'own', access: 'not-wider', bindings: [] }];
+      const evidence = { lastChange: 'follow', pagesFollowingOwn: 2 };
+      const { api } = fakeApi({
+        previewMaintenanceRecoveryRepair: jest.fn(async () => ({ executable: true, code: 'REPAIR_ACCESS_MAY_WIDEN', targets, evidence, secret: SECRET })),
+      });
+      const result = await runAccessRepair('preview', { actorUserId: ACTOR, requestFile: 'r' }, depsOf(api, { command: {} }));
+      expect(result).toEqual({ lines: [JSON.stringify({ executable: true, code: 'REPAIR_ACCESS_MAY_WIDEN', targets, evidence })], exitCode: 0 });
+    });
+
     it('requires a valid actor, key, operation id and request file, and maps each outcome to its exit code', async () => {
       const { api } = fakeApi();
       expect((await runAccessRepair('apply', { actorUserId: 'nope', idempotencyKey: 'k', requestFile: 'r', ...both }, depsOf(api))).exitCode).toBe(2);
@@ -126,6 +136,8 @@ describe('access repair command', () => {
       expect(
         formatAccessRepairResult({ kind: 'result', result: { operationId: REPAIR, outcome: 'failed', code: 'REPAIR_INCOMPLETE', partial: true } }).exitCode,
       ).toBe(1);
+      const failing = { operationId: REPAIR, outcome: 'pending', code: 'AUTHORIZATION_INVALIDATION_PENDING', expectedOutcome: 'failed' };
+      expect(JSON.parse(formatAccessRepairResult({ kind: 'result', result: failing }).lines[0] ?? '')).toEqual(failing);
       expect(formatAccessRepairResult({ kind: 'refused', code: 'RESTORE_METADATA_REQUIRED' })).toEqual({
         lines: [JSON.stringify({ outcome: 'refused', code: 'RESTORE_METADATA_REQUIRED' })],
         exitCode: 1,

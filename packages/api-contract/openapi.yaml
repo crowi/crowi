@@ -6972,6 +6972,7 @@ components:
                                 - REPAIR_AUDIT_CONFLICT
                                 - REPAIR_INCOMPLETE
                                 - AUTHORIZATION_INVALIDATION_PENDING
+                                - REPAIR_ACCESS_MAY_WIDEN
                           required:
                             - kind
                             - mode
@@ -7061,6 +7062,7 @@ components:
                                 - REPAIR_AUDIT_CONFLICT
                                 - REPAIR_INCOMPLETE
                                 - AUTHORIZATION_INVALIDATION_PENDING
+                                - REPAIR_ACCESS_MAY_WIDEN
                           required:
                             - kind
                             - mode
@@ -7151,6 +7153,7 @@ components:
                                 - REPAIR_AUDIT_CONFLICT
                                 - REPAIR_INCOMPLETE
                                 - AUTHORIZATION_INVALIDATION_PENDING
+                                - REPAIR_ACCESS_MAY_WIDEN
                           required:
                             - kind
                             - mode
@@ -7238,6 +7241,7 @@ components:
                                 - REPAIR_AUDIT_CONFLICT
                                 - REPAIR_INCOMPLETE
                                 - AUTHORIZATION_INVALIDATION_PENDING
+                                - REPAIR_ACCESS_MAY_WIDEN
                           required:
                             - kind
                             - mode
@@ -7333,6 +7337,7 @@ components:
                                 - REPAIR_AUDIT_CONFLICT
                                 - REPAIR_INCOMPLETE
                                 - AUTHORIZATION_INVALIDATION_PENDING
+                                - REPAIR_ACCESS_MAY_WIDEN
                           required:
                             - kind
                             - mode
@@ -7418,6 +7423,7 @@ components:
                                 - REPAIR_AUDIT_CONFLICT
                                 - REPAIR_INCOMPLETE
                                 - AUTHORIZATION_INVALIDATION_PENDING
+                                - REPAIR_ACCESS_MAY_WIDEN
                           required:
                             - kind
                             - mode
@@ -7524,6 +7530,7 @@ components:
                                 - REPAIR_AUDIT_CONFLICT
                                 - REPAIR_INCOMPLETE
                                 - AUTHORIZATION_INVALIDATION_PENDING
+                                - REPAIR_ACCESS_MAY_WIDEN
                           required:
                             - kind
                             - mode
@@ -7608,6 +7615,7 @@ components:
                                 - REPAIR_AUDIT_CONFLICT
                                 - REPAIR_INCOMPLETE
                                 - AUTHORIZATION_INVALIDATION_PENDING
+                                - REPAIR_ACCESS_MAY_WIDEN
                           required:
                             - kind
                             - mode
@@ -7693,6 +7701,7 @@ components:
                                 - REPAIR_AUDIT_CONFLICT
                                 - REPAIR_INCOMPLETE
                                 - AUTHORIZATION_INVALIDATION_PENDING
+                                - REPAIR_ACCESS_MAY_WIDEN
                           required:
                             - kind
                             - mode
@@ -7777,6 +7786,7 @@ components:
                                 - REPAIR_AUDIT_CONFLICT
                                 - REPAIR_INCOMPLETE
                                 - AUTHORIZATION_INVALIDATION_PENDING
+                                - REPAIR_ACCESS_MAY_WIDEN
                           required:
                             - kind
                             - mode
@@ -7865,6 +7875,7 @@ components:
                                 - REPAIR_AUDIT_CONFLICT
                                 - REPAIR_INCOMPLETE
                                 - AUTHORIZATION_INVALIDATION_PENDING
+                                - REPAIR_ACCESS_MAY_WIDEN
                           required:
                             - kind
                             - mode
@@ -7965,6 +7976,7 @@ components:
                             - REPAIR_AUDIT_CONFLICT
                             - REPAIR_INCOMPLETE
                             - AUTHORIZATION_INVALIDATION_PENDING
+                            - REPAIR_ACCESS_MAY_WIDEN
                       required:
                         - kind
                         - mode
@@ -100176,6 +100188,7 @@ paths:
                                           - REPAIR_AUDIT_CONFLICT
                                           - REPAIR_INCOMPLETE
                                           - AUTHORIZATION_INVALIDATION_PENDING
+                                          - REPAIR_ACCESS_MAY_WIDEN
                                     required:
                                       - kind
                                       - mode
@@ -100265,6 +100278,7 @@ paths:
                                           - REPAIR_AUDIT_CONFLICT
                                           - REPAIR_INCOMPLETE
                                           - AUTHORIZATION_INVALIDATION_PENDING
+                                          - REPAIR_ACCESS_MAY_WIDEN
                                     required:
                                       - kind
                                       - mode
@@ -100355,6 +100369,7 @@ paths:
                                           - REPAIR_AUDIT_CONFLICT
                                           - REPAIR_INCOMPLETE
                                           - AUTHORIZATION_INVALIDATION_PENDING
+                                          - REPAIR_ACCESS_MAY_WIDEN
                                     required:
                                       - kind
                                       - mode
@@ -100442,6 +100457,7 @@ paths:
                                           - REPAIR_AUDIT_CONFLICT
                                           - REPAIR_INCOMPLETE
                                           - AUTHORIZATION_INVALIDATION_PENDING
+                                          - REPAIR_ACCESS_MAY_WIDEN
                                     required:
                                       - kind
                                       - mode
@@ -100537,6 +100553,7 @@ paths:
                                           - REPAIR_AUDIT_CONFLICT
                                           - REPAIR_INCOMPLETE
                                           - AUTHORIZATION_INVALIDATION_PENDING
+                                          - REPAIR_ACCESS_MAY_WIDEN
                                     required:
                                       - kind
                                       - mode
@@ -100622,6 +100639,7 @@ paths:
                                           - REPAIR_AUDIT_CONFLICT
                                           - REPAIR_INCOMPLETE
                                           - AUTHORIZATION_INVALIDATION_PENDING
+                                          - REPAIR_ACCESS_MAY_WIDEN
                                     required:
                                       - kind
                                       - mode
@@ -100728,6 +100746,7 @@ paths:
                                           - REPAIR_AUDIT_CONFLICT
                                           - REPAIR_INCOMPLETE
                                           - AUTHORIZATION_INVALIDATION_PENDING
+                                          - REPAIR_ACCESS_MAY_WIDEN
                                     required:
                                       - kind
                                       - mode
@@ -100812,6 +100831,7 @@ paths:
                                           - REPAIR_AUDIT_CONFLICT
                                           - REPAIR_INCOMPLETE
                                           - AUTHORIZATION_INVALIDATION_PENDING
+                                          - REPAIR_ACCESS_MAY_WIDEN
                                     required:
                                       - kind
                                       - mode
@@ -100897,6 +100917,7 @@ paths:
                                           - REPAIR_AUDIT_CONFLICT
                                           - REPAIR_INCOMPLETE
                                           - AUTHORIZATION_INVALIDATION_PENDING
+                                          - REPAIR_ACCESS_MAY_WIDEN
                                     required:
                                       - kind
                                       - mode
@@ -100981,6 +101002,7 @@ paths:
                                           - REPAIR_AUDIT_CONFLICT
                                           - REPAIR_INCOMPLETE
                                           - AUTHORIZATION_INVALIDATION_PENDING
+                                          - REPAIR_ACCESS_MAY_WIDEN
                                     required:
                                       - kind
                                       - mode
@@ -101069,6 +101091,7 @@ paths:
                                           - REPAIR_AUDIT_CONFLICT
                                           - REPAIR_INCOMPLETE
                                           - AUTHORIZATION_INVALIDATION_PENDING
+                                          - REPAIR_ACCESS_MAY_WIDEN
                                     required:
                                       - kind
                                       - mode
@@ -101169,6 +101192,7 @@ paths:
                                       - REPAIR_AUDIT_CONFLICT
                                       - REPAIR_INCOMPLETE
                                       - AUTHORIZATION_INVALIDATION_PENDING
+                                      - REPAIR_ACCESS_MAY_WIDEN
                                 required:
                                   - kind
                                   - mode
@@ -102035,6 +102059,11 @@ paths:
                           - REPAIR_AUDIT_CONFLICT
                           - REPAIR_INCOMPLETE
                           - AUTHORIZATION_INVALIDATION_PENDING
+                          - REPAIR_ACCESS_MAY_WIDEN
+                      expectedOutcome:
+                        type: string
+                        enum:
+                          - failed
                     required:
                       - operationId
                       - outcome
@@ -102116,6 +102145,11 @@ paths:
                           - REPAIR_AUDIT_CONFLICT
                           - REPAIR_INCOMPLETE
                           - AUTHORIZATION_INVALIDATION_PENDING
+                          - REPAIR_ACCESS_MAY_WIDEN
+                      expectedOutcome:
+                        type: string
+                        enum:
+                          - failed
                     required:
                       - operationId
                       - outcome
@@ -102167,6 +102201,7 @@ paths:
                               - REPAIR_AUDIT_CONFLICT
                               - REPAIR_INCOMPLETE
                               - AUTHORIZATION_INVALIDATION_PENDING
+                              - REPAIR_ACCESS_MAY_WIDEN
                           - type: string
                             enum:
                               - VALIDATION_ERROR
@@ -102258,6 +102293,7 @@ paths:
                               - REPAIR_AUDIT_CONFLICT
                               - REPAIR_INCOMPLETE
                               - AUTHORIZATION_INVALIDATION_PENDING
+                              - REPAIR_ACCESS_MAY_WIDEN
                           - type: string
                             enum:
                               - VALIDATION_ERROR
@@ -102379,6 +102415,11 @@ paths:
                           - REPAIR_AUDIT_CONFLICT
                           - REPAIR_INCOMPLETE
                           - AUTHORIZATION_INVALIDATION_PENDING
+                          - REPAIR_ACCESS_MAY_WIDEN
+                      expectedOutcome:
+                        type: string
+                        enum:
+                          - failed
                     required:
                       - operationId
                       - outcome
@@ -102458,6 +102499,11 @@ paths:
                           - REPAIR_AUDIT_CONFLICT
                           - REPAIR_INCOMPLETE
                           - AUTHORIZATION_INVALIDATION_PENDING
+                          - REPAIR_ACCESS_MAY_WIDEN
+                      expectedOutcome:
+                        type: string
+                        enum:
+                          - failed
                     required:
                       - operationId
                       - outcome
@@ -102509,6 +102555,7 @@ paths:
                               - REPAIR_AUDIT_CONFLICT
                               - REPAIR_INCOMPLETE
                               - AUTHORIZATION_INVALIDATION_PENDING
+                              - REPAIR_ACCESS_MAY_WIDEN
                           - type: string
                             enum:
                               - VALIDATION_ERROR
@@ -102600,6 +102647,7 @@ paths:
                               - REPAIR_AUDIT_CONFLICT
                               - REPAIR_INCOMPLETE
                               - AUTHORIZATION_INVALIDATION_PENDING
+                              - REPAIR_ACCESS_MAY_WIDEN
                           - type: string
                             enum:
                               - VALIDATION_ERROR

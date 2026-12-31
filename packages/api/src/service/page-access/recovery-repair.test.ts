@@ -82,6 +82,7 @@ async function requestFor(command: RecoveryRepairCommand) {
       command,
       expected: preview.expected,
       confirmationDigest: preview.confirmationDigest,
+      ...(preview.code === 'REPAIR_ACCESS_MAY_WIDEN' ? { acknowledgeWiden: true as const } : {}),
       confirm: true as const,
       ...(preview.bindingConfirmationDigest
         ? { confirmDestructive: true as const, confirmationReason: preview.confirmationReason, bindingConfirmationDigest: preview.bindingConfirmationDigest }
@@ -295,7 +296,13 @@ describe('recovery repair protocol', () => {
       const stale = await runMaintenanceRecoveryRepair(
         crowi,
         { actorId: admin._id, idempotencyKey: nextKey(), dispatcher: dispatcherOf() },
-        { command, expected: preview.expected, confirmationDigest: preview.confirmationDigest, confirm: true },
+        {
+          command,
+          expected: preview.expected,
+          confirmationDigest: preview.confirmationDigest,
+          confirm: true,
+          ...(preview.code === 'REPAIR_ACCESS_MAY_WIDEN' ? { acknowledgeWiden: true as const } : {}),
+        },
         capability(),
       );
       expect(stale).toEqual({ kind: 'refused', code: 'REPAIR_PREVIEW_STALE' });
@@ -1354,8 +1361,9 @@ describe('a Page a change gave up on is found from the Page itself (AC-37)', () 
     expect(categories['dangling-pointer'].items.map((item) => [item.pageId, item.policyId, item.repairActions])).toEqual([
       [hexOf(open), null, [{ kind: 'repoint-page', mode: 'maintenance', available: true }]],
       [hexOf(restricted), null, [{ kind: 'repoint-page', mode: 'maintenance', available: false, code: 'REPAIR_EVIDENCE_UNPROVEN' }]],
-      [hexOf(own), null, [{ kind: 'repoint-page', mode: 'maintenance', available: false, code: 'REPAIR_EVIDENCE_UNPROVEN' }]],
-      [hexOf(elsewhere), hexOf(missing), [{ kind: 'repoint-page', mode: 'maintenance', available: false, code: 'REPAIR_EVIDENCE_UNPROVEN' }]],
+      // A page with a policy of its own can be repaired; whether that needs an acknowledgement shows in the preview.
+      [hexOf(own), null, [{ kind: 'repoint-page', mode: 'maintenance', available: true }]],
+      [hexOf(elsewhere), hexOf(missing), [{ kind: 'repoint-page', mode: 'maintenance', available: true }]],
     ]);
     expect(categories['malformed-marker-evidence'].items).toEqual([expect.objectContaining({ pageId: hexOf(broken), code: 'RESTORE_METADATA_REQUIRED' })]);
   });

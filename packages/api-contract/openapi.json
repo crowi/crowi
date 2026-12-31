@@ -10284,7 +10284,8 @@
                                   "REPAIR_CHILD_PENDING",
                                   "REPAIR_AUDIT_CONFLICT",
                                   "REPAIR_INCOMPLETE",
-                                  "AUTHORIZATION_INVALIDATION_PENDING"
+                                  "AUTHORIZATION_INVALIDATION_PENDING",
+                                  "REPAIR_ACCESS_MAY_WIDEN"
                                 ]
                               }
                             },
@@ -10401,7 +10402,8 @@
                                   "REPAIR_CHILD_PENDING",
                                   "REPAIR_AUDIT_CONFLICT",
                                   "REPAIR_INCOMPLETE",
-                                  "AUTHORIZATION_INVALIDATION_PENDING"
+                                  "AUTHORIZATION_INVALIDATION_PENDING",
+                                  "REPAIR_ACCESS_MAY_WIDEN"
                                 ]
                               }
                             },
@@ -10519,7 +10521,8 @@
                                   "REPAIR_CHILD_PENDING",
                                   "REPAIR_AUDIT_CONFLICT",
                                   "REPAIR_INCOMPLETE",
-                                  "AUTHORIZATION_INVALIDATION_PENDING"
+                                  "AUTHORIZATION_INVALIDATION_PENDING",
+                                  "REPAIR_ACCESS_MAY_WIDEN"
                                 ]
                               }
                             },
@@ -10633,7 +10636,8 @@
                                   "REPAIR_CHILD_PENDING",
                                   "REPAIR_AUDIT_CONFLICT",
                                   "REPAIR_INCOMPLETE",
-                                  "AUTHORIZATION_INVALIDATION_PENDING"
+                                  "AUTHORIZATION_INVALIDATION_PENDING",
+                                  "REPAIR_ACCESS_MAY_WIDEN"
                                 ]
                               }
                             },
@@ -10756,7 +10760,8 @@
                                   "REPAIR_CHILD_PENDING",
                                   "REPAIR_AUDIT_CONFLICT",
                                   "REPAIR_INCOMPLETE",
-                                  "AUTHORIZATION_INVALIDATION_PENDING"
+                                  "AUTHORIZATION_INVALIDATION_PENDING",
+                                  "REPAIR_ACCESS_MAY_WIDEN"
                                 ]
                               }
                             },
@@ -10867,7 +10872,8 @@
                                   "REPAIR_CHILD_PENDING",
                                   "REPAIR_AUDIT_CONFLICT",
                                   "REPAIR_INCOMPLETE",
-                                  "AUTHORIZATION_INVALIDATION_PENDING"
+                                  "AUTHORIZATION_INVALIDATION_PENDING",
+                                  "REPAIR_ACCESS_MAY_WIDEN"
                                 ]
                               }
                             },
@@ -11005,7 +11011,8 @@
                                   "REPAIR_CHILD_PENDING",
                                   "REPAIR_AUDIT_CONFLICT",
                                   "REPAIR_INCOMPLETE",
-                                  "AUTHORIZATION_INVALIDATION_PENDING"
+                                  "AUTHORIZATION_INVALIDATION_PENDING",
+                                  "REPAIR_ACCESS_MAY_WIDEN"
                                 ]
                               }
                             },
@@ -11115,7 +11122,8 @@
                                   "REPAIR_CHILD_PENDING",
                                   "REPAIR_AUDIT_CONFLICT",
                                   "REPAIR_INCOMPLETE",
-                                  "AUTHORIZATION_INVALIDATION_PENDING"
+                                  "AUTHORIZATION_INVALIDATION_PENDING",
+                                  "REPAIR_ACCESS_MAY_WIDEN"
                                 ]
                               }
                             },
@@ -11227,7 +11235,8 @@
                                   "REPAIR_CHILD_PENDING",
                                   "REPAIR_AUDIT_CONFLICT",
                                   "REPAIR_INCOMPLETE",
-                                  "AUTHORIZATION_INVALIDATION_PENDING"
+                                  "AUTHORIZATION_INVALIDATION_PENDING",
+                                  "REPAIR_ACCESS_MAY_WIDEN"
                                 ]
                               }
                             },
@@ -11337,7 +11346,8 @@
                                   "REPAIR_CHILD_PENDING",
                                   "REPAIR_AUDIT_CONFLICT",
                                   "REPAIR_INCOMPLETE",
-                                  "AUTHORIZATION_INVALIDATION_PENDING"
+                                  "AUTHORIZATION_INVALIDATION_PENDING",
+                                  "REPAIR_ACCESS_MAY_WIDEN"
                                 ]
                               }
                             },
@@ -11453,7 +11463,8 @@
                                   "REPAIR_CHILD_PENDING",
                                   "REPAIR_AUDIT_CONFLICT",
                                   "REPAIR_INCOMPLETE",
-                                  "AUTHORIZATION_INVALIDATION_PENDING"
+                                  "AUTHORIZATION_INVALIDATION_PENDING",
+                                  "REPAIR_ACCESS_MAY_WIDEN"
                                 ]
                               }
                             },
@@ -11584,7 +11595,8 @@
                               "REPAIR_CHILD_PENDING",
                               "REPAIR_AUDIT_CONFLICT",
                               "REPAIR_INCOMPLETE",
-                              "AUTHORIZATION_INVALIDATION_PENDING"
+                              "AUTHORIZATION_INVALIDATION_PENDING",
+                              "REPAIR_ACCESS_MAY_WIDEN"
                             ]
                           }
                         },
@@ -147442,7 +147454,8 @@
                                             "REPAIR_CHILD_PENDING",
                                             "REPAIR_AUDIT_CONFLICT",
                                             "REPAIR_INCOMPLETE",
-                                            "AUTHORIZATION_INVALIDATION_PENDING"
+                                            "AUTHORIZATION_INVALIDATION_PENDING",
+                                            "REPAIR_ACCESS_MAY_WIDEN"
                                           ]
                                         }
                                       },
@@ -147559,7 +147572,8 @@
                                             "REPAIR_CHILD_PENDING",
                                             "REPAIR_AUDIT_CONFLICT",
                                             "REPAIR_INCOMPLETE",
-                                            "AUTHORIZATION_INVALIDATION_PENDING"
+                                            "AUTHORIZATION_INVALIDATION_PENDING",
+                                            "REPAIR_ACCESS_MAY_WIDEN"
                                           ]
                                         }
                                       },
@@ -147677,7 +147691,8 @@
                                             "REPAIR_CHILD_PENDING",
                                             "REPAIR_AUDIT_CONFLICT",
                                             "REPAIR_INCOMPLETE",
-                                            "AUTHORIZATION_INVALIDATION_PENDING"
+                                            "AUTHORIZATION_INVALIDATION_PENDING",
+                                            "REPAIR_ACCESS_MAY_WIDEN"
                                           ]
                                         }
                                       },
@@ -147791,7 +147806,8 @@
                                             "REPAIR_CHILD_PENDING",
                                             "REPAIR_AUDIT_CONFLICT",
                                             "REPAIR_INCOMPLETE",
-                                            "AUTHORIZATION_INVALIDATION_PENDING"
+                                            "AUTHORIZATION_INVALIDATION_PENDING",
+                                            "REPAIR_ACCESS_MAY_WIDEN"
                                           ]
                                         }
                                       },
@@ -147914,7 +147930,8 @@
                                             "REPAIR_CHILD_PENDING",
                                             "REPAIR_AUDIT_CONFLICT",
                                             "REPAIR_INCOMPLETE",
-                                            "AUTHORIZATION_INVALIDATION_PENDING"
+                                            "AUTHORIZATION_INVALIDATION_PENDING",
+                                            "REPAIR_ACCESS_MAY_WIDEN"
                                           ]
                                         }
                                       },
@@ -148025,7 +148042,8 @@
                                             "REPAIR_CHILD_PENDING",
                                             "REPAIR_AUDIT_CONFLICT",
                                             "REPAIR_INCOMPLETE",
-                                            "AUTHORIZATION_INVALIDATION_PENDING"
+                                            "AUTHORIZATION_INVALIDATION_PENDING",
+                                            "REPAIR_ACCESS_MAY_WIDEN"
                                           ]
                                         }
                                       },
@@ -148163,7 +148181,8 @@
                                             "REPAIR_CHILD_PENDING",
                                             "REPAIR_AUDIT_CONFLICT",
                                             "REPAIR_INCOMPLETE",
-                                            "AUTHORIZATION_INVALIDATION_PENDING"
+                                            "AUTHORIZATION_INVALIDATION_PENDING",
+                                            "REPAIR_ACCESS_MAY_WIDEN"
                                           ]
                                         }
                                       },
@@ -148273,7 +148292,8 @@
                                             "REPAIR_CHILD_PENDING",
                                             "REPAIR_AUDIT_CONFLICT",
                                             "REPAIR_INCOMPLETE",
-                                            "AUTHORIZATION_INVALIDATION_PENDING"
+                                            "AUTHORIZATION_INVALIDATION_PENDING",
+                                            "REPAIR_ACCESS_MAY_WIDEN"
                                           ]
                                         }
                                       },
@@ -148385,7 +148405,8 @@
                                             "REPAIR_CHILD_PENDING",
                                             "REPAIR_AUDIT_CONFLICT",
                                             "REPAIR_INCOMPLETE",
-                                            "AUTHORIZATION_INVALIDATION_PENDING"
+                                            "AUTHORIZATION_INVALIDATION_PENDING",
+                                            "REPAIR_ACCESS_MAY_WIDEN"
                                           ]
                                         }
                                       },
@@ -148495,7 +148516,8 @@
                                             "REPAIR_CHILD_PENDING",
                                             "REPAIR_AUDIT_CONFLICT",
                                             "REPAIR_INCOMPLETE",
-                                            "AUTHORIZATION_INVALIDATION_PENDING"
+                                            "AUTHORIZATION_INVALIDATION_PENDING",
+                                            "REPAIR_ACCESS_MAY_WIDEN"
                                           ]
                                         }
                                       },
@@ -148611,7 +148633,8 @@
                                             "REPAIR_CHILD_PENDING",
                                             "REPAIR_AUDIT_CONFLICT",
                                             "REPAIR_INCOMPLETE",
-                                            "AUTHORIZATION_INVALIDATION_PENDING"
+                                            "AUTHORIZATION_INVALIDATION_PENDING",
+                                            "REPAIR_ACCESS_MAY_WIDEN"
                                           ]
                                         }
                                       },
@@ -148742,7 +148765,8 @@
                                         "REPAIR_CHILD_PENDING",
                                         "REPAIR_AUDIT_CONFLICT",
                                         "REPAIR_INCOMPLETE",
-                                        "AUTHORIZATION_INVALIDATION_PENDING"
+                                        "AUTHORIZATION_INVALIDATION_PENDING",
+                                        "REPAIR_ACCESS_MAY_WIDEN"
                                       ]
                                     }
                                   },
@@ -150069,7 +150093,14 @@
                             "REPAIR_CHILD_PENDING",
                             "REPAIR_AUDIT_CONFLICT",
                             "REPAIR_INCOMPLETE",
-                            "AUTHORIZATION_INVALIDATION_PENDING"
+                            "AUTHORIZATION_INVALIDATION_PENDING",
+                            "REPAIR_ACCESS_MAY_WIDEN"
+                          ]
+                        },
+                        "expectedOutcome": {
+                          "type": "string",
+                          "enum": [
+                            "failed"
                           ]
                         }
                       },
@@ -150182,7 +150213,14 @@
                             "REPAIR_CHILD_PENDING",
                             "REPAIR_AUDIT_CONFLICT",
                             "REPAIR_INCOMPLETE",
-                            "AUTHORIZATION_INVALIDATION_PENDING"
+                            "AUTHORIZATION_INVALIDATION_PENDING",
+                            "REPAIR_ACCESS_MAY_WIDEN"
+                          ]
+                        },
+                        "expectedOutcome": {
+                          "type": "string",
+                          "enum": [
+                            "failed"
                           ]
                         }
                       },
@@ -150254,7 +150292,8 @@
                                 "REPAIR_CHILD_PENDING",
                                 "REPAIR_AUDIT_CONFLICT",
                                 "REPAIR_INCOMPLETE",
-                                "AUTHORIZATION_INVALIDATION_PENDING"
+                                "AUTHORIZATION_INVALIDATION_PENDING",
+                                "REPAIR_ACCESS_MAY_WIDEN"
                               ]
                             },
                             {
@@ -150392,7 +150431,8 @@
                                 "REPAIR_CHILD_PENDING",
                                 "REPAIR_AUDIT_CONFLICT",
                                 "REPAIR_INCOMPLETE",
-                                "AUTHORIZATION_INVALIDATION_PENDING"
+                                "AUTHORIZATION_INVALIDATION_PENDING",
+                                "REPAIR_ACCESS_MAY_WIDEN"
                               ]
                             },
                             {
@@ -150568,7 +150608,14 @@
                             "REPAIR_CHILD_PENDING",
                             "REPAIR_AUDIT_CONFLICT",
                             "REPAIR_INCOMPLETE",
-                            "AUTHORIZATION_INVALIDATION_PENDING"
+                            "AUTHORIZATION_INVALIDATION_PENDING",
+                            "REPAIR_ACCESS_MAY_WIDEN"
+                          ]
+                        },
+                        "expectedOutcome": {
+                          "type": "string",
+                          "enum": [
+                            "failed"
                           ]
                         }
                       },
@@ -150681,7 +150728,14 @@
                             "REPAIR_CHILD_PENDING",
                             "REPAIR_AUDIT_CONFLICT",
                             "REPAIR_INCOMPLETE",
-                            "AUTHORIZATION_INVALIDATION_PENDING"
+                            "AUTHORIZATION_INVALIDATION_PENDING",
+                            "REPAIR_ACCESS_MAY_WIDEN"
+                          ]
+                        },
+                        "expectedOutcome": {
+                          "type": "string",
+                          "enum": [
+                            "failed"
                           ]
                         }
                       },
@@ -150753,7 +150807,8 @@
                                 "REPAIR_CHILD_PENDING",
                                 "REPAIR_AUDIT_CONFLICT",
                                 "REPAIR_INCOMPLETE",
-                                "AUTHORIZATION_INVALIDATION_PENDING"
+                                "AUTHORIZATION_INVALIDATION_PENDING",
+                                "REPAIR_ACCESS_MAY_WIDEN"
                               ]
                             },
                             {
@@ -150891,7 +150946,8 @@
                                 "REPAIR_CHILD_PENDING",
                                 "REPAIR_AUDIT_CONFLICT",
                                 "REPAIR_INCOMPLETE",
-                                "AUTHORIZATION_INVALIDATION_PENDING"
+                                "AUTHORIZATION_INVALIDATION_PENDING",
+                                "REPAIR_ACCESS_MAY_WIDEN"
                               ]
                             },
                             {

@@ -1,6 +1,6 @@
 import { z } from '@hono/zod-openapi';
-import { ConfirmationDigestSchema, PagePermissionLevelSchema } from './roles';
 import { DeletedUserMarkerSchema } from '../user-public';
+import { ConfirmationDigestSchema, PagePermissionLevelSchema } from './roles';
 
 /**
  * Wire shapes of the access administration routes (`/admin/access`): the root policy, the administrators'
@@ -179,6 +179,8 @@ export const RECOVERY_REPAIR_CODES = [
   'REPAIR_AUDIT_CONFLICT',
   'REPAIR_INCOMPLETE',
   'AUTHORIZATION_INVALIDATION_PENDING',
+  /** The chosen target may let more people read the Page than the policy it followed: the apply must acknowledge it. */
+  'REPAIR_ACCESS_MAY_WIDEN',
 ] as const;
 export const RecoveryRepairCodeSchema = z.enum(RECOVERY_REPAIR_CODES);
 export type RecoveryRepairCode = z.infer<typeof RecoveryRepairCodeSchema>;
@@ -210,16 +212,34 @@ export const RECOVERY_REPAIR_KINDS = [
   'reconcile-relations',
 ] as const satisfies readonly RecoveryRepairKind[];
 
+/**
+ * How a repair target compares with the policy the Page followed: `kept` is that very policy, `not-wider` reaches no
+ * one more than any policy it may have followed, `may-widen` is anything else (including what cannot be compared).
+ */
+export const RecoveryRepairAccessSchema = z.enum(['kept', 'not-wider', 'may-widen']);
+export type RecoveryRepairAccess = z.infer<typeof RecoveryRepairAccessSchema>;
+
 const Generation = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const Epoch = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 
 /** What a preview read for each kind; the apply echoes it and is refused when the primary moved since. */
 export const RECOVERY_REPAIR_EXPECTED_SCHEMAS = {
   'add-manager': z.object({ policyRevision: ObjectIdHexSchema.nullable(), policyEpoch: Epoch }).strict(),
-  'repoint-page': z.object({ pageGeneration: Generation, targetRevision: ObjectIdHexSchema, targetEpoch: Epoch }).strict(),
+  // `access` is optional so that a repair stored by a build that did not record it still reads back.
+  'repoint-page': z
+    .object({ pageGeneration: Generation, targetRevision: ObjectIdHexSchema, targetEpoch: Epoch, access: RecoveryRepairAccessSchema.optional() })
+    .strict(),
   'resume-operation': z.object({ operationId: ObjectIdHexSchema }).strict(),
   'repair-marker': z.object({ pageGeneration: Generation, operationId: ObjectIdHexSchema }).strict(),
-  'adopt-marker': z.object({ pageGeneration: Generation, operationId: ObjectIdHexSchema, targetRevision: ObjectIdHexSchema, targetEpoch: Epoch }).strict(),
+  'adopt-marker': z
+    .object({
+      pageGeneration: Generation,
+      operationId: ObjectIdHexSchema,
+      targetRevision: ObjectIdHexSchema,
+      targetEpoch: Epoch,
+      access: RecoveryRepairAccessSchema.optional(),
+    })
+    .strict(),
   'close-unproven-operation': z.object({ operationId: ObjectIdHexSchema }).strict(),
   'reconcile-relations': z.object({ userId: ObjectIdHexSchema }).strict(),
 } as const satisfies Record<RecoveryRepairKind, z.ZodTypeAny>;
@@ -235,6 +255,25 @@ export const RecoveryRepairConsequenceSchema = z.enum([
 ]);
 export type RecoveryRepairConsequence = z.infer<typeof RecoveryRepairConsequenceSchema>;
 
+/** One policy a `repoint-page` / `adopt-marker` repair can point the Page at. */
+export const RecoveryRepairTargetSchema = z.object({
+  policyId: ObjectIdHexSchema,
+  source: z.enum(['own', 'inherited']),
+  access: RecoveryRepairAccessSchema,
+  /** The bindings compared (the default composed in for a policy that follows it); null when they cannot be verified. */
+  bindings: z.array(PageAccessBindingSchema).nullable(),
+});
+export type RecoveryRepairTarget = z.infer<typeof RecoveryRepairTargetSchema>;
+
+/** What helps the operator choose a target. It decides nothing and is not part of the confirmation digest. */
+export const RecoveryRepairEvidenceSchema = z.object({
+  /** The action of the Page's latest access policy history entry, or null when there is none. */
+  lastChange: z.enum(['install', 'replace', 'remove', 'follow']).nullable(),
+  /** How many Pages below this one follow its own policy. */
+  pagesFollowingOwn: z.number().int().nonnegative(),
+});
+export type RecoveryRepairEvidence = z.infer<typeof RecoveryRepairEvidenceSchema>;
+
 /** A read-only preview: what the apply must echo, the confirmation digest, and what the repair will do. */
 export const RecoveryRepairPreviewSchema = z.object({
   command: RecoveryRepairCommandSchema,
@@ -246,6 +285,9 @@ export const RecoveryRepairPreviewSchema = z.object({
   /** add-manager only: the merged bindings need the destructive confirmation `createSnapshot` checks. */
   bindingConfirmationDigest: ConfirmationSha256Schema.optional(),
   confirmationReason: DestructiveReasonSchema.optional(),
+  /** repoint-page and adopt-marker only. */
+  targets: z.array(RecoveryRepairTargetSchema).optional(),
+  evidence: RecoveryRepairEvidenceSchema.optional(),
 });
 export type RecoveryRepairPreview = z.infer<typeof RecoveryRepairPreviewSchema>;
 
@@ -263,6 +305,8 @@ export const RecoveryRepairRequestSchema = z
     confirmDestructive: z.literal(true).optional(),
     confirmationReason: DestructiveReasonSchema.optional(),
     bindingConfirmationDigest: ConfirmationSha256Schema.optional(),
+    /** repoint-page and adopt-marker only: the operator accepts a target that may widen who can read the Page. */
+    acknowledgeWiden: z.literal(true).optional(),
   })
   .strict()
   .superRefine((request, ctx) => {
@@ -272,6 +316,9 @@ export const RecoveryRepairRequestSchema = z
     const given = destructive.filter((value) => value !== undefined).length;
     if (given > 0 && (request.command.kind !== 'add-manager' || given !== destructive.length)) {
       ctx.addIssue({ code: 'custom', path: ['confirmDestructive'], message: 'binding confirmation is add-manager only and needs all three fields' });
+    }
+    if (request.acknowledgeWiden !== undefined && request.command.kind !== 'repoint-page' && request.command.kind !== 'adopt-marker') {
+      ctx.addIssue({ code: 'custom', path: ['acknowledgeWiden'], message: 'acknowledgeWiden is for repoint-page and adopt-marker only' });
     }
   });
 export type RecoveryRepairRequest = z.infer<typeof RecoveryRepairRequestSchema>;
@@ -284,7 +331,13 @@ export const RecoveryRepairResultSchema = z.discriminatedUnion('outcome', [
     targetOperationId: ObjectIdHexSchema.optional(),
     resolution: z.enum(['applied', 'applied-then-superseded', 'never-applied', 'closed-unproven', 'relations-reconciled']),
   }),
-  z.object({ operationId: ObjectIdHexSchema, outcome: z.literal('pending'), code: RecoveryRepairCodeSchema }),
+  z.object({
+    operationId: ObjectIdHexSchema,
+    outcome: z.literal('pending'),
+    code: RecoveryRepairCodeSchema,
+    /** Present when the repair already stopped without repairing and only its notification is owed. */
+    expectedOutcome: z.literal('failed').optional(),
+  }),
   z.object({ operationId: ObjectIdHexSchema, outcome: z.literal('failed'), code: z.literal('REPAIR_INCOMPLETE'), partial: z.boolean() }),
 ]);
 export type RecoveryRepairResult = z.infer<typeof RecoveryRepairResultSchema>;
