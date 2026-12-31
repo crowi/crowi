@@ -256,17 +256,27 @@ CLI の終了コードは、0 が修復済み (または実行できる preview)
 - `access`: そのページが壊れる前に従っていたポリシーと比べた結果です。`kept` は従っていたポリシーそのもの、`not-wider` はだれのレベル (閲覧・コメント・編集・管理) も上がらない、`may-widen` はだれかのレベルが上がるおそれがある (比べられない場合を含む) です。従っていたポリシーが分からないときは、候補のどれと比べてもだれのレベルも上がらない先だけが `not-wider` です。
 - `evidence.lastChange`: そのページの最後の権限の変更 (`install`・`replace`・`remove`・`follow`、記録がなければ `null`)。
 - `evidence.pagesFollowingOwn`: このページより下で、このページ自身のポリシーに従っているページの数。1 件以上あるときに `inherited` を選ぶと、下のページは自分の権限に従ったまま残ります。
+- `evidence.unusableOwnPolicyId`: ページ自身のポリシーの行があるのに、壊れていて先に選べないとき、そのポリシーの id。`null` は、壊れた行がないことだけを表します (行ごと失われた場合も `null` です)。
 
 `access` が `may-widen` の先は `code: REPAIR_ACCESS_MAY_WIDEN` が付きます。適用するには、要求ファイルに `"acknowledgeWiden": true` を加えます (ほかの種類の修復に付けると入力の誤りになります)。
 
-`may-widen` は、読める人が増えなくても、だれかのレベル (閲覧・コメント・編集・管理) が上がるなら付きます。両方の先に付くこともあります。どちらを選ぶかは、次の順で決めます。
+`may-widen` は、読める人が増えなくても、だれかのレベル (閲覧・コメント・編集・管理) が上がるなら付きます。両方の先に付くこともあります。
+
+どちらを選ぶかは、次の順で決めます。`readers` は読めるかどうかだけを比べ、レベルの違いは表しません。適用の前に、選ぶ先の `bindings` でレベルも確かめます。
 
 1. `access` が `kept` の先があれば、それを選びます。
-2. `readers.byLink` が片方は `true`、もう片方は `false` なら、人数によらず `false` のほうを選びます。リンク共有は起動の後に画面から付け直せます。
-3. ページがユーザーページ (`/user/<username>`) かその下で、`own` の `bindings` にそのユーザー本人が `manage` で入っていて、`own` の `onlyHere` が 1 以下なら、`own` を選びます。`inherited` を選ぶと、本人が自分のページを管理できなくなることがあります。
-4. `onlyHere` が 0 で、もう片方の `onlyHere` が 1 以上の先があれば、それを選びます。読める人が少ないほうで、違っていても起動の後に画面から広げられます。
-5. 両方の `onlyHere` が 0 なら、読める人は同じです。`bindings` のレベルと `evidence` で選びます。
-6. 両方の `onlyHere` が 1 以上か、`readers` か `onlyHere` が `null` なら、`bindings` と `evidence` で選びます。決められないときは、読まれて困る人がいないほうを選びます。
+2. `evidence.unusableOwnPolicyId` が `null` でなく、`evidence.lastChange` が `remove` 以外 (`null` を含む) なら、`inherited` を選ばず、先にページ自身のポリシーを直します。その id を `policyId` にし、管理者にする有効な利用者 (ユーザーページなら本人。本人が停止されているときは、ほかの有効な利用者) を指定して `add-manager` を行い、preview からやり直します。`add-manager` が `SNAPSHOT_REPAIR_REQUIRED` なら、バックアップから復元します。そのまま `inherited` を選ぶと、非公開だったページが、上のページを読める人全員に見えるようになることがあります。
+3. 先が 1 つだけなら、次のとおりにします。
+   - `inherited` だけで、`lastChange` が `install` か `replace` なら、ページ自身のポリシーが行ごと失われています。選ばずに、バックアップから復元します。
+   - `inherited` だけで、`lastChange` がそれ以外なら、`total` と `byLink` (`readers` が `null` のときは `bindings`) を見て、読まれて困る人がいないことを確かめてから選びます。
+   - `own` だけなら、上のページのポリシーが壊れています。`lastChange` が `install` か `replace` なら `own` を選びます。それ以外なら、上のページのポリシーを先に直し (回復一覧の `head-without-rows`・`manager-less`・`healthIssues` で id を調べます。一覧にそのページが `dangling-pointer` として出ているときは、壊れているのは参照なので、`repoint-page` で付け直します)、preview からやり直します。直せないときはバックアップから復元します。
+4. どちらかの `readers` が `null` なら、手順 8 に進みます。
+5. ページがユーザーページ (`/user/<username>`) かその下で、`own` の `bindings` にそのユーザー本人が `manage` で入っているなら、`inherited` を選ぶと本人が自分のページを管理できなくなることがあります。本人が停止されているときは、この手順を飛ばします。次の両方に当たるときは `own` を選び、当たらないときは手順 8 に進みます。
+   - `own` の `onlyHere` が 0 か、1 でその 1 人が本人である (`own` の `total` が 1 なら本人です)。
+   - `byLink` が、`own` だけ `true` ではない。
+6. 片方の先のほうが、読める人が少ないなら、その先を選びます。`onlyHere` が 0 で、`byLink` がその先だけ `true` ではなく、さらに、もう片方の `onlyHere` が 1 以上か、もう片方だけ `byLink` が `true` の先です。違っていても、起動の後に画面から広げられます。
+7. 両方の `onlyHere` が 0 で、`byLink` も同じなら、読める人は同じです。`bindings` のレベルを比べ、`evidence` と合わせて選びます。
+8. ここまでで決まらないときは、どちらを選んでも、もう片方では読めない人が読めるようになるか、人数で比べられません。`lastChange` が `install` か `replace` なら、ページは自身のポリシーに従っていたので `own` が、`remove` なら `inherited` が有力です。`follow` は参照が付け直されたことだけを表し (前の修理が `own` を選んだ場合も含みます)、どちらとも言えません。適用の前に、選ぶ先の `bindings`・`total`・`onlyHere`・`byLink` で、読まれて困る人がいないことを確かめます。`lastChange` が `follow` か `null` のときや、確かめて困る人がいるときは、読まれて困る人がいないほうを選びます。`byLink` が `true` の先を選んだときは、要らなければ起動の後すぐに画面からリンク共有を外します。
 
 `byLink` が `true` の先を選ぶと、リンクを開いた人も読めるようになります。参照を付け直す修理では、前にリンクを開いた人も開き直しが必要です。
 

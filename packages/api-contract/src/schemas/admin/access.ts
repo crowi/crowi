@@ -277,6 +277,8 @@ export const RecoveryRepairEvidenceSchema = z.object({
   lastChange: z.enum(['install', 'replace', 'remove', 'follow']).nullable(),
   /** How many Pages below this one follow its own policy. */
   pagesFollowingOwn: z.number().int().nonnegative(),
+  /** The Page's own policy when its row exists but cannot be offered as the `own` target; `add-manager` takes it as `policyId`. */
+  unusableOwnPolicyId: z.string().nullable(),
 });
 export type RecoveryRepairEvidence = z.infer<typeof RecoveryRepairEvidenceSchema>;
 

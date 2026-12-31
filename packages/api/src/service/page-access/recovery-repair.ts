@@ -441,7 +441,10 @@ async function chooseRepairTarget(
       bindings: target.bindings ? [...target.bindings] : null,
       ...(readers ? { readers: readers[index] } : {}),
     })),
-    evidence: await readRepairEvidence(crowi, { pageId: meta.evidence.pageId, path: meta.evidence.path, ownPolicyId: judged.ownPolicyId }),
+    evidence: {
+      ...(await readRepairEvidence(crowi, { pageId: meta.evidence.pageId, path: meta.evidence.path, ownPolicyId: judged.ownPolicyId })),
+      unusableOwnPolicyId: judged.unusableOwnPolicyId ? objectIdHex(judged.unusableOwnPolicyId) : null,
+    },
   };
   const refuse = (code: RecoveryRepairCode, expected: Record<string, string | number | null>): TargetChoice => {
     const refused = notExecutable(command, consequence, code, expected);

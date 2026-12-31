@@ -1107,11 +1107,11 @@ describe('recovery page repair', () => {
           readers: { total: 2, onlyHere: 1, byLink: false },
         },
       ]);
-      expect(first.evidence).toEqual({ lastChange: null, pagesFollowingOwn: 1 });
+      expect(first.evidence).toEqual({ lastChange: null, pagesFollowingOwn: 1, unusableOwnPolicyId: null });
       expect(JSON.stringify(first)).not.toContain('choose');
       resultOf(await apply(command));
       await setPointer(pageId, newId());
-      expect((await previewRecoveryRepair(crowi, command)).evidence).toEqual({ lastChange: 'follow', pagesFollowingOwn: 1 });
+      expect((await previewRecoveryRepair(crowi, command)).evidence).toEqual({ lastChange: 'follow', pagesFollowingOwn: 1, unusableOwnPolicyId: null });
     });
 
     it('counts the Pages following its own policy even when the scope of that row is broken', async () => {
@@ -1120,7 +1120,72 @@ describe('recovery page repair', () => {
       await pageUnder(ownHead, { path: `${path}/child` });
       await unsetPointer(pageId);
       await collectionOf('pageaccesspolicies').updateOne({ _id: ownHead._id }, { $unset: { anchorPageId: '' } });
-      expect((await previewRecoveryRepair(crowi, repointOf(pageId, above._id))).evidence).toEqual({ lastChange: null, pagesFollowingOwn: 1 });
+      expect((await previewRecoveryRepair(crowi, repointOf(pageId, above._id))).evidence).toEqual({
+        lastChange: null,
+        pagesFollowingOwn: 1,
+        unusableOwnPolicyId: hexOf(ownHead._id),
+      });
+    });
+
+    const unusableOf = async (command: RecoveryRepairCommand) => {
+      const preview = await previewRecoveryRepair(crowi, command);
+      return { sources: preview.targets?.map((target) => target.source), unusable: preview.evidence?.unusableOwnPolicyId };
+    };
+
+    it('names its own policy when that row is too broken to be chosen, for both repairs, until add-manager mends it', async () => {
+      const [alice, bob] = await users(2);
+      const breakage = {
+        scope: (id: Types.ObjectId) => collectionOf('pageaccesspolicies').updateOne({ _id: id }, { $unset: { anchorPageId: '' } }),
+        bindings: (id: Types.ObjectId) => collectionOf('pageaccessgrants').deleteMany({ policyId: id }),
+      };
+      for (const [label, damage] of Object.entries(breakage)) {
+        for (const repair of ['repoint', 'adopt'] as const) {
+          const { pageId, above, ownHead } = await hierarchy([bind(alice), bind(bob)], [bind(alice)]);
+          if (repair === 'repoint') await unsetPointer(pageId);
+          const operationId = repair === 'adopt' ? await orphanMark(pageId) : null;
+          const commandFor = (target: Types.ObjectId) => (operationId ? adoptOf(pageId, operationId, target) : repointOf(pageId, target));
+          await damage(ownHead._id);
+          expect({ label, repair, ...(await unusableOf(commandFor(above._id))) }).toEqual({
+            label,
+            repair,
+            sources: ['inherited'],
+            unusable: hexOf(ownHead._id),
+          });
+          if (label !== 'bindings') continue;
+
+          const mended = resultOf(await apply({ kind: 'add-manager', policyId: hexOf(ownHead._id), principalType: 'user', principalId: hexOf(alice._id) }));
+          const after = await unusableOf(commandFor(ownHead._id));
+          if (!operationId) {
+            expect({ mended, after }).toMatchObject({ mended: { outcome: 'repaired' }, after: { sources: ['own', 'inherited'], unusable: null } });
+            continue;
+          }
+          // The rows are written at once, but the operation waits for the marker the adoption takes off.
+          expect({ mended, after }).toMatchObject({
+            mended: { outcome: 'pending', code: 'REPAIR_CHILD_PENDING' },
+            after: { sources: ['own'], unusable: null },
+          });
+          expect(resultOf(await apply(commandFor(ownHead._id)))).toMatchObject({ outcome: 'repaired' });
+          for (const row of await operations().find({ state: 'pending' }).toArray()) await expireLease(operations(), row._id);
+          const resumed = await resumeMaintenanceRecoveryRepair(crowi, { actorId: admin._id, dispatcher: dispatcher() }, oid(mended.operationId), capability());
+          expect(resumed).toMatchObject({ kind: 'result', result: { outcome: 'repaired' } });
+        }
+      }
+    });
+
+    it('names no unusable policy on a Page whose own policy can be chosen, that has no row of its own, or at the top', async () => {
+      const [alice, bob] = await users(2);
+      const healthy = await hierarchy([bind(alice), bind(bob)], [bind(alice)]);
+      await unsetPointer(healthy.pageId);
+      expect(await unusableOf(repointOf(healthy.pageId, healthy.ownHead._id))).toEqual({ sources: ['own', 'inherited'], unusable: null });
+
+      const bare = await pageUnder(healthy.above, { path: `${healthy.base}/bare`, effectiveAccessPolicyId: newId() });
+      expect(await unusableOf(repointOf(bare, healthy.above._id))).toEqual({ sources: ['inherited'], unusable: null });
+
+      const root = await rootHead();
+      const top = await pageUnder(root, { path: '/', effectiveAccessPolicyId: newId() });
+      const topOwn = await publishPolicy(crowi, [bind(alice)], { kind: 'page', anchorPageId: top });
+      await collectionOf('pageaccessgrants').deleteMany({ policyId: topOwn._id });
+      expect(await unusableOf(repointOf(top, root._id))).toEqual({ sources: ['inherited'], unusable: null });
     });
 
     it('takes the last change from a history entry that is not written out yet', async () => {

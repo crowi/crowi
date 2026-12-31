@@ -276,6 +276,8 @@ export type RepairJudgement = {
   targets: readonly RepairTarget[];
   /** The Page's own page-scope policy row, whether or not it can be chosen. */
   ownPolicyId: Types.ObjectId | null;
+  /** That row when it cannot be offered as the `own` target, which tells it from a Page with no policy of its own. */
+  unusableOwnPolicyId: Types.ObjectId | null;
   /** Set when no target can be offered at all. */
   refused?: 'REPAIR_EVIDENCE_UNPROVEN' | 'REPAIR_RESOLVER_UNAVAILABLE';
 };
@@ -333,10 +335,13 @@ export async function judgeRepairTargets(crowi: Crowi, meta: Extract<RecoveryPag
   const sealed = meta.markerMalformed ? 'unreadable' : meta.marker ? sealedPointerOf(meta.marker) : pointer;
   const seen = sealed === 'unreadable' ? pointer : sealed;
   const followed = sealed === 'unreadable' ? null : sealed;
-  if (!seen && own.kind === 'none' && !isLegacyPublicGrant(evidence.grant)) return { targets: [], ownPolicyId, refused: 'REPAIR_EVIDENCE_UNPROVEN' };
+  if (!seen && own.kind === 'none' && !isLegacyPublicGrant(evidence.grant))
+    return { targets: [], ownPolicyId, unusableOwnPolicyId: null, refused: 'REPAIR_EVIDENCE_UNPROVEN' };
 
   const ownBindings = own.kind === 'ok' && !isTopPagePath(evidence.path) ? await verifiableBindings(crowi, own.head) : null;
   const ownHead = own.kind === 'ok' && ownBindings ? own.head : null;
+  // The top Page takes no policy of its own, so a row anchored there is not one to mend.
+  const unusableOwnPolicyId = ownHead || isTopPagePath(evidence.path) ? null : ownPolicyId;
   const canonical = await canonicalTargetOf(crowi, evidence);
   // Every candidate the Page may have followed; null stands for one that cannot be read.
   const candidates: (readonly CanonicalPageAccessBinding[] | null)[] = [];
@@ -362,12 +367,15 @@ export async function judgeRepairTargets(crowi: Crowi, meta: Extract<RecoveryPag
 
   const ownTarget = ownHead ? judge(ownHead._id, ownHead.headRevision as string, ownHead.authorizationEpoch, 'own', ownBindings) : null;
   // The marker alone is wrong on a Page that follows its own policy both now and before: taking it off is the repair.
-  if (ownTarget && pointer?.equals(ownTarget.policyId) && followed?.equals(ownTarget.policyId)) return { targets: [ownTarget], ownPolicyId };
+  if (ownTarget && pointer?.equals(ownTarget.policyId) && followed?.equals(ownTarget.policyId))
+    return { targets: [ownTarget], ownPolicyId, unusableOwnPolicyId };
   if (canonical.kind !== 'ok') {
-    return ownTarget && followed ? { targets: [ownTarget], ownPolicyId } : { targets: [], ownPolicyId, refused: 'REPAIR_RESOLVER_UNAVAILABLE' };
+    return ownTarget && followed
+      ? { targets: [ownTarget], ownPolicyId, unusableOwnPolicyId }
+      : { targets: [], ownPolicyId, unusableOwnPolicyId, refused: 'REPAIR_RESOLVER_UNAVAILABLE' };
   }
   const inherited = judge(canonical.policyId, canonical.headRevision, canonical.epoch, 'inherited', await bindingsOfPolicy(crowi, canonical.policyId));
-  return { targets: ownTarget ? [ownTarget, inherited] : [inherited], ownPolicyId };
+  return { targets: ownTarget ? [ownTarget, inherited] : [inherited], ownPolicyId, unusableOwnPolicyId };
 }
 
 /** What a preview shows about who can read the Page under one target; null when that could not be counted. */
@@ -437,7 +445,7 @@ const HISTORY_ACTIONS = ['install', 'replace', 'remove', 'follow'] as const;
 export async function readRepairEvidence(
   crowi: Crowi,
   input: { pageId: Types.ObjectId; path: string; ownPolicyId: Types.ObjectId | null },
-): Promise<RecoveryRepairEvidence> {
+): Promise<Omit<RecoveryRepairEvidence, 'unusableOwnPolicyId'>> {
   const Page = crowi.model('Page');
   const row = (await guarded('page', () =>
     Page.collection.findOne({ _id: input.pageId }, { projection: { pendingHistoryEntry: 1 }, readPreference: 'primary' }),

@@ -256,17 +256,27 @@ The preview of `repoint-page` and `adopt-marker` returns the policies you can ch
 - `access`: how the target compares with the policy the page followed before the damage. `kept` is that very policy, `not-wider` raises no one's level (read, comment, edit, manage), `may-widen` may raise someone's (including when it cannot be compared). When the followed policy cannot be told, only a target that raises no one's level compared with any of the candidates is `not-wider`.
 - `evidence.lastChange`: the page's last permission change (`install`, `replace`, `remove`, `follow`, or `null` when none is recorded).
 - `evidence.pagesFollowingOwn`: how many pages below this one follow the page's own policy. If it is above 0 and you choose `inherited`, those pages keep following that own policy.
+- `evidence.unusableOwnPolicyId`: the id of the page's own policy when its row exists but is too broken to be chosen. `null` only says that there is no broken row (it is also `null` when the row itself is lost).
 
 A `may-widen` target comes with `code: REPAIR_ACCESS_MAY_WIDEN`. To apply it, add `"acknowledgeWiden": true` to the request file (adding it to any other kind of repair is an input error).
 
-A target is `may-widen` when anyone's level (read, comment, edit, manage) would rise, even if no one new can read the page. Both targets can carry it. Choose in this order:
+A target is `may-widen` when anyone's level (read, comment, edit, manage) would rise, even if no one new can read the page. Both targets can carry it.
+
+Choose in this order. `readers` compares only who can read, not their levels, so check the levels in the `bindings` of the target you choose before applying.
 
 1. If a target's `access` is `kept`, choose it.
-2. If one target has `readers.byLink` set to `true` and the other has it set to `false`, choose the one with `false`, whatever the counts. You can turn the link share back on from the screens after starting the servers.
-3. If the page is a user page (`/user/<username>`) or below one, the `bindings` of `own` give that user `manage`, and the `onlyHere` of `own` is 1 or less, choose `own`. Choosing `inherited` can leave the user unable to manage their own page.
-4. If one target has `onlyHere` 0 and the other 1 or more, choose the one with 0. Fewer people can read it, and you can widen it from the screens after starting the servers if that was wrong.
-5. If both have `onlyHere` 0, the same people can read either way. Choose by the levels in `bindings` and by `evidence`.
-6. If both have `onlyHere` 1 or more, or `readers` or `onlyHere` is `null`, choose by `bindings` and `evidence`. When you cannot decide, choose the one under which nobody can read it who should not.
+2. If `evidence.unusableOwnPolicyId` is not `null` and `evidence.lastChange` is anything but `remove` (including `null`), do not choose `inherited`; repair the page's own policy first. Run `add-manager` with that id as `policyId`, naming the active user who should manage the page (on a user page, that user, or another active user when that user is suspended), then start over from the preview. If `add-manager` answers `SNAPSHOT_REPAIR_REQUIRED`, restore from a backup. Choosing `inherited` as it stands can show a private page to everyone who can read the page above it.
+3. If there is only one target:
+   - Only `inherited`, and `lastChange` is `install` or `replace`: the row of the page's own policy is lost. Do not choose it; restore from a backup.
+   - Only `inherited`, and `lastChange` is anything else: look at `total` and `byLink` (at `bindings` when `readers` is `null`), and choose it once you are sure that nobody can read the page who should not.
+   - Only `own`: the policy above the page is broken. Choose `own` if `lastChange` is `install` or `replace`. Otherwise repair the policy above first (find its id under `head-without-rows`, `manager-less` or `healthIssues` in the recovery listing; when the listing shows the page above under `dangling-pointer`, it is its pointer that is broken, so re-point it with `repoint-page`), then start over from the preview. If it cannot be repaired, restore from a backup.
+4. If either `readers` is `null`, go to step 8.
+5. If the page is a user page (`/user/<username>`) or below one, and the `bindings` of `own` give that user `manage`, choosing `inherited` can leave the user unable to manage their own page. Skip this step when that user is suspended. Choose `own` when both of these hold, and go to step 8 when they do not.
+   - The `onlyHere` of `own` is 0, or it is 1 and that one person is the user (it is when the `total` of `own` is 1).
+   - `own` is not the only target with `byLink` `true`.
+6. If fewer people can read under one target, choose it. That is a target whose `onlyHere` is 0 and which is not the only one with `byLink` `true`, while the other has `onlyHere` 1 or more, or is the only one with `byLink` `true`. If that was wrong, you can widen it from the screens after starting the servers.
+7. If both have `onlyHere` 0 and the same `byLink`, the same people can read either way. Compare the levels in `bindings`, and choose with the help of `evidence`.
+8. If nothing above decided it, either choice lets in someone the other shuts out, or the counts cannot be compared. When `lastChange` is `install` or `replace`, the page followed its own policy, which points to `own`; `remove` points to `inherited`. `follow` only says that the page was pointed at a policy again (also when an earlier repair chose `own`), so it points to neither. Before applying, check the `bindings`, `total`, `onlyHere` and `byLink` of the target you choose, and make sure that nobody can read the page who should not. When `lastChange` is `follow` or `null`, or the check finds someone who should not read it, choose the target under which nobody can read it who should not. If you choose a target with `byLink` `true` and do not want the link share, turn it off from the screens right after starting the servers.
 
 A target with `byLink` `true` also lets people who open the link read the page. A repair that changes the pointer means that people who opened the link before have to open it again.
 
