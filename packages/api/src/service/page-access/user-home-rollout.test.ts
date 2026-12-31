@@ -3,6 +3,7 @@ import { canonicalizeBindings, type LowercaseObjectIdHex, objectIdHex } from 'sr
 import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
 import { type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope, swapHead } from 'src/models/page-access-policy';
 import { claimPageSearchWork, enqueuePageSearchWork } from 'src/models/page-search-work';
+import * as gateModel from 'src/models/pointer-operation-gate';
 import { readEveryoneRole } from 'src/models/role';
 import { decideByModel, resolveModelAccessContext, setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import {
@@ -24,8 +25,12 @@ import { rawStub, readyPage } from 'src/test/hierarchy-fixtures';
 import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
 import { crowi } from 'src/test/setup';
 import * as loggerModule from 'src/util/logger';
+import { nestedAnchors, scanRegion, segmentRegex } from './anchor-resolver';
+import * as operationsModule from './authorization-operations';
+import * as transitionModule from './page-transition';
 import { validatePageAccessBindings } from './policy-bindings';
-import { runUserHomeRolloutPass } from './user-home-rollout';
+import { ensureUserHomeAccess } from './user-home-access';
+import { nextRolloutDelayMs, runUserHomeRolloutPass } from './user-home-rollout';
 
 /** The user pages that existed before are brought up to "the owner always manages", in passes that can stop anywhere. */
 
@@ -543,5 +548,364 @@ describe('existing user pages are brought up to "the owner always manages"', () 
     expect(await pass()).toMatchObject({ done: 1, skipped: 1, codes: { 'home-stub': 1 }, retry: false });
     expect(await pointerOf(stub)).toBe(String(root._id));
     expect((await headOf(home)).headPrincipals).toContain('followsDefault');
+  });
+
+  const gateHolder = async () => (await gateModel.readPointerOperationGate(crowi)).operationId;
+  const markedPages = () => pages().countDocuments({ accessPolicyTransition: { $ne: null } });
+  const installs = () => operations().find({ command: 'pages.access.user-home', kind: 'page-transition' }).sort({ _id: 1 }).toArray();
+
+  /** Ways a Page of a user's range can be one no install is able to mark. */
+  const BLOCKERS = {
+    'a history move nobody finishes': { code: 'unusable', damage: { historyTransition: { operationId: 'gone', kind: 'rename' } } },
+    'a marker whose operation is gone': { code: 'unusable', damage: {} },
+    'no pointer': { code: 'unusable', damage: { effectiveAccessPolicyId: null } },
+    'a row that cannot be read': { code: 'unusable', damage: { accessGeneration: 'broken' } },
+    'a history move still running': { code: 'gate-busy', damage: { historyTransition: { operationId: 'running', kind: 'rename' } } },
+  } as const;
+
+  async function block(pageId: Types.ObjectId, blocker: keyof typeof BLOCKERS): Promise<() => Promise<unknown>> {
+    const before = await rowOf(pageId);
+    if (blocker === 'a marker whose operation is gone') {
+      const set = await transitionModule.setPageAccessTransition(crowi, { operationId: newId(), kind: 'pointer', targetDigest: 'a'.repeat(64), pageId });
+      expect(set.kind).toBe('set');
+    } else {
+      await pages().updateOne({ _id: pageId }, { $set: BLOCKERS[blocker].damage as never });
+    }
+    if (blocker === 'a history move still running') {
+      await collectionOf('pagehistoryoperations' as never).insertOne({ operationId: 'running', command: 'pages.rename', result: null });
+    }
+    return async () => {
+      await pages().replaceOne({ _id: pageId }, before as never);
+      await collectionOf('pagehistoryoperations' as never).deleteMany({ operationId: 'running' });
+    };
+  }
+
+  it.each(Object.keys(BLOCKERS) as (keyof typeof BLOCKERS)[])('never takes the gate for a range with %s, and applies to the next user', async (blocker) => {
+    const alice = await user();
+    const bob = await user();
+    const { child } = await legacyHome(alice);
+    const other = await legacyHome(bob);
+    await block(child, blocker);
+    const marked = await markedPages();
+    const { code } = BLOCKERS[blocker];
+
+    const report = await pass();
+    expect(report).toMatchObject({ done: 1, codes: { [code]: 1 }, retry: code === 'gate-busy' });
+    expect((await headOf(other.home)).headPrincipals).toContain('followsDefault');
+    // What a registration and an activation call.
+    expect(await ensureUserHomeAccess(crowi, alice.username)).toEqual({ state: 'pending', code });
+    expect(await gateHolder()).toBeNull();
+    expect(await markedPages()).toBe(marked);
+    expect((await installs()).map((operation) => operation.actorKey)).toEqual([objectIdHex(bob._id)]);
+  });
+
+  /** Do `damage` after an install was accepted and took the gate, before it marks anything, once per arming. */
+  function damageOnceUnderGate(damage: () => Promise<unknown>) {
+    const acquire = gateModel.acquirePointerOperationGate;
+    return jest.spyOn(gateModel, 'acquirePointerOperationGate').mockImplementationOnce(async (...args) => {
+      const acquired = await acquire(...args);
+      await damage();
+      return acquired;
+    });
+  }
+
+  /** A user page and a page below it, made in the order an install marks them. */
+  async function rangeInOrder(owner: User, first: 'home' | 'child') {
+    const root = await rootHead();
+    const make = (path: string) => pageUnder(root, { path, creator: owner._id, revision: newId() });
+    const one = await make(first === 'home' ? `/user/${owner.username}` : `/user/${owner.username}/notes`);
+    const two = await make(first === 'home' ? `/user/${owner.username}/notes` : `/user/${owner.username}`);
+    return first === 'home' ? { home: one, child: two } : { home: two, child: one };
+  }
+
+  it.each([
+    { blocker: 'a history move nobody finishes' as const, failure: 'region-busy' },
+    { blocker: 'a marker whose operation is gone' as const, failure: 'region-busy' },
+    { blocker: 'no pointer' as const, failure: 'region-unusable' },
+    { blocker: 'a row that cannot be read' as const, failure: 'region-unusable' },
+  ])('gives back its markers and the gate when $blocker slips in after the check', async ({ blocker, failure }) => {
+    const alice = await user();
+    const { home, child } = await rangeInOrder(alice, 'home');
+    const root = String((await rootHead())._id);
+    let heal: () => Promise<unknown> = async () => undefined;
+    const spy = damageOnceUnderGate(async () => {
+      heal = await block(child, blocker);
+    });
+    await pass();
+    spy.mockRestore();
+
+    expect((await installs()).map((operation) => [operation.state, (operation.result as { failure: { code: string } }).failure.code])).toEqual([
+      ['failed', failure],
+    ]);
+    expect(await gateHolder()).toBeNull();
+    expect((await rowOf(home)).accessPolicyTransition ?? null).toBeNull();
+    expect(await pointerOf(home)).toBe(root);
+    expect(await collectionOf('pageaccesspolicies').countDocuments({ anchorPageId: home })).toBe(0);
+
+    // The cause is still there: nothing further is started.
+    await pass();
+    expect(await installs()).toHaveLength(1);
+
+    await heal();
+    expect(await pass()).toMatchObject({ done: 1, pending: 0, retry: false });
+    expect((await headOf(home)).headPrincipals).toContain('followsDefault');
+  });
+
+  it('starts one install per call after failures that gave up, however many there were', async () => {
+    const alice = await user();
+    // The page below is marked first, so the user page is untouched and every call finds the same state.
+    const { home, child } = await rangeInOrder(alice, 'child');
+    for (let attempt = 1; attempt <= 12; attempt++) {
+      let heal: () => Promise<unknown> = async () => undefined;
+      const spy = damageOnceUnderGate(async () => {
+        heal = await block(child, 'a history move nobody finishes');
+      });
+      await pass();
+      spy.mockRestore();
+      await heal();
+      expect(await installs()).toHaveLength(attempt);
+    }
+    expect(await pass()).toMatchObject({ done: 1, pending: 0 });
+    expect(await installs()).toHaveLength(13);
+    expect((await headOf(home)).headPrincipals).toContain('followsDefault');
+  });
+
+  /** Make the next call of `method` do part of its work (or none) and then fail, as a process stopped there would. */
+  function stopIn<T extends object, K extends keyof T>(module: T, method: K, partly?: (original: (...args: any[]) => unknown, ...args: any[]) => unknown) {
+    const original = module[method] as unknown as (...args: any[]) => unknown;
+    return jest.spyOn(module as any, method as any).mockImplementationOnce(async (...args: any[]) => {
+      await partly?.(original, ...args);
+      throw new Error('stopped');
+    });
+  }
+
+  it.each(['placing markers', 'taking markers off', 'recording the failure'])('is finished by a later pass after stopping while %s', async (where) => {
+    const alice = await user();
+    const { home, child } = await rangeInOrder(alice, 'home');
+    let heal: () => Promise<unknown> = async () => undefined;
+    const damage = async () => {
+      heal = await block(child, 'a history move nobody finishes');
+    };
+    const stopped =
+      where === 'placing markers'
+        ? stopIn(transitionModule, 'setPageAccessTransitionsBatch', (original, db, input) => original(db, { ...input, pageIds: input.pageIds.slice(0, 1) }))
+        : where === 'taking markers off'
+          ? stopIn(transitionModule, 'clearPageAccessTransitionsBatch')
+          : stopIn(operationsModule, 'failAuthorizationOperationAfterConflict');
+    const slipped = where === 'placing markers' ? null : damageOnceUnderGate(damage);
+    expect(await pass()).toMatchObject({ pending: 1, retry: true });
+    expect(stopped).toHaveBeenCalled();
+    stopped.mockRestore();
+    slipped?.mockRestore();
+    expect(await operations().countDocuments({ state: 'pending' })).toBe(1);
+
+    await heal();
+    await lapseLeases();
+    expect(await pass()).toMatchObject({ pending: 0, retry: false });
+    expect(await gateHolder()).toBeNull();
+    expect(await markedPages()).toBe(0);
+    expect((await headOf(home)).headPrincipals).toContain('followsDefault');
+  });
+
+  it('gives back its markers when the root moved before a stopped install is resumed', async () => {
+    const alice = await user();
+    const { home } = await rangeInOrder(alice, 'home');
+    const stopped = stopIn(transitionModule, 'setPageAccessTransitionsBatch', (original, db, input) =>
+      original(db, { ...input, pageIds: input.pageIds.slice(0, 1) }),
+    );
+    await pass();
+    stopped.mockRestore();
+    expect(await markedPages()).toBe(1);
+
+    await setRoot([await everyoneAt('read')]);
+    await lapseLeases();
+    await pass();
+
+    const [first] = await installs();
+    expect(first).toMatchObject({ state: 'failed', result: { failure: { code: 'policy-revision-stale' } } });
+    expect(await markedPages()).toBe(0);
+    expect(await gateHolder()).toBeNull();
+
+    expect(await pass()).toMatchObject({ pending: 0, retry: false });
+    expect((await headOf(home)).headPrincipals).toContain('followsDefault');
+  });
+
+  it.each([
+    { broken: 'the marked user page', first: 'home' as const, corrupt: 'home' as const, kept: true },
+    { broken: 'a marked page below', first: 'child' as const, corrupt: 'child' as const, kept: true },
+    { broken: 'the unmarked user page', first: 'child' as const, corrupt: 'home' as const, kept: false },
+  ])('resumes over an unreadable Page: $broken', async ({ first, corrupt, kept }) => {
+    const alice = await user();
+    const range = await rangeInOrder(alice, first);
+    const stopped = stopIn(transitionModule, 'setPageAccessTransitionsBatch', (original, db, input) =>
+      original(db, { ...input, pageIds: input.pageIds.slice(0, 1) }),
+    );
+    await pass();
+    stopped.mockRestore();
+    await pages().updateOne({ _id: range[corrupt] }, { $set: { accessGeneration: 'broken' as never } });
+    await lapseLeases();
+    await pass();
+
+    const [install] = await installs();
+    if (kept) {
+      // Its marker cannot be taken off, so the gate is not handed back over it.
+      expect(install).toMatchObject({ state: 'pending', progress: { recovery: 'required', recoveryCode: 'marker-source-mismatch' } });
+      expect(String(await gateHolder())).toBe(String(install._id));
+    } else {
+      expect(install).toMatchObject({ state: 'failed', result: { failure: { code: 'region-unusable' } } });
+      expect(await gateHolder()).toBeNull();
+      expect(await markedPages()).toBe(0);
+    }
+  });
+
+  it('goes on forward after stopping once the writes had begun', async () => {
+    const alice = await user();
+    const { home } = await rangeInOrder(alice, 'home');
+    const stopped = stopIn(transitionModule, 'writePagesUnderAccessTransitionBatch');
+    await pass();
+    stopped.mockRestore();
+
+    await lapseLeases();
+    expect(await pass()).toMatchObject({ done: 1, pending: 0, retry: false });
+    expect((await installs()).map((operation) => operation.state)).toEqual(['succeeded']);
+    expect(await gateHolder()).toBeNull();
+    expect((await headOf(home)).headPrincipals).toContain('followsDefault');
+  });
+
+  it.each(['ann', 'あん', 'a.n+(n)'])('reads only the index range of /user/%s', async (name) => {
+    const root = await rootHead();
+    const inside = [`/user/${name}`, `/user/${name}/`, `/user/${name}/x`, `/user/${name}/深い/下`];
+    const outside = [`/user/${name}a`, `/user/${name}-x`, `/user/${name}0`, `/user/${name.toUpperCase()}x/y`];
+    const far = Array.from({ length: 100 }, (_, i) => `/elsewhere/${i}`);
+    for (const path of [...inside, ...outside, ...far]) await pageUnder(root, { path, revision: newId() });
+
+    const captured = captureNativeCalls(['find']);
+    let members: string[] = [];
+    try {
+      await nestedAnchors(crowi, `/user/${name}`, null);
+      members = (await scanRegion(crowi, { rootPath: `/user/${name}`, after: null })).members.map((member) => member.path);
+    } finally {
+      captured.restore();
+    }
+    expect([...members].sort()).toEqual([...inside].sort());
+    const queries = captured.calls.filter((call) => call.collection === 'pages');
+    expect(queries).toHaveLength(2);
+    for (const { args } of queries) {
+      const [filter, options] = args as [Record<string, unknown>, Record<string, unknown>];
+      const explained = await pages()
+        .find(filter as never, options)
+        .explain('executionStats');
+      expect(explained.executionStats.totalKeysExamined).toBeLessThan(inside.length * 3);
+    }
+  });
+
+  it('matches the same Pages as the region expression, for a user page and for the top', async () => {
+    const root = await rootHead();
+    const paths = ['/', '/user', '/user/ann', '/user/ann/', '/user/ann/x', '/user/anna', '/user/Ann/x'];
+    for (const path of paths) await pageUnder(root, { path, revision: newId() });
+    for (const rootPath of ['/', '/user/ann', '/user/ann/']) {
+      const members = (await scanRegion(crowi, { rootPath, after: null })).members.map((member) => member.path);
+      expect(members.sort()).toEqual(paths.filter((path) => new RegExp(segmentRegex(rootPath)).test(path)).sort());
+    }
+  });
+
+  it('waits longer between passes only while nothing moves and no operation is left', () => {
+    const report = (pending: string[], openOperations = 0) => ({ pendingUsers: new Set(pending), openOperations });
+    const after = (delayMs: number) => ({ delayMs, pendingUsers: new Set(['a', 'b']) });
+    expect(nextRolloutDelayMs(null, report(['a', 'b']))).toBe(60_000);
+    expect(nextRolloutDelayMs(after(60_000), report(['a', 'b']))).toBe(120_000);
+    expect(nextRolloutDelayMs(after(2_000_000), report(['a', 'b']))).toBe(3_600_000);
+    expect(nextRolloutDelayMs(after(240_000), report(['a', 'b'], 1))).toBe(60_000);
+    expect(nextRolloutDelayMs(after(240_000), report(['b']))).toBe(60_000);
+  });
+
+  /** An individual user page its owner has no `manage` on, so the pass edits its bindings. */
+  async function lockedOutHome(owner: User, other: User) {
+    return anchoredPage(`/user/${owner.username}`, owner._id, [binding('user', other._id, 'manage')]);
+  }
+
+  it('ends, and still serves the others, with user page operations held for a person', async () => {
+    const other = await user();
+    const edited = await user();
+    const hidden = [await user(), await user()];
+    await lockedOutHome(edited, other);
+    // The edit stops before it publishes, so the owner still lacks `manage`.
+    const stopped = stopIn(operationsModule, 'runPolicyHeadStep');
+    await pass();
+    stopped.mockRestore();
+    for (const owner of hidden) await legacyHome(owner);
+    await lapseLeases();
+    const flag = () =>
+      operations().updateMany({ state: 'pending' }, { $set: { 'progress.recovery': 'required', 'progress.recoveryCode': 'corrupt-evidence' } });
+    await flag();
+    await withSearch(pass, true);
+    await flag();
+    expect(await operations().countDocuments({ state: 'pending' })).toBe(3);
+    await lapseLeases();
+    const late = await legacyHome(await user());
+
+    expect(await pass()).toMatchObject({ pending: 0, codes: { 'operation-failed': 3 }, retry: false });
+    expect((await headOf(late.home)).headPrincipals).toContain('followsDefault');
+  });
+
+  it('skips a user whose binding edit is held for a person instead of retrying it', async () => {
+    await lockedOutHome(await user(), await user());
+    const stopped = stopIn(operationsModule, 'runPolicyHeadStep');
+    await pass();
+    stopped.mockRestore();
+    await operations().updateOne({ state: 'pending' }, { $set: { 'progress.recovery': 'required', 'progress.recoveryCode': 'corrupt-evidence' } });
+    await lapseLeases();
+
+    expect(await pass()).toMatchObject({ pending: 0, codes: { 'operation-failed': 1 }, retry: false });
+  });
+
+  it('passes again for an edit that stopped right after publishing, and finishes it once its lease lapses', async () => {
+    const alice = await user();
+    const other = await user();
+    const home = (await readyPage(`/user/${alice.username}`, alice))._id as Types.ObjectId;
+    const head = await publishPolicy(crowi, [binding('user', other._id, 'manage')], { kind: 'page', anchorPageId: home });
+    await pages().updateOne({ _id: home }, { $set: { effectiveAccessPolicyId: head._id, authorizationPath: `/user/${alice.username}` } });
+    const publish = operationsModule.runPolicyHeadStep;
+    const stopped = jest.spyOn(operationsModule, 'runPolicyHeadStep').mockImplementationOnce(async (...args) => {
+      await publish(...args);
+      throw new Error('stopped');
+    });
+    await pass();
+    stopped.mockRestore();
+
+    // Restarted while the lease still holds: the user page reads as done, and the operation is not.
+    expect(await pass()).toMatchObject({ done: 2, pending: 0, openOperations: 1, retry: true });
+    await lapseLeases();
+    expect(await pass()).toMatchObject({ openOperations: 0, retry: false });
+    expect(await operations().countDocuments({ state: 'pending' })).toBe(0);
+    expect(await collectionOf('pagehistoryevents' as never).countDocuments({ page: home, kind: 'access_policy_changed' })).toBe(1);
+  });
+
+  const dropGrants = async (pageId: Types.ObjectId) => collectionOf('pageaccessgrants').deleteMany({ policyId: (await headOf(pageId))._id });
+
+  it('reports a broken default-following user page as unusable and leaves its stubs', async () => {
+    const alice = await user();
+    const { home } = await legacyHome(alice);
+    await pass();
+    await dropGrants(home);
+    const root = await rootHead();
+    const stub = await stubAt(`/user/${alice.username}/old`, `/user/${alice.username}/notes`, root);
+
+    expect(await pass()).toMatchObject({ skipped: 1, codes: { unusable: 1 }, retry: false });
+    expect(await pointerOf(stub)).toBe(String(root._id));
+  });
+
+  it('finishes the other anchors and the stubs around one broken anchor below', async () => {
+    const alice = await user();
+    const other = await user();
+    const { home } = await legacyHome(alice);
+    const broken = await anchoredPage(`/user/${alice.username}/a`, alice._id, [binding('user', other._id, 'manage')]);
+    const fine = await anchoredPage(`/user/${alice.username}/longer-path`, alice._id, [binding('user', other._id, 'manage')]);
+    await dropGrants(broken);
+    const stub = await stubAt(`/user/${alice.username}/old`, `/user/${alice.username}/notes`, await rootHead());
+
+    expect(await pass()).toMatchObject({ skipped: 1, codes: { unusable: 1 }, retry: false });
+    expect(await levelOf(alice, fine)).toBe('manage');
+    expect(await pointerOf(stub)).toBe(await pointerOf(home));
   });
 });

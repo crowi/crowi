@@ -170,8 +170,7 @@ export async function beginAuthorizationOperation(crowi: Crowi, input: BeginAuth
       const before = await readAuthorizationOperationPrimary(crowi, row.id);
       if (before && before.state !== 'pending') return { kind: 'replay', state: before.state, result: before.result };
       // An operation a recovery repair holds is the same: only that repair's maintenance claim takes it on.
-      if (before && (readOperationProgress(before).recovery === 'required' || readRepairCorrelation(before) !== null))
-        return { kind: 'busy', operationId: row.id, retryAt: await busyRetryAt(crowi, before) };
+      if (before && isHeldForPerson(before)) return { kind: 'busy', operationId: row.id, retryAt: await busyRetryAt(crowi, before) };
       const reclaimed = await reclaimAuthorizationOperation(crowi, row.id, input.owner);
       if (reclaimed.kind === 'ok') return { kind: 'resume', operation: reclaimed.operation, token: reclaimed.token };
       const current = await readAuthorizationOperationPrimary(crowi, row.id);
@@ -192,6 +191,10 @@ async function busyRetryAt(crowi: Crowi, operation: AuthorizationOperationDocume
 export async function renewAuthorizationOperation(crowi: Crowi, operationId: Types.ObjectId, token: string): Promise<'ok' | 'lease-lost'> {
   return (await renewLease(crowi, { id: operationId, token })) === 'renewed' ? 'ok' : 'lease-lost';
 }
+
+/** Flagged for a person, or held by a recovery repair: only they move it on, so nothing else takes it over or waits for it. */
+export const isHeldForPerson = (operation: AuthorizationOperationDocument): boolean =>
+  readOperationProgress(operation).recovery === 'required' || readRepairCorrelation(operation) !== null;
 
 /**
  * Take over an operation whose lease expired. The reclaim itself is one atomic update; afterwards the

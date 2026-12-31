@@ -687,6 +687,33 @@ async function abandonMarkerBatches(exec: Execution, code: string, details?: { d
   }
 }
 
+/**
+ * A user page install runs with nobody watching, and every other topology change waits for its gate. While it has
+ * written nothing but markers, a region it cannot mark makes it give them and the gate back and fail; an operation
+ * somebody asked for keeps waiting, or is flagged, since they see it.
+ */
+const givesUpWhenBlocked = (exec: Execution): boolean => exec.intent.authorization === USER_HOME_AUTHORIZATION && exec.handle.progress.applyStarted !== true;
+
+async function giveUpRegion(exec: Execution, code: 'region-busy' | 'region-unusable'): Promise<Stopped> {
+  const step = await abandonMarkers(exec, code);
+  return step.kind === 'stop' ? step : stop('pending');
+}
+
+/** Whether an unreadable Page carries this operation's marker, which {@link abandonMarkers} would not see. */
+async function holdsUnreadableMarker(exec: Execution, pageId: Types.ObjectId): Promise<boolean> {
+  const { handle } = exec;
+  const marked = await guarded('page', () =>
+    handle.crowi.model('Page').collection.countDocuments({ _id: pageId, 'accessPolicyTransition.operationId': handle.id }, { readPreference: 'primary' }),
+  );
+  return marked > 0;
+}
+
+/** {@link giveUpRegion} for a Page that cannot be read. The gate is not handed back over one whose marker cannot be taken off. */
+async function giveUpUnreadable(exec: Execution, pageId: Types.ObjectId): Promise<Stopped> {
+  if (await holdsUnreadableMarker(exec, pageId)) return stopForRecovery(exec, 'marker-source-mismatch', pageId);
+  return giveUpRegion(exec, 'region-unusable');
+}
+
 /** O-1: take the gate, or wait. A gate this operation already holds is kept. */
 async function holdGate(exec: Execution): Promise<Step> {
   const { handle } = exec;
@@ -720,36 +747,38 @@ async function recheckExpected(exec: Execution): Promise<Step> {
     // The extension sealed what it was accepted on under the gate; a resume never seals again.
     return (await advanceOperationProgress(handle, { extensionSealed: true })) === 'recorded' ? CONTINUE : stop('lease-lost');
   }
+  // A resumed user page install can find markers already placed, which refusing as before any marker would leave behind.
+  const refuse = (code: string): Promise<Step> => (givesUpWhenBlocked(exec) ? abandonMarkers(exec, code) : failBeforeMarkers(exec, code));
   // An install rooted at `/` from any caller must not reach its region, which is the whole wiki.
-  if (intent.mode === 'install' && isTopPagePath(intent.anchorPath)) return failBeforeMarkers(exec, ROOT_PAGE_FOLLOWS_DEFAULT);
+  if (intent.mode === 'install' && isTopPagePath(intent.anchorPath)) return refuse(ROOT_PAGE_FOLLOWS_DEFAULT);
   if (intent.authorization === RECOVERY_POINTER_AUTHORIZATION) return recheckRecoveryPointer(exec, 'before-mark');
-  if (intent.authorization === USER_HOME_AUTHORIZATION && !(await ownsUserHome(crowi, intent))) return failBeforeMarkers(exec, 'policy-revision-stale');
+  if (intent.authorization === USER_HOME_AUTHORIZATION && !(await ownsUserHome(crowi, intent))) return refuse('policy-revision-stale');
   if (intent.expected.defaultPolicyId && !(await defaultHeadUnmoved(crowi, intent.expected.defaultPolicyId, intent.expected.defaultHeadRevision ?? null)))
-    return failBeforeMarkers(exec, 'policy-revision-stale');
+    return refuse('policy-revision-stale');
   let page: PageVersionEvidence | null;
   try {
     page = await loadRawPageVersionEvidence(crowi, intent.anchorPageId);
   } catch (err) {
-    if (err instanceof PageEvidenceMalformedError) return failBeforeMarkers(exec, 'page-hidden');
-    throw err;
+    if (!(err instanceof PageEvidenceMalformedError)) throw err;
+    return givesUpWhenBlocked(exec) ? giveUpUnreadable(exec, intent.anchorPageId) : failBeforeMarkers(exec, 'page-hidden');
   }
-  if (!page || page.redirectTo !== null || page.path !== intent.anchorPath) return failBeforeMarkers(exec, 'policy-revision-stale');
+  if (!page || page.redirectTo !== null || page.path !== intent.anchorPath) return refuse('policy-revision-stale');
   const pointer = page.effectiveAccessPolicyId;
   const head = pointer ? await readCurrentPolicy(crowi, pointer) : null;
   const isAnchor = !!head && !!head.anchorPageId?.equals(intent.anchorPageId);
   if (intent.mode === 'install') {
     if (intent.expected.anchorPolicyId) {
       if (!isAnchor || !head?._id.equals(intent.expected.anchorPolicyId) || head.headRevision !== intent.expected.anchorHeadRevision)
-        return failBeforeMarkers(exec, 'policy-revision-stale');
+        return refuse('policy-revision-stale');
     } else {
-      if (isAnchor) return failBeforeMarkers(exec, 'policy-revision-stale');
+      if (isAnchor) return refuse('policy-revision-stale');
       if (
         !head ||
         !intent.expected.inheritedPolicyId ||
         !head._id.equals(intent.expected.inheritedPolicyId) ||
         head.headRevision !== intent.expected.inheritedHeadRevision
       )
-        return failBeforeMarkers(exec, 'policy-revision-stale');
+        return refuse('policy-revision-stale');
     }
   } else if (intent.mode === 'remove') {
     if (
@@ -759,7 +788,7 @@ async function recheckExpected(exec: Execution): Promise<Step> {
       !head._id.equals(intent.expected.anchorPolicyId) ||
       head.headRevision !== intent.expected.anchorHeadRevision
     )
-      return failBeforeMarkers(exec, 'policy-revision-stale');
+      return refuse('policy-revision-stale');
     const inherited = await resolveNearestAnchor(crowi, intent.anchorPath, { ignoreAnchorPageIds: [objectIdHex(intent.anchorPageId)] });
     if (
       inherited.kind !== 'ok' ||
@@ -767,7 +796,7 @@ async function recheckExpected(exec: Execution): Promise<Step> {
       !inherited.anchor.policy._id.equals(intent.expected.inheritedPolicyId) ||
       inherited.anchor.policy.headRevision !== intent.expected.inheritedHeadRevision
     ) {
-      return failBeforeMarkers(exec, 'policy-revision-stale');
+      return refuse('policy-revision-stale');
     }
   }
   return (await checkRestoreSourceUnderGate(exec)) ?? CONTINUE;
@@ -894,19 +923,23 @@ async function markBatch(exec: Execution, members: readonly RegionMember[]): Pro
         placed += set.placed;
         return null;
       case 'busy':
+        return givesUpWhenBlocked(exec) ? await giveUpRegion(exec, 'region-busy') : { kind: 'stop', outcome: 'pending' };
       case 'pending':
         return { kind: 'stop', outcome: 'pending' };
       case 'lease-lost':
         return { kind: 'stop', outcome: 'lease-lost' };
       case 'malformed':
-        return await stopForRecovery(exec, 'malformed-page-evidence', set.pageId);
+        return givesUpWhenBlocked(exec) ? await giveUpUnreadable(exec, set.pageId) : await stopForRecovery(exec, 'malformed-page-evidence', set.pageId);
       case 'source-mismatch-exhausted':
-        return await stopForRecovery(exec, 'marker-source-mismatch', set.pageId);
+        return givesUpWhenBlocked(exec) ? await giveUpRegion(exec, 'region-unusable') : await stopForRecovery(exec, 'marker-source-mismatch', set.pageId);
     }
   };
   for (const member of members) {
     if (member.kind === 'page' && !member.effectiveAccessPolicyId) {
-      return (await flush()) ?? (await stopForRecovery(exec, 'region-pointer-missing', member._id));
+      return (
+        (await flush()) ??
+        (givesUpWhenBlocked(exec) ? await giveUpRegion(exec, 'region-unusable') : await stopForRecovery(exec, 'region-pointer-missing', member._id))
+      );
     }
     if (member.kind !== 'creation') {
       segment.push(member._id);
@@ -916,7 +949,7 @@ async function markBatch(exec: Execution, members: readonly RegionMember[]): Pro
     if (stopped) return stopped;
     if ((await exec.renew()) === 'lease-lost') return { kind: 'stop', outcome: 'lease-lost' };
     const fenced = await fenceProvisionalCreation(handle.crowi, { pageId: member._id, operationId: handle.id });
-    if (fenced.kind === 'contended') return { kind: 'stop', outcome: 'pending' };
+    if (fenced.kind === 'contended') return givesUpWhenBlocked(exec) ? giveUpRegion(exec, 'region-busy') : { kind: 'stop', outcome: 'pending' };
     if ((fenced.kind === 'fenced' && !fenced.replay) || fenced.kind === 'published') placed += 1;
   }
   return (await flush()) ?? { kind: 'marked', placed };
@@ -982,8 +1015,9 @@ async function markRegion(exec: Execution): Promise<Step> {
     }
     if (placed === 0) return CONTINUE;
   }
-  // Members kept arriving: the region is not stable yet. What is marked stays; the next resume continues.
-  return stop('pending');
+  // Members kept arriving: the region is not stable yet. What is marked stays and the next resume continues, unless
+  // the operation gives up.
+  return givesUpWhenBlocked(exec) ? giveUpRegion(exec, 'region-busy') : stop('pending');
 }
 
 /** R-3 under the gate: the actor holds MANAGE over every pre-change policy (or legacy ACL) of what this operation marked. */

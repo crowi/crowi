@@ -66,6 +66,16 @@ export function anchorCovers(path: string, coverPath: string, anchorPaths: Reado
   return coverPath.endsWith('/') || !anchorPaths.has(`${coverPath}/`);
 }
 
+/**
+ * The same region as a query condition on `field` that an index on it can bound. MongoDB derives no bounds from the
+ * alternation in `segmentRegex`, so that reads the whole index. `0` is the character after `/`.
+ */
+export const segmentFilter = (field: string, root: string): Record<string, unknown> => {
+  const base = segmentBase(root);
+  if (base === '') return { [field]: { $regex: '^/' } };
+  return { $or: [{ [field]: base }, { [field]: { $gte: `${base}/`, $lt: `${base}0` } }] };
+};
+
 /** The regular expression of the same region, for a primary query. */
 export const segmentRegex = (root: string): string => {
   const base = segmentBase(root);
@@ -227,7 +237,7 @@ export async function nestedAnchors(crowi: Crowi, rootPath: string, rootPageId: 
     crowi
       .model('Page')
       .collection.find(
-        { path: { $regex: segmentRegex(rootPath) }, redirectTo: null, status: { $ne: STATUS_DELETED }, effectiveAccessPolicyId: { $type: 'objectId' } },
+        { ...segmentFilter('path', rootPath), redirectTo: null, status: { $ne: STATUS_DELETED }, effectiveAccessPolicyId: { $type: 'objectId' } },
         { projection: { _id: 1, path: 1, effectiveAccessPolicyId: 1 }, readPreference: 'primary' },
       )
       .toArray(),
@@ -266,11 +276,10 @@ export async function scanRegion(
   },
 ): Promise<{ members: RegionMember[]; next: Types.ObjectId | null }> {
   const limit = Math.min(input.limit ?? REGION_BATCH, REGION_BATCH);
-  const regex = segmentRegex(input.rootPath);
   const filter: Record<string, unknown> = {
     $or: [
-      { path: { $regex: regex }, redirectTo: null, status: { $ne: STATUS_DELETED } },
-      { 'creationReceipt.state': 'prepared', 'creationReceipt.requestedPath': { $regex: regex } },
+      { ...segmentFilter('path', input.rootPath), redirectTo: null, status: { $ne: STATUS_DELETED } },
+      { 'creationReceipt.state': 'prepared', ...segmentFilter('creationReceipt.requestedPath', input.rootPath) },
     ],
   };
   if (input.after) filter._id = { $gt: input.after };

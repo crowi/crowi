@@ -542,6 +542,19 @@ export async function listPendingPathPrefixOperations(crowi: Crowi, input: { lim
   });
 }
 
+/** The pending operations of one command, whatever their kind, from the primary in `_id` order and bounded. */
+export async function listPendingOperationsOfCommand(
+  crowi: Crowi,
+  input: { command: string; limit: number },
+): Promise<readonly AuthorizationOperationDocument[]> {
+  return guarded(MODULE, async () => {
+    const rows = (await compileAuthorizationOperation(crowi)
+      .collection.find({ state: 'pending', command: input.command }, { readPreference: 'primary', sort: { _id: 1 }, limit: input.limit })
+      .toArray()) as unknown as AuthorizationOperationDocument[];
+    return Object.freeze(rows);
+  });
+}
+
 const RECOVERY_SCAN_LIMIT = 100;
 const RECOVERY_SCAN_MAX = 200;
 

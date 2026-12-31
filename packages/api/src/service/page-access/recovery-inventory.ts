@@ -17,11 +17,11 @@ import { readCurrentPolicy, scanPolicyHeadsForInventory } from 'src/models/page-
 import { listHeldPageSearchWork } from 'src/models/page-search-work';
 import { readPointerOperationGate } from 'src/models/pointer-operation-gate';
 import { loadRawPageVersionEvidence, PageEvidenceMalformedError } from 'src/service/page-authorization-evaluator';
-import { isCreationMarker, readRecoveryPageMetadata } from './recovery-repair-page';
 import { AUTHORIZATION_OPERATION_KINDS, readOperationProgress } from './authorization-operations';
+import { composeStored, followsDefaultOwnerOf, isFollowsDefaultHead } from './default-overlay';
 import { markerFenceMatches, markerOwnedBy, readPageTransitionIntent } from './page-transition';
 import { computeActionableManagers } from './policy-bindings';
-import { composeStored, followsDefaultOwnerOf, isFollowsDefaultHead } from './default-overlay';
+import { isCreationMarker, readRecoveryPageMetadata } from './recovery-repair-page';
 import { loadStagedCreationSeed } from './revision-staging';
 
 /**
@@ -202,8 +202,12 @@ async function collectPolicies(
       const anchorPageId = head.anchorPageId ? objectIdHex(head.anchorPageId) : null;
       // Every revision reported for a policy comes from this one captured head.
       const zeroRows = head.headRevision !== null && (await countGrantsForHead(crowi, head)) === 0;
+      // A "follows the default" head that does not name one owner cannot be rebuilt, with or without rows.
+      const ownerless = isFollowsDefaultHead(head) && followsDefaultOwnerOf(head) === null;
       if (zeroRows && head.headRevision !== null) {
-        report.headWithoutRows.add({ policyId, anchorPageId, headRevision: head.headRevision }, [maintenance('add-manager')]);
+        report.headWithoutRows.add({ policyId, anchorPageId, headRevision: head.headRevision }, [
+          maintenance('add-manager', !ownerless, ownerless ? 'SNAPSHOT_REPAIR_REQUIRED' : undefined),
+        ]);
       }
       let grants: Awaited<ReturnType<typeof readCurrentPolicyGrants>>;
       try {
@@ -212,7 +216,7 @@ async function collectPolicies(
         if (!(err instanceof SnapshotIntegrityError) || err.code === 'scope-mismatch') throw err;
         // A head without a revision, or a revision without rows, is rebuilt by adding a manager, and so is a "follows the
         // default" head that names its owner, which needs nothing from its snapshot. Another broken snapshot is not.
-        const rebuildable = head.headRevision === null || zeroRows || followsDefaultOwnerOf(head) !== null;
+        const rebuildable = !ownerless && (head.headRevision === null || zeroRows || followsDefaultOwnerOf(head) !== null);
         report.health.add({ policyId, headRevision: head.headRevision, code: err.code }, [
           maintenance('add-manager', rebuildable, rebuildable ? undefined : 'SNAPSHOT_REPAIR_REQUIRED'),
         ]);
@@ -225,7 +229,7 @@ async function collectPolicies(
         if (!(err instanceof SnapshotIntegrityError) || err.code === 'scope-mismatch') throw err;
         // A marked head without one owner is its own problem. A broken default is the root's: it is listed on the root's
         // row, not once per user page.
-        if (isFollowsDefaultHead(head) && followsDefaultOwnerOf(head) === null) {
+        if (ownerless) {
           report.health.add({ policyId, headRevision: head.headRevision, code: err.code }, [maintenance('add-manager', false, 'SNAPSHOT_REPAIR_REQUIRED')]);
         }
         continue;

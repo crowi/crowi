@@ -247,6 +247,21 @@ describe('"follows the default" policies', () => {
       );
     }
   });
+
+  it.each([
+    { keys: 'no', principals: [] as string[] },
+    { keys: 'two', principals: [`user:${'a'.repeat(24)}`, `user:${'b'.repeat(24)}`] },
+  ])('offers no repair for a marked head with $keys user keys and no grant rows', async ({ principals }) => {
+    const id = await zeroRowPolicy(newId());
+    await policies().updateOne({ _id: id }, { $set: { headPrincipals: ['followsDefault', ...principals] } });
+
+    const report = await buildRecoveryReport(crowi);
+    const entries = [...report.healthIssues.items, ...report.categories['head-without-rows'].items].filter((item) => item.policyId === hexOf(id));
+    expect(entries.length).toBeGreaterThan(0);
+    for (const entry of entries) {
+      expect(entry.repairActions).toEqual([expect.objectContaining({ kind: 'add-manager', available: false })]);
+    }
+  });
 });
 
 describe('recovery repair protocol', () => {

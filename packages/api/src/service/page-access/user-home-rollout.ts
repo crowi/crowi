@@ -6,16 +6,15 @@
 import type { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { CREATION_MARKER_KIND } from 'src/models/access-components';
-import { isObjectId, isRecord } from 'src/models/authorization-model-support';
+import { isObjectId, isRecord, SnapshotIntegrityError } from 'src/models/authorization-model-support';
 import {
+  type AuthorizationOperationDocument,
   findExpiredPendingOperations,
-  listPendingPathPrefixOperations,
-  readAuthorizationOperationPrimary,
+  listPendingOperationsOfCommand,
   readPrimaryServerTime,
-  readRepairCorrelation,
 } from 'src/models/authorization-operation';
 import { objectIdHex } from 'src/models/page-access-canonical';
-import { readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
+import { type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
 import { STATUS_DELETED } from 'src/models/page-visibility';
 import { acquirePageWriteSite } from 'src/models/page-write-site';
 import type { UserDocument } from 'src/models/user';
@@ -23,20 +22,25 @@ import { drainUserActivation, ensureUserPage, type UserActivationDrainResult } f
 import { createLogger } from 'src/util/logger';
 import { readRequestAuthority } from '../page-authorization-evaluator';
 import { createPagePolicyEditResumer } from './anchor-ops';
-import { segmentRegex } from './anchor-resolver';
-import { createDefaultAuthorizationPorts, type DispatchContext, readOperationProgress, reclaimAuthorizationOperation } from './authorization-operations';
+import { readVerifiedBindings, segmentFilter } from './anchor-resolver';
+import {
+  createDefaultAuthorizationPorts,
+  type DispatchContext,
+  isHeldForPerson,
+  readOperationProgress,
+  reclaimAuthorizationOperation,
+} from './authorization-operations';
 import { isFollowsDefaultHead } from './default-overlay';
 import { reconcilePointerOperation, USER_HOME_COMMAND } from './pointer-operation';
-import { type EnsureUserHomeResult, ensureUserHomeAccess, readHomeRow, resolveUserHomeOwner } from './user-home-access';
+import { type EnsureUserHomeResult, ensureUserHomeAccess, isSettledUserHomeCode, readHomeRow, resolveUserHomeOwner } from './user-home-access';
 
 const RETRY_MS = 60_000;
+const MAX_RETRY_MS = 60 * 60_000;
 const USER_BATCH = 100;
 const OPERATION_BATCH = 100;
 const PENDING_SCAN = 1_000;
 /** A search backend that is down leaves a range hidden per user, so no further user is started after this many. */
 const SEARCH_FAILED_LIMIT = 2;
-/** Outcomes that stay as they are however often a pass is repeated; the next boot reads them again. */
-const SETTLED_CODES: ReadonlySet<string> = new Set(['operation-failed', 'unusable']);
 
 const logger = () => createLogger('crowi:authorization:user-home-rollout');
 const errorNameOf = (err: unknown): string => (err instanceof Error ? err.name : 'unknown');
@@ -47,6 +51,10 @@ export type UserHomeRolloutReport = {
   skipped: number;
   pending: number;
   codes: Record<string, number>;
+  /** The ids of the users counted as `pending`. */
+  pendingUsers: Set<string>;
+  /** User page operations left pending that a pass can still finish. */
+  openOperations: number;
   /** Whether another pass can still move something on. */
   retry: boolean;
 };
@@ -55,7 +63,8 @@ type UserRow = { _id: Types.ObjectId; username: string; status?: number };
 type UserOutcome = { kind: 'done'; heldBack: number } | { kind: 'skipped'; code: string } | { kind: 'pending'; code: string };
 
 const skipped = (code: string): UserOutcome => ({ kind: 'skipped', code });
-const unfinished = (code: string): UserOutcome => (SETTLED_CODES.has(code) ? skipped(code) : { kind: 'pending', code });
+/** A settled outcome is not worth another pass; the next boot reads it again. */
+const unfinished = (code: string): UserOutcome => (isSettledUserHomeCode(code) ? skipped(code) : { kind: 'pending', code });
 
 /**
  * Point the redirect stubs of a user page's range that still follow the root at the page's own policy, so that old
@@ -64,9 +73,18 @@ const unfinished = (code: string): UserOutcome => (SETTLED_CODES.has(code) ? ski
  */
 async function repointUserHomeStubs(crowi: Crowi, username: string): Promise<number> {
   const home = await readHomeRow(crowi, username);
-  if (!home || !isObjectId(home.effectiveAccessPolicyId)) return 0;
-  const head = await readCurrentPolicy(crowi, home.effectiveAccessPolicyId);
+  // A marker says the user page's own policy is still being applied.
+  if (!home || !isObjectId(home.effectiveAccessPolicyId) || (home.accessPolicyTransition ?? null) !== null) return 0;
+  let head: PolicySnapshotHead | null;
+  try {
+    head = await readCurrentPolicy(crowi, home.effectiveAccessPolicyId);
+  } catch (err) {
+    if (err instanceof SnapshotIntegrityError) return 0;
+    throw err;
+  }
   if (!head?.anchorPageId?.equals(home._id as Types.ObjectId) || !isFollowsDefaultHead(head)) return 0;
+  // A stub is never moved to a policy that cannot decide anything.
+  if (!(await readVerifiedBindings(crowi, head))) return 0;
   const root = await readPolicyByScope(crowi, { kind: 'root' });
   if (!root) return 0;
 
@@ -74,7 +92,7 @@ async function repointUserHomeStubs(crowi: Crowi, username: string): Promise<num
   const stubs = await crowi
     .model('Page')
     .collection.find(
-      { path: { $regex: segmentRegex(`/user/${username}`) }, status: { $ne: STATUS_DELETED }, ...source },
+      { ...segmentFilter('path', `/user/${username}`), status: { $ne: STATUS_DELETED }, ...source },
       { projection: { _id: 1 }, readPreference: 'primary' },
     )
     .toArray();
@@ -100,8 +118,7 @@ async function resumeExpiredOperations(crowi: Crowi): Promise<void> {
     });
     for (const operation of page.items) {
       if (operation.command !== USER_HOME_COMMAND) continue;
-      // Flagged for a person, or held by a recovery repair: theirs to move on.
-      if (readOperationProgress(operation).recovery === 'required' || readRepairCorrelation(operation) !== null) continue;
+      if (isHeldForPerson(operation)) continue;
       try {
         const reclaimed = await reclaimAuthorizationOperation(crowi, operation._id, `user-home-rollout:${objectIdHex(operation._id)}`);
         if (reclaimed.kind !== 'ok') continue;
@@ -115,22 +132,17 @@ async function resumeExpiredOperations(crowi: Crowi): Promise<void> {
   } while (after);
 }
 
-/** The owners whose range is still hidden because the search update of their operation failed. */
-async function readSearchFailedOwners(crowi: Crowi): Promise<Set<string>> {
-  const owners = new Set<string>();
-  for (const candidate of await listPendingPathPrefixOperations(crowi, { limit: PENDING_SCAN })) {
-    const operation = await readAuthorizationOperationPrimary(crowi, candidate.id);
-    if (operation?.command !== USER_HOME_COMMAND || operation.state !== 'pending') continue;
-    if (isRecord(readOperationProgress(operation).strictFailure)) owners.add(operation.actorKey);
-  }
-  return owners;
+/** The user page operations a pass can still finish. One held for a person is not one, however long it stays. */
+async function readOpenOperations(crowi: Crowi): Promise<AuthorizationOperationDocument[]> {
+  const pending = await listPendingOperationsOfCommand(crowi, { command: USER_HOME_COMMAND, limit: PENDING_SCAN });
+  return pending.filter((operation) => !isHeldForPerson(operation));
 }
 
 async function hasLivePagesBelow(crowi: Crowi, username: string): Promise<boolean> {
   const row = await crowi
     .model('Page')
     .collection.findOne(
-      { path: { $regex: segmentRegex(`/user/${username}`) }, redirectTo: null, status: { $ne: STATUS_DELETED } },
+      { ...segmentFilter('path', `/user/${username}`), redirectTo: null, status: { $ne: STATUS_DELETED } },
       { projection: { _id: 1 }, readPreference: 'primary' },
     );
   return row !== null;
@@ -174,8 +186,9 @@ async function applyForUser(crowi: Crowi, user: UserRow): Promise<UserOutcome> {
   }
 
   const access: EnsureUserHomeResult = await ensureUserHomeAccess(crowi, user.username);
-  if (access.state === 'pending') return unfinished(access.code);
+  // Also when something below is not done: the user page itself may be.
   await repointUserHomeStubs(crowi, user.username);
+  if (access.state === 'pending') return unfinished(access.code);
   return { kind: 'done', heldBack: access.heldBack ?? 0 };
 }
 
@@ -192,14 +205,17 @@ async function readUsers(crowi: Crowi, after: Types.ObjectId | null): Promise<Us
 
 /** One pass over every user. Nothing is written under legacy authority. */
 export async function runUserHomeRolloutPass(crowi: Crowi, options: { stopped?: () => boolean } = {}): Promise<UserHomeRolloutReport> {
-  const report: UserHomeRolloutReport = { done: 0, skipped: 0, pending: 0, codes: {}, retry: false };
+  const report: UserHomeRolloutReport = { done: 0, skipped: 0, pending: 0, codes: {}, pendingUsers: new Set(), openOperations: 0, retry: false };
   if (readRequestAuthority(crowi).mode !== 'model') return report;
   const count = (code: string) => {
     report.codes[code] = (report.codes[code] ?? 0) + 1;
   };
 
   await resumeExpiredOperations(crowi);
-  const searchFailed = await readSearchFailedOwners(crowi);
+  // The owners whose range is still hidden because the search update of their operation failed.
+  const searchFailed = new Set(
+    (await readOpenOperations(crowi)).filter((operation) => isRecord(readOperationProgress(operation).strictFailure)).map((operation) => operation.actorKey),
+  );
 
   let interrupted = false;
   let after: Types.ObjectId | null = null;
@@ -227,14 +243,18 @@ export async function runUserHomeRolloutPass(crowi: Crowi, options: { stopped?: 
       count(outcome.code);
       report[outcome.kind] += 1;
       if (outcome.kind === 'skipped') logger().warn('user page access skipped', { userId, code: outcome.code });
-      else if (outcome.code === 'search-failed') searchFailed.add(userId);
+      else {
+        report.pendingUsers.add(userId);
+        if (outcome.code === 'search-failed') searchFailed.add(userId);
+      }
     }
     if (users.length < USER_BATCH) break;
     after = users[users.length - 1]._id;
   }
 
-  // An operation left pending at the start counts too, for a user this pass did not reach.
-  report.retry = interrupted || report.pending > 0 || searchFailed.size > 0;
+  // A pending operation counts too: its user can already read as done, with history and notifications still owed.
+  report.openOperations = (await readOpenOperations(crowi)).length;
+  report.retry = interrupted || report.pending > 0 || searchFailed.size > 0 || report.openOperations > 0;
   // Operators read the "finished" line as completion, so a pass cut short must not log it.
   logger().info(interrupted ? 'user page access pass stopped' : 'user page access pass finished', {
     done: report.done,
@@ -247,21 +267,38 @@ export async function runUserHomeRolloutPass(crowi: Crowi, options: { stopped?: 
 }
 
 /**
+ * How long to wait after a pass. A minute, unless the pass before moved nobody on and no operation is waiting to be
+ * finished: then twice the last wait, up to an hour.
+ */
+export function nextRolloutDelayMs(
+  previous: { delayMs: number; pendingUsers: ReadonlySet<string> } | null,
+  report: Pick<UserHomeRolloutReport, 'pendingUsers' | 'openOperations'>,
+): number {
+  if (!previous || report.openOperations > 0 || [...previous.pendingUsers].some((userId) => !report.pendingUsers.has(userId))) return RETRY_MS;
+  return Math.min(previous.delayMs * 2, MAX_RETRY_MS);
+}
+
+/**
  * Run passes until nothing is left that another one could move on. `shutdown` starts no further user; the one in
  * progress is left for the next boot to finish.
  */
 export function startUserHomeRollout(crowi: Crowi): { shutdown(): Promise<void> } {
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
+  let previous: Parameters<typeof nextRolloutDelayMs>[0] = null;
   const run = async (): Promise<void> => {
-    let retry = true;
+    let delayMs = RETRY_MS;
     try {
-      ({ retry } = await runUserHomeRolloutPass(crowi, { stopped: () => stopped }));
+      const report = await runUserHomeRolloutPass(crowi, { stopped: () => stopped });
+      if (!report.retry) return;
+      delayMs = nextRolloutDelayMs(previous, report);
+      previous = { delayMs, pendingUsers: report.pendingUsers };
     } catch (err) {
       logger().warn('user page access pass failed', { errorName: errorNameOf(err) });
+      previous = null;
     }
-    if (retry && !stopped) {
-      timer = setTimeout(() => void run(), RETRY_MS);
+    if (!stopped) {
+      timer = setTimeout(() => void run(), delayMs);
       timer.unref();
     }
   };

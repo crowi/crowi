@@ -52,6 +52,7 @@ import {
   failAuthorizationOperationBeforeStart,
   failAuthorizationOperationInvalidIntent,
   inspectPolicyIntentEvidence,
+  isHeldForPerson,
   type OperationHandle,
   parseCommonIntent,
   type RestoreReceipt,
@@ -1082,8 +1083,9 @@ export function createPagePolicyEditResumer(options: { ports?: AuthorizationOper
 /**
  * Add the owner's `manage` to one anchor under a user page, as a system write on the owner's behalf. Identified by the
  * anchor, the head it was read at and the Page's generation, so a repeated call reaches the operation it already made.
- * `failed` is a settled refusal a repeated call would only replay; one caused by someone else's concurrent change is
- * `unfinished`, since the head has moved and the next call is a new operation.
+ * `failed` is a settled refusal a repeated call would only replay, or an operation only a person can move on; one
+ * caused by someone else's concurrent change is `unfinished`, since the head has moved and the next call is a new
+ * operation.
  */
 export async function runUserHomePolicyEdit(
   crowi: Crowi,
@@ -1133,6 +1135,11 @@ export async function runUserHomePolicyEdit(
     case 'idempotency-conflict':
     case 'internal-error':
       return 'failed';
+    case 'busy':
+    case 'pending': {
+      const held = await readAuthorizationOperationPrimary(crowi, new Types.ObjectId(outcome.operationId));
+      return held && isHeldForPerson(held) ? 'failed' : 'unfinished';
+    }
     default:
       return 'unfinished';
   }
