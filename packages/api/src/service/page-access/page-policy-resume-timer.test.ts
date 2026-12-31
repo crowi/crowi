@@ -1,5 +1,6 @@
 import type { SearchDriver } from '@crowi/plugin-api';
 import mongoose, { Types } from 'mongoose';
+import * as planModel from 'src/models/access-change-plan';
 import * as operationModel from 'src/models/authorization-operation';
 import { type PolicySnapshotHead, readPolicyByScope } from 'src/models/page-access-policy';
 import { readUserAuthorizationState } from 'src/models/user-authorization-state';
@@ -231,6 +232,20 @@ describe('a change a stopped process left unfinished', () => {
     expect((await plans().findOne({ _id: plan._id }))?.execution?.operationId).toBeDefined();
   });
 
+  it('settles the plan left executing when the process stopped right after its operation ended', async () => {
+    const alice = await makeUser(crowi);
+    const { pageId } = await nestedAnchor(alice._id);
+    const who = principal(alice._id);
+    const plan = await propose(who, { kind: 'page-policy.inherit', pageId: hexOf(pageId) } as never);
+    const reviewed = await review(who, plan);
+    okOf(await approve(who, plan, approvalBody(plan, reviewed)));
+    // The operation has its result; the write that settles the plan never happened.
+    await plans().updateOne({ _id: plan._id }, { $set: { state: 'executing' } });
+
+    expect(await tick()).toEqual({ resumed: 0 });
+    expect((await reload(plan)).state).toBe('completed');
+  });
+
   it('leaves a plan whose impact could not be evaluated for its approver to retry, who still can', async () => {
     const alice = await makeUser(crowi);
     const { pageId } = await nestedAnchor(alice._id);
@@ -403,6 +418,7 @@ describe('the timer', () => {
         }),
     );
     jest.spyOn(operationModel, 'findExpiredPendingOperations').mockResolvedValue({ items: [], next: null });
+    jest.spyOn(planModel, 'readExecutingAccessChangePlans').mockResolvedValue([]);
     jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
 
     const timer = startPagePolicyResumeTimer(crowi);

@@ -1969,6 +1969,8 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
 
   describe('a change that outlives the response budget (Prefer: respond-async)', () => {
     let impatient: ReturnType<typeof createHonoApp>;
+    // A budget no test machine exceeds, for the answers that must arrive in time.
+    let patient: ReturnType<typeof createHonoApp>;
     const searchWorks = () => collectionOf('pagesearchworks' as never);
     const operationById = (id: string) => operations().findOne({ _id: new Types.ObjectId(id) });
 
@@ -1976,6 +1978,9 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
       impatient = createHonoApp();
       impatient.use('/pages/*', createJwtAuth(crowi));
       registerPageAccessRoutes(impatient, crowi, { responseBudgetMs: 30 });
+      patient = createHonoApp();
+      patient.use('/pages/*', createJwtAuth(crowi));
+      registerPageAccessRoutes(patient, crowi, { responseBudgetMs: 60_000 });
     });
 
     afterEach(async () => {
@@ -2078,11 +2083,11 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
         expect(await pending).toMatchObject({ status: 200, body: { outcome: 'applied', action: 'put' } });
       });
 
-      const installed = await send(hono, alice, 'PUT', installPath(fast), { body: await installBody(alice, fast) });
+      const installed = await send(patient, alice, 'PUT', installPath(fast), { body: await installBody(alice, fast) });
       expect(installed).toMatchObject({ status: 200, body: { outcome: 'applied', action: 'put' } });
       const state = await anchorOps.readPageAccessPolicyState(crowi, fast);
       if (!state || state.kind !== 'explicit' || !state.inherited) throw new Error('not explicit');
-      const removed = await send(hono, alice, 'DELETE', installPath(fast), {
+      const removed = await send(patient, alice, 'DELETE', installPath(fast), {
         body: { expectedRevision: state.own.headRevision, expectedInheritedSource: sourceOf(state.inherited.policy) },
       });
       expect(removed).toMatchObject({ status: 200, body: { outcome: 'applied', action: 'delete' } });

@@ -6,6 +6,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import type Crowi from 'src/crowi';
+import { readExecutingAccessChangePlans } from 'src/models/access-change-plan';
 import {
   AUTHORIZATION_OPERATION_LEASE_MS,
   type AuthorizationOperationDocument,
@@ -15,6 +16,7 @@ import {
 import { objectIdHex } from 'src/models/page-access-canonical';
 import { createLogger } from 'src/util/logger';
 import { readRequestAuthority } from '../page-authorization-evaluator';
+import { readExecutionOperation, settlePlanFromOperation } from './access-change-execution';
 import { createAdminAuthorizationDispatcher } from './admin-operations';
 import { type AuthorizationOperationDispatcher, isHeldForPerson, readOperationProgress, reclaimAuthorizationOperation } from './authorization-operations';
 import { POINTER_OPERATION_COMMANDS } from './pointer-operation';
@@ -36,6 +38,22 @@ const isResumable = (operation: AuthorizationOperationDocument): boolean =>
   (POINTER_OPERATION_COMMANDS as readonly string[]).includes(operation.command) &&
   !isHeldForPerson(operation) &&
   readOperationProgress(operation).planValidation?.code !== 'evaluation-unavailable';
+
+/**
+ * A plan is settled by the run that ends its operation; a process stopped between the two leaves it executing, and
+ * nothing else looks at an ended operation.
+ */
+async function settleEndedPlans(crowi: Crowi, stopped: () => boolean): Promise<void> {
+  for (const plan of await readExecutingAccessChangePlans(crowi, BATCH)) {
+    if (stopped()) return;
+    try {
+      const operation = await readExecutionOperation(crowi, plan);
+      if (operation && operation.state !== 'pending') await settlePlanFromOperation(crowi, operation._id);
+    } catch (err) {
+      logger().warn('an ended plan could not be settled', { errorName: errorNameOf(err), planId: objectIdHex(plan._id) });
+    }
+  }
+}
 
 export async function runPagePolicyResumeTick(
   crowi: Crowi,
@@ -65,6 +83,7 @@ export async function runPagePolicyResumeTick(
     }
     after = page.next;
   } while (after && !stopped());
+  if (!stopped()) await settleEndedPlans(crowi, stopped);
   return { resumed };
 }
 

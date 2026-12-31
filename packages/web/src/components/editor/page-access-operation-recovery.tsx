@@ -24,7 +24,7 @@ interface PageAccessOperationRecoveryProps {
   onRunningFinished?: (entry: HeldPageAccessOperation | null, outcome: PageAccessOutcome) => void;
 }
 
-const statusText = (entry: HeldPageAccessOperation): string => {
+const heldText = (entry: HeldPageAccessOperation): string => {
   if (entry.inFlight || entry.outcome === null) return m['edit.page_access.held_in_flight']();
   switch (entry.outcome.kind) {
     case 'pending':
@@ -49,6 +49,16 @@ export function pageAccessProgressText(progress: Pick<PageAccessOperationProgres
   return progress.done === null || progress.total === null
     ? head
     : `${head} ${m['edit.page_access.held_progress']({ done: progress.done, total: progress.total })}`;
+}
+
+/**
+ * The line of one change. An ended progress is stated too: the row is drawn once with it before the effect below takes
+ * the row away, and a held entry's own outcome still says `running` then.
+ */
+export function operationStatusText(entry: HeldPageAccessOperation | null, progress: PageAccessOperationProgress | null | undefined): string {
+  if (!entry?.inFlight && progress) return isEndedPageAccessProgress(progress) ? m['edit.page_access.held_finished']() : pageAccessProgressText(progress);
+  if (!entry || (entry.outcome?.kind === 'running' && progress === undefined && !entry.inFlight)) return m['edit.page_access.held_running']();
+  return heldText(entry);
 }
 
 /** What the end of a running change means to the panel: as the first answer would have said it. */
@@ -94,11 +104,7 @@ function OperationRow({
 
   const followed = !entry?.inFlight && progress && !isEndedPageAccessProgress(progress) ? progress : null;
   const label = entry ? (entry.method === 'put' ? m['edit.page_access.held_put']() : m['edit.page_access.held_delete']()) : m['edit.page_access.held_change']();
-  const text = followed
-    ? pageAccessProgressText(followed)
-    : !entry || (entry.outcome?.kind === 'running' && progress === undefined && !entry.inFlight)
-      ? m['edit.page_access.held_running']()
-      : statusText(entry);
+  const text = operationStatusText(entry, progress);
   return (
     <li className="flex flex-wrap items-center justify-between gap-2" data-testid="page-access-held-operation">
       <span>

@@ -1825,6 +1825,31 @@ describe('a change the server is still carrying out (202 running)', () => {
   });
 
   it.each([
+    ['applied', { state: 'applied', stage: null, done: 250 }, () => m['edit.page_access.earlier_applied']()],
+    ['failed', { state: 'failed', stage: null, code: 'CONFLICT' }, () => m['edit.page_access.earlier_failed']()],
+  ])('keeps an edit that was never sent when the change from before a reload has %s', async (_name, end, text) => {
+    api.progress.mockImplementation(() => respond(200, progress({ state: 'waiting' })));
+    renderPanel();
+    await ready();
+    await save();
+    await waitFor(() => expect(row()).toHaveTextContent(m['edit.page_access.held_waiting']()));
+    cleanup();
+
+    const { client } = renderPanel();
+    await ready();
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.create_own']() }));
+    fireEvent.click(screen.getByRole('checkbox'));
+    api.progress.mockImplementation(() => respond(200, progress(end)));
+    await reread(client);
+    await waitFor(() => expect(screen.getByText(text())).toBeTruthy());
+    expect(screen.getByRole('checkbox')).toBeChecked();
+    expect(screen.queryByText(m['edit.page_access.saved']())).toBeNull();
+    expect(screen.queryByTestId('page-access-held-operation')).toBeNull();
+    expect(button(m['edit.page_access.reload']())).toBeTruthy();
+    expect(api.put).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
     ['CONFLICT', () => m['edit.page_access.conflict']()],
     ['POLICY_UNUSABLE', () => m['edit.page_access.unusable']()],
     ['POLICY_REVISION_STALE', () => m['edit.page_access.stale']()],

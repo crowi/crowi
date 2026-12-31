@@ -122,6 +122,8 @@ type NoticeKind =
   | 'held'
   | 'blocked'
   | 'confirm-again'
+  | 'earlier-applied'
+  | 'earlier-failed'
   | 'link-claims-resubmit'
   | 'link-claims-remove-again'
   | 'link-claims-redo';
@@ -145,6 +147,8 @@ const NOTICE_TEXT: Record<NoticeKind, () => string> = {
   held: () => m['edit.page_access.held_pending'](),
   blocked: () => m['edit.page_access.held_blocked'](),
   'confirm-again': () => m['edit.page_access.confirm_again'](),
+  'earlier-applied': () => m['edit.page_access.earlier_applied'](),
+  'earlier-failed': () => m['edit.page_access.earlier_failed'](),
   'link-claims-resubmit': () => m['edit.page_access.link_claims_resubmit'](),
   'link-claims-remove-again': () => m['edit.page_access.link_claims_remove_again'](),
   'link-claims-redo': () => m['edit.page_access.link_claims_redo'](),
@@ -267,6 +271,8 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
   useEffect(() => {
     edit.current = { draft, removal };
   }, [draft, removal]);
+  // The edit whose request was sent. Any other open one has never left the panel, so the end of a change keeps it.
+  const sentEdit = useRef(edit.current);
 
   const discardLocal = () => {
     setDraft(null);
@@ -315,6 +321,7 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
         setNotice({ kind: 'blocked' });
         return;
       }
+      sentEdit.current = sentFor;
       await followUp(request, result.outcome, sentFor);
     } finally {
       setSending(false);
@@ -433,6 +440,11 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
   const onRunningFinished = (_entry: HeldPageAccessOperation | null, outcome: PageAccessOutcome) => {
     // A panel reopened while the Page was held could not read it then.
     if (cycle.status === 'error') reload();
+    const { draft: openDraft, removal: openRemoval } = edit.current;
+    if ((openDraft !== null && openDraft !== sentEdit.current.draft) || (openRemoval !== null && openRemoval !== sentEdit.current.removal)) {
+      setNotice({ kind: outcome.kind === 'failed' ? 'earlier-failed' : 'earlier-applied' });
+      return;
+    }
     void followUp(null, outcome);
   };
 
@@ -690,7 +702,7 @@ function NoticeLine({ notice, onReview }: { notice: Notice; onReview: () => void
     <Alert variant={variant} role={notice.kind === 'saved' ? 'status' : 'alert'}>
       <AlertDescription className="gap-2">
         <p>{text}</p>
-        {notice.kind === 'stale' && (
+        {(notice.kind === 'stale' || notice.kind === 'earlier-applied' || notice.kind === 'earlier-failed') && (
           <Button type="button" size="sm" variant="outline" onClick={onReview}>
             {m['edit.page_access.reload']()}
           </Button>
