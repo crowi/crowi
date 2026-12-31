@@ -861,6 +861,33 @@ describe('the top page follows the wiki-wide default and holds no policy of its 
   });
 });
 
+describe('a refusal because something else is in the way, or because a page cannot be verified', () => {
+  const save = async () => {
+    renderPanel();
+    await ready();
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.create_own']() }));
+    fireEvent.click(button(m['edit.page_access.save']()));
+  };
+
+  it('says another operation was in the way after a CONFLICT, holds nothing, and sends again on the next save', async () => {
+    api.put.mockImplementationOnce(() => respond(409, { error: { code: 'CONFLICT', message: 'x' } }));
+    api.put.mockImplementationOnce(() => respond(200, SUCCESS));
+    await save();
+    await waitFor(() => expect(screen.getByText(m['edit.page_access.conflict']())).toBeTruthy());
+
+    fireEvent.click(button(m['edit.page_access.save']()));
+    await waitFor(() => expect(screen.getByText(m['edit.page_access.saved']())).toBeTruthy());
+    expect(api.put).toHaveBeenCalledTimes(2);
+    expect(keyOf(api.put, 1)).not.toBe(keyOf(api.put, 0));
+  });
+
+  it('asks to have an administrator check the recovery listing after POLICY_UNUSABLE', async () => {
+    api.put.mockImplementationOnce(() => respond(409, { error: { code: 'POLICY_UNUSABLE', message: 'x' } }));
+    await save();
+    await waitFor(() => expect(screen.getByText(m['edit.page_access.unusable']())).toBeTruthy());
+  });
+});
+
 describe('everyone has its own level field above the role and user rows; none means the policy leaves everyone out', () => {
   const explicitWith = (bindings: unknown[]) => {
     api.summary.mockImplementation(() => respond(200, summary({ policyState: 'explicit', inheritedFrom: null })));

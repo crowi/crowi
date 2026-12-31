@@ -653,8 +653,15 @@ function RecoveryGuidance({ admin }: { admin: boolean }) {
   );
 }
 
+/** The refusals that keep the edit: the caller can send it again, or take it to an administrator. */
+function failedText(code: string): string {
+  if (code === 'CONFLICT') return m['edit.page_access.conflict']();
+  if (code === 'POLICY_UNUSABLE') return m['edit.page_access.unusable']();
+  return m['edit.page_access.failed']({ code });
+}
+
 function NoticeLine({ notice, onReview }: { notice: Notice; onReview: () => void }) {
-  const text = notice.kind === 'failed' ? m['edit.page_access.failed']({ code: notice.code }) : NOTICE_TEXT[notice.kind]();
+  const text = notice.kind === 'failed' ? failedText(notice.code) : NOTICE_TEXT[notice.kind]();
   const variant =
     notice.kind === 'saved' ? 'success' : notice.kind === 'failed' || notice.kind === 'forbidden' || notice.kind === 'not-found' ? 'destructive' : 'default';
   return (
