@@ -22,6 +22,7 @@ import { PluginManager, type PluginRegistries } from 'src/plugin';
 import { reportPasskeyCapabilityAtBoot } from 'src/service/passkey-capability';
 import { type AttachedPresence, attachPresenceServer } from 'src/presence/attach';
 import { type AuthorizationInvalidationRuntime, createAuthorizationInvalidationRuntime } from 'src/service/page-access/realtime-invalidation';
+import { startUserHomeRollout } from 'src/service/page-access/user-home-rollout';
 import { createRenderer, type Renderer } from 'src/renderer';
 import { MailService } from 'src/service/mail';
 import { installPageWriteBoundary } from 'src/models/page-write-boundary';
@@ -207,6 +208,9 @@ class Crowi {
    */
   authorizationInvalidation: AuthorizationInvalidationRuntime | null = null;
 
+  /** The background pass over the existing user pages, started once the server listens (`start()` only). */
+  userHomeRollout: ReturnType<typeof startUserHomeRollout> | null = null;
+
   /**
    * Presence WebSocket attach handle (RFC-0005). Built in `start()`
    * alongside `collabAttachment`; wires the `/presence` ws noServer
@@ -375,7 +379,7 @@ class Crowi {
    * `withoutConfig` also skips `CLI_NO_CONFIG_SKIP_STEPS`, for a command that must
    * run when encrypted Config rows cannot be decrypted.
    */
-  async initForCli(options: { withoutConfig?: boolean } = {}) {
+  async initForCli(options: { withoutConfig?: boolean; accessRepair?: boolean } = {}) {
     this.cliContext = true;
     this.emitEnvValidationWarnings();
     // `CLI_SKIP_STEPS` (boot-steps.ts) is the single, named place that
@@ -389,7 +393,7 @@ class Crowi {
     // users or race the teardown connection close.
     const ordered = resolveBootOrder(ALL_BOOT_STEPS, { skip: options.withoutConfig ? CLI_NO_CONFIG_SKIP_STEPS : CLI_SKIP_STEPS });
     for (const bootStep of ordered) {
-      await bootStep.run(this, { mode: 'cli' });
+      await bootStep.run(this, { mode: 'cli', accessRepair: options.accessRepair });
     }
     this.initialized = true;
   }
@@ -1039,6 +1043,9 @@ class Crowi {
       server.once('listening', onListening);
       server.listen(this.port);
     });
+
+    // Not awaited: it walks every user while the server already serves.
+    this.userHomeRollout = startUserHomeRollout(this);
 
     return server as http.Server;
   };

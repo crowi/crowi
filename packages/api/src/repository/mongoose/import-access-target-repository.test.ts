@@ -17,11 +17,15 @@ import {
   type NativeCall,
   newDriverFailure,
   newId,
+  pageUnder,
   publishPolicy,
   resetNonRootPolicies,
 } from 'src/test/authorization-fixtures';
+import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
 import { crowi } from 'src/test/setup';
 
+import { ensureUserHomeAccess } from 'src/service/page-access/user-home-access';
+import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import { createImportAccessTargetReader } from './import-access-target-repository';
 
 const WRITES = [
@@ -376,7 +380,36 @@ describe('import access target repository', () => {
         creatorId: hexOf(creator),
       });
       expect(pages.find((page) => page.pageId === hexOf(legacy))).toMatchObject({ status: null, creatorId: null });
-      expect(calls.map((call) => [call.collection, call.method])).toEqual([['pages', 'find']]);
+      expect(calls.filter((call) => call.collection !== 'pageaccesspolicies').map((call) => [call.collection, call.method])).toEqual([['pages', 'find']]);
+      expect(queries(calls, 'pageaccesspolicies', 'findOne')).toBe(1);
+    });
+
+    it('returns the Pages that follow the default under the root, with the owner who manages them', async () => {
+      const { _id: owner } = await makeUser(crowi);
+      const { username } = (await collectionOf('users').findOne({ _id: owner })) as unknown as { username: string };
+      const root = await rootPolicy();
+      const plain = await pageUnder(root, { path: '/scope/plain' });
+      const home = await pageUnder(root, { path: `/user/${username}`, creator: owner });
+      const child = await pageUnder(root, { path: `/user/${username}/notes`, creator: owner });
+      crowi.authorizationInvalidation = { publish: async () => undefined } as never;
+      setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+      await enableArmsForTest('page-marker-producers');
+      try {
+        expect(await ensureUserHomeAccess(crowi, username)).toEqual({ state: 'done' });
+      } finally {
+        crowi.authorizationInvalidation = null;
+        setRequestAuthorityForTests(crowi, null);
+        await resetArmsForTest();
+      }
+
+      const pages = await collect(reader().scanAccessScopePages(hexOf(root._id)));
+      expect(new Map(pages.map((page) => [page.pageId, page.homeOwnerId]))).toEqual(
+        new Map([
+          [hexOf(plain), undefined],
+          [hexOf(home), hexOf(owner)],
+          [hexOf(child), hexOf(owner)],
+        ]),
+      );
     });
 
     it('returns nothing for a policy without Pages', async () => {

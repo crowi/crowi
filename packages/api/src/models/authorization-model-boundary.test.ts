@@ -277,8 +277,10 @@ describe('authorization model boundary', () => {
     expect(reads).toEqual(['readCurrentPolicies', 'readCurrentPolicy', 'readPageScopePoliciesByAnchors', 'readPolicyByScope', 'readPolicyHeadsByPrincipals']);
     expect(exportsOf(policyModule)).toEqual([
       'ensurePageAccessPolicyIndexes',
-      // A yes/no probe that returns no policy content: the boot and the backfill refuse policy data without an activation row.
+      // Yes/no probes that return no policy content: the boot and the backfill refuse policy data without an activation row,
+      // and the recovery repair refuses to re-point a Page that has a policy of its own.
       'hasPageScopePolicy',
+      'hasPolicyOfPage',
       'insertHeadedPolicy',
       'readCurrentPolicies',
       'readCurrentPolicy',
@@ -414,6 +416,7 @@ describe('authorization model boundary', () => {
       'findRepairCorrelatedOperations',
       'isRecoveryMaintenanceCapability',
       'latchRepairRegionAdoptedAway',
+      'listPendingOperationsOfCommand',
       'listPendingPathPrefixOperations',
       'markRecoveryRequired',
       'mintRecoveryMaintenanceCapability',

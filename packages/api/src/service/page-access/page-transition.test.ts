@@ -679,7 +679,7 @@ describe('page transition', () => {
       const operationId = newId();
       await setPageAccessTransition(crowi, { operationId, kind: 'pointer', targetDigest: TARGET, pageId: ids[0] });
       await setMarker(newId(), ids[2]);
-      expect(await install(operationId, ids)).toEqual({ kind: 'busy' });
+      expect(await install(operationId, ids)).toEqual({ kind: 'busy', pageId: ids[2] });
       expect(await markedBy(operationId)).toBe(2);
     });
 

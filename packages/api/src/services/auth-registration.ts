@@ -28,6 +28,7 @@ import { UsernameSchema } from '@crowi/api-contract';
 import { Types } from 'mongoose';
 import type { FederatedProfileTerminal, FederatedProfileTerminalRequest, FederatedProfileTerminalResult } from 'src/auth/federated-profile-terminal';
 import type Crowi from 'src/crowi';
+import { CREATION_MARKER_KIND } from 'src/models/access-components';
 import { type PendingAuthRegistrationDocument, TERMINAL_TTL_MS } from 'src/models/pending-auth-registration';
 import { USER_UNIQUE_COLLATION, type UserDocument, type UserModel } from 'src/models/user';
 import type { UserIdentityModel } from 'src/models/user-identity';
@@ -53,11 +54,16 @@ async function readHomeRow(crowi: Crowi, path: string): Promise<Record<string, u
   return (await crowi.model('Page').collection.findOne({ path }, { readPreference: 'primary' })) as Record<string, unknown> | null;
 }
 
-/** Whether an existing row at the home path is a real home this user can use: live, not a stub, not held, seeded and readable. */
+/** A real Page at the home path: live, not a stub, seeded. */
+const isLiveSeededHome = (row: Record<string, unknown>): boolean =>
+  (row.redirectTo === undefined || row.redirectTo === null) &&
+  (row.status === undefined || row.status === null || row.status === 'published') &&
+  row.revision !== undefined &&
+  row.revision !== null;
+
+/** Whether an existing row at the home path is a real home this user can use: live, not held, seeded and readable. */
 async function isUsableHome(crowi: Crowi, row: Record<string, unknown>, user: UserDocument): Promise<boolean> {
-  const live = (row.redirectTo === undefined || row.redirectTo === null) && (row.status === undefined || row.status === null || row.status === 'published');
-  const settled = (row.accessPolicyTransition === undefined || row.accessPolicyTransition === null) && row.revision !== undefined && row.revision !== null;
-  if (!live || !settled) return false;
+  if (!isLiveSeededHome(row) || (row.accessPolicyTransition ?? null) !== null) return false;
   const { authorizePageRead } = await import('src/service/page-authorization-read');
   return (await authorizePageRead(crowi, row as never, user._id, 'read')) === 'allow';
 }
@@ -75,31 +81,50 @@ export async function ensureUserPage(
   const Page = crowi.model('Page');
   const userPagePath = Page.getUserPagePath(user);
   const { getActivationSnapshot } = await import('src/service/page-access/activation-snapshot');
+  const { ensureUserHomeAccessQuietly, resolveUserHomeOwner } = await import('src/service/page-access/user-home-access');
+  // The page exists once it is created; its owner's access is what a `pending` marker still has to finish.
+  const withAccess = async (creationPageId: Types.ObjectId | null): Promise<UserHomeOutcome> => {
+    const access = await ensureUserHomeAccessQuietly(crowi, user.username);
+    return access.state === 'done' ? { state: 'done' } : { state: 'pending', code: access.code, creationPageId };
+  };
+
+  // Whether this activation created the page itself: its access is then this activation's to finish on a retry.
+  const createdHere = (pageId: unknown): boolean => !!activation?.creationPageId && String(pageId) === String(activation.creationPageId);
 
   if (!getActivationSnapshot(crowi).arms['page-marker-producers'] || !activation) {
     const existing = await Page.findPage(userPagePath, user, undefined, true);
-    if (existing) return { state: 'done' };
+    if (existing) return createdHere(existing._id) ? withAccess(existing._id as Types.ObjectId) : { state: 'done' };
+    let created: { _id: unknown };
     try {
-      await Page.createPage(userPagePath, homeBody(user), user, { creation: systemPageCreation('registration'), contentType: 'markdown' });
+      created = await Page.createPage(userPagePath, homeBody(user), user, { creation: systemPageCreation('registration'), contentType: 'markdown' });
     } catch (err) {
       // Duplicate/conflict race (another drain won first) — re-check for idempotent success instead of surfacing.
       const reloaded = await Page.findPage(userPagePath, user, undefined, true);
       if (reloaded) return { state: 'done' };
       throw err;
     }
-    return { state: 'done' };
+    return withAccess(created._id as Types.ObjectId);
   }
 
-  const existing = await readHomeRow(crowi, userPagePath);
+  let existing = await readHomeRow(crowi, userPagePath);
   if (existing) {
-    return (await isUsableHome(crowi, existing, user)) ? { state: 'done' } : { state: 'blocked', code: HOME_PATH_OCCUPIED, creationPageId: null };
+    // The user's own page from before may be unreadable only because the owner's access is not applied yet. A
+    // creation's marker is left to the creation; any other transition ends as `pending` inside the access step.
+    const marker = (existing.accessPolicyTransition ?? null) as { kind?: unknown } | null;
+    if (isLiveSeededHome(existing) && marker?.kind !== CREATION_MARKER_KIND && (await resolveUserHomeOwner(crowi, userPagePath))?.equals(user._id)) {
+      const access = await withAccess(createdHere(existing._id) ? (existing._id as Types.ObjectId) : null);
+      if (access.state !== 'done') return access;
+      // Applying the access moves the Page's pointer.
+      existing = await readHomeRow(crowi, userPagePath);
+    }
+    return existing && (await isUsableHome(crowi, existing, user)) ? { state: 'done' } : { state: 'blocked', code: HOME_PATH_OCCUPIED, creationPageId: null };
   }
 
   const hierarchy = await import('src/service/page-access/hierarchy-creation');
   if (activation.creationPageId) {
     // The creation this activation started earlier: re-entered by its id, never matched by content.
     const resumed = await hierarchy.finishHierarchyCreation(crowi, { pageId: activation.creationPageId, requester: { kind: 'internal' } });
-    if (resumed.kind === 'created' || resumed.kind === 'published') return { state: 'done' };
+    if (resumed.kind === 'created' || resumed.kind === 'published') return withAccess(activation.creationPageId);
     if (resumed.kind === 'pending') return { state: 'pending', code: resumed.code, creationPageId: activation.creationPageId };
     if (resumed.kind !== 'cancelled' && resumed.kind !== 'not-found') {
       return { state: 'blocked', code: resumed.kind === 'path-conflict' ? HOME_PATH_OCCUPIED : resumed.kind, creationPageId: activation.creationPageId };
@@ -107,11 +132,11 @@ export async function ensureUserPage(
   }
 
   try {
-    await Page.createPage(userPagePath, homeBody(user), user, {
+    const created = await Page.createPage(userPagePath, homeBody(user), user, {
       creation: systemPageCreation('user-home-page', { activationId: activation.activationId, userId: user._id }),
       contentType: 'markdown',
     });
-    return { state: 'done' };
+    return withAccess(created._id as Types.ObjectId);
   } catch (err) {
     if (err instanceof hierarchy.CreationNotPublishedError) {
       if (err.kind === 'pending') return { state: 'pending', code: err.code, creationPageId: err.pageId };
@@ -131,9 +156,14 @@ export type UserActivationDrainResult = UserHomeOutcome | { state: 'holding' };
 /**
  * CAS-claim the durable activation marker for `userId` and prepare the home Page under it. A done home marks the
  * marker done; a pending or blocked home hands the marker back with the outcome recorded, so the next sign-in, the
- * activation event or an administrator retry drains it again. A user that is gone or not active gets no Page.
+ * activation event or an administrator retry drains it again, and the server does by itself shortly after a pending one
+ * (`followUp: false` for the drains it makes itself). A user that is gone or not active gets no Page.
  */
-export async function drainUserActivation(crowi: Crowi, userId: Types.ObjectId | string): Promise<UserActivationDrainResult> {
+export async function drainUserActivation(
+  crowi: Crowi,
+  userId: Types.ObjectId | string,
+  options: { followUp?: boolean } = {},
+): Promise<UserActivationDrainResult> {
   const UserActivation = crowi.model('UserActivation');
   const claimed = await UserActivation.claimActivationLease(userId);
   if (!claimed) {
@@ -160,6 +190,7 @@ export async function drainUserActivation(crowi: Crowi, userId: Types.ObjectId |
     return outcome;
   }
   await UserActivation.releaseActivationLease(userId, { state: outcome.state, code: outcome.code, creationPageId: outcome.creationPageId });
+  if (outcome.state === 'pending' && options.followUp !== false) crowi.userHomeRollout?.followUpActivations();
   return outcome;
 }
 

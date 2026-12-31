@@ -1,6 +1,8 @@
 import type { SearchDriver } from '@crowi/plugin-api';
 import mongoose, { type Types } from 'mongoose';
-import { type PolicySnapshotHead, readPolicyByScope } from 'src/models/page-access-policy';
+import type { LowercaseObjectIdHex } from 'src/models/page-access-canonical';
+import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
+import { type PolicySnapshotHead, readPolicyByScope, swapHead } from 'src/models/page-access-policy';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import { materializePendingEntry, materializePendingPageEvents } from 'src/service/page-history/materialize';
 import * as eventModule from 'src/service/page-history/page-event-command';
@@ -12,6 +14,7 @@ import {
   clearCollections,
   collectionOf,
   countDatabaseCalls,
+  createConfirmedSnapshot,
   hexOf,
   makeUser,
   newId,
@@ -135,6 +138,20 @@ const setUp = async () => {
   setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
 };
 
+/** Publish the default again with the bindings it already has: a new head revision, the same judgements. */
+async function republishRoot(root: PolicySnapshotHead): Promise<void> {
+  const snapshot = await createConfirmedSnapshot(crowi, {
+    policyId: root._id,
+    policyRevision: hexOf(newId()) as LowercaseObjectIdHex,
+    ownerOperationId: newId(),
+    expectedHeadRevision: root.headRevision,
+    bindings: (await readCurrentPolicyGrants(crowi, root)) as never,
+    scope: { kind: 'root' },
+  });
+  if (snapshot.kind !== 'complete') throw new Error(snapshot.kind);
+  expect(await swapHead(crowi, root._id, root.headRevision, snapshot.ref)).toBe('ok');
+}
+
 const tearDown = async () => {
   jest.restoreAllMocks();
   setRequestAuthorityForTests(crowi, null);
@@ -241,7 +258,7 @@ describe('the batch path', () => {
     expect((await rowsOf(ids)).every((row) => row.historySequence === 1)).toBe(true);
   }
 
-  it('waits on a busy 101st Page with the first 100 marked, and marks only the Pages before a busy one inside a batch', async () => {
+  it('marks only the Pages before a busy one, inside and across batches, and takes those markers off again', async () => {
     for (const { count, busyAt } of [
       { count: 102, busyAt: 100 },
       { count: 20, busyAt: 11 },
@@ -249,10 +266,12 @@ describe('the batch path', () => {
       const ids = await region(owner._id, count);
       await pages().updateOne({ _id: ids[busyAt] }, { $set: { historyTransition: { operationId: newId() } } });
       const before = await markerCount();
-      expect(await run(owner._id, ids[0], await putAction(owner._id))).toMatchObject({ outcome: 'pending' });
-      expect((await markerCount()) - before).toBe(busyAt);
-      expect((await pages().findOne({ _id: ids[busyAt] }))?.accessPolicyTransition ?? null).toBeNull();
-      await gates().deleteMany({});
+      const cleared = jest.spyOn(transitionModule, 'clearPageAccessTransitionsBatch');
+      expect(await run(owner._id, ids[0], await putAction(owner._id))).toMatchObject({ outcome: 'failed', code: 'region-unusable' });
+      expect(cleared.mock.calls.reduce((sum, [, input]) => sum + input.pages.length, 0)).toBe(busyAt);
+      cleared.mockRestore();
+      expect(await markerCount()).toBe(before);
+      expect((await gates().findOne({}))?.operationId ?? null).toBeNull();
     }
   });
 
@@ -282,12 +301,12 @@ describe('the batch path', () => {
     ];
     for (const { passingTheDeadlineAfter, marked } of stages) {
       const ids = await region(owner._id, 102);
-      // A busy anchor stops the request itself before it marks anything.
-      await pages().updateOne({ _id: ids[0] }, { $set: { historyTransition: { operationId: newId() } } });
       const key = nextKey();
-      expect(await run(owner._id, ids[0], await putAction(owner._id), key)).toMatchObject({ outcome: 'pending' });
+      // The request itself dies before it marks anything, which leaves its operation to the drives below.
+      const died = jest.spyOn(transitionModule, 'setPageAccessTransitionsBatch').mockRejectedValueOnce(new Error('died'));
+      await expect(run(owner._id, ids[0], await putAction(owner._id), key)).rejects.toThrow('died');
+      died.mockRestore();
       expect(await markerCount()).toBe(0);
-      await pages().updateOne({ _id: ids[0] }, { $set: { historyTransition: null } });
       await expire(key);
       const operationId = (await operations().findOne({ idempotencyKey: key }))?._id as Types.ObjectId;
 
@@ -660,6 +679,32 @@ describe('the batch path', () => {
     expect(await run(owner._id, ids[0], await putAction(owner._id))).toMatchObject({ outcome: expect.stringMatching(/forbidden|failed/) });
     expect(added).toBe(true);
     expect(await markerCount()).toBe(0);
+  });
+
+  it.each(['put', 'delete'] as const)('AC-36: a resumed %s refused because the default moved takes its markers off and hands the gate back', async (kind) => {
+    const ids = await region(owner._id, 3);
+    if (kind === 'delete') expect(await run(owner._id, ids[0], await putAction(owner._id))).toMatchObject({ outcome: 'applied' });
+    const action = kind === 'put' ? await putAction(owner._id) : await removeAction(ids[0]);
+    const key = nextKey();
+    const real = transitionModule.setPageAccessTransitionsBatch;
+    jest.spyOn(transitionModule, 'setPageAccessTransitionsBatch').mockImplementation(async (c, input) => {
+      await real(c, { ...input, pageIds: input.pageIds.slice(0, 2) });
+      throw stopped();
+    });
+    await expect(run(owner._id, ids[0], action, key)).rejects.toThrow('process stopped');
+    jest.restoreAllMocks();
+    expect(await markerCount()).toBe(2);
+
+    const root = await rootHead();
+    await republishRoot(root);
+    try {
+      await expire(key);
+      expect(await run(owner._id, ids[0], action, key)).toMatchObject({ outcome: 'failed', code: 'policy-revision-stale' });
+      expect(await markerCount()).toBe(0);
+      expect((await gates().findOne({}))?.operationId ?? null).toBeNull();
+    } finally {
+      await republishRoot(await rootHead());
+    }
   });
 
   it('renews the lease only once a third of it has passed, and sends nothing after losing it', async () => {

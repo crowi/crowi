@@ -11,7 +11,7 @@ import {
 } from 'src/models/access-components';
 import { AuthorizationModelOperationalError, mongoErrorCode, sameIdOrValue, sameObjectIdList, sha256Hex } from 'src/models/authorization-model-support';
 import { objectIdHex } from 'src/models/page-access-canonical';
-import { readCurrentPolicy } from 'src/models/page-access-policy';
+import { readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
 import { readSnapshotManifest } from 'src/models/page-access-snapshot-manifest';
 import type { PagePermissionLevel } from 'src/models/page-permission-level';
 import { readActiveRoles } from 'src/models/role';
@@ -37,6 +37,7 @@ import {
   readActiveUserPrimary,
   readRequestAuthority,
 } from '../page-authorization-evaluator';
+import { isFollowsDefaultHead } from './default-overlay';
 import { PAGE_CONTENT_COMMAND_PROFILES, PAGE_CREATION_PUBLICATION_PROFILE, PAGE_CREATION_SEED_PROFILE, type PageContentCommandId } from './page-write-registry';
 
 /**
@@ -445,6 +446,8 @@ async function captureRemoteOwners(crowi: Crowi, actorId: Types.ObjectId, eviden
   const policyId = evidence.effectiveAccessPolicyId;
   const policy = policyId ? await readCurrentPolicy(crowi, policyId) : null;
   const manifest = policy?.headRevision ? await readSnapshotManifest(crowi, { policyId: policy._id, policyRevision: policy.headRevision }) : null;
+  // A marked policy decides by the root too.
+  const root = policy && isFollowsDefaultHead(policy) ? await readPolicyByScope(crowi, { kind: 'root' }) : null;
   return JSON.stringify({
     authority,
     userActive,
@@ -452,6 +455,7 @@ async function captureRemoteOwners(crowi: Crowi, actorId: Types.ObjectId, eviden
     activeRoles: roles.items.map((role) => objectIdHex(role._id)).sort(),
     policy: policy ? { id: objectIdHex(policy._id), headRevision: policy.headRevision, epoch: policy.authorizationEpoch } : null,
     manifest: manifest ? { state: manifest.state, digest: manifest.bindingDigest } : null,
+    ...(root ? { default: { headRevision: root.headRevision, epoch: root.authorizationEpoch } } : {}),
   });
 }
 

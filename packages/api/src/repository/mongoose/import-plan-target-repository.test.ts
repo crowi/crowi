@@ -13,8 +13,10 @@ import { ImportPlanError } from 'src/service/import/plan-file';
 import { planImportPeople } from 'src/service/import/target-identities';
 import { planImportTarget, recheckImportPlan } from 'src/service/import/target-plan';
 import { loadActivationSnapshot } from 'src/service/page-access/activation-arm';
+import { resolveNearestAnchor } from 'src/service/page-access/anchor-resolver';
 import { verifiedHeadDigest } from 'src/service/page-access/cutover-reconcile';
 import { loadCutoverSnapshot, setCutoverSnapshotForTests } from 'src/service/page-access/cutover-state';
+import { ensureUserHomeAccess } from 'src/service/page-access/user-home-access';
 import { clearVerifiedBindingsForTests } from 'src/service/page-access/verified-bindings-cache';
 import {
   binding,
@@ -389,6 +391,30 @@ describe('import target read-only repository', () => {
     ])('stops on an ancestor whose stored %s is of the wrong type', async (_name, broken) => {
       await insert({ path: '/broken', ...broken });
       await expect(makeReader().readAncestors(['/broken/child'])).rejects.toMatchObject(rejects('ancestor'));
+    });
+
+    it('reads a user page that follows the default with the digest a creation below it is checked against', async () => {
+      const { _id: owner } = await makeUser(crowi);
+      const { username } = (await collectionOf('users').findOne({ _id: owner })) as unknown as { username: string };
+      const root = await rootHead();
+      const home = `/user/${username}`;
+      await pageUnder(root, { path: home, creator: owner });
+      crowi.authorizationInvalidation = { publish: async () => undefined } as never;
+      try {
+        expect(await ensureUserHomeAccess(crowi, username)).toEqual({ state: 'done' });
+        const parent = await resolveNearestAnchor(crowi, `${home}/imported`);
+        if (parent.kind !== 'ok') throw new Error(parent.kind);
+        const { policy, manifestDigest } = parent.anchor;
+        const [fact] = await makeReader().readAncestors([home]);
+        expect(fact.ownedPolicy).toEqual({
+          policyId: hexOf(policy._id),
+          headRevision: policy.headRevision,
+          epoch: policy.authorizationEpoch,
+          digest: manifestDigest,
+        });
+      } finally {
+        crowi.authorizationInvalidation = null;
+      }
     });
 
     it('reads only the named ancestors however many pages sit under them', async () => {

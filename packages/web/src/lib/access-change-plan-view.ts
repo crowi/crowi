@@ -143,6 +143,19 @@ const failedReason: Record<NonNullable<AccessChangeExecution['failureCode']>, ()
   'recovery-closed': () => m['access_plan.failed_recovery_closed'](),
 };
 
+/** Refusals of a command that have a cause of their own to name, by the operation's code. */
+const refusedByRegion: Record<string, () => string[]> = {
+  'region-unusable': () => [m['access_plan.failed_region_unusable'](), m['access_plan.next_region_unusable']()],
+  'region-busy': () => [m['access_plan.failed_region_busy'](), m['access_plan.next_region_busy']()],
+};
+
+function failedLines(execution: AccessChangeExecution | null): string[] {
+  const code = execution?.failureCode ?? null;
+  const byRegion = code === 'command-rejected' ? refusedByRegion[execution?.operationFailureCode ?? ''] : undefined;
+  if (byRegion) return byRegion();
+  return [code === null ? m['access_plan.failed_unknown']() : failedReason[code](), failedNext(code)];
+}
+
 function failedNext(code: AccessChangeExecution['failureCode']): string {
   switch (code) {
     case 'command-rejected':
@@ -194,10 +207,8 @@ function stateConclusion({ plan, kind, view, now = new Date() }: ConclusionInput
       const note = execution?.outcome === 'applied-then-superseded' ? m['access_plan.completed_superseded']() : m['access_plan.completed_applied']();
       return card(headline, [note], 'success');
     }
-    case 'failed': {
-      const code = execution?.failureCode ?? null;
-      return card(m['access_plan.state_failed'](), [code === null ? m['access_plan.failed_unknown']() : failedReason[code](), failedNext(code)]);
-    }
+    case 'failed':
+      return card(m['access_plan.state_failed'](), failedLines(execution));
     case 'stale': {
       const reason = plan.staleReason;
       const lines = reason === null ? [] : [staleReasonText[reason]()];
@@ -241,14 +252,33 @@ function otherRows({ bindings }: PageDiff): { narrow: boolean; widen: boolean; u
  * Whether approving counts who came in through the link and drops that record: the server does so when the Page leaves
  * or joins the permissions above, and when the new permissions have no link share.
  */
-export const claimsRetire = ({ policyState, linkShare }: PageDiff): boolean =>
-  linkShare.before !== null && (policyState.before !== policyState.after || linkShare.after === null);
+export const claimsRetire = (diff: PageDiff, userNames: Names['userNames']): boolean => {
+  const { policyState, linkShare } = diff;
+  if (linkShare.before === null) return false;
+  if (switchesUserPageDefault(diff, userNames)) return linkShare.after === null;
+  return policyState.before !== policyState.after || linkShare.after === null;
+};
+
+/**
+ * Whether a user page itself moves between following the default and its own permissions. Nothing is re-pointed, so the
+ * server drops the record only when the new permissions share no link.
+ */
+function switchesUserPageDefault({ path, policyState, inheritedSource, bindings }: PageDiff, userNames: Names['userNames']): boolean {
+  const name = path === null ? null : /^\/user\/([^/]+)$/.exec(path)?.[1];
+  if (!name || policyState.before === policyState.after) return false;
+  const side = policyState.before === 'inherited' ? 'before' : 'after';
+  return (
+    inheritedSource[side]?.kind === 'root' &&
+    bindings[side].some((b) => b.principalType === 'user' && b.level === 'manage' && userNames[b.principalId]?.username === name)
+  );
+}
 
 /** The record is dropped although the link still gives as much or more, so who came in by it may no longer open the Page. */
-const claimsRevoked = (diff: PageDiff): boolean => claimsRetire(diff) && (diff.linkShare.change === 'unchanged' || diff.linkShare.change === 'raised');
+const claimsRevoked = (diff: PageDiff, userNames: Names['userNames']): boolean =>
+  claimsRetire(diff, userNames) && (diff.linkShare.change === 'unchanged' || diff.linkShare.change === 'raised');
 
 /** Whether the change can cut off or admit people who come in by a link: the counts of people leave them out, those of pages do not. */
-const linkHoldersAffected = (diff: PageDiff): boolean => diff.linkShare.change !== 'unchanged' || claimsRevoked(diff);
+const linkHoldersAffected = (diff: PageDiff, userNames: Names['userNames']): boolean => diff.linkShare.change !== 'unchanged' || claimsRevoked(diff, userNames);
 
 type LinkCut = { kind: 'closed' | 'may-close' | 'kept' } | { kind: 'lowered'; level: LinkShare['after'] };
 
@@ -256,12 +286,12 @@ type LinkCut = { kind: 'closed' | 'may-close' | 'kept' } | { kind: 'lowered'; le
  * What is left for people who came in through the link once it is stopped, lowered or forgotten. `everyone` includes
  * them, so they never fall below what it may do. `null` when the change takes nothing from them.
  */
-function linkCut(diff: PageDiff, everyoneRoleId: string): LinkCut | null {
+function linkCut(diff: PageDiff, { everyoneRoleId, userNames }: Pick<PlanView, 'everyoneRoleId' | 'userNames'>): LinkCut | null {
   const { before, after, change } = diff.linkShare;
-  if (before === null || !(change === 'disabled' || change === 'lowered' || claimsRevoked(diff))) return null;
+  if (before === null || !(change === 'disabled' || change === 'lowered' || claimsRevoked(diff, userNames))) return null;
   const everyone = diff.bindings.after.find((b) => b.principalType === 'role' && b.principalId === everyoneRoleId)?.level ?? 'none';
   // A forgotten record leaves nothing of the link to those who came in by it, whatever the new link gives.
-  const byLink = change === 'lowered' && after !== null && !claimsRetire(diff) ? after : 'none';
+  const byLink = change === 'lowered' && after !== null && !claimsRetire(diff, userNames) ? after : 'none';
   const kept = (RANK[byLink] ?? 0) > (RANK[everyone] ?? 0) ? byLink : everyone;
   if (kept === 'none') return { kind: change === 'disabled' ? 'closed' : 'may-close' };
   if ((RANK[kept] ?? 0) >= (RANK[before] ?? 0)) return { kind: 'kept' };
@@ -273,9 +303,9 @@ export const everyoneReads = (diff: PageDiff, everyoneRoleId: string): boolean =
   diff.bindings.after.some((b) => b.principalType === 'role' && b.principalId === everyoneRoleId && b.level !== 'none');
 
 /** What a changed link means for the people who come in by it; a link that stays as it is says nothing here. */
-function linkShareLine(diff: PageDiff, everyoneRoleId: string): string | null {
+function linkShareLine(diff: PageDiff, view: Pick<PlanView, 'everyoneRoleId' | 'userNames'>): string | null {
   if (linkWidens(diff.linkShare)) return m['access_plan.link_enabled']({ level: linkLevelWord(diff.linkShare.after) });
-  return diff.linkShare.change === 'unchanged' ? null : linkCutLine(linkCut(diff, everyoneRoleId));
+  return diff.linkShare.change === 'unchanged' ? null : linkCutLine(linkCut(diff, view));
 }
 
 function linkCutLine(cut: LinkCut | null): string | null {
@@ -294,8 +324,9 @@ function linkCutLine(cut: LinkCut | null): string | null {
 }
 
 /** The server also flags a stopped or lowered link as narrowing; with `everyone` keeping its holders, only the other rows count. */
-function contractsSomeone({ diff, risk, everyoneRoleId }: PlanView): boolean {
-  if (!risk.contracts || diff.kind !== 'page-policy' || linkCut(diff, everyoneRoleId)?.kind !== 'kept') return risk.contracts;
+function contractsSomeone(view: PlanView): boolean {
+  const { diff, risk } = view;
+  if (!risk.contracts || diff.kind !== 'page-policy' || linkCut(diff, view)?.kind !== 'kept') return risk.contracts;
   const { narrow, unclear } = otherRows(diff);
   return narrow || unclear;
 }
@@ -311,7 +342,7 @@ function effectConclusion({ kind, view }: ConclusionInput & { view: PlanView }):
 
   const { usersLosingRead, usersGainingRead, governedPageCount } = impact.counts;
   // A page count worked out from pairs that include link holders would not belong to the people counted.
-  const mixed = view.diff.kind === 'page-policy' && linkHoldersAffected(view.diff);
+  const mixed = view.diff.kind === 'page-policy' && linkHoldersAffected(view.diff, view.userNames);
   const pageUserPairsLosingRead = mixed ? null : impact.counts.pageUserPairsLosingRead;
   const pageUserPairsGainingRead = mixed ? null : impact.counts.pageUserPairsGainingRead;
   if (impact.countsVisibility === 'admin' && usersLosingRead !== null && usersGainingRead !== null) {
@@ -335,15 +366,15 @@ function effectConclusion({ kind, view }: ConclusionInput & { view: PlanView }):
   if (impact.countsVisibility === 'admin') {
     const page = view.diff.kind === 'page-policy' ? view.diff : null;
     // Nobody counted reads more or less, yet the link may: the counts leave out whoever comes in through it.
-    const link = page && usersLosingRead === 0 && usersGainingRead === 0 ? linkShareLine(page, view.everyoneRoleId) : null;
+    const link = page && usersLosingRead === 0 && usersGainingRead === 0 ? linkShareLine(page, view) : null;
     if (page && link !== null) {
       const { narrow, widen, unclear } = otherRows(page);
       const lines = [...(widen ? [m['access_plan.also_expands']()] : []), ...(narrow ? [m['access_plan.also_contracts']()] : [])];
       if (unclear) lines.push(m['access_plan.others_change']());
-      const kept = linkCut(page, view.everyoneRoleId)?.kind === 'kept';
+      const kept = linkCut(page, view)?.kind === 'kept';
       return card('C-12', linkWidens(page.linkShare) || (kept && !narrow) ? 'warning' : 'danger', link, lines);
     }
-    const revoked = page && claimsRevoked(page) ? linkCut(page, view.everyoneRoleId) : null;
+    const revoked = page && claimsRevoked(page, view.userNames) ? linkCut(page, view) : null;
     if (revoked !== null && revoked.kind !== 'kept') {
       const lines = [...(risk.expands ? [m['access_plan.also_expands']()] : []), ...(risk.contracts ? [m['access_plan.also_contracts']()] : [])];
       return card(risk.expands || risk.contracts ? 'C-9' : 'C-11', 'warning', linkCutLine(revoked) ?? '', lines);
@@ -379,9 +410,9 @@ export function planConclusion(input: ConclusionInput): Conclusion {
   let { headline } = conclusion;
   const { diff, risk, impact } = view;
   if (diff.kind === 'page-policy') {
-    const link = linkShareLine(diff, view.everyoneRoleId);
+    const link = linkShareLine(diff, view);
     if (link && rule !== 'C-12') lines.push(link);
-    const revoked = claimsRevoked(diff) ? linkCut(diff, view.everyoneRoleId) : null;
+    const revoked = claimsRevoked(diff, view.userNames) ? linkCut(diff, view) : null;
     const revokedLine = revoked?.kind === 'kept' ? null : linkCutLine(revoked);
     if (revokedLine !== null && (PEOPLE_RULES.has(rule) || rule === 'C-10') && headline !== revokedLine) {
       // A reader without counts would otherwise be told that nobody gains or loses anything.
@@ -392,7 +423,7 @@ export function planConclusion(input: ConclusionInput): Conclusion {
     }
     // Turning a link on or up cuts nobody off, so its holders go unmentioned unless their record is dropped.
     if (PEOPLE_RULES.has(rule)) {
-      if (claimsRetire(diff)) lines.push(m['access_plan.link_checked_on_approval']());
+      if (claimsRetire(diff, view.userNames)) lines.push(m['access_plan.link_checked_on_approval']());
       else if (diff.linkShare.change === 'lowered') lines.push(m['access_plan.link_not_counted']());
     }
   }
@@ -546,7 +577,7 @@ export function pagesSection(view: Pick<PlanView, 'diff' | 'impact'>, kind: Plan
 /** The one confirmation sentence for every required acknowledgement, or `null` when none is required. */
 export function acknowledgementSentence(
   required: readonly AccessChangeAcknowledgement[],
-  input: { view: Pick<PlanView, 'diff' | 'impact' | 'everyoneRoleId'>; actorIsProposer: boolean },
+  input: { view: Pick<PlanView, 'diff' | 'impact' | 'everyoneRoleId' | 'userNames'>; actorIsProposer: boolean },
 ): string | null {
   if (required.length === 0) return null;
   const { view, actorIsProposer } = input;
@@ -556,7 +587,7 @@ export function acknowledgementSentence(
   const phrases: string[] = [];
   let unclear = false;
   const link = diff.kind === 'page-policy' ? diff.linkShare : null;
-  const cut = diff.kind === 'page-policy' ? linkCut(diff, view.everyoneRoleId) : null;
+  const cut = diff.kind === 'page-policy' ? linkCut(diff, view) : null;
   // A link phrase speaks only of who comes in by the link, so it never stands in for what the other rows do.
   const others = diff.kind === 'page-policy' ? otherRows(diff) : null;
   if (has('scope-expands')) {
@@ -591,7 +622,7 @@ export function acknowledgementSentence(
     if (!actorIsProposer) phrases.push(m['access_plan.ack_proposer_loses_manage']());
     else if (!has('approver-loses-manage')) phrases.push(m['access_plan.ack_approver_loses_manage']());
   }
-  if (diff.kind === 'page-policy' && claimsRevoked(diff)) {
+  if (diff.kind === 'page-policy' && claimsRevoked(diff, view.userNames)) {
     if (cut?.kind === 'may-close') phrases.push(m['access_plan.ack_link_may_close']());
     else if (cut?.kind === 'lowered') phrases.push(m['access_plan.ack_link_lowered']({ level: linkLevelWord(cut.level) }));
   }

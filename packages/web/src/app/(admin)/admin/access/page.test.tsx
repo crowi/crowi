@@ -947,3 +947,11 @@ describe('AdminAccessPage', () => {
     });
   });
 });
+
+describe('AdminAccessPage and user pages', () => {
+  it('says that a user always manages their user page and below', async () => {
+    renderPage();
+    await rootRows();
+    expect(screen.getByText(m['edit.page_access.root_user_page_note']())).toBeInTheDocument();
+  });
+});

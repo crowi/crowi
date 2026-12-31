@@ -243,6 +243,22 @@ describe('fresh-install authority', () => {
     await db().collection('pages').deleteOne({ _id: restored.insertedId });
   });
 
+  it('names the Page and lets only the access repair start when one Page of a running wiki lost its policy pointer', async () => {
+    await bootAuthority();
+    const damaged = await db()
+      .collection('pages')
+      .insertOne({ path: '/damaged', status: 'published', redirectTo: null, grant: 1, effectiveAccessPolicyId: null });
+    const step = ALL_BOOT_STEPS.find((candidate) => candidate.name === 'cutoverState');
+    for (const ctx of [{ mode: 'server' }, { mode: 'cli' }, { mode: 'server', accessRepair: true }] as const) {
+      await expect(step?.run(crowi, ctx)).rejects.toMatchObject({
+        code: 'cutover-unmigrated-data',
+        detail: { ids: [damaged.insertedId.toHexString()], remedy: expect.stringContaining('crowi-admin access-repair') },
+      });
+    }
+    await expect(step?.run(crowi, { mode: 'cli', accessRepair: true })).resolves.toBeUndefined();
+    await db().collection('pages').deleteOne({ _id: damaged.insertedId });
+  });
+
   it('refuses to boot when pages point to policies and the activation row is gone', async () => {
     await bootAuthority();
     const owner = await makeUser(crowi);
@@ -271,7 +287,7 @@ describe('fresh-install authority', () => {
       (err: unknown) => err as { message: string; detail: { remedy: string } },
     );
     expect(error?.detail.remedy).toBe(
-      'This wiki was installed under the model authority, then legacy data was loaded into it. Stop every replica, load the legacy data into an empty database instead, start this release on it and apply the upgrade migrations. Deleting the authorizationactivationstates row is possible only when no page has ever been created on this wiki (trashed or deleted pages included); startup refuses it otherwise',
+      'These live pages (at most 20 are listed) have no access policy. If this wiki was already in use, their permission data was damaged: keep every replica stopped and repair each page with `crowi-admin access-repair` (repoint-page), or restore its effectiveAccessPolicyId from a backup when that command refuses it, then start again. If legacy data was loaded into this wiki after it was installed, load that data into an empty database instead, start this release on it and apply the upgrade migrations. Deleting the authorizationactivationstates row is possible only when no page has ever been created on this wiki (trashed or deleted pages included); startup refuses it otherwise',
     );
     expect(error?.message).not.toContain('delete the authorizationactivationstates row, then apply');
   });

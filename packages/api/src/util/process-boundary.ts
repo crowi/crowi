@@ -12,14 +12,16 @@ import { normalizeProcessFailureReason } from './process-failure-reason';
  */
 export type ShutdownCrowi = Pick<
   Crowi,
-  'authorizationInvalidation' | 'collabAttachment' | 'presenceAttachment' | 'notificationsAttachment' | 'feedDeliveryAttachment'
+  'userHomeRollout' | 'authorizationInvalidation' | 'collabAttachment' | 'presenceAttachment' | 'notificationsAttachment' | 'feedDeliveryAttachment'
 >;
 
 type AttachmentName = keyof ShutdownCrowi;
 
 /** Snapshot order for `createShutdownHandler`, which is also its attempt order. */
-// The invalidation runtime goes first: it stops delivering re-checks before the attachments it re-checks drain.
+// The user page rollout goes first, so that no further user is started. Then the invalidation runtime: it stops
+// delivering re-checks before the attachments it re-checks drain.
 const ATTACHMENT_ORDER: readonly AttachmentName[] = [
+  'userHomeRollout',
   'authorizationInvalidation',
   'collabAttachment',
   'presenceAttachment',

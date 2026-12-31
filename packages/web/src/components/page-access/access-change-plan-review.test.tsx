@@ -619,6 +619,17 @@ describe('AccessChangePlanReview guidance', () => {
   });
 
   it.each([
+    ['region-unusable', 'failed_region_unusable', 'next_region_unusable'],
+    ['region-busy', 'failed_region_busy', 'next_region_busy'],
+  ] as const)('says what stood in the way of a change refused as %s', async (operationCode, reason, next) => {
+    showing(failed('command-rejected', operationCode));
+    mount();
+    expect(await text(m[`access_plan.${reason}`]())).toBeTruthy();
+    expect(await text(m[`access_plan.${next}`]())).toBeTruthy();
+    expect(status().textContent).not.toContain(m['access_plan.next_command_rejected']());
+  });
+
+  it.each([
     ['approver-loses-manage', m['access_plan.next_approver_loses_manage']()],
     ['recovery-closed', m['access_plan.next_recovery_closed']()],
     [null, m['access_plan.failed_unknown']()],

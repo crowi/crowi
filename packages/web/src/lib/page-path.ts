@@ -34,6 +34,11 @@ export function isUserHomePath(path: string): boolean {
   return /^\/user\/[^/]+\/?$/.test(path);
 }
 
+/** The username whose user page range `path` lies in (`/user/<name>` or anything below it), or null. */
+export function userHomeNameOf(path: string): string | null {
+  return /^\/user\/([^/]+)(?:\/|$)/.exec(path)?.[1] ?? null;
+}
+
 /**
  * The parent portion of `pageDisplayName` — everything before the date
  * run / leaf. Pairs with `pageDisplayName` so that

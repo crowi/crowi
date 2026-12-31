@@ -648,7 +648,7 @@ export async function sendPageBatch(size: number, run: () => Promise<{ matchedCo
 export type SetPageAccessTransitionsBatchResult =
   | { kind: 'done'; placed: number }
   /** Another operation or a history move holds a member: every member before it is marked, none after it. */
-  | { kind: 'busy' }
+  | { kind: 'busy'; pageId: Types.ObjectId }
   | { kind: 'malformed'; pageId: Types.ObjectId }
   | { kind: 'source-mismatch-exhausted'; pageId: Types.ObjectId }
   /** The write failed twice: what landed is left for a resume to read. */
@@ -685,14 +685,14 @@ export async function setPageAccessTransitionsBatch(
       const held = evidence.accessPolicyTransition;
       if (held) {
         if (!isInstalledMarker(evidence, held, member)) {
-          stopped = { kind: 'busy' };
+          stopped = { kind: 'busy', pageId };
           break;
         }
         if (sent.delete(String(pageId))) placed += 1;
         continue;
       }
       if (evidence.historyTransition != null) {
-        stopped = { kind: 'busy' };
+        stopped = { kind: 'busy', pageId };
         break;
       }
       if (evidence.redirectTo !== null) continue;

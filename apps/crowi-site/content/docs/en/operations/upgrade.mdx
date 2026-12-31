@@ -158,7 +158,7 @@ Page permission protection comes in three stages, each switched on by its own mi
 
   If the build or the plugin set does not meet a prerequisite, a server on an empty database starts under the legacy authority instead and logs the warning `fresh install starts under the legacy authority: a prerequisite does not hold` with the name of the prerequisite. That start records nothing, so once the prerequisite holds, the next start on a database that is still empty begins under `model`. If the installer has already run by then, or when you applied a stage migration with the CLI before the first server start, switch over with the procedure in this section.
 
-  A wiki installed this way must not be loaded with legacy data afterwards. When a server or the CLI finds a live page without a page access policy on such a database (a v1 or legacy dump restored after the first start), it refuses to start with `cutover-unmigrated-data`. Stop every replica, load the legacy data into an empty database instead, start this release on it, then apply the migrations in this section. Deleting the single document of the `authorizationactivationstates` collection is possible only when no page has ever been created on that wiki (trashed or deleted pages included); startup refuses it otherwise.
+  A wiki installed this way must not be loaded with legacy data afterwards. When a server, or any CLI command other than `crowi-admin access-repair`, finds a live page without a page access policy on such a database (a v1 or legacy dump restored after the first start), it refuses to start with `cutover-unmigrated-data`. (A page whose permission pointer was damaged on a wiki already in use gives the same error; repair it as described in [Repairing what the recovery listing reports](#repairing-what-the-recovery-listing-reports).) Stop every replica, load the legacy data into an empty database instead, start this release on it, then apply the migrations in this section. Deleting the single document of the `authorizationactivationstates` collection is possible only when no page has ever been created on that wiki (trashed or deleted pages included); startup refuses it otherwise.
 
   Running `authorization-backfill` from the CLI on an empty database creates the activation row and pins that database to the legacy authority (later starts do not begin under `model`).
 </Callout>
@@ -243,7 +243,7 @@ Release them only during a maintenance stop:
 
 ### Preparing user pages
 
-Activating an account and preparing that user's page (`/user/<username>`) are handled separately. An account becomes active, and its user can sign in, even when the user page could not be prepared yet. The state of the user page is shown in the user list of the admin screens, and a pending or failed one can be run again with "Retry user page".
+Activating an account and preparing that user's page (`/user/<username>`) are handled separately. An account becomes active, and its user can sign in, even when the user page could not be prepared yet. The state of the user page is shown in the user list of the admin screens, the server retries a pending one by itself, and a pending or failed one can be run again with "Retry user page".
 
 When a page already holds the user page's path and that user cannot read it, or it is a redirect, preparation stops with `HOME_PATH_OCCUPIED`. Fix the permissions or the path of the existing page, then retry. An existing page is never renamed automatically.
 
@@ -263,19 +263,23 @@ A repair never reads page content as an administrator. It repairs policies, page
 | `close-unproven-operation` | An operation whose outcome cannot be judged | Ends it as "earlier outcome unknown, never runs again". It invents neither a success nor a failure |
 | `reconcile-relations` | A user's membership and link-claim relation rows | Rebuilds the relation rows from the user's canonical state |
 
+On a wiki newly installed with 2.0 or later, a page without an access policy makes the server refuse to start with `cutover-unmigrated-data`, naming up to 20 of the pages in the error's `ids`. `crowi-admin access-repair` still starts in that state, so repair each of those pages with `repoint-page` and then start the server. On a wiki upgraded from an earlier version the server starts, and the pages appear in the recovery listing.
+
+When a page without an access policy, or pointing at one that does not exist, still has permissions of its own, or its earlier visibility was restricted, `repoint-page` refuses it with `REPAIR_EVIDENCE_UNPROVEN`: connecting it to the permissions above it could reveal what was private. Set that page's `effectiveAccessPolicyId` back to the value the same page has in a backup.
+
 #### Procedure
 
 1. Take a [backup](./backup).
 2. Stop every api replica, worker, other CLI writer and the orchestrator's automatic restarts.
 3. Confirm that no request to the database or the search engine is still in flight.
-4. Use a single CLI process of the same build, configuration and plugin set as the replicas, and inspect the target:
+4. Use a single CLI process of the same build, configuration and plugin set as the replicas, and inspect the target. `<adminUserId>` is the id of an active administrator; while the server is stopped, find it with `mongosh crowi --eval 'db.users.find({ admin: true, status: 2 }, { username: 1 })'` (`crowi` is the database name):
 
    ```bash
    echo '{ "command": { "kind": "repoint-page", "pageId": "<pageId>", "targetPolicyId": "<policyId>" } }' > repair.json
    crowi-admin access-repair preview --request-file repair.json --actor-user-id <adminUserId>
    ```
 
-   `preview` writes nothing. When it says `executable: false`, `code` is the reason. When `repoint-page` or `adopt-marker` answers `REPAIR_PREVIEW_STALE` together with `expected.canonicalTargetPolicyId`, the policy you named is not the page's correct ancestor now; preview again with that id as `targetPolicyId`.
+   `preview` writes nothing. When it says `executable: false`, `code` is the reason. When `repoint-page` or `adopt-marker` answers `REPAIR_PREVIEW_STALE` together with `expected.canonicalTargetPolicyId`, the policy you named is not the page's correct ancestor now; preview again with that id as `targetPolicyId`. When you do not know the policy's id, put the page's own id there for the first preview and it answers this way.
 
 5. Write a request file with the `command`, `expected` and `confirmationDigest` the preview returned plus `"confirm": true`, and apply it with the stop confirmations. When `add-manager` returned `bindingConfirmationDigest` and `confirmationReason`, add them together with `"confirmDestructive": true`.
 
@@ -314,7 +318,7 @@ Not every repair finishes within one restart. When the target operation's notifi
 
 #### What to do for each row
 
-- `dangling-pointer`: `repoint-page`.
+- `dangling-pointer`: `repoint-page`. A row shown with `policyId: -` is a page that holds no policy pointer. A page whose legacy visibility was not public, or that still has permissions of its own, is shown with `REPAIR_EVIDENCE_UNPROVEN` and cannot be repointed (that would show content that was private); restore its pointer from a backup.
 - `head-without-rows` and `manager-less`: `add-manager`. When a snapshot with rows is broken (`SNAPSHOT_REPAIR_REQUIRED` in `healthIssues`), restore it from a backup first.
 - `stale-marker`: `adopt-marker` for a marker whose operation is missing, unknown or does not match; `repair-marker` for a marker of an ended operation; `resume-operation` for a marker of an operation waiting for recovery. A repair's own marker is continued with that repair's `resume`.
 - `expired-operation` and `recovery-required-operation`: `resume-operation`, or `close-unproven-operation` when the outcome cannot be judged. An operation whose markers were partly taken over with `adopt-marker` cannot be resumed; settle its remaining markers, then end it with `close-unproven-operation`.
@@ -323,6 +327,8 @@ Not every repair finishes within one restart. When the target operation's notifi
 - `held-search-work`: `crowi-admin rebuild search-work --repair` as described in "The search work queue" above. Time alone never releases it.
 - `pointer-gate`: `resume-operation` for the operation holding the gate, or `repair-marker` when that operation has ended.
 - `malformed-marker-evidence`: the page's permission values cannot be read. Restore them from a backup, then check the listing again.
+
+If a permission change keeps failing because a page cannot be verified and the listing shows no such page, a stopped page move may have left its marker behind. Stop every replica and run `crowi-admin page-history repair --transitions`.
 
 Nothing in the application proves that everything is stopped. A replica left running, or database tooling run at the same time, can still write to the same target; that window is avoided by following the procedure.
 

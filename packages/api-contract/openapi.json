@@ -11277,7 +11277,10 @@
                           "pattern": "^[0-9a-f]{24}$"
                         },
                         "policyId": {
-                          "type": "string",
+                          "type": [
+                            "string",
+                            "null"
+                          ],
                           "pattern": "^[0-9a-f]{24}$"
                         },
                         "repairOwner": {
@@ -188164,7 +188167,10 @@
                                     "pattern": "^[0-9a-f]{24}$"
                                   },
                                   "policyId": {
-                                    "type": "string",
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ],
                                     "pattern": "^[0-9a-f]{24}$"
                                   },
                                   "repairOwner": {

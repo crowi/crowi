@@ -11,7 +11,7 @@ import {
   renewLease,
 } from 'src/models/authorization-operation';
 import { objectIdHex } from 'src/models/page-access-canonical';
-import { readCurrentPolicy } from 'src/models/page-access-policy';
+import { hasPolicyOfPage, readCurrentPolicy } from 'src/models/page-access-policy';
 import { STATUS_DELETED } from 'src/models/page-visibility';
 import { acquirePageWriteSite, PageWriteBoundaryError } from 'src/models/page-write-site';
 import {
@@ -43,6 +43,7 @@ import {
   sourceDigestInputsOf,
 } from './page-transition';
 import { beginPointerOperation, buildRecoveryPointerIntent, readPointerOperationFinal, reconcilePointerOperation } from './pointer-operation';
+import { isLegacyPublicGrant } from './policy-bindings';
 import { findRevisionOwnerRef } from './revision-reachability';
 
 /**
@@ -70,7 +71,7 @@ async function pageWrite<T>(run: () => Promise<T>): Promise<T> {
 // ---------------------------------------------------------------------------------------------
 
 /** The fields a repair reads off a Page row: the authorization inputs, the content pointers and the receipts. Never a body. */
-const METADATA_PROJECTION = {
+export const RECOVERY_METADATA_PROJECTION = {
   _id: 1,
   path: 1,
   status: 1,
@@ -119,9 +120,13 @@ const isWellFormedMarker = (raw: unknown): raw is PageAccessTransition => {
  */
 export async function readRecoveryPageMetadata(crowi: Crowi, pageId: Types.ObjectId): Promise<RecoveryPageMetadata> {
   const row = (await guarded('page', () =>
-    crowi.model('Page').collection.findOne({ _id: pageId }, { projection: METADATA_PROJECTION, readPreference: 'primary' }),
+    crowi.model('Page').collection.findOne({ _id: pageId }, { projection: RECOVERY_METADATA_PROJECTION, readPreference: 'primary' }),
   )) as Record<string, unknown> | null;
-  if (!row) return { kind: 'missing' };
+  return row ? judgeRecoveryPageRow(row) : { kind: 'missing' };
+}
+
+/** {@link readRecoveryPageMetadata} for a row already read with {@link RECOVERY_METADATA_PROJECTION}. */
+export function judgeRecoveryPageRow(row: Record<string, unknown>): Exclude<RecoveryPageMetadata, { kind: 'missing' }> {
   const rawMarker = row.accessPolicyTransition;
   const markerOperationId = isRecord(rawMarker) && isObjectId(rawMarker.operationId) ? (rawMarker.operationId as Types.ObjectId) : null;
   const hasMarker = rawMarker !== undefined && rawMarker !== null;
@@ -192,6 +197,18 @@ export async function readPointerHealth(crowi: Crowi, evidence: PageVersionEvide
   }
   if (canonical.anchor.policy._id.equals(pointer)) return { kind: 'healthy' };
   return (await readCurrentPolicy(crowi, pointer)) ? { kind: 'broken', reason: 'unreachable' } : { kind: 'broken', reason: 'policy-missing' };
+}
+
+/**
+ * Whether a Page whose pointer is missing, or names no policy, may have been narrower than the anchor above it: it has
+ * a policy of its own, or it never had a pointer and its legacy grant restricts it. Nothing says which policy it
+ * followed before the damage, so re-pointing it could publish what was private.
+ */
+export async function mayHaveBeenNarrower(
+  crowi: Crowi,
+  page: { pageId: Types.ObjectId; effectiveAccessPolicyId: Types.ObjectId | null; grant: unknown },
+): Promise<boolean> {
+  return (!page.effectiveAccessPolicyId && !isLegacyPublicGrant(page.grant)) || (await hasPolicyOfPage(crowi, page.pageId));
 }
 
 export type CanonicalTarget = { kind: 'ok'; policyId: Types.ObjectId; headRevision: string; epoch: number } | { kind: 'unavailable' };

@@ -94,7 +94,7 @@ describe('access restore-plan', () => {
     fetchMock.mockResolvedValueOnce(jsonResponse(201, plan()));
     await run(['access', 'restore-plan', OP, ...flags]);
     expect(urls()).toEqual(['https://wiki.example.com/api/access-change-plans/restore-policy']);
-    expect(err()).toMatch(/Idempotency-Key: [A-Za-z0-9_-]{22}\n/);
+    expect(err()).toMatch(/Idempotency-Key: [0-9a-f]{32}\n/);
     expect(err()).not.toContain('Target-Page');
     expect(stderr.mock.invocationCallOrder[0]).toBeLessThan(fetchMock.mock.invocationCallOrder[0]);
     expect(sentBody(0)).toEqual({ operationId: OP });

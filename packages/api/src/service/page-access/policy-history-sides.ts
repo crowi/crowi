@@ -3,10 +3,12 @@ import type { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { nullOrValue, type PageAccessTransition } from 'src/models/access-components';
 import { SnapshotIntegrityError } from 'src/models/authorization-model-support';
-import { type LowercaseObjectIdHex, objectIdHex } from 'src/models/page-access-canonical';
+import { FOLLOWS_DEFAULT_KEY, type LowercaseObjectIdHex, objectIdHex } from 'src/models/page-access-canonical';
 import { readVerifiedSnapshotGrants } from 'src/models/page-access-grant';
 import { readCurrentPolicy } from 'src/models/page-access-policy';
+import { readSnapshotManifest } from 'src/models/page-access-snapshot-manifest';
 import type { PageAccessHistorySide, StoredPageHistoryPayloadByKind } from 'src/models/page-history-event';
+import { composeStored } from './default-overlay';
 import type { PageTransitionFinal } from './page-transition';
 
 /** One side of an `access_policy_changed` entry: an exact policy snapshot, and whether it is the anchor's own policy. */
@@ -26,6 +28,12 @@ type AccessPolicyChangedPayload = StoredPageHistoryPayloadByKind['access_policy_
 async function readSide(crowi: Crowi, ref: PolicyHistorySideRef): Promise<PageAccessHistorySide | null> {
   if (!ref.policyId || !ref.policyRevision) return null;
   const bindings = [...(await readVerifiedSnapshotGrants(crowi, { policyId: ref.policyId, policyRevision: ref.policyRevision }))];
+  // A marked revision stores only its owner: what it decided is the default composed with them when this entry is written.
+  const manifest = await readSnapshotManifest(crowi, { policyId: ref.policyId, policyRevision: ref.policyRevision });
+  if (manifest?.principalSummary.includes(FOLLOWS_DEFAULT_KEY)) {
+    const composed = await composeStored(crowi, { headPrincipals: manifest.principalSummary }, bindings);
+    return { source: 'root', bindings: [...composed] };
+  }
   if (ref.own) return { source: 'own', bindings };
   const head = await readCurrentPolicy(crowi, ref.policyId);
   if (!head) return null;
