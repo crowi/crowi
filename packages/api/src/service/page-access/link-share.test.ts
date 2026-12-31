@@ -355,7 +355,13 @@ describe('retirement when a Page follows another policy', () => {
     await runMaintenanceRecoveryRepair(
       crowi,
       { actorId: admin._id, idempotencyKey: nextKey(), dispatcher: acceptingDispatcher() },
-      { command, expected: preview.expected, confirmationDigest: preview.confirmationDigest, confirm: true },
+      {
+        command,
+        expected: preview.expected,
+        confirmationDigest: preview.confirmationDigest,
+        confirm: true,
+        ...(preview.code === 'REPAIR_ACCESS_MAY_WIDEN' ? { acknowledgeWiden: true as const } : {}),
+      },
       capability,
     );
 
@@ -425,7 +431,13 @@ describe('retirement when a Page follows another policy', () => {
         return runMaintenanceRecoveryRepair(
           crowi,
           { actorId: admin._id, idempotencyKey: key, dispatcher: acceptingDispatcher() },
-          { command, expected: preview.expected, confirmationDigest: preview.confirmationDigest, confirm: true },
+          {
+            command,
+            expected: preview.expected,
+            confirmationDigest: preview.confirmationDigest,
+            confirm: true,
+            ...(preview.code === 'REPAIR_ACCESS_MAY_WIDEN' ? { acknowledgeWiden: true as const } : {}),
+          },
           capability,
         );
       };
@@ -472,7 +484,13 @@ describe('retirement when a Page follows another policy', () => {
         return runMaintenanceRecoveryRepair(
           crowi,
           { actorId: admin._id, idempotencyKey, dispatcher: acceptingDispatcher() },
-          { command, expected: preview.expected, confirmationDigest: preview.confirmationDigest, confirm: true },
+          {
+            command,
+            expected: preview.expected,
+            confirmationDigest: preview.confirmationDigest,
+            confirm: true,
+            ...(preview.code === 'REPAIR_ACCESS_MAY_WIDEN' ? { acknowledgeWiden: true as const } : {}),
+          },
           capability,
         );
       };

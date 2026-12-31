@@ -143,6 +143,32 @@ describe('D-2のCLI union/HTTP status/client型、未知field/mode/IDを拒否',
     );
   });
 
+  it('keeps acknowledgeWiden to the two repairs that choose a target', () => {
+    const base = { confirmationDigest: DIGEST, confirm: true as const, acknowledgeWiden: true as const };
+    const expected = { pageGeneration: 1, targetRevision: ID, targetEpoch: 1, access: 'may-widen' };
+    assert.ok(RecoveryRepairRequestSchema.safeParse({ ...base, command: { kind: 'repoint-page', pageId: ID, targetPolicyId: ID }, expected }).success);
+    assert.ok(
+      RecoveryRepairRequestSchema.safeParse({
+        ...base,
+        command: { kind: 'adopt-marker', pageId: ID, operationId: ID, targetPolicyId: ID },
+        expected: { ...expected, operationId: ID },
+      }).success,
+    );
+    for (const [command, other] of [
+      [{ kind: 'resume-operation', operationId: ID }, { operationId: ID }],
+      [
+        { kind: 'repair-marker', pageId: ID, operationId: ID },
+        { pageGeneration: 1, operationId: ID },
+      ],
+      [
+        { kind: 'add-manager', policyId: ID, principalType: 'user', principalId: ID },
+        { policyRevision: null, policyEpoch: 1 },
+      ],
+    ] as const) {
+      assert.equal(RecoveryRepairRequestSchema.safeParse({ ...base, command, expected: other }).success, false, command.kind);
+    }
+  });
+
   it('declares only the status read and the obligation retry over HTTP, with a strict empty body', () => {
     const recovery = Object.values(adminAccessRoutes).filter((route) => route.path.startsWith('/admin/access/recovery/operations'));
     assert.deepEqual(recovery.map((route) => `${route.method} ${route.path}`).sort(), [

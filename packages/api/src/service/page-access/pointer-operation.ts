@@ -45,6 +45,7 @@ import {
   ROOT_PAGE_FOLLOWS_DEFAULT,
   readVerifiedBindings,
   resolveNearestAnchor,
+  resolveRepairTarget,
   type StructuralTarget,
   scanRegion,
 } from './anchor-resolver';
@@ -116,6 +117,7 @@ import {
 import {
   accessPolicyChangedEvent,
   accessPolicyFollowedEvent,
+  ownTargetHistory,
   createPolicySideReader,
   type PolicyRevisions,
   type PolicySideReader,
@@ -1516,7 +1518,14 @@ async function releaseCoreMember(
     return judgeContendedRelease(crowi, { pageId: page.pageId, operationId, marker: page.marker, kind: 'pointer', final });
   }
   const event = change
-    ? await accessPolicyFollowedEvent(input.sides, { operationId: operationHex, ...coreFollowCause(intent), revisions: coreRevisions(intent), change })
+    ? await accessPolicyFollowedEvent(input.sides, {
+        operationId: operationHex,
+        ...coreFollowCause(intent),
+        change,
+        ...(intent.recovery
+          ? await ownTargetHistory(crowi, { pageId: page.pageId, change, revisions: coreRevisions(intent) })
+          : { revisions: coreRevisions(intent) }),
+      })
     : null;
   return releaseMarkerWithHistory(crowi, {
     pageId: page.pageId,
@@ -1947,16 +1956,16 @@ async function recoveryRequestHolds(exec: Execution): Promise<boolean> {
 }
 
 /**
- * The target a recovery pointer re-points to is still the canonical one: the nearest anchor above the Page (the
- * Page's own broken pointer ignored) is exactly the fixed target at the fixed head, and the head verifies.
+ * The target a recovery pointer re-points to can still be chosen: the Page's own policy, or else the nearest anchor
+ * above the Page (its own broken pointer ignored), is exactly the fixed target at the fixed head, and the head verifies.
  */
 async function recoveryTargetHolds(exec: Execution): Promise<'ok' | 'moved' | 'unavailable'> {
   const { handle } = exec;
   const intent = exec.intent;
   if (intent.extension) return 'unavailable';
-  const resolved = await resolveNearestAnchor(handle.crowi, intent.anchorPath, { ignoreAnchorPageIds: [objectIdHex(intent.anchorPageId)] });
+  const resolved = await resolveRepairTarget(handle.crowi, { pageId: intent.anchorPageId, path: intent.anchorPath, policyId: intent.targetPolicyId });
   if (resolved.kind !== 'ok') return 'unavailable';
-  if (!resolved.anchor.policy._id.equals(intent.targetPolicyId) || resolved.anchor.policy.headRevision !== intent.targetHeadRevision) return 'moved';
+  if (!resolved.policy._id.equals(intent.targetPolicyId) || resolved.policy.headRevision !== intent.targetHeadRevision) return 'moved';
   return 'ok';
 }
 
