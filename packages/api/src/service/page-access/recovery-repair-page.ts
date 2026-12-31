@@ -624,6 +624,7 @@ export function buildAdoptionMarker(input: {
 }
 
 /** The sealed source an adopting repair seals: the Page's own state now, at the observed generation G. */
+// Accepted limit: the pointer sealed here may be half-written, and a second adoption would trust it if this repair stopped before its pointer write and lost its row too (two lost operation rows).
 export const adoptionSourceOf = (evidence: PageVersionEvidence, generation: number): PageTransitionSourceDigestInputs => ({
   ...sourceDigestInputsOf(evidence),
   sourceGeneration: generation,

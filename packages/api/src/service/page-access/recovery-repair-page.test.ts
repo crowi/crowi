@@ -637,6 +637,9 @@ describe('recovery page repair', () => {
           await setPointer(pageId, leaving ? above._id : ownHead._id);
           const expected = leaving ? { own: 'kept', inherited: 'may-widen' } : { own: 'may-widen', inherited: 'kept' };
           expect({ row, direction, access: await accessOf(adoptOf(pageId, operationId, above._id)) }).toEqual({ row, direction, access: expected });
+          // Whichever target is the wider one is refused until it is acknowledged.
+          const wider = leaving ? above._id : ownHead._id;
+          expect(await applyUnacknowledged(adoptOf(pageId, operationId, wider))).toEqual({ kind: 'refused', code: 'REPAIR_ACCESS_MAY_WIDEN' });
         }
       }
     });
