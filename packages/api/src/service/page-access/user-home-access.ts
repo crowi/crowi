@@ -247,7 +247,9 @@ async function codeOfMarker(crowi: Crowi, operationId: unknown): Promise<'gate-b
   return holder?.state === 'pending' && !isHeldForPerson(holder) ? 'gate-busy' : 'unusable';
 }
 
-async function codeOfHistoryTransition(crowi: Crowi, operationId: string): Promise<'gate-busy' | 'unusable'> {
+async function codeOfHistoryTransition(crowi: Crowi, operationId: unknown): Promise<'gate-busy' | 'unusable'> {
+  // The row is only known to hold an object here: casting anything else throws, with the gate still held.
+  if (typeof operationId !== 'string' || !operationId) return 'unusable';
   const operation = await guarded('page', () =>
     crowi.model('PageHistoryOperation').findOne({ operationId }).select('result').read('primary').lean<{ result?: unknown } | null>().exec(),
   );

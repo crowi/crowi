@@ -217,6 +217,22 @@ describe('page policy commands (P)', () => {
       expect(await attempt(change, anchor)).toMatchObject({ outcome: 'applied' });
     });
 
+    it.each([
+      { broken: 'is not a string', historyTransition: { operationId: {}, kind: 'rename' } },
+      { broken: 'is missing', historyTransition: { kind: 'rename' } },
+    ])('AC-34: install over a history move whose id $broken fails as unusable and frees the gate', async ({ historyTransition }) => {
+      const { anchor, child } = await regionFor('install', '/ac34-history');
+      await collectionOf('pagehistoryoperations' as never).insertOne({ operationId: 'unrelated', command: 'pages.rename', result: null });
+      await pages().updateOne({ _id: child }, { $set: { historyTransition } });
+      try {
+        expect(await attempt('install', anchor)).toEqual(failed('region-unusable'));
+        expect(await markedPages()).toBe(0);
+        await expectSomeoneElseCanChange();
+      } finally {
+        await collectionOf('pagehistoryoperations' as never).deleteMany({ operationId: 'unrelated' });
+      }
+    });
+
     it('AC-34: a cause that appears under the gate takes the markers already placed off again', async () => {
       const { anchor, child } = await regionFor('install', '/ac34-late');
       const spy = damageOnceUnderGate(() => damageRegionPage(crowi, child, 'a page without a pointer'));

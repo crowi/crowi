@@ -208,6 +208,7 @@ describe('existing user pages are brought up to "the owner always manages"', () 
     await collectionOf('pagehistoryevents' as never).deleteMany({});
     await collectionOf('pointeroperationgates' as never).deleteMany({});
     await collectionOf('pagesearchworks' as never).deleteMany({});
+    await collectionOf('pagehistoryoperations' as never).deleteMany({ operationId: { $in: ['running', 'unrelated'] } });
     await resetNonRootPolicies();
   });
 
@@ -557,6 +558,8 @@ describe('existing user pages are brought up to "the owner always manages"', () 
   /** Ways a Page of a user's range can be one no install is able to mark. */
   const BLOCKERS = {
     'a history move nobody finishes': { code: 'unusable', damage: { historyTransition: { operationId: 'gone', kind: 'rename' } } },
+    'a history move whose id is not a string': { code: 'unusable', damage: { historyTransition: { operationId: {}, kind: 'rename' } } },
+    'a history move without an id': { code: 'unusable', damage: { historyTransition: { kind: 'rename' } } },
     'a marker whose operation is gone': { code: 'unusable', damage: {} },
     'no pointer': { code: 'unusable', damage: { effectiveAccessPolicyId: null } },
     'a row that cannot be read': { code: 'unusable', damage: { accessGeneration: 'broken' } },
@@ -570,6 +573,10 @@ describe('existing user pages are brought up to "the owner always manages"', () 
       expect(set.kind).toBe('set');
     } else {
       await pages().updateOne({ _id: pageId }, { $set: BLOCKERS[blocker].damage as never });
+    }
+    // A running move of some other Page, which a row without an id must not be taken to mean.
+    if (blocker === 'a history move without an id') {
+      await collectionOf('pagehistoryoperations' as never).insertOne({ operationId: 'unrelated', command: 'pages.rename', result: null });
     }
     if (blocker === 'a history move still running') {
       await collectionOf('pagehistoryoperations' as never).insertOne({ operationId: 'running', command: 'pages.rename', result: null });
