@@ -216,13 +216,20 @@ export async function readUserRowPrimary(crowi: Crowi, userId: Types.ObjectId): 
  */
 export async function capturePolicyReferences(
   crowi: Crowi,
-  input: { policyId: Types.ObjectId; after: Types.ObjectId | null; limit: number; budget: CaptureBudget },
+  input: { policyId: Types.ObjectId | readonly Types.ObjectId[]; after: Types.ObjectId | null; limit: number; budget: CaptureBudget },
 ): Promise<CapturePage<CapturedPage>> {
   return keysetCapture({
     budget: input.budget,
     limit: input.limit,
     after: input.after,
-    fetch: (after, size) => findPages(crowi, input.budget, { effectiveAccessPolicyId: input.policyId, ...afterFilter(after) }, PAGE_PROJECTION, size),
+    fetch: (after, size) =>
+      findPages(
+        crowi,
+        input.budget,
+        { effectiveAccessPolicyId: Array.isArray(input.policyId) ? { $in: input.policyId } : input.policyId, ...afterFilter(after) },
+        PAGE_PROJECTION,
+        size,
+      ),
     idOf: (row) => row._id as Types.ObjectId,
     process: (rows) => rows.map(toCapturedPage),
   });

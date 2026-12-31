@@ -15,7 +15,8 @@ import { AuthorizationModelError, AuthorizationModelOperationalError, isRecord }
 import { readAuthorizationOperationByIdentity, readAuthorizationOperationPrimary } from 'src/models/authorization-operation';
 import { readImportInstallationId } from 'src/models/config';
 import { USER_HOME_PAGE_PATH } from 'src/models/page';
-import { isLowercaseObjectIdHex, objectIdHex } from 'src/models/page-access-canonical';
+import { canonicalizeBindings, isLowercaseObjectIdHex, objectIdHex } from 'src/models/page-access-canonical';
+import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
 import { readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
 import { readOccupiedImportManifestIds, readSnapshotManifest } from 'src/models/page-access-snapshot-manifest';
 import { chunked } from 'src/models/page-list-read-filter';
@@ -37,7 +38,7 @@ import { ImportPlanError } from 'src/service/import/plan-file';
 import type { TargetFacts, TargetId, TargetPolicyHead } from 'src/service/import/plan-types';
 import { getActivationSnapshot } from 'src/service/page-access/activation-snapshot';
 import { anchorCandidatePaths, isWithinSegment } from 'src/service/page-access/anchor-resolver';
-import { inspectCutoverPending, inspectImportResumePending, verifiedHeadDigest } from 'src/service/page-access/cutover-reconcile';
+import { inspectCutoverPending, inspectImportResumePending } from 'src/service/page-access/cutover-reconcile';
 import { getCutoverSnapshot } from 'src/service/page-access/cutover-state';
 import { ImportInstallationIdError } from 'src/util/import-installation-id';
 import { decodeLinkPath, getLinkDetectorSettings } from 'src/util/link-detector';
@@ -155,10 +156,13 @@ async function readInstallationIdentity(crowi: Crowi): Promise<string> {
   return jsonDigest(['crowi.import.installation.v1', installationId]);
 }
 
-/** The head of one policy, refused under `reason` when it has no revision or its digest does not verify. */
+/**
+ * The head of one policy, refused under `reason` when it has no revision or its digest does not verify. The digest is of
+ * what the snapshot stores, as a creation's parent scope records it, also under a user page that follows the default.
+ */
 async function verifiedTargetHead(crowi: Crowi, head: NonNullable<Awaited<ReturnType<typeof readPolicyByScope>>>, reason: string): Promise<TargetPolicyHead> {
-  const digest = await verifiedHeadDigest(crowi, head);
-  if (head.headRevision === null || digest === null) throw notReady(reason);
+  if (head.headRevision === null || !Number.isSafeInteger(head.authorizationEpoch) || head.authorizationEpoch < 1) throw notReady(reason);
+  const { digest } = canonicalizeBindings(await readCurrentPolicyGrants(crowi, head));
   return { policyId: objectIdHex(head._id), headRevision: head.headRevision, epoch: head.authorizationEpoch, digest };
 }
 

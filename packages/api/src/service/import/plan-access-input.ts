@@ -223,7 +223,13 @@ export async function readAccessFacts(
     for await (const page of reader.scanAccessScopePages(policyId)) {
       signal?.throwIfAborted();
       budget.hold(page.pageId, page.path);
-      pages.push({ pageId: page.pageId, path: page.path, status: page.status, creatorId: page.creatorId });
+      pages.push({
+        pageId: page.pageId,
+        path: page.path,
+        status: page.status,
+        creatorId: page.creatorId,
+        ...(page.homeOwnerId ? { homeOwnerId: page.homeOwnerId } : {}),
+      });
     }
     existingScopes.push({
       policy: {

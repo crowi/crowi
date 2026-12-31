@@ -16,4 +16,9 @@ describe('newIdempotencyKey', () => {
     expect(b).toMatch(IDEMPOTENCY_KEY_PATTERN);
     expect(a).not.toBe(b);
   });
+
+  it('never starts with "-", which a command line reads as an option when the key is passed back', () => {
+    const keys = Array.from({ length: 2_000 }, () => newIdempotencyKey());
+    expect(keys.filter((key) => key.startsWith('-'))).toEqual([]);
+  });
 });

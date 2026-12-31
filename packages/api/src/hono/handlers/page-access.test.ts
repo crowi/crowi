@@ -9,6 +9,7 @@ import { ensureAccessPolicyBootstrap } from 'src/service/page-access/access-poli
 import * as anchorOps from 'src/service/page-access/anchor-ops';
 import * as anchorResolver from 'src/service/page-access/anchor-resolver';
 import * as operationsModule from 'src/service/page-access/authorization-operations';
+import { ensureUserHomeAccess } from 'src/service/page-access/user-home-access';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import * as authorizationRead from 'src/service/page-authorization-read';
 import {
@@ -1899,6 +1900,73 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
         expect([res.status, res.body.error?.code]).toEqual([409, 'POLICY_REVISION_STALE']);
         spy.mockRestore();
       }
+    });
+  });
+
+  describe('a user page following the default', () => {
+    /** The user page of `owner`, given their access, on the root every case starts from. */
+    async function userPage(owner: Actor) {
+      const { username } = await userNameOf(owner._id);
+      const home = await pageUnder(root, { path: `/user/${username}`, creator: owner._id });
+      expect(await ensureUserHomeAccess(crowi, username)).toEqual({ state: 'done' });
+      return home;
+    }
+    const bindingsOf = (res: Call) => res.body.bindings as { principalType: string; principalId: string; level: string }[];
+    const ownerManage = (owner: Actor) => ({ principalType: 'user', principalId: hexOf(owner._id), level: 'manage' });
+
+    afterEach(async () => {
+      await pages().deleteMany({ path: /^\/user\// });
+    });
+
+    it('answers the policy, the summary and the check as inherited from the root, with the composed bindings and the root identity', async () => {
+      const owner = await makeActor('home');
+      const home = await userPage(owner);
+
+      const read = await policy(owner, home);
+      expect(read.body).toMatchObject({ policyState: 'inherited', policyId: hexOf(root._id), headRevision: root.headRevision, expectedRevision: null });
+      expect(bindingsOf(read)).toContainEqual(ownerManage(owner));
+      expect((await summary(owner, home)).body).toMatchObject({ policyState: 'inherited', inheritedFrom: { kind: 'root', path: null } });
+      expect((await call(owner, 'GET', `/pages/${String(home)}/access/check`)).body).toMatchObject({
+        policyState: 'inherited',
+        inheritedFrom: { kind: 'root', path: null },
+      });
+    });
+
+    it('keeps the owner at manage when a write leaves them out, and shows the composed landing of following the default', async () => {
+      const owner = await makeActor('keep');
+      const other = await makeActor('keep');
+      const home = await userPage(owner);
+
+      const written = await put(owner, home, {
+        expectedRevision: null,
+        expectedInheritedSource: sourceOf(root),
+        bindings: [binding('user', other._id, 'manage'), binding('user', owner._id, 'read')],
+      });
+      expect([written.status, written.body.outcome]).toEqual([200, 'applied']);
+      const explicit = await policy(owner, home);
+      expect(bindingsOf(explicit)).toContainEqual(ownerManage(owner));
+      const landing = explicit.body.inheritedPolicy as { policyId: string; inheritedFrom: unknown; bindings: unknown[] };
+      expect(landing).toMatchObject({ policyId: hexOf(root._id), inheritedFrom: { kind: 'root', path: null } });
+      expect(landing.bindings).toContainEqual(ownerManage(owner));
+    });
+
+    it('lets someone else edit under a suspended owner, who stays at manage whether left out or set to none', async () => {
+      const owner = await makeActor('gone');
+      const other = await makeActor('gone');
+      const home = await userPage(owner);
+      await suspend(owner._id);
+      const mine = binding('user', other._id, 'manage');
+
+      const omitted = await put(other, home, { expectedRevision: null, expectedInheritedSource: sourceOf(root), bindings: [mine] });
+      expect([omitted.status, omitted.body.outcome]).toEqual([200, 'applied']);
+      expect(bindingsOf(await policy(other, home))).toContainEqual(ownerManage(owner));
+
+      const lowered = await put(other, home, {
+        expectedRevision: await ownRevision(home),
+        bindings: [mine, binding('user', owner._id, 'none'), binding('user', (await makeActor('gone'))._id, 'read')],
+      });
+      expect([lowered.status, lowered.body.outcome]).toEqual([200, 'applied']);
+      expect(bindingsOf(await policy(other, home))).toContainEqual(ownerManage(owner));
     });
   });
 });

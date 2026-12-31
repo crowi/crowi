@@ -11,8 +11,8 @@ import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { appendAuthorizationAuditEvent } from 'src/models/authorization-audit-event';
 import { guarded } from 'src/models/authorization-model-support';
-import { type CanonicalPageAccessBinding, objectIdHex } from 'src/models/page-access-canonical';
-import { readCurrentPolicy } from 'src/models/page-access-policy';
+import { type CanonicalPageAccessBinding, FOLLOWS_DEFAULT_KEY, objectIdHex } from 'src/models/page-access-canonical';
+import { readCurrentPolicy, readPolicyHeadsByPrincipals } from 'src/models/page-access-policy';
 import {
   deletePageLinkShare,
   deletePageLinkShares,
@@ -33,9 +33,9 @@ import { createLogger } from 'src/util/logger';
 import { resolveSignedTokenSecret } from 'src/util/signed-token-factory';
 import { loadRawPageVersionEvidence } from '../page-authorization-evaluator';
 import { linkShareOf } from './access-change-impact';
-import type { LeaseRenewer } from './authorization-operation-types';
 import { createAdminAuditAppender } from './admin-operations';
 import { readVerifiedBindings, segmentRegex } from './anchor-resolver';
+import type { LeaseRenewer } from './authorization-operation-types';
 import { type AuthorizationOperationPorts, createDefaultAuthorizationPorts } from './authorization-operations';
 import { runClaimChangeOperation } from './mutation-operations';
 
@@ -223,11 +223,12 @@ async function listCandidatePageIds(crowi: Crowi): Promise<Types.ObjectId[]> {
  */
 async function selectLinkClaimPagesFollowing(crowi: Crowi, input: { policyId: Types.ObjectId; regionPath?: string | null }): Promise<Types.ObjectId[]> {
   const candidates = await listCandidatePageIds(crowi);
+  const policyIds = [input.policyId, ...(await policiesComposedFrom(crowi, input.policyId))];
   const selected: Types.ObjectId[] = [];
   for (let start = 0; start < candidates.length; start += SELECT_BATCH) {
     const filter: Record<string, unknown> = {
       _id: { $in: candidates.slice(start, start + SELECT_BATCH) },
-      effectiveAccessPolicyId: input.policyId,
+      effectiveAccessPolicyId: { $in: policyIds },
       ...(input.regionPath ? { path: { $regex: segmentRegex(input.regionPath) } } : {}),
     };
     const rows = (await guarded('page', () =>
@@ -239,6 +240,20 @@ async function selectLinkClaimPagesFollowing(crowi: Crowi, input: { policyId: Ty
     selected.push(...rows.map((row) => row._id));
   }
   return selected;
+}
+
+/** The "follows the default" policies, when `policyId` is the root: what changes on the root changes on their Pages too. */
+async function policiesComposedFrom(crowi: Crowi, policyId: Types.ObjectId): Promise<Types.ObjectId[]> {
+  const head = await readCurrentPolicy(crowi, policyId);
+  if (head?.scopeKey !== 'root') return [];
+  const found: Types.ObjectId[] = [];
+  let after: Types.ObjectId | undefined;
+  do {
+    const page = await readPolicyHeadsByPrincipals(crowi, { principalKeys: [FOLLOWS_DEFAULT_KEY], after });
+    found.push(...page.items.map((item) => item._id));
+    after = page.next ?? undefined;
+  } while (after);
+  return found;
 }
 
 /** Whether the Page still shares by link; `null` when its effective policy cannot be read. */

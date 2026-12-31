@@ -20,6 +20,7 @@ import { PluginManager, type PluginRegistries } from 'src/plugin';
 import { reportPasskeyCapabilityAtBoot } from 'src/service/passkey-capability';
 import { type AttachedPresence, attachPresenceServer } from 'src/presence/attach';
 import { type AuthorizationInvalidationRuntime, createAuthorizationInvalidationRuntime } from 'src/service/page-access/realtime-invalidation';
+import { startUserHomeRollout } from 'src/service/page-access/user-home-rollout';
 import { createRenderer, type Renderer } from 'src/renderer';
 import { MailService } from 'src/service/mail';
 import { installPageWriteBoundary } from 'src/models/page-write-boundary';
@@ -204,6 +205,9 @@ class Crowi {
    * is not registered.
    */
   authorizationInvalidation: AuthorizationInvalidationRuntime | null = null;
+
+  /** The background pass over the existing user pages, started once the server listens (`start()` only). */
+  userHomeRollout: { shutdown(): Promise<void> } | null = null;
 
   /**
    * Presence WebSocket attach handle (RFC-0005). Built in `start()`
@@ -1027,6 +1031,9 @@ class Crowi {
       server.once('listening', onListening);
       server.listen(this.port);
     });
+
+    // Not awaited: it walks every user while the server already serves.
+    this.userHomeRollout = startUserHomeRollout(this);
 
     return server as http.Server;
   };

@@ -223,7 +223,7 @@ describe('access plan: key and retry guidance', () => {
     fetchMock.mockImplementation(async () => jsonResponse(201, plan()));
     await run(['access', 'plan', PAGE, '--file', planFile({ inherit: true }), '--quiet', '--json']);
     const lines = err();
-    expect(lines).toMatch(/Idempotency-Key: [A-Za-z0-9_-]{22}\n/);
+    expect(lines).toMatch(/Idempotency-Key: [0-9a-f]{32}\n/);
     expect(lines).toContain(`Target-Page: ${PAGE}`);
     const keyWrite = stderr.mock.invocationCallOrder[0];
     expect(keyWrite).toBeLessThan(fetchMock.mock.invocationCallOrder[0]);

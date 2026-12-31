@@ -3,8 +3,8 @@ import { model, Schema } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { isDuplicateKeyError } from 'src/util/map-duplicate-key-error';
 import {
-  type AuthorizationReadBudget,
   AuthorizationModelValidationError,
+  type AuthorizationReadBudget,
   applyReadBudget,
   assertRuntimeBrand,
   ensureCollectionAndIndexes,
@@ -17,6 +17,7 @@ import {
 import {
   type CanonicalPageAccessBinding,
   canonicalizeBindings,
+  FOLLOWS_DEFAULT_KEY,
   isLowercaseObjectIdHex,
   type LowercaseObjectIdHex,
   objectIdHex,
@@ -185,6 +186,10 @@ function verifyManifest(manifest: SnapshotManifestView | null, headPrincipals: r
   if (!manifest) throw new SnapshotIntegrityError('manifest-missing');
   if (manifest.state !== 'complete') throw new SnapshotIntegrityError('manifest-incomplete');
   if (headPrincipals !== null && !sameStringList(manifest.principalSummary, headPrincipals)) throw new SnapshotIntegrityError('principal-mismatch');
+  // The default is composed for exactly one user, so a marked snapshot naming none or several has no owner to compose for.
+  if (manifest.principalSummary.includes(FOLLOWS_DEFAULT_KEY) && manifest.principalSummary.filter((key) => key.startsWith('user:')).length !== 1) {
+    throw new SnapshotIntegrityError('principal-mismatch');
+  }
   return manifest;
 }
 

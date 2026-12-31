@@ -81,6 +81,7 @@ import {
   retirePolicyChangedLinkClaims,
 } from './pointer-operation';
 import { accessPolicyChangedEvent, accessPolicyFollowedEvent, type PolicyRevisions, type PolicySideReader, pointerChangeOf } from './policy-history-sides';
+import { ensureUserHomeAccessQuietly, userHomeNameOf } from './user-home-access';
 
 /**
  * The path operations under the activation arm (RFC-0026 row 8b): rename, subtree move, trash, restore and hard
@@ -1110,10 +1111,11 @@ async function releaseHierarchyPage(
     if (isRecord(intent.policy) && h.rootPageId?.equals(page.pageId)) {
       const policy = intent.policy;
       // An intent accepted before the source was recorded has no `before`: its entry says only what happened.
+      const replaces = policy.replacesOwn === true;
       policyEvent = await accessPolicyChangedEvent(crowi, {
-        action: 'install',
+        action: replaces ? 'replace' : 'install',
         operationId: objectIdHex(operation._id),
-        before: { policyId: idOf(policy.sourcePolicyId), policyRevision: hexOf(policy.sourceHeadRevision), own: false },
+        before: { policyId: idOf(policy.sourcePolicyId), policyRevision: hexOf(policy.sourceHeadRevision), own: replaces },
         after: { policyId: idOf(policy.policyId), policyRevision: hexOf(policy.policyRevision), own: true },
       });
     } else if (flattened) {
@@ -1404,9 +1406,10 @@ function buildIntent(
       expectedHeadRevision: plan.publish.expectedHeadRevision,
       sourcePolicyId: objectIdHex(plan.publish.source.policyId),
       sourceHeadRevision: plan.publish.source.headRevision,
+      ...(plan.publish.replacesOwn ? { replacesOwn: true } : {}),
     };
     intent.bindings = plan.publish.bindings;
-    if (!plan.rule.movedTarget) {
+    if (!plan.rule.movedTarget && !plan.publish.rewritesOwn) {
       // A new policy row: its id is fixed here and is every moved Page's target.
       const rule = (intent.hierarchy as Record<string, unknown>).rule as Record<string, unknown>;
       rule.movedTarget = objectIdHex(policyId);
@@ -1481,11 +1484,18 @@ async function followEventOf(
   const cause = followCauseOf(h);
   const change = pointerChangeOf(page.marker, page.final);
   if (h.authority !== 'model' || !cause || !change) return null;
+  const intent = operation.intent as Record<string, unknown>;
+  const revisions = new Map(readIntentPolicyRevisions(intent));
+  // A move that rewrote the root's own policy row: what a Page left behind followed before is the earlier head.
+  const policy = intent.policy;
+  if (isRecord(policy) && policy.sourcePolicyId === policy.policyId && change.before && objectIdHex(change.before) === policy.policyId) {
+    revisions.set(policy.policyId as string, hexOf(policy.sourceHeadRevision) as LowercaseObjectIdHex);
+  }
   return accessPolicyFollowedEvent(sides, {
     operationId: objectIdHex(operation._id),
     cause,
     causePageId: h.rootPageId,
-    revisions: readIntentPolicyRevisions(operation.intent as Record<string, unknown>),
+    revisions,
     change,
   });
 }
@@ -1543,6 +1553,14 @@ function readFlattenedAnchor(
 export const failureCodeOf = (result: unknown): string | null =>
   isRecord(result) && isRecord(result.failure) && typeof result.failure.code === 'string' ? result.failure.code : null;
 
+/** A move or restore that landed in a user page's range gives its owner access to what it brought; the move stands either way. */
+async function finishUserPageAccess(crowi: Crowi, operation: AuthorizationOperationDocument): Promise<void> {
+  const h = readStoredHierarchy(operation);
+  if (!h || h.authority !== 'model' || (h.command !== 'rename' && h.command !== 'subtree-rename' && h.command !== 'restore')) return;
+  const name = userHomeNameOf(h.rootTo);
+  if (name) await ensureUserHomeAccessQuietly(crowi, name);
+}
+
 async function drive(
   crowi: Crowi,
   request: HierarchyCommandRequest,
@@ -1569,7 +1587,10 @@ async function drive(
       const operationId = objectIdHex(begun.operation._id);
       const stored = await readAuthorizationOperationPrimary(crowi, begun.operation._id);
       if (stored && stored.state !== 'pending') await settleJointChildrenAfterParent(crowi, stored);
-      if (executed.outcome === 'completed') return { kind: 'completed', operationId, replay: begun.kind === 'resume' };
+      if (executed.outcome === 'completed') {
+        await finishUserPageAccess(crowi, begun.operation);
+        return { kind: 'completed', operationId, replay: begun.kind === 'resume' };
+      }
       if (executed.outcome === 'failed') {
         return { kind: 'failed', code: failureCodeOf(stored?.result) ?? 'page-transition-in-progress', replay: false, details: executed.details };
       }

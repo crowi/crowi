@@ -7660,7 +7660,9 @@ components:
                         type: string
                         pattern: ^[0-9a-f]{24}$
                       policyId:
-                        type: string
+                        type:
+                          - string
+                          - 'null'
                         pattern: ^[0-9a-f]{24}$
                       repairOwner:
                         type: string
@@ -113773,7 +113775,9 @@ paths:
                                   type: string
                                   pattern: ^[0-9a-f]{24}$
                                 policyId:
-                                  type: string
+                                  type:
+                                    - string
+                                    - 'null'
                                   pattern: ^[0-9a-f]{24}$
                                 repairOwner:
                                   type: string

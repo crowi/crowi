@@ -202,6 +202,7 @@ function RootPolicySection() {
               onChange={(level) => update(0, { level })}
               description={m['edit.page_access.root_everyone_level_help']()}
             />
+            <p className="text-muted-foreground text-xs">{m['edit.page_access.root_user_page_note']()}</p>
             <div className="space-y-3">
               <h3 className="text-sm font-medium">{m['edit.page_access.individual_heading']()}</h3>
               {rows.map((row, index) => {

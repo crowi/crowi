@@ -43,6 +43,9 @@
  * file never leaves a mutated shared singleton behind for the next test in
  * the same worker.
  */
+import * as collab from 'src/collab/attach';
+import * as operations from 'src/models/authorization-operation';
+import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import { crowi } from 'src/test/setup';
 import { markRedisSmokeRan, redisSmokeReachable, REDIS_SMOKE_URLS } from 'src/test/redis-smoke';
 import { spawnRedisSmokeHarness, stopRedisSmokeHarness } from 'src/collab/redis-smoke-harness-client';
@@ -118,4 +121,38 @@ describe('boot connection + TLS smoke (real Redis 8)', () => {
       await stopRedisSmokeHarness(harness);
     }, 25000);
   });
+});
+
+describe('the user page rollout starts behind a listening server', () => {
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    setRequestAuthorityForTests(crowi, null);
+  });
+
+  it('start() resolves while the rollout is still working', async () => {
+    setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+    const reached = jest.spyOn(operations, 'readPrimaryServerTime').mockReturnValue(new Promise<Date>(() => {}));
+    // The collab engine cannot be loaded under jest, and its upgrade handler is not what is under test.
+    jest.spyOn(collab, 'attachCollabServer').mockResolvedValue({ shutdown: async () => undefined } as never);
+    const port = crowi.port;
+    crowi.port = 0;
+    try {
+      const server = await crowi.start();
+      expect(server.listening).toBe(true);
+      expect(reached).toHaveBeenCalled();
+      await crowi.userHomeRollout?.shutdown();
+      await crowi.authorizationInvalidation?.shutdown();
+      await crowi.collabAttachment?.shutdown();
+      await crowi.presenceAttachment?.shutdown();
+      await crowi.notificationsAttachment?.shutdown();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    } finally {
+      crowi.port = port;
+      crowi.userHomeRollout = null;
+      crowi.authorizationInvalidation = null;
+      crowi.collabAttachment = null;
+      crowi.presenceAttachment = null;
+      crowi.notificationsAttachment = null;
+    }
+  }, 30_000);
 });

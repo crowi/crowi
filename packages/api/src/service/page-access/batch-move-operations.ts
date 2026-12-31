@@ -23,7 +23,7 @@ import {
 } from 'src/models/batch-move';
 import type { PageDocument } from 'src/models/page';
 import { isLowercaseObjectIdHex, objectIdHex } from 'src/models/page-access-canonical';
-import { readCurrentPolicyGrants, SnapshotIntegrityError } from 'src/models/page-access-grant';
+import { SnapshotIntegrityError } from 'src/models/page-access-grant';
 import { type PolicySnapshotHead, readCurrentPolicy } from 'src/models/page-access-policy';
 import type { PageHistoryEventSource } from 'src/models/page-history-event';
 import type { PageHistoryOperationDocument } from 'src/models/page-history-operation';
@@ -59,6 +59,7 @@ import {
   planBatchMove,
   verifyBatchPreviewToken,
 } from './batch-move-planner';
+import { readEffectiveBindings } from './default-overlay';
 import {
   createVacatedStub,
   failureCodeOf,
@@ -345,7 +346,7 @@ async function checkSealed(crowi: Crowi, operation: AuthorizationOperationDocume
     if (!head) return { ok: false, code: 'policy-unusable' };
     if ((await renew()) === 'lease-lost') return { ok: 'wait' };
     try {
-      targets.push({ policy: head, bindings: await readCurrentPolicyGrants(crowi, head) });
+      targets.push({ policy: head, bindings: await readEffectiveBindings(crowi, head) });
     } catch (err) {
       if (err instanceof SnapshotIntegrityError) return { ok: false, code: 'policy-unusable' };
       throw err;

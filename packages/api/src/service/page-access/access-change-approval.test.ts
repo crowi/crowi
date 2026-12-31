@@ -5,6 +5,7 @@ import { readAuthorizationAuditEventByOperationId } from 'src/models/authorizati
 import * as authorizationOperationModel from 'src/models/authorization-operation';
 import { readAuthorizationOperationByIdentity, readAuthorizationOperationPrimary } from 'src/models/authorization-operation';
 import { readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
+import { readPointerOperationGate } from 'src/models/pointer-operation-gate';
 import * as roleModel from 'src/models/role';
 import { assessManagerLoss, compareAndSetRoleIds, readUserAuthorizationState } from 'src/models/user-authorization-state';
 import { raiseApiCredentialVersion } from 'src/service/api-credential-version';
@@ -13,6 +14,8 @@ import {
   binding,
   clearCollections,
   collectionOf,
+  damageOnceUnderGate,
+  damageRegionPage,
   hexOf,
   joinRole,
   makeRole,
@@ -20,6 +23,7 @@ import {
   newId,
   pageUnder,
   publishPolicy,
+  REGION_DAMAGE,
   resetNonRootPolicies,
   withPointerGateHeld,
 } from 'src/test/authorization-fixtures';
@@ -575,6 +579,37 @@ describe('access change approval (service)', () => {
       expect(done).toMatchObject({ state: 'completed', execution: { outcome: 'applied' } });
       expect((await readPolicyByScope(crowi, { kind: 'page', anchorPageId: pageId }))?._id).toBeDefined();
     });
+  });
+
+  it.each(
+    REGION_DAMAGE.flatMap((damage) => (['install', 'inherit'] as const).map((change) => [change, damage] as const)),
+  )('ends an approved %s as not executed when %s gets in its way, and hands the gate back (AC-34)', async (change, damage) => {
+    const alice = await makeUser(crowi);
+    const pageId = newId();
+    // Removing a policy lands on the parent's, which needs a user of its own who manages.
+    const parentId = newId();
+    const parent = await publishPolicy(crowi, [binding('user', alice._id, 'manage')], { kind: 'page', anchorPageId: parentId });
+    await pageUnder(parent, { _id: parentId, path: '/authz-approval-parent', creator: alice._id });
+    const own = change === 'inherit' ? await publishPolicy(crowi, [binding('user', alice._id, 'manage')], { kind: 'page', anchorPageId: pageId }) : parent;
+    await pageUnder(own, { _id: pageId, path: '/authz-approval-parent/damaged', creator: alice._id });
+    const child = await pageUnder(own, { path: '/authz-approval-parent/damaged/child', creator: alice._id });
+    const who = principal(alice._id);
+    const command: AccessChangeCommand =
+      change === 'install' ? replace(pageId, [binding('user', alice._id, 'manage')]) : { kind: 'page-policy.inherit', pageId: hexOf(pageId) };
+    const plan = await propose(who, command);
+    const reviewed = await review(who, plan);
+
+    const spy = damageOnceUnderGate(() => damageRegionPage(crowi, child, damage));
+    const failed = okOf(await approve(who, plan, approvalBody(plan, reviewed)));
+    expect(spy).toHaveBeenCalled();
+    expect(failed).toMatchObject({
+      state: 'failed',
+      execution: { outcome: 'failed', failureCode: 'command-rejected', operationFailureCode: 'region-unusable' },
+    });
+    expect((await readPointerOperationGate(crowi)).operationId).toBeNull();
+    expect(await collectionOf('pages').countDocuments({ 'accessPolicyTransition.operationId': { $exists: true } })).toBe(
+      damage === 'a marker whose operation is gone' ? 1 : 0,
+    );
   });
 
   describe('Role and membership plans (AC-06, AC-10)', () => {

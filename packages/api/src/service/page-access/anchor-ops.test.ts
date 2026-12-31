@@ -12,6 +12,8 @@ import {
   claimPageFor,
   clearCollections,
   collectionOf,
+  damageOnceUnderGate,
+  damageRegionPage,
   hexOf,
   joinRole,
   makeRole,
@@ -19,6 +21,7 @@ import {
   newId,
   pageUnder,
   publishPolicy,
+  REGION_DAMAGE,
   resetNonRootPolicies,
   withPointerGateHeld,
 } from 'src/test/authorization-fixtures';
@@ -27,8 +30,11 @@ import { crowi } from 'src/test/setup';
 import { bypassPlanValidationGateForTests } from './access-change-execution';
 import * as impactModule from './access-change-impact';
 import * as resolverModule from './anchor-resolver';
+import { publicCodeOf } from 'src/hono/handlers/_helpers/admin-authorization';
+import { readPointerOperationGate } from 'src/models/pointer-operation-gate';
 import { createAdminAuthorizationDispatcher } from './admin-operations';
 import * as opsModule from './authorization-operations';
+import * as transitionModule from './page-transition';
 import type { BeginAuthorizationOperationInput } from './authorization-operations';
 import { type PageAccessPolicyAction, type PageAccessPolicyCommandOutcome, readPageAccessPolicyState, writePageAccessPolicyCommand } from './anchor-ops';
 
@@ -143,6 +149,99 @@ describe('page policy commands (P)', () => {
     await historyEvents().deleteMany({});
     await collectionOf('pointeroperationgates' as never).deleteMany({});
     await resetNonRootPolicies();
+  });
+
+  describe('a region that cannot be marked gives the gate back', () => {
+    const gateHolder = async () => (await readPointerOperationGate(crowi)).operationId;
+    const markedPages = () => pages().countDocuments({ accessPolicyTransition: { $ne: null } });
+    const failed = (code: string) => expect.objectContaining({ outcome: 'failed', code });
+
+    /** An anchor with a Page below it; `remove` gives the anchor its own policy first. */
+    async function regionFor(change: 'install' | 'remove', path: string) {
+      const anchor = await pageUnder(root, { path, creator: alice._id });
+      const child = await pageUnder(root, { path: `${path}/child`, creator: alice._id });
+      if (change === 'remove') expect(await install(alice._id, anchor, [binding('user', alice._id, 'manage')])).toMatchObject({ outcome: 'applied' });
+      return { anchor, child };
+    }
+    /** A region that cannot be counted asks about link claims first; the caller confirms and sends again. */
+    async function attempt(change: 'install' | 'remove', anchor: Types.ObjectId): Promise<PageAccessPolicyCommandOutcome> {
+      const send = (extra: Partial<PageAccessPolicyAction>) =>
+        change === 'install' ? install(alice._id, anchor, [binding('user', alice._id, 'manage')], extra) : remove(alice._id, anchor, extra);
+      const first = await send({});
+      if (first.outcome !== 'link-claim-confirmation-required') return first;
+      return send({ confirmDestructive: true, confirmationDigest: first.details.digest, confirmationReason: 'link-claims-retired' });
+    }
+
+    /** Another topology change, by someone else, goes through: nothing holds the gate. */
+    async function expectSomeoneElseCanChange(): Promise<void> {
+      expect(await gateHolder()).toBeNull();
+      const other = await pageUnder(root, { path: '/ac34-other', creator: bob._id });
+      expect(await install(bob._id, other, [binding('user', bob._id, 'manage')])).toMatchObject({ outcome: 'applied' });
+    }
+
+    it.each(
+      REGION_DAMAGE.flatMap((damage) => (['install', 'remove'] as const).map((change) => [change, damage] as const)),
+    )('AC-34: %s with %s below it fails as unusable and changes nothing', async (change, damage) => {
+      const { anchor, child } = await regionFor(change, '/ac34');
+      await damageRegionPage(crowi, child, damage);
+      const before = { anchor: await pointerOf(anchor), child: await pointerOf(child), markers: await markedPages() };
+
+      expect(await attempt(change, anchor)).toEqual(failed('region-unusable'));
+      expect(publicCodeOf('region-unusable')).toBe('POLICY_UNUSABLE');
+      expect({ anchor: await pointerOf(anchor), child: await pointerOf(child), markers: await markedPages() }).toEqual(before);
+      await expectSomeoneElseCanChange();
+    });
+
+    it.each([
+      'install',
+      'remove',
+    ] as const)('AC-35: %s over the marker of a running operation answers a conflict, and succeeds once that one is finished', async (change) => {
+      const { anchor, child } = await regionFor(change, '/ac35');
+      const holder = newId();
+      await operations().insertOne({ _id: holder, kind: 'page-transition', state: 'pending', progress: {} });
+      await damageRegionPage(crowi, child, 'a marker whose operation is gone');
+      await pages().updateOne({ _id: child }, { $set: { 'accessPolicyTransition.operationId': holder } });
+      const clean = await pages().findOne({ _id: child });
+      const before = await pointerOf(anchor);
+
+      const outcome = await attempt(change, anchor);
+      expect(outcome).toEqual(failed('region-busy'));
+      expect(publicCodeOf('region-busy')).toBe('CONFLICT');
+      expect(await gateHolder()).toBeNull();
+      expect(await markedPages()).toBe(1);
+      expect(await pointerOf(anchor)).toBe(before);
+
+      // The other operation finishes: its marker and the generation it took are gone.
+      await operations().deleteOne({ _id: holder });
+      await pages().updateOne({ _id: child }, { $set: { accessPolicyTransition: null, accessGeneration: (clean?.accessGeneration as number) + 1 } });
+      expect(await attempt(change, anchor)).toMatchObject({ outcome: 'applied' });
+    });
+
+    it.each([
+      { broken: 'is not a string', historyTransition: { operationId: {}, kind: 'rename' } },
+      { broken: 'is missing', historyTransition: { kind: 'rename' } },
+    ])('AC-34: install over a history move whose id $broken fails as unusable and frees the gate', async ({ historyTransition }) => {
+      const { anchor, child } = await regionFor('install', '/ac34-history');
+      await collectionOf('pagehistoryoperations' as never).insertOne({ operationId: 'unrelated', command: 'pages.rename', result: null });
+      await pages().updateOne({ _id: child }, { $set: { historyTransition } });
+      try {
+        expect(await attempt('install', anchor)).toEqual(failed('region-unusable'));
+        expect(await markedPages()).toBe(0);
+        await expectSomeoneElseCanChange();
+      } finally {
+        await collectionOf('pagehistoryoperations' as never).deleteMany({ operationId: 'unrelated' });
+      }
+    });
+
+    it('AC-34: a cause that appears under the gate takes the markers already placed off again', async () => {
+      const { anchor, child } = await regionFor('install', '/ac34-late');
+      const spy = damageOnceUnderGate(() => damageRegionPage(crowi, child, 'a page without a pointer'));
+      expect(await attempt('install', anchor)).toEqual(failed('region-unusable'));
+      expect(spy).toHaveBeenCalled();
+      expect(await markedPages()).toBe(0);
+      expect(await pointerOf(anchor)).toBe(hexOf(root._id));
+      await expectSomeoneElseCanChange();
+    });
   });
 
   describe('AC-2: structural authorization and retained references (R-3 / R-4)', () => {
@@ -619,18 +718,8 @@ describe('page policy commands (P)', () => {
 
     it('resumes a held install from the snapshot it completed, publishing that very manifest', async () => {
       const anchor = await pageUnder(root, { path: '/ac6-resume', creator: alice._id });
-      const busy = await pageUnder(root, { path: '/ac6-resume/busy', accessPolicyTransition: null });
-      // Another operation's marker on a member holds the install pending after its snapshot completed.
-      const otherOperation = newId();
-      await pages().updateOne(
-        { _id: busy },
-        {
-          $set: {
-            accessPolicyTransition: { operationId: otherOperation, kind: 'visibility', fence: 'x', sourceDigestInputs: { sourceGeneration: 0 } },
-            accessGeneration: 1,
-          },
-        },
-      );
+      // The write of the markers fails after the snapshot completed, which leaves the install pending.
+      jest.spyOn(transitionModule, 'setPageAccessTransitionsBatch').mockResolvedValueOnce({ kind: 'pending' });
       const key = nextKey();
       const pending = await install(alice._id, anchor, [binding('user', alice._id, 'manage')], {}, key);
       expect(pending).toMatchObject({ outcome: 'pending' });
@@ -638,8 +727,7 @@ describe('page policy commands (P)', () => {
       const intent = operation?.intent as { policy: { policyId: string; policyRevision: string } };
       expect(await manifests().findOne({ policyRevision: intent.policy.policyRevision })).toMatchObject({ state: 'complete' });
 
-      // The other marker goes; the same key resumes and publishes the manifest the operation already completed.
-      await pages().updateOne({ _id: busy }, { $set: { accessPolicyTransition: null, accessGeneration: 2 } });
+      // The same key resumes and publishes the manifest the operation already completed.
       await operations().updateOne({ _id: operation?._id }, { $set: { 'lease.until': new Date(0) } });
       const resumed = await install(alice._id, anchor, [binding('user', alice._id, 'manage')], {}, key);
       expect(resumed).toMatchObject({ outcome: 'applied', policyRevision: intent.policy.policyRevision });
