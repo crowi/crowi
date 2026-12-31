@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { RecoveryRepairAccess, RecoveryRepairEvidence } from '@crowi/api-contract';
+import type { RecoveryRepairAccess, RecoveryRepairEvidence, RecoveryRepairTarget } from '@crowi/api-contract';
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { CREATION_MARKER_KIND, type PageAccessTransition, type PageTransitionSourceDigestInputs } from 'src/models/access-components';
@@ -28,7 +28,15 @@ import {
   type PageVersionEvidence,
   readRequestAuthority,
 } from 'src/service/page-authorization-evaluator';
-import { computeNonAdminExpandsContracts, linkShareChange, linkShareOf } from './access-change-impact';
+import { captureActiveUsers, captureBoundPrincipals, newCaptureBudget } from './access-change-capture';
+import {
+  bindingActorOf,
+  computeNonAdminExpandsContracts,
+  IMPACT_DEADLINE_MS,
+  IMPACT_QUERY_MAX_TIME_MS,
+  linkShareChange,
+  linkShareOf,
+} from './access-change-impact';
 import {
   isTopPagePath,
   readOwnAnchorPolicy,
@@ -47,6 +55,7 @@ import {
   readOperationProgress,
   renewOperation,
 } from './authorization-operations';
+import { evaluateBindingLevel } from './effective-binding-level';
 import {
   buildRepairTransitionPredicate,
   classifyMarkedPage,
@@ -60,7 +69,7 @@ import {
   sourceDigestInputsOf,
 } from './page-transition';
 import { beginPointerOperation, buildRecoveryPointerIntent, readPointerOperationFinal, reconcilePointerOperation } from './pointer-operation';
-import { isLegacyPublicGrant } from './policy-bindings';
+import { isLegacyPublicGrant, isUsableEveryone } from './policy-bindings';
 import { findRevisionOwnerRef } from './revision-reachability';
 
 /**
@@ -267,6 +276,8 @@ export type RepairJudgement = {
   targets: readonly RepairTarget[];
   /** The Page's own page-scope policy row, whether or not it can be chosen. */
   ownPolicyId: Types.ObjectId | null;
+  /** That row when it cannot be offered as the `own` target, which tells it from a Page with no policy of its own. */
+  unusableOwnPolicyId: Types.ObjectId | null;
   /** Set when no target can be offered at all. */
   refused?: 'REPAIR_EVIDENCE_UNPROVEN' | 'REPAIR_RESOLVER_UNAVAILABLE';
 };
@@ -324,10 +335,13 @@ export async function judgeRepairTargets(crowi: Crowi, meta: Extract<RecoveryPag
   const sealed = meta.markerMalformed ? 'unreadable' : meta.marker ? sealedPointerOf(meta.marker) : pointer;
   const seen = sealed === 'unreadable' ? pointer : sealed;
   const followed = sealed === 'unreadable' ? null : sealed;
-  if (!seen && own.kind === 'none' && !isLegacyPublicGrant(evidence.grant)) return { targets: [], ownPolicyId, refused: 'REPAIR_EVIDENCE_UNPROVEN' };
+  if (!seen && own.kind === 'none' && !isLegacyPublicGrant(evidence.grant))
+    return { targets: [], ownPolicyId, unusableOwnPolicyId: null, refused: 'REPAIR_EVIDENCE_UNPROVEN' };
 
   const ownBindings = own.kind === 'ok' && !isTopPagePath(evidence.path) ? await verifiableBindings(crowi, own.head) : null;
   const ownHead = own.kind === 'ok' && ownBindings ? own.head : null;
+  // The top Page takes no policy of its own, so a row anchored there is not one to mend.
+  const unusableOwnPolicyId = ownHead || isTopPagePath(evidence.path) ? null : ownPolicyId;
   const canonical = await canonicalTargetOf(crowi, evidence);
   // Every candidate the Page may have followed; null stands for one that cannot be read.
   const candidates: (readonly CanonicalPageAccessBinding[] | null)[] = [];
@@ -353,12 +367,76 @@ export async function judgeRepairTargets(crowi: Crowi, meta: Extract<RecoveryPag
 
   const ownTarget = ownHead ? judge(ownHead._id, ownHead.headRevision as string, ownHead.authorizationEpoch, 'own', ownBindings) : null;
   // The marker alone is wrong on a Page that follows its own policy both now and before: taking it off is the repair.
-  if (ownTarget && pointer?.equals(ownTarget.policyId) && followed?.equals(ownTarget.policyId)) return { targets: [ownTarget], ownPolicyId };
+  if (ownTarget && pointer?.equals(ownTarget.policyId) && followed?.equals(ownTarget.policyId))
+    return { targets: [ownTarget], ownPolicyId, unusableOwnPolicyId };
   if (canonical.kind !== 'ok') {
-    return ownTarget && followed ? { targets: [ownTarget], ownPolicyId } : { targets: [], ownPolicyId, refused: 'REPAIR_RESOLVER_UNAVAILABLE' };
+    return ownTarget && followed
+      ? { targets: [ownTarget], ownPolicyId, unusableOwnPolicyId }
+      : { targets: [], ownPolicyId, unusableOwnPolicyId, refused: 'REPAIR_RESOLVER_UNAVAILABLE' };
   }
   const inherited = judge(canonical.policyId, canonical.headRevision, canonical.epoch, 'inherited', await bindingsOfPolicy(crowi, canonical.policyId));
-  return { targets: ownTarget ? [ownTarget, inherited] : [inherited], ownPolicyId };
+  return { targets: ownTarget ? [ownTarget, inherited] : [inherited], ownPolicyId, unusableOwnPolicyId };
+}
+
+/** What a preview shows about who can read the Page under one target; null when that could not be counted. */
+export type RepairReaders = NonNullable<RecoveryRepairTarget['readers']> | null;
+
+// One below the batch size, so that a capture call reads its users and the row telling whether more follow in one query.
+const READER_PAGE = 99;
+
+/**
+ * The active users who can read under each target's bindings, without any link claim, and how many of them the other
+ * target shuts out. Every active user is read, a batch at a time, and only the counts are kept. The counts are shown
+ * and nothing more, so whatever keeps them from being complete yields null instead of failing the preview.
+ */
+export async function countRepairReaders(crowi: Crowi, targets: readonly (readonly CanonicalPageAccessBinding[] | null)[]): Promise<RepairReaders[]> {
+  const uncounted = targets.map(() => null);
+  if (targets.every((bindings) => bindings === null)) return uncounted;
+  // Only counts are held, so the evidence is bounded by time alone.
+  const budget = newCaptureBudget({
+    deadline: Date.now() + IMPACT_DEADLINE_MS,
+    maxTimeMS: IMPACT_QUERY_MAX_TIME_MS,
+    remainingBytes: Number.POSITIVE_INFINITY,
+  });
+  try {
+    const activeRoleIds = new Set<string>();
+    let everyoneId: string | null = null;
+    for (const bindings of targets) {
+      if (!bindings) continue;
+      const roleIds = bindings.filter((b) => b.principalType === 'role').map((b) => new Types.ObjectId(b.principalId));
+      const captured = await captureBoundPrincipals(crowi, { userIds: [], roleIds, budget });
+      if ('incomplete' in captured) return uncounted;
+      const { activeRoles, everyone } = captured.principals;
+      if (!everyone || !isUsableEveryone(everyone)) return uncounted;
+      everyoneId = objectIdHex(everyone._id);
+      for (const role of activeRoles) activeRoleIds.add(objectIdHex(role._id));
+    }
+
+    const total = targets.map(() => 0);
+    const onlyHere = targets.map(() => 0);
+    let after: Types.ObjectId | null = null;
+    do {
+      const page = await captureActiveUsers(crowi, { after, limit: READER_PAGE, budget });
+      if (page.incomplete) return uncounted;
+      for (const user of page.items) {
+        const actor = bindingActorOf({ ...user, userId: objectIdHex(user.userId) }, activeRoleIds, everyoneId);
+        const reads = targets.map((bindings) => bindings !== null && evaluateBindingLevel(actor, bindings, null) !== 'none');
+        reads.forEach((read, index) => {
+          if (!read) return;
+          total[index] += 1;
+          if (reads.every((other, at) => at === index || !other)) onlyHere[index] += 1;
+        });
+      }
+      after = page.next;
+    } while (after);
+
+    const comparable = targets.length > 1 && targets.every((bindings) => bindings !== null);
+    return targets.map((bindings, index) =>
+      bindings ? { total: total[index], onlyHere: comparable ? onlyHere[index] : null, byLink: linkShareOf(bindings) !== null } : null,
+    );
+  } catch {
+    return uncounted;
+  }
 }
 
 const HISTORY_ACTIONS = ['install', 'replace', 'remove', 'follow'] as const;
@@ -367,7 +445,7 @@ const HISTORY_ACTIONS = ['install', 'replace', 'remove', 'follow'] as const;
 export async function readRepairEvidence(
   crowi: Crowi,
   input: { pageId: Types.ObjectId; path: string; ownPolicyId: Types.ObjectId | null },
-): Promise<RecoveryRepairEvidence> {
+): Promise<Omit<RecoveryRepairEvidence, 'unusableOwnPolicyId'>> {
   const Page = crowi.model('Page');
   const row = (await guarded('page', () =>
     Page.collection.findOne({ _id: input.pageId }, { projection: { pendingHistoryEntry: 1 }, readPreference: 'primary' }),

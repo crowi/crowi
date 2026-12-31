@@ -97,6 +97,7 @@ import {
   adoptTargetDigest,
   buildAdoptionMarker,
   contentPointersAreOwn,
+  countRepairReaders,
   isCreationMarker,
   isLiveRealPage,
   judgeRepairTargets,
@@ -294,7 +295,7 @@ export async function releaseStrandedRepairGate(crowi: Crowi, repairId: Types.Ob
  * digest. Nothing is written, claimed or swept; every input is read from the primary.
  */
 export async function previewRecoveryRepair(crowi: Crowi, command: RecoveryRepairCommand): Promise<RecoveryRepairPreview> {
-  return (await classifyRecoveryRepair(crowi, command)).preview;
+  return (await classifyRecoveryRepair(crowi, command, { countReaders: true })).preview;
 }
 
 const CONSEQUENCE_OF: Record<RecoveryRepairCommand['kind'], RecoveryRepairConsequence> = {
@@ -307,9 +308,12 @@ const CONSEQUENCE_OF: Record<RecoveryRepairCommand['kind'], RecoveryRepairConseq
   'reconcile-relations': 'rebuild-relations',
 };
 
-export async function classifyRecoveryRepair(crowi: Crowi, command: RecoveryRepairCommand): Promise<ClassifiedRepair> {
+/** `countReaders` is for a preview: the counts are only shown, so the check right before an apply does not read them. */
+export type ClassifyOptions = Readonly<{ countReaders?: boolean }>;
+
+export async function classifyRecoveryRepair(crowi: Crowi, command: RecoveryRepairCommand, options: ClassifyOptions = {}): Promise<ClassifiedRepair> {
   try {
-    return await classifyCommand(crowi, command);
+    return await classifyCommand(crowi, command, options);
   } catch (err) {
     // A policy whose stored scope pair is corrupt cannot be judged: a fixed code, never a raw failure.
     if (err instanceof SnapshotIntegrityError) return notExecutable(command, CONSEQUENCE_OF[command.kind], 'REPAIR_RESOLVER_UNAVAILABLE', {});
@@ -317,18 +321,18 @@ export async function classifyRecoveryRepair(crowi: Crowi, command: RecoveryRepa
   }
 }
 
-async function classifyCommand(crowi: Crowi, command: RecoveryRepairCommand): Promise<ClassifiedRepair> {
+async function classifyCommand(crowi: Crowi, command: RecoveryRepairCommand, options: ClassifyOptions): Promise<ClassifiedRepair> {
   switch (command.kind) {
     case 'add-manager':
       return classifyAddManager(crowi, command);
     case 'repoint-page':
-      return classifyRepoint(crowi, command);
+      return classifyRepoint(crowi, command, options);
     case 'resume-operation':
       return classifyResume(crowi, command);
     case 'repair-marker':
       return classifyRepairMarker(crowi, command);
     case 'adopt-marker':
-      return classifyAdopt(crowi, command);
+      return classifyAdopt(crowi, command, options);
     case 'close-unproven-operation':
       return classifyClose(crowi, command);
     case 'reconcile-relations':
@@ -371,7 +375,11 @@ async function classifyAddManager(crowi: Crowi, command: Extract<RecoveryRepairC
   }
 }
 
-async function classifyRepoint(crowi: Crowi, command: Extract<RecoveryRepairCommand, { kind: 'repoint-page' }>): Promise<ClassifiedRepair> {
+async function classifyRepoint(
+  crowi: Crowi,
+  command: Extract<RecoveryRepairCommand, { kind: 'repoint-page' }>,
+  options: ClassifyOptions,
+): Promise<ClassifiedRepair> {
   const consequence = 'restore-pointer' as const;
   const blank = { pageGeneration: null, targetRevision: null, targetEpoch: null };
   if (!arms(crowi)['page-marker-producers']) return notExecutable(command, consequence, 'REPAIR_ARM_REQUIRED', blank);
@@ -388,12 +396,20 @@ async function classifyRepoint(crowi: Crowi, command: Extract<RecoveryRepairComm
   const health = await readPointerHealth(crowi, evidence);
   if (health.kind === 'unknown') return notExecutable(command, consequence, 'REPAIR_RESOLVER_UNAVAILABLE', generation);
   if (health.kind !== 'broken') return notExecutable(command, consequence, 'REPAIR_EVIDENCE_UNPROVEN', generation);
-  const choice = await chooseRepairTarget(crowi, command, meta, consequence, generation, (target) => ({
-    pageGeneration: evidence.accessGeneration,
-    targetRevision: target.headRevision,
-    targetEpoch: target.epoch,
-    access: target.access,
-  }));
+  const choice = await chooseRepairTarget(
+    crowi,
+    command,
+    meta,
+    consequence,
+    generation,
+    (target) => ({
+      pageGeneration: evidence.accessGeneration,
+      targetRevision: target.headRevision,
+      targetEpoch: target.epoch,
+      access: target.access,
+    }),
+    options,
+  );
   if (choice.kind === 'refused') return choice.classified;
   return {
     preview: previewOfTarget(command, consequence, choice),
@@ -417,16 +433,27 @@ async function chooseRepairTarget(
   consequence: RecoveryRepairConsequence,
   blank: Record<string, string | number | null>,
   expectedOf: (target: RepairTarget) => Record<string, string | number | null>,
+  options: ClassifyOptions,
 ): Promise<TargetChoice> {
   const judged = await judgeRepairTargets(crowi, meta);
+  const readers = options.countReaders
+    ? await countRepairReaders(
+        crowi,
+        judged.targets.map((target) => target.bindings),
+      )
+    : null;
   const details: Pick<RecoveryRepairPreview, 'targets' | 'evidence'> = {
-    targets: judged.targets.map((target) => ({
+    targets: judged.targets.map((target, index) => ({
       policyId: objectIdHex(target.policyId),
       source: target.source,
       access: target.access,
       bindings: target.bindings ? [...target.bindings] : null,
+      ...(readers ? { readers: readers[index] } : {}),
     })),
-    evidence: await readRepairEvidence(crowi, { pageId: meta.evidence.pageId, path: meta.evidence.path, ownPolicyId: judged.ownPolicyId }),
+    evidence: {
+      ...(await readRepairEvidence(crowi, { pageId: meta.evidence.pageId, path: meta.evidence.path, ownPolicyId: judged.ownPolicyId })),
+      unusableOwnPolicyId: judged.unusableOwnPolicyId ? objectIdHex(judged.unusableOwnPolicyId) : null,
+    },
   };
   const refuse = (code: RecoveryRepairCode, expected: Record<string, string | number | null>): TargetChoice => {
     const refused = notExecutable(command, consequence, code, expected);
@@ -565,7 +592,11 @@ async function adoptionPremise(
   return judged.kind === 'repairable' ? 'REPAIR_EVIDENCE_UNPROVEN' : null;
 }
 
-async function classifyAdopt(crowi: Crowi, command: Extract<RecoveryRepairCommand, { kind: 'adopt-marker' }>): Promise<ClassifiedRepair> {
+async function classifyAdopt(
+  crowi: Crowi,
+  command: Extract<RecoveryRepairCommand, { kind: 'adopt-marker' }>,
+  options: ClassifyOptions,
+): Promise<ClassifiedRepair> {
   const consequence = 'restore-pointer' as const;
   const blank = { pageGeneration: null, operationId: command.operationId, targetRevision: null, targetEpoch: null };
   if (!arms(crowi)['page-marker-producers']) return notExecutable(command, consequence, 'REPAIR_ARM_REQUIRED', blank);
@@ -585,13 +616,21 @@ async function classifyAdopt(crowi: Crowi, command: Extract<RecoveryRepairComman
   if (evidence.historyTransition !== null || meta.creationReceiptState === 'prepared')
     return notExecutable(command, consequence, 'REPAIR_CHILD_PENDING', generation);
   if (!(await contentPointersAreOwn(crowi, evidence))) return notExecutable(command, consequence, 'RESTORE_METADATA_REQUIRED', generation);
-  const choice = await chooseRepairTarget(crowi, command, meta, consequence, generation, (target) => ({
-    pageGeneration: evidence.accessGeneration,
-    operationId: command.operationId,
-    targetRevision: target.headRevision,
-    targetEpoch: target.epoch,
-    access: target.access,
-  }));
+  const choice = await chooseRepairTarget(
+    crowi,
+    command,
+    meta,
+    consequence,
+    generation,
+    (target) => ({
+      pageGeneration: evidence.accessGeneration,
+      operationId: command.operationId,
+      targetRevision: target.headRevision,
+      targetEpoch: target.epoch,
+      access: target.access,
+    }),
+    options,
+  );
   if (choice.kind === 'refused') return choice.classified;
   const gate = await readPointerOperationGate(crowi);
   if (gate.operationId && !gate.operationId.equals(id(command.operationId))) {

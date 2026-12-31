@@ -461,7 +461,7 @@ describe('joint path operations: parent first, fixed children, parent-only termi
     const tag = randomTag();
     const page = await readyPage(`/jo-${tag}/a`, alice);
     await armOn('legacy');
-    const create = jest.spyOn(operationModule, 'createJointChildOperation').mockRejectedValueOnce(new Error('stopped before the child'));
+    const create = jest.spyOn(operationModule, 'createSealedJointChildOperations').mockRejectedValueOnce(new Error('stopped before the child'));
     const key = hierarchy.hierarchyKey();
     await expect(runHierarchyCommand({ command: 'rename', actor: alice, pageId: page._id, newPath: `/jo-${tag}/b`, idempotencyKey: key })).rejects.toThrow(
       'stopped before the child',
@@ -528,8 +528,9 @@ describe('joint path operations: parent first, fixed children, parent-only termi
       expect(await collectionOf('pagehistoryevents').findOne({ page: member.page, operationId: root?.groupOperationId })).not.toBeNull();
       expect(await operationModule.hasOperationCompletionEvidence(crowi, member)).toBe(true);
     }
-    // The root's own result is never read as its members' success: its evidence is theirs.
-    expect(await joint.jointHierarchyPredicate(crowi, root as never)).toBe(true);
+    // The root's own result comes only with its members': the finalizer ends them together.
+    expect(root?.result?.status).toBe('succeeded');
+    expect(members.map((member) => member.result?.status)).toEqual(['succeeded', 'succeeded']);
   });
 
   it('starts no retention while the parent is unfinished, and 30 days from its end once it is terminal', async () => {

@@ -113,7 +113,7 @@ export const recoveryRepairFingerprint = (request: { command: { kind: string } }
 export async function previewMaintenanceRecoveryRepair(crowi: Crowi, command: unknown): Promise<RecoveryRepairPreview | { kind: 'invalid' }> {
   const parsed = RecoveryRepairCommandSchema.safeParse(command);
   if (!parsed.success) return { kind: 'invalid' };
-  return (await classifyRecoveryRepair(crowi, parsed.data)).preview;
+  return (await classifyRecoveryRepair(crowi, parsed.data, { countReaders: true })).preview;
 }
 
 /**

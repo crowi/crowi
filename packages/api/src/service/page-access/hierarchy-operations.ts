@@ -20,17 +20,32 @@ import { readPointerOperationGate } from 'src/models/pointer-operation-gate';
 import type { UserDocument } from 'src/models/user';
 import { indexPageInSearchByIdStrict } from 'src/util/page-search-index';
 import { snapshotOfEvidence } from '../page-authorization';
-import { loadRawPageVersionEvidence, PageEvidenceMalformedError, type PageVersionEvidence, readRequestAuthority } from '../page-authorization-evaluator';
+import {
+  loadRawPageVersionEvidence,
+  loadRawPageVersionEvidenceMany,
+  PageEvidenceMalformedError,
+  type PageVersionEvidence,
+  readRequestAuthority,
+} from '../page-authorization-evaluator';
 import { authorizePageMutation } from '../page-authorization-write';
-import { createJointRedirectStub, promoteUntrackedSource, runJointRenameEffects } from '../page-history/commands/rename';
+import { createJointRedirectStub, promoteUntrackedSource, runJointRenameEffects, syncVacatedRevisionPaths } from '../page-history/commands/rename';
 import { runJointRestoreEffects } from '../page-history/commands/restore';
 import { jointSubtreeGroupOperationId } from '../page-history/commands/subtree-rename';
 import { runJointTrashEffects } from '../page-history/commands/trash';
 import { cleanupDeletedPageRelations, deletePageWithMode, ensurePageDeletionRecord, type PageRelationCleanupStep } from '../page-history/deletion';
-import { completeJointChildOperation, createJointChildOperation, recordJointChildProgress, sealJointChildSource } from '../page-history/operation';
-import { runPageEventCommand, toPageHistoryEventSource } from '../page-history/page-event-command';
-import { enterJointTransition, exitJointTransition, type JointTransitionFinal } from '../page-history/transition';
+import { materializePendingPageEvents } from '../page-history/materialize';
+import {
+  type CreateJointChildOperationInput,
+  createJointChildOperation,
+  createSealedJointChildOperations,
+  recordJointChildProgress,
+  recordJointChildProgressMany,
+  sealJointChildSource,
+} from '../page-history/operation';
+import { runMarkerReleaseEventBatch, runPageEventCommand, toPageHistoryEventSource } from '../page-history/page-event-command';
+import { enterJointTransition, enterJointTransitionsBatch, exitJointTransition, type JointTransitionFinal, jointExitRelease } from '../page-history/transition';
 import { authorizeStructuralPolicy, listPolicyReferences, type RegionMember, type StructuralTarget, scanRegion } from './anchor-resolver';
+import type { LeaseRenewer } from './authorization-operation-types';
 import {
   type AuthorizationOperationDispatcher,
   beginAuthorizationOperation,
@@ -40,13 +55,14 @@ import {
 import { REDIRECT_STUB_EXTENSION_MODE } from './hierarchy-readiness';
 import {
   acquireJointHierarchyContext,
+  finishJointChildren,
   JOINT_CHILD_COMMAND_OF,
   type JointChildRole,
   jointChildIdentity,
-  jointHierarchyPredicate,
   listJointChildren,
   markerMatchesSealed,
   readSealedSource,
+  recordReleasedMoves,
   sealSourceOf,
   settleJointChildrenAfterParent,
 } from './joint-hierarchy';
@@ -66,18 +82,34 @@ import {
   mapMovedPath,
   readMovePlanRule,
 } from './move-preview';
-import { clearPageAccessTransition, computeFence, markerOwnedBy, type PageTransitionFinal, writePageUnderAccessTransition } from './page-transition';
+import {
+  appliedReleaseExpected,
+  clearPageAccessTransition,
+  computeFence,
+  markerFenceMatches,
+  markerOwnedBy,
+  type PageTransitionFinal,
+  sendPageBatch,
+  writePagesUnderAccessTransitionBatch,
+  writePageUnderAccessTransition,
+} from './page-transition';
 import {
   beginPointerOperation,
   type ExtensionMarkedPage,
   type HierarchyOperationExtension,
   isHierarchyExtensionRegistered,
+  type MarkerReleaseItem,
+  mapHalting,
   type PointerExecution,
   reconcilePointerOperation,
   registerHierarchyOperationExtension,
+  releaseMarkerPin,
   releaseMarkerWithHistory,
   resumeExpiredHierarchyHolder,
+  retireClaimsBeforeRelease,
   retirePolicyChangedLinkClaims,
+  sendMarkerReleases,
+  unitsOf,
 } from './pointer-operation';
 import { accessPolicyChangedEvent, accessPolicyFollowedEvent, type PolicyRevisions, type PolicySideReader, pointerChangeOf } from './policy-history-sides';
 import { ensureUserHomeAccessQuietly, userHomeNameOf } from './user-home-access';
@@ -343,13 +375,16 @@ function refusalCode(refusal: HierarchyRefusal): string {
   }
 }
 
-/** The members of a plan as the operation seals them: moved Pages with a child each, the rest marked with their marker as their seal. */
+/**
+ * The members of a plan as the operation seals them: moved Pages with a child each, the rest marked with their marker as
+ * their seal. A unit of children is inserted with its sources already sealed; one that cannot be written waits.
+ */
 async function sealMovePlan(
   crowi: Crowi,
   operation: AuthorizationOperationDocument,
   h: StoredHierarchy,
   plan: MovePlan,
-): Promise<{ ok: true } | { ok: false; code: string }> {
+): Promise<{ ok: true } | { ok: false; code: string } | { ok: 'wait' }> {
   const parentId = operation._id;
   const role = moverRole(h) as JointChildRole;
   const fingerprint = operation.requestFingerprint;
@@ -369,72 +404,100 @@ async function sealMovePlan(
       source: h.source,
     });
   }
-  for (const page of movers) {
-    const evidence = await readEvidence(crowi, page.pageId);
-    if (!evidence || evidence === 'malformed') return { ok: false, code: 'page-transition-in-progress' };
-    const identity = jointChildIdentity(parentId, role, page.pageId);
-    const status = nullOrValue(evidence.raw.status);
-    const toStatus = h.command === 'trash' ? STATUS_DELETED : h.command === 'restore' ? STATUS_PUBLISHED : status;
-    const createRedirect =
-      h.command === 'trash'
-        ? true
-        : h.command === 'restore'
-          ? false
-          : h.command === 'subtree-rename'
-            ? !page.toPath.endsWith('/') && h.createRedirect
-            : h.createRedirect;
-    const child = await createJointChildOperation(crowi, {
-      actor: h.actorId,
-      command: JOINT_CHILD_COMMAND_OF[role],
-      ...identity,
-      requestFingerprint: fingerprint,
-      parentAuthorizationOperationId: parentId,
-      parentHistoryOperationId: historyRoot?._id ?? null,
-      page: page.pageId,
-      fromPath: page.path,
-      toPath: page.toPath,
-      fromStatus: status,
-      fromStatusPresent: evidence.raw.status.present,
-      toStatus,
-      createRedirect,
-      source: h.source,
-    });
-    const sealed = await sealJointChildSource(crowi, child, sealSourceOf(evidence));
-    const stored = sealed ? readSealedSource(sealed.sealedSource) : null;
-    if (!stored || stored.generation !== page.generation || stored.path !== page.path)
-      return { ok: false, code: h.authority === 'model' ? 'preview-stale' : 'page-transition-in-progress' };
+  const moverChildOf = new Map<string, PageHistoryOperationDocument>();
+  for (const unit of unitsOf(movers)) {
+    const entries = await loadRawPageVersionEvidenceMany(
+      crowi,
+      unit.map((page) => page.pageId),
+    );
+    const inputs: CreateJointChildOperationInput[] = [];
+    for (const page of unit) {
+      const entry = entries.get(String(page.pageId));
+      if (entry?.kind !== 'evidence') return { ok: false, code: 'page-transition-in-progress' };
+      const { evidence } = entry;
+      const status = nullOrValue(evidence.raw.status);
+      const toStatus = h.command === 'trash' ? STATUS_DELETED : h.command === 'restore' ? STATUS_PUBLISHED : status;
+      const createRedirect =
+        h.command === 'trash'
+          ? true
+          : h.command === 'restore'
+            ? false
+            : h.command === 'subtree-rename'
+              ? !page.toPath.endsWith('/') && h.createRedirect
+              : h.createRedirect;
+      inputs.push({
+        actor: h.actorId,
+        command: JOINT_CHILD_COMMAND_OF[role],
+        ...jointChildIdentity(parentId, role, page.pageId),
+        requestFingerprint: fingerprint,
+        parentAuthorizationOperationId: parentId,
+        parentHistoryOperationId: historyRoot?._id ?? null,
+        page: page.pageId,
+        fromPath: page.path,
+        toPath: page.toPath,
+        fromStatus: status,
+        fromStatusPresent: evidence.raw.status.present,
+        toStatus,
+        createRedirect,
+        source: h.source,
+        sealedSource: sealSourceOf(evidence),
+      });
+    }
+    const children = await createSealedJointChildOperations(crowi, inputs);
+    if (!children) return { ok: 'wait' };
+    for (const [index, page] of unit.entries()) {
+      const child = children.get(inputs[index].operationId) as PageHistoryOperationDocument;
+      const stored = readSealedSource(child.sealedSource);
+      if (!stored || stored.generation !== page.generation || stored.path !== page.path)
+        return { ok: false, code: h.authority === 'model' ? 'preview-stale' : 'page-transition-in-progress' };
+      moverChildOf.set(objectIdHex(page.pageId), child);
+    }
   }
   // The redirect stub a move replaces: its identity sealed before the move removes it, and nothing else at that path.
   const occupants: { pageId: Types.ObjectId; mover: Types.ObjectId }[] = [];
   if (plan.occupant && plan.rootPageId) occupants.push({ pageId: plan.occupant.pageId, mover: plan.rootPageId });
   if (h.command === 'subtree-rename') {
-    for (const page of movers) {
+    const seen = new Set(occupants.map((occupant) => objectIdHex(occupant.pageId)));
+    for (const unit of unitsOf(movers)) {
       const found = (await crowi
         .model('Page')
-        .findOne({ path: page.toPath, _id: { $ne: page.pageId } })
+        .find({ path: { $in: unit.map((page) => page.toPath) } })
         .read('primary')
-        .exec()) as PageDocument | null;
-      if (found && found.redirectTo != null && !occupants.some((o) => o.pageId.equals(found._id))) occupants.push({ pageId: found._id, mover: page.pageId });
-      else if (found && found.redirectTo == null) return { ok: false, code: 'page-transition-in-progress' };
+        .exec()) as PageDocument[];
+      const byPath = new Map(found.map((page) => [page.path, page]));
+      for (const page of unit) {
+        const occupant = byPath.get(page.toPath);
+        if (!occupant || occupant._id.equals(page.pageId)) continue;
+        if (occupant.redirectTo == null) return { ok: false, code: 'page-transition-in-progress' };
+        if (seen.has(objectIdHex(occupant._id))) continue;
+        seen.add(objectIdHex(occupant._id));
+        occupants.push({ pageId: occupant._id, mover: page.pageId });
+      }
     }
   }
-  for (const occupant of occupants) {
-    const evidence = await readEvidence(crowi, occupant.pageId);
-    if (!evidence || evidence === 'malformed' || evidence.redirectTo === null) return { ok: false, code: 'page-transition-in-progress' };
-    const identity = jointChildIdentity(parentId, 'stub-cleanup', occupant.pageId);
-    const moverChild = await readChild(crowi, parentId, role, occupant.mover);
-    const child = await createJointChildOperation(crowi, {
-      actor: h.actorId,
-      command: JOINT_CHILD_COMMAND_OF['stub-cleanup'],
-      ...identity,
-      requestFingerprint: fingerprint,
-      parentAuthorizationOperationId: parentId,
-      parentHistoryOperationId: moverChild?._id ?? null,
-      page: occupant.pageId,
-      fromPath: evidence.path,
-      source: h.source,
-    });
-    await sealJointChildSource(crowi, child, sealSourceOf(evidence));
+  for (const unit of unitsOf(occupants)) {
+    const entries = await loadRawPageVersionEvidenceMany(
+      crowi,
+      unit.map((occupant) => occupant.pageId),
+    );
+    const inputs: CreateJointChildOperationInput[] = [];
+    for (const occupant of unit) {
+      const entry = entries.get(String(occupant.pageId));
+      if (entry?.kind !== 'evidence' || entry.evidence.redirectTo === null) return { ok: false, code: 'page-transition-in-progress' };
+      inputs.push({
+        actor: h.actorId,
+        command: JOINT_CHILD_COMMAND_OF['stub-cleanup'],
+        ...jointChildIdentity(parentId, 'stub-cleanup', occupant.pageId),
+        requestFingerprint: fingerprint,
+        parentAuthorizationOperationId: parentId,
+        parentHistoryOperationId: moverChildOf.get(objectIdHex(occupant.mover))?._id ?? null,
+        page: occupant.pageId,
+        fromPath: entry.evidence.path,
+        source: h.source,
+        sealedSource: sealSourceOf(entry.evidence),
+      });
+    }
+    if (!(await createSealedJointChildOperations(crowi, inputs))) return { ok: 'wait' };
   }
   return { ok: true };
 }
@@ -588,16 +651,36 @@ async function isMover(crowi: Crowi, operation: AuthorizationOperationDocument, 
   return (await readChild(crowi, operation._id, 'subtree-member', pageId)) !== null;
 }
 
+/** The children of the moved Pages among `pageIds`, by hex Page id, in one read. */
+async function moverChildrenOf(
+  crowi: Crowi,
+  operation: AuthorizationOperationDocument,
+  h: StoredHierarchy,
+  pageIds: readonly Types.ObjectId[],
+): Promise<Map<string, PageHistoryOperationDocument>> {
+  const role = moverRole(h);
+  const candidates = h.command === 'subtree-rename' ? pageIds : pageIds.filter((id) => h.rootPageId?.equals(id));
+  if (!role || candidates.length === 0) return new Map();
+  const children = (await crowi
+    .model('PageHistoryOperation')
+    .find({ operationId: { $in: candidates.map((id) => jointChildIdentity(operation._id, role, id).operationId) } })
+    .read('primary')
+    .exec()) as PageHistoryOperationDocument[];
+  return new Map(children.map((child) => [objectIdHex(child.page as Types.ObjectId), child]));
+}
+
+/** Whether a Page moves, from the children of its unit: a move of one Page names it, a subtree move by its child. */
+const isMoverIn = (h: StoredHierarchy, children: ReadonlyMap<string, unknown>, pageId: Types.ObjectId): boolean =>
+  h.command === 'subtree-rename' ? children.has(objectIdHex(pageId)) : h.command !== 'hard-delete' && h.rootPageId?.equals(pageId) === true;
+
 /** The final of one marked Page from the rule and its own sealed source; null when the rule does not reach it. */
-async function finalOfPage(crowi: Crowi, operation: AuthorizationOperationDocument, page: ExtensionMarkedPage): Promise<PageTransitionFinal | null> {
-  const h = readStoredHierarchy(operation);
-  if (!h) return null;
-  const source = page.marker.sourceDigestInputs;
+function finalOfMarked(h: StoredHierarchy, marker: PageAccessTransition, mover: boolean): PageTransitionFinal | null {
+  const source = marker.sourceDigestInputs;
   const status = nullOrValue(source.status);
   const pointer = nullOrValue(source.effectiveAccessPolicyId);
   const pointerHex = pointer ? objectIdHex(pointer) : null;
   if (h.command === 'hard-delete') return { path: source.path, status };
-  if (await isMover(crowi, operation, h, page.pageId)) {
+  if (mover) {
     const path = mapMovedPath(source.path, h);
     const finalStatus = h.command === 'trash' ? STATUS_DELETED : h.command === 'restore' ? STATUS_PUBLISHED : status;
     if (h.authority === 'legacy') {
@@ -623,11 +706,17 @@ async function finalOfPage(crowi: Crowi, operation: AuthorizationOperationDocume
   return null;
 }
 
+async function finalOfPage(crowi: Crowi, operation: AuthorizationOperationDocument, page: ExtensionMarkedPage): Promise<PageTransitionFinal | null> {
+  const h = readStoredHierarchy(operation);
+  if (!h) return null;
+  return finalOfMarked(h, page.marker, await isMover(crowi, operation, h, page.pageId));
+}
+
 /** The class a marked Page had in the plan, read back from its marker, for the digest of what was marked. */
-async function classOf(crowi: Crowi, operation: AuthorizationOperationDocument, h: StoredHierarchy, page: ExtensionMarkedPage): Promise<MovePlanPageClass> {
-  if (await isMover(crowi, operation, h, page.pageId)) return 'mover';
-  const pointer = nullOrValue(page.marker.sourceDigestInputs.effectiveAccessPolicyId);
-  return isRemainderOf(page.marker.sourceDigestInputs.path, pointer ? objectIdHex(pointer) : null, h) ? 'remainder' : 'absorption';
+function classOf(h: StoredHierarchy, marker: PageAccessTransition, mover: boolean): MovePlanPageClass {
+  if (mover) return 'mover';
+  const pointer = nullOrValue(marker.sourceDigestInputs.effectiveAccessPolicyId);
+  return isRemainderOf(marker.sourceDigestInputs.path, pointer ? objectIdHex(pointer) : null, h) ? 'remainder' : 'absorption';
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -686,7 +775,14 @@ const stubIdOf = (child: Pick<PageHistoryOperationDocument, 'operationId'>): Typ
 /** L-3: the stub a move leaves, once; what was done is recorded on the moved Page's child before anything relies on it. */
 async function createVacatedStub(
   crowi: Crowi,
-  input: { h: StoredHierarchy; child: PageHistoryOperationDocument; sourcePointer: Types.ObjectId | null; sourceAuthorizationPath: string | null },
+  input: {
+    h: StoredHierarchy;
+    child: PageHistoryOperationDocument;
+    sourcePointer: Types.ObjectId | null;
+    sourceAuthorizationPath: string | null;
+    /** The acting user, when the caller read it for a unit. */
+    user?: UserDocument | null;
+  },
 ): Promise<boolean> {
   const progress = progressOf(input.child);
   if (typeof progress.stubCreated === 'boolean') return progress.stubCreated;
@@ -698,7 +794,7 @@ async function createVacatedStub(
           stubId,
           fromPath: child.fromPath as string,
           toPath: child.toPath as string,
-          user: await loadActor(crowi, h.actorId),
+          user: input.user ?? (await loadActor(crowi, h.actorId)),
           authority: h.authority,
           sourcePointer: input.sourcePointer,
           sourceAuthorizationPath: input.sourceAuthorizationPath,
@@ -750,11 +846,11 @@ async function applyMover(
   }
   if (h.command === 'trash' || h.command === 'restore') {
     const effects = h.command === 'trash' ? runJointTrashEffects : runJointRestoreEffects;
-    const done = await effects(crowi, { context, fromPath, toPath, lineageAlreadyReset: progressOf(child).lineageReset === true });
+    const done = await effects(crowi, { context, fromPath, toPath, stubId: stubIdOf(child), lineageAlreadyReset: progressOf(child).lineageReset === true });
     if (done !== 'done') return 'conflict';
     await recordJointChildProgress(crowi, child, { lineageReset: true });
   } else {
-    await runJointRenameEffects(crowi, { pageId: member.pageId, fromPath, toPath });
+    await runJointRenameEffects(crowi, { pageId: member.pageId, fromPath, toPath, stubId: stubIdOf(child) });
   }
   if (h.command !== 'restore') {
     await createVacatedStub(crowi, {
@@ -765,6 +861,175 @@ async function applyMover(
     });
   }
   return atFinal ? 'already' : 'written';
+}
+
+// ---------------------------------------------------------------------------------------------
+// Writes of one unit
+// ---------------------------------------------------------------------------------------------
+
+type MarkedMember = ExtensionMarkedPage & { final: PageTransitionFinal };
+type UnitOutcome = 'written' | 'pending' | 'lease-lost' | { conflict: Types.ObjectId };
+
+/** One moved Page of a subtree unit with what its write needs. */
+interface SubtreeMover {
+  member: MarkedMember;
+  child: PageHistoryOperationDocument;
+  context: NonNullable<ReturnType<typeof acquireJointHierarchyContext>>;
+}
+
+/** Write the paths of a unit's moved Pages together; a send that failed is judged Page by Page from the primary. */
+async function writeMoverPaths(crowi: Crowi, operationId: Types.ObjectId, movers: readonly SubtreeMover[], renew: LeaseRenewer): Promise<UnitOutcome> {
+  let pending = movers;
+  let failures = 0;
+  while (pending.length > 0) {
+    if ((await renew()) === 'lease-lost') return 'lease-lost';
+    const outcome = await sendPageBatch(pending.length, () =>
+      enterJointTransitionsBatch(
+        crowi,
+        pending.map(({ context, member }) => ({ context, final: member.final as JointTransitionFinal })),
+        { advanceEpoch: true },
+      ),
+    );
+    if (outcome === 'all') break;
+    if (outcome === 'threw' && ++failures > 1) return 'pending';
+    const entries = await loadRawPageVersionEvidenceMany(
+      crowi,
+      pending.map(({ member }) => member.pageId),
+    );
+    const unwritten: SubtreeMover[] = [];
+    for (const mover of pending) {
+      const { member, context } = mover;
+      const entry = entries.get(String(member.pageId));
+      if (entry?.kind !== 'evidence') return { conflict: member.pageId };
+      if (entry.evidence.path === member.final.path) continue;
+      // Only after a send that threw is a Page still at its sealed source worth sending again.
+      const untouched = entry.evidence.path === context.source.path && markerOwnedBy(entry.evidence.accessPolicyTransition, operationId);
+      if (outcome !== 'threw' || !untouched) return { conflict: member.pageId };
+      unwritten.push(mover);
+    }
+    pending = unwritten;
+  }
+  return 'written';
+}
+
+/**
+ * The moved Pages of one subtree unit, in the order one Page takes: every context first (a unit with one that cannot be
+ * had writes nothing), the replaced stubs, the paths, the display paths of their revisions, then the stubs left behind.
+ */
+async function applySubtreeMovers(
+  crowi: Crowi,
+  operation: AuthorizationOperationDocument,
+  h: StoredHierarchy,
+  members: readonly MarkedMember[],
+  children: ReadonlyMap<string, PageHistoryOperationDocument>,
+  renew: LeaseRenewer,
+): Promise<UnitOutcome> {
+  if (members.length === 0) return 'written';
+  const movers: SubtreeMover[] = [];
+  for (const member of members) {
+    const child = children.get(objectIdHex(member.pageId)) as PageHistoryOperationDocument;
+    const context = acquireJointHierarchyContext({ parent: operation, child, page: member });
+    if (!context) return { conflict: member.pageId };
+    movers.push({ member, child, context });
+  }
+
+  const occupants = (await crowi
+    .model('PageHistoryOperation')
+    .find({
+      parentAuthorizationOperationId: operation._id,
+      command: 'hierarchy_stub_cleanup',
+      parentHistoryOperationId: { $in: movers.map(({ child }) => child._id) },
+    })
+    .read('primary')
+    .exec()) as PageHistoryOperationDocument[];
+  const removed = await mapHalting(occupants, renew, async (occupant) =>
+    (await removeSealedStub(crowi, operation, occupant)) === 'conflict' ? occupant : null,
+  );
+  if (removed.leaseLost) return 'lease-lost';
+  const failed = removed.failure;
+  if (failed) {
+    // Named as the move's own Page, which the stub is replaced for.
+    const owner = movers.find(({ child }) => failed.parentHistoryOperationId?.equals(child._id));
+    return { conflict: owner?.member.pageId ?? (failed.page as Types.ObjectId) };
+  }
+
+  const written = await writeMoverPaths(
+    crowi,
+    operation._id,
+    movers.filter(({ member }) => member.evidence.path !== member.final.path),
+    renew,
+  );
+  if (written !== 'written') return written;
+
+  if ((await renew()) === 'lease-lost') return 'lease-lost';
+  for (const { member } of movers) crowi.model('Page').invalidateLiveCollabDoc(member.pageId, 'page-renamed');
+  await syncVacatedRevisionPaths(
+    crowi,
+    movers.map(({ child }) => ({ fromPath: child.fromPath as string, toPath: child.toPath as string, stubId: stubIdOf(child) })),
+  );
+
+  const owed = movers.filter(({ child }) => typeof progressOf(child).stubCreated !== 'boolean');
+  const redirecting = owed.filter(({ child }) => child.createRedirect === true);
+  if (redirecting.length > 0) {
+    const user = await loadActor(crowi, h.actorId);
+    const created = await mapHalting(redirecting, renew, async ({ member, child }) => {
+      await createVacatedStub(crowi, {
+        h,
+        child,
+        sourcePointer: nullOrValue(member.marker.sourceDigestInputs.effectiveAccessPolicyId),
+        sourceAuthorizationPath: sealedAuthorizationPath(child),
+        user,
+      });
+      return null;
+    });
+    if (created.leaseLost) return 'lease-lost';
+  }
+  const without = owed.filter(({ child }) => child.createRedirect !== true);
+  if (without.length > 0) {
+    if ((await renew()) === 'lease-lost') return 'lease-lost';
+    await recordJointChildProgressMany(
+      crowi,
+      without.map(({ child }) => ({ child, patch: { stubCreated: false, stubId: objectIdHex(stubIdOf(child)) } })),
+    );
+  }
+  return 'written';
+}
+
+async function applyHierarchyUnit(
+  crowi: Crowi,
+  operation: AuthorizationOperationDocument,
+  members: readonly MarkedMember[],
+  renew: LeaseRenewer,
+): Promise<UnitOutcome> {
+  const h = readStoredHierarchy(operation);
+  if (!h) return { conflict: members[0].pageId };
+  const children = await moverChildrenOf(
+    crowi,
+    operation,
+    h,
+    members.map((member) => member.pageId),
+  );
+  const movers = members.filter((member) => isMoverIn(h, children, member.pageId));
+  const others = members.filter((member) => !isMoverIn(h, children, member.pageId));
+  if (h.command === 'subtree-rename') {
+    const moved = await applySubtreeMovers(crowi, operation, h, movers, children, renew);
+    if (moved !== 'written') return moved;
+  } else {
+    for (const member of movers) {
+      if ((await renew()) === 'lease-lost') return 'lease-lost';
+      const applied = await applyMover(crowi, operation, h, member);
+      if (applied === 'conflict') return { conflict: member.pageId };
+      if (applied === 'pending') return 'pending';
+    }
+  }
+  const repointed = await writePagesUnderAccessTransitionBatch(crowi, {
+    kind: 'hierarchy',
+    targetDigest: readTransitionDigest(operation) ?? '',
+    pages: others,
+    renew,
+  });
+  if (repointed.kind === 'mismatch') return { conflict: repointed.pageId };
+  return repointed.kind;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -873,35 +1138,45 @@ async function runDeletion(crowi: Crowi, operation: AuthorizationOperationDocume
   return 'written';
 }
 
-/** D-5 then the strict removal of every deleted Page, each with its own progress. */
-async function finishDeletedPages(crowi: Crowi, operation: AuthorizationOperationDocument): Promise<'ok' | 'pending'> {
+/** D-5 then the strict removal of one deleted Page, each with its own progress. */
+async function finishDeletedPage(crowi: Crowi, child: PageHistoryOperationDocument): Promise<'ok' | 'pending'> {
+  const progress = progressOf(child);
+  if (progress.deleted !== true || !child.page) return 'pending';
+  if (progress.cleanupDone !== true) {
+    const done = Array.isArray(progress.cleanupSteps) ? (progress.cleanupSteps as string[]) : [];
+    const steps = [...done];
+    const cleaned = await cleanupDeletedPageRelations(crowi, {
+      pageId: child.page,
+      done,
+      record: async (step: PageRelationCleanupStep) => {
+        steps.push(step);
+        await recordJointChildProgress(crowi, child, { cleanupSteps: steps });
+      },
+    });
+    if (!cleaned.complete) return 'pending';
+    await recordJointChildProgress(crowi, child, { cleanupDone: true });
+  }
+  if (progress.strictDone !== true) {
+    const result = await indexPageInSearchByIdStrict(crowi, objectIdHex(child.page));
+    if (!result.ok) return 'pending';
+    await recordJointChildProgress(crowi, child, { strictDone: true });
+  }
+  return 'ok';
+}
+
+/** {@link finishDeletedPage} for every Page a hard delete or a move removed: a move's replaced stubs together. */
+async function finishDeletedPages(crowi: Crowi, operation: AuthorizationOperationDocument, renew?: LeaseRenewer): Promise<'ok' | 'pending'> {
   const children = (await listJointChildren(crowi, operation._id)).filter(
     (child) => child.command === 'hierarchy_hard_delete' || child.command === 'hierarchy_stub_cleanup',
   );
-  for (const child of children) {
-    const progress = progressOf(child);
-    if (progress.deleted !== true || !child.page) return 'pending';
-    if (progress.cleanupDone !== true) {
-      const done = Array.isArray(progress.cleanupSteps) ? (progress.cleanupSteps as string[]) : [];
-      const steps = [...done];
-      const cleaned = await cleanupDeletedPageRelations(crowi, {
-        pageId: child.page,
-        done,
-        record: async (step: PageRelationCleanupStep) => {
-          steps.push(step);
-          await recordJointChildProgress(crowi, child, { cleanupSteps: steps });
-        },
-      });
-      if (!cleaned.complete) return 'pending';
-      await recordJointChildProgress(crowi, child, { cleanupDone: true });
-    }
-    if (progress.strictDone !== true) {
-      const result = await indexPageInSearchByIdStrict(crowi, objectIdHex(child.page));
-      if (!result.ok) return 'pending';
-      await recordJointChildProgress(crowi, child, { strictDone: true });
-    }
+  if (readStoredHierarchy(operation)?.command === 'hard-delete') {
+    for (const child of children) if ((await finishDeletedPage(crowi, child)) === 'pending') return 'pending';
+    return 'ok';
   }
-  return 'ok';
+  const finished = await mapHalting(children, renew ?? (async () => 'ok' as const), async (child) =>
+    (await finishDeletedPage(crowi, child)) === 'pending' ? child : null,
+  );
+  return finished.leaseLost || finished.failure ? 'pending' : 'ok';
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -912,32 +1187,40 @@ async function finishDeletedPages(crowi: Crowi, operation: AuthorizationOperatio
 async function checkMarks(crowi: Crowi, operation: AuthorizationOperationDocument, h: StoredHierarchy): Promise<{ ok: true } | { ok: false; code: string }> {
   const stale = { ok: false as const, code: h.authority === 'model' ? 'preview-stale' : 'page-transition-in-progress' };
   const Page = crowi.model('Page');
-  const marked: ExtensionMarkedPage[] = [];
   const rows = (await Page.collection
     .find({ 'accessPolicyTransition.operationId': operation._id }, { projection: { _id: 1 }, readPreference: 'primary' })
     .toArray()) as unknown as { _id: Types.ObjectId }[];
-  for (const row of rows) {
-    const evidence = await readEvidence(crowi, row._id);
-    if (!evidence || evidence === 'malformed' || !markerOwnedBy(evidence.accessPolicyTransition, operation._id)) return stale;
-    marked.push({ pageId: row._id, evidence, marker: evidence.accessPolicyTransition });
+  const marked = new Map<string, ExtensionMarkedPage>();
+  for (const unit of unitsOf(rows)) {
+    const entries = await loadRawPageVersionEvidenceMany(
+      crowi,
+      unit.map((row) => row._id),
+    );
+    for (const row of unit) {
+      const entry = entries.get(String(row._id));
+      if (entry?.kind !== 'evidence' || !markerOwnedBy(entry.evidence.accessPolicyTransition, operation._id)) return stale;
+      marked.set(objectIdHex(row._id), { pageId: row._id, evidence: entry.evidence, marker: entry.evidence.accessPolicyTransition });
+    }
   }
+  const subtreeMovers = new Map<string, PageHistoryOperationDocument>();
   for (const child of await listJointChildren(crowi, operation._id)) {
     if (!child.page || child.command === 'hierarchy_subtree_rename') continue;
     // An occupant stub is marked by its own removal, not by the region.
     if (child.command === 'hierarchy_stub_cleanup' && h.command !== 'hard-delete') continue;
     const sealed = readSealedSource(child.sealedSource);
     if (!sealed) return stale;
-    const page = marked.find((candidate) => candidate.pageId.equals(child.page as Types.ObjectId));
+    const page = marked.get(objectIdHex(child.page));
     if (!page || !markerMatchesSealed(page.marker, sealed)) return stale;
+    if (child.command === 'hierarchy_subtree_rename_member') subtreeMovers.set(objectIdHex(child.page), child);
   }
   if (h.command === 'hard-delete') return { ok: true };
   // M-6: the marked set read back from each marker's own source (N, not N + 1) is the set the plan was built from.
   const rebuilt: Pick<MovePlanPage, 'pageId' | 'path' | 'status' | 'revision' | 'generation' | 'pointer' | 'class'>[] = [];
   const movers = new Set<string>();
-  for (const page of marked) {
+  for (const page of marked.values()) {
     const source = page.marker.sourceDigestInputs;
     const pointer = nullOrValue(source.effectiveAccessPolicyId);
-    const pageClass = await classOf(crowi, operation, h, page);
+    const pageClass = classOf(h, page.marker, isMoverIn(h, subtreeMovers, page.pageId));
     if (pageClass === 'mover') movers.add(objectIdHex(page.pageId));
     rebuilt.push({
       pageId: page.pageId,
@@ -954,12 +1237,12 @@ async function checkMarks(crowi: Crowi, operation: AuthorizationOperationDocumen
     // R-3 under the gate, on what was marked: MANAGE over every moved Page's policy and every policy a changed pointer leaves.
     const targets: StructuralTarget[] = [];
     const seen = new Set<string>();
-    for (const page of marked) {
+    for (const page of marked.values()) {
       const pointer = nullOrValue(page.marker.sourceDigestInputs.effectiveAccessPolicyId);
       if (!pointer) continue;
       let changes = movers.has(objectIdHex(page.pageId));
       if (!changes) {
-        const final = await finalOfPage(crowi, operation, page);
+        const final = finalOfMarked(h, page.marker, false);
         if (!final) continue;
         changes = !(final.effectiveAccessPolicyId ?? null)?.equals(pointer);
       }
@@ -1044,9 +1327,57 @@ async function linkClaimsRetired(
   return retirePolicyChangedLinkClaims(crowi, { pageId: page.pageId, actorId: h.actorId });
 }
 
+/** The history entry of a moved Page: what the command did to it. */
+function moveEventOf(h: StoredHierarchy, child: PageHistoryOperationDocument) {
+  const fromPath = child.fromPath as string;
+  const toPath = child.toPath as string;
+  if (h.command === 'trash') return { kind: 'page_trashed' as const, payload: { fromPath, toPath } };
+  if (h.command === 'restore') return { kind: 'page_restored' as const, payload: { fromPath, toPath } };
+  return {
+    kind: 'page_renamed' as const,
+    payload: { fromPath, toPath, redirectCreated: progressOf(child).stubCreated === true, subtree: h.command === 'subtree-rename' },
+  };
+}
+
+/**
+ * The permission entry a moved Page owes before its move entry, or null. A move that kept the root's own grants installed
+ * them on the root, one that replaced a moved anchor's pointer removed its own policy, and one that changed which anchor
+ * governs any other moved Page made it follow another policy.
+ */
+async function moverPolicyEventOf(
+  crowi: Crowi,
+  operation: AuthorizationOperationDocument,
+  h: StoredHierarchy,
+  page: Pick<ExtensionMarkedPage, 'pageId' | 'marker'> & { final: PageTransitionFinal },
+  sides: PolicySideReader,
+): Promise<Awaited<ReturnType<typeof accessPolicyChangedEvent>> | Awaited<ReturnType<typeof accessPolicyFollowedEvent>> | null> {
+  const intent = operation.intent as Record<string, unknown>;
+  const flattened = readFlattenedAnchor(intent, page.pageId);
+  if (isRecord(intent.policy) && h.rootPageId?.equals(page.pageId)) {
+    const policy = intent.policy;
+    // An intent accepted before the source was recorded has no `before`: its entry says only what happened.
+    const replaces = policy.replacesOwn === true;
+    return accessPolicyChangedEvent(crowi, {
+      action: replaces ? 'replace' : 'install',
+      operationId: objectIdHex(operation._id),
+      before: { policyId: idOf(policy.sourcePolicyId), policyRevision: hexOf(policy.sourceHeadRevision), own: replaces },
+      after: { policyId: idOf(policy.policyId), policyRevision: hexOf(policy.policyRevision), own: true },
+    });
+  }
+  if (flattened) {
+    return accessPolicyChangedEvent(crowi, {
+      action: 'remove',
+      operationId: objectIdHex(operation._id),
+      before: { ...flattened.own, own: true },
+      after: { ...flattened.target, own: false },
+    });
+  }
+  return followEventOf(operation, h, page, sides);
+}
+
 /**
  * One Page's release: the link claims it loses, the history entries it still owes and the write that removes its
- * marker. Every release of a moved or re-pointed Page passes here, whether the request, a resume or a repair drives it.
+ * marker. A move of one Page and a repair drive it; a unit of a subtree move goes through {@link releaseHierarchyUnit}.
  */
 async function releaseHierarchyPage(
   crowi: Crowi,
@@ -1082,34 +1413,8 @@ async function releaseHierarchyPage(
   if (!child) return 'conflict';
   const context = acquireJointHierarchyContext({ parent: operation, child, page });
   if (!context) return 'conflict';
-  // A move that kept the root's own grants installed them on the root, a move that replaced a moved anchor's pointer
-  // removed its own policy, and a move that changed which anchor governs any other moved Page made it follow another
-  // policy: that entry drains first, under the marker, once per child.
-  const intent = operation.intent as Record<string, unknown>;
-  let policyEvent: Awaited<ReturnType<typeof accessPolicyChangedEvent>> | null = null;
-  if (progressOf(child).policyEventDone !== true) {
-    const flattened = readFlattenedAnchor(intent, page.pageId);
-    if (isRecord(intent.policy) && h.rootPageId?.equals(page.pageId)) {
-      const policy = intent.policy;
-      // An intent accepted before the source was recorded has no `before`: its entry says only what happened.
-      const replaces = policy.replacesOwn === true;
-      policyEvent = await accessPolicyChangedEvent(crowi, {
-        action: replaces ? 'replace' : 'install',
-        operationId: objectIdHex(operation._id),
-        before: { policyId: idOf(policy.sourcePolicyId), policyRevision: hexOf(policy.sourceHeadRevision), own: replaces },
-        after: { policyId: idOf(policy.policyId), policyRevision: hexOf(policy.policyRevision), own: true },
-      });
-    } else if (flattened) {
-      policyEvent = await accessPolicyChangedEvent(crowi, {
-        action: 'remove',
-        operationId: objectIdHex(operation._id),
-        before: { ...flattened.own, own: true },
-        after: { ...flattened.target, own: false },
-      });
-    } else {
-      policyEvent = await followEventOf(operation, h, page, page.sides);
-    }
-  }
+  // The permission entry drains first, under the marker, once per child.
+  let policyEvent = progressOf(child).policyEventDone === true ? null : await moverPolicyEventOf(crowi, operation, h, page, page.sides);
   if (policyEvent && (await hasAccessPolicyEntry(crowi, page.pageId, operation._id))) {
     // Written by an attempt that stopped before its latch: the entry is the durable evidence, so it is not written again.
     await recordJointChildProgress(crowi, child, { policyEventDone: true });
@@ -1123,12 +1428,7 @@ async function releaseHierarchyPage(
       actor: h.actorId,
       source: h.source,
       operationId: operationHex,
-      marker: {
-        'accessPolicyTransition.operationId': operation._id,
-        'accessPolicyTransition.fence': page.marker.fence,
-        'accessPolicyTransition.kind': 'hierarchy',
-        accessGeneration: page.marker.sourceDigestInputs.sourceGeneration + 1,
-      },
+      marker: releaseMarkerPin(operation._id, page.marker, 'hierarchy'),
       plan: (snapshot) =>
         isOwnPendingAccessEntry(snapshot.pendingHistoryEntry, operationHex)
           ? { decision: 'noop', reason: 'already-staged' }
@@ -1138,8 +1438,6 @@ async function releaseHierarchyPage(
     if (recorded.status !== 'committed' && recorded.status !== 'noop') return 'conflict';
     await recordJointChildProgress(crowi, child, { policyEventDone: true });
   }
-  const fromPath = child.fromPath as string;
-  const toPath = child.toPath as string;
   let groupOperationId: string | null = null;
   if (h.command === 'subtree-rename') {
     const root = await readChild(crowi, operation._id, 'subtree-root', null);
@@ -1147,25 +1445,273 @@ async function releaseHierarchyPage(
     if (!groupOperationId) return 'conflict';
   }
   const redirectCreated = progressOf(child).stubCreated === true;
-  const event =
-    h.command === 'trash'
-      ? { kind: 'page_trashed' as const, payload: { fromPath, toPath } }
-      : h.command === 'restore'
-        ? { kind: 'page_restored' as const, payload: { fromPath, toPath } }
-        : { kind: 'page_renamed' as const, payload: { fromPath, toPath, redirectCreated, subtree: h.command === 'subtree-rename' } };
   if (!(await linkClaimsRetired(crowi, h, page))) return 'pending';
   const released = await exitJointTransition(crowi, context, {
     actor: h.actorId,
     source: h.source,
     eventOperationId: groupOperationId ?? child.operationId,
     final: page.final as JointTransitionFinal,
-    event,
+    event: moveEventOf(h, child),
   });
   if (released.status === 'contended') return 'pending';
   if (released.status !== 'committed') return 'conflict';
   await recordJointChildProgress(crowi, child, { released: true, eventless: released.eventId === null });
   if (h.command !== 'trash' && !redirectCreated) crowi.event('Page').emit('update', released.page, await loadActor(crowi, h.actorId));
   return 'released';
+}
+
+/**
+ * The permission entries a unit of moved Pages owes, written under their markers before the move entries. A Page whose
+ * outbox stays busy, or whose entry does not land, is answered as blocked and keeps its marker.
+ */
+async function recordMoverPolicyEntries(
+  crowi: Crowi,
+  operation: AuthorizationOperationDocument,
+  h: StoredHierarchy,
+  pages: readonly MarkedMember[],
+  children: ReadonlyMap<string, PageHistoryOperationDocument>,
+  context: { renew: LeaseRenewer; sides: PolicySideReader },
+): Promise<Set<string> | 'lease-lost'> {
+  const operationHex = objectIdHex(operation._id);
+  const childOf = (page: MarkedMember) => children.get(objectIdHex(page.pageId)) as PageHistoryOperationDocument;
+  const owed: { page: MarkedMember; event: NonNullable<Awaited<ReturnType<typeof moverPolicyEventOf>>> }[] = [];
+  for (const page of pages) {
+    if (progressOf(childOf(page)).policyEventDone === true) continue;
+    const event = await moverPolicyEventOf(crowi, operation, h, page, context.sides);
+    if (event) owed.push({ page, event });
+  }
+  const blocked = new Set<string>();
+  if (owed.length === 0) return blocked;
+  const ids = owed.map(({ page }) => page.pageId);
+  const entered = async () =>
+    new Set(
+      (
+        (await crowi
+          .model('PageHistoryEvent')
+          .find({ page: { $in: ids }, operationId: operationHex, kind: 'access_policy_changed' }, { page: 1 })
+          .read('primary')
+          .lean()
+          .exec()) as unknown as { page: Types.ObjectId }[]
+      ).map((row) => objectIdHex(row.page)),
+    );
+  await materializePendingPageEvents(crowi, ids);
+  const existing = await entered();
+  const missing = owed.filter(({ page }) => !existing.has(objectIdHex(page.pageId)));
+  if (missing.length > 0) {
+    const rows = (await crowi
+      .model('Page')
+      .find({ _id: { $in: missing.map(({ page }) => page.pageId) } })
+      .select('historyTracking pendingHistoryEntry')
+      .read('primary')
+      .lean()
+      .exec()) as unknown as { _id: Types.ObjectId; historyTracking?: { state?: string | null } | null; pendingHistoryEntry?: unknown }[];
+    const stateOf = new Map(rows.map((row) => [objectIdHex(row._id), row]));
+    const writable = missing.filter(({ page }) => {
+      const state = stateOf.get(objectIdHex(page.pageId));
+      // A Page that tracks no history records nothing.
+      if (state?.historyTracking?.state !== 'ready') return false;
+      if (state.pendingHistoryEntry != null) blocked.add(objectIdHex(page.pageId));
+      return state.pendingHistoryEntry == null;
+    });
+    if (writable.length > 0) {
+      const recorded = await runMarkerReleaseEventBatch(crowi, {
+        actor: h.actorId,
+        source: h.source,
+        operationId: operationHex,
+        items: writable.map(({ page, event }) => ({
+          pageId: page.pageId,
+          marker: releaseMarkerPin(operation._id, page.marker, 'hierarchy'),
+          expected: { redirectTo: null },
+          event,
+        })),
+        renew: context.renew,
+        keepMarker: true,
+      });
+      if (recorded.kind === 'lease-lost') return 'lease-lost';
+      await materializePendingPageEvents(crowi, ids);
+      const landed = await entered();
+      for (const { page } of writable) if (!landed.has(objectIdHex(page.pageId))) blocked.add(objectIdHex(page.pageId));
+    }
+  }
+  await recordJointChildProgressMany(
+    crowi,
+    owed.filter(({ page }) => !blocked.has(objectIdHex(page.pageId))).map(({ page }) => ({ child: childOf(page), patch: { policyEventDone: true } })),
+  );
+  return blocked;
+}
+
+/**
+ * The moved Pages of a subtree unit: each move entry lands with the release of its marker, in one write per Page sent
+ * together.
+ */
+async function releaseSubtreeMovers(
+  crowi: Crowi,
+  operation: AuthorizationOperationDocument,
+  h: StoredHierarchy,
+  pages: readonly MarkedMember[],
+  children: ReadonlyMap<string, PageHistoryOperationDocument>,
+  renew: LeaseRenewer,
+): Promise<{ deferred: boolean } | 'lease-lost' | { conflict: Types.ObjectId }> {
+  if (pages.length === 0) return { deferred: false };
+  const root = await readChild(crowi, operation._id, 'subtree-root', null);
+  if (!root?.groupOperationId) return { conflict: pages[0].pageId };
+  const releases: (MarkerReleaseItem & { child: PageHistoryOperationDocument })[] = [];
+  for (const page of pages) {
+    const child = children.get(objectIdHex(page.pageId)) as PageHistoryOperationDocument;
+    const context = acquireJointHierarchyContext({ parent: operation, child, page });
+    if (!context) return { conflict: page.pageId };
+    const { marker, expected } = jointExitRelease(context, page.final as JointTransitionFinal);
+    releases.push({
+      pageId: page.pageId,
+      marker: page.marker,
+      final: page.final,
+      child,
+      history: { pageId: page.pageId, marker, expected, event: moveEventOf(h, child) },
+    });
+  }
+  const sent = await sendMarkerReleases(crowi, {
+    operationId: operation._id,
+    kind: 'hierarchy',
+    targetDigest: readTransitionDigest(operation) ?? '',
+    actorId: h.actorId,
+    source: h.source,
+    eventOperationId: root.groupOperationId,
+    releases,
+    renew,
+  });
+  if (sent.kind === 'lease-lost') return 'lease-lost';
+  // A Page that did not match waits for a resume; unlike a re-pointed one it is never handed to recovery.
+  const held = new Set(
+    (
+      (await crowi
+        .model('Page')
+        .collection.find(
+          { _id: { $in: pages.map((page) => page.pageId) }, 'accessPolicyTransition.operationId': operation._id },
+          { projection: { _id: 1 }, readPreference: 'primary' },
+        )
+        .toArray()) as unknown as { _id: Types.ObjectId }[]
+    ).map((row) => objectIdHex(row._id)),
+  );
+  const released = releases.filter((release) => !held.has(objectIdHex(release.pageId)));
+  await materializePendingPageEvents(
+    crowi,
+    released.map((release) => release.pageId),
+  );
+  await recordReleasedMoves(
+    crowi,
+    released.map((release) => release.child),
+    root,
+  );
+  const unredirected = released.filter(({ child }) => progressOf(child).stubCreated !== true).map((release) => release.pageId);
+  if (unredirected.length > 0) {
+    const docs = (await crowi
+      .model('Page')
+      .find({ _id: { $in: unredirected } })
+      .read('primary')
+      .exec()) as PageDocument[];
+    const user = await loadActor(crowi, h.actorId);
+    for (const doc of docs) crowi.event('Page').emit('update', doc, user);
+  }
+  return { deferred: held.size > 0 };
+}
+
+/** The re-pointed Pages of a unit, released as a permission change releases them, each with its `follow` entry. */
+async function releaseRepointed(
+  crowi: Crowi,
+  operation: AuthorizationOperationDocument,
+  h: StoredHierarchy,
+  pages: readonly MarkedMember[],
+  context: { renew: LeaseRenewer; sides: PolicySideReader },
+): Promise<{ deferred: boolean } | 'lease-lost' | { conflict: Types.ObjectId }> {
+  if (pages.length === 0) return { deferred: false };
+  const digest = readTransitionDigest(operation) ?? '';
+  const releases: MarkerReleaseItem[] = [];
+  for (const page of pages) {
+    const event = await followEventOf(operation, h, page, context.sides);
+    let history: MarkerReleaseItem['history'] = null;
+    if (event) {
+      if (!markerFenceMatches(page.marker, { kind: 'hierarchy', targetDigest: digest, pageId: page.pageId })) return { conflict: page.pageId };
+      history = {
+        pageId: page.pageId,
+        marker: releaseMarkerPin(operation._id, page.marker, 'hierarchy'),
+        expected: appliedReleaseExpected(page.pageId, page.marker, 'hierarchy', page.final),
+        event,
+      };
+    }
+    releases.push({ pageId: page.pageId, marker: page.marker, final: page.final, history });
+  }
+  const sent = await sendMarkerReleases(crowi, {
+    operationId: operation._id,
+    kind: 'hierarchy',
+    targetDigest: digest,
+    actorId: h.actorId,
+    source: h.source,
+    eventOperationId: objectIdHex(operation._id),
+    releases,
+    renew: context.renew,
+  });
+  if (sent.kind === 'lease-lost') return 'lease-lost';
+  await materializePendingPageEvents(
+    crowi,
+    releases.filter((release) => release.history).map((release) => release.pageId),
+  );
+  if (sent.mismatched) return { conflict: sent.mismatched };
+  return { deferred: sent.abandoned || sent.pending.length > 0 };
+}
+
+async function releaseHierarchyUnit(
+  crowi: Crowi,
+  operation: AuthorizationOperationDocument,
+  pages: readonly MarkedMember[],
+  context: { renew: LeaseRenewer; sides: PolicySideReader },
+): Promise<{ kind: 'done'; deferred: boolean } | 'lease-lost' | { conflict: Types.ObjectId }> {
+  const h = readStoredHierarchy(operation);
+  if (!h) return { conflict: pages[0].pageId };
+  const children = await moverChildrenOf(
+    crowi,
+    operation,
+    h,
+    pages.map((page) => page.pageId),
+  );
+  let deferred = false;
+  const movers = pages.filter((page) => isMoverIn(h, children, page.pageId));
+  const others = pages.filter((page) => !isMoverIn(h, children, page.pageId));
+  const together = h.command === 'subtree-rename';
+  if (!together) {
+    for (const page of movers) {
+      if ((await context.renew()) === 'lease-lost') return 'lease-lost';
+      const released = await releaseHierarchyPage(crowi, operation, { ...page, ...context });
+      if (released === 'lease-lost') return 'lease-lost';
+      if (released === 'conflict') return { conflict: page.pageId };
+      deferred ||= released === 'pending';
+    }
+  }
+  const redirect = others.find((page) => page.evidence.redirectTo !== null);
+  if (redirect) return { conflict: redirect.pageId };
+  const moving = together ? movers : [];
+  const retiring = h.authority === 'model' ? [...moving, ...others].filter((page) => pointerChangeOf(page.marker, page.final)) : [];
+  const claimed =
+    retiring.length > 0
+      ? await retireClaimsBeforeRelease(crowi, { pageIds: retiring.map((page) => page.pageId), actorId: h.actorId, renew: context.renew })
+      : new Set<string>();
+  const unclaimed = (page: MarkedMember) => !claimed.has(objectIdHex(page.pageId));
+  const unblocked = moving.filter(unclaimed);
+  const unrecorded = await recordMoverPolicyEntries(crowi, operation, h, unblocked, children, context);
+  if (unrecorded === 'lease-lost') return 'lease-lost';
+  deferred ||= claimed.size > 0 || unrecorded.size > 0;
+
+  const moved = await releaseSubtreeMovers(
+    crowi,
+    operation,
+    h,
+    unblocked.filter((page) => !unrecorded.has(objectIdHex(page.pageId))),
+    children,
+    context.renew,
+  );
+  if (moved === 'lease-lost' || 'conflict' in moved) return moved;
+  const repointed = await releaseRepointed(crowi, operation, h, others.filter(unclaimed), context);
+  if (repointed === 'lease-lost' || 'conflict' in repointed) return repointed;
+  return { kind: 'done', deferred: deferred || moved.deferred || repointed.deferred };
 }
 
 export const hierarchyMoveExtension: HierarchyOperationExtension = {
@@ -1192,6 +1738,7 @@ export const hierarchyMoveExtension: HierarchyOperationExtension = {
         return { ok: false, code: h.authority === 'model' ? 'preview-stale' : 'page-transition-in-progress' };
       }
       const sealed = await sealMovePlan(crowi, operation, h, plan);
+      if (sealed.ok === 'wait') return sealed;
       if (!sealed.ok) return { ok: false, code: sealed.code };
     }
     return { ok: true };
@@ -1244,8 +1791,8 @@ export const hierarchyMoveExtension: HierarchyOperationExtension = {
     return true;
   },
 
-  async beforeClear(crowi, operation) {
-    return finishDeletedPages(crowi, operation);
+  async beforeClear(crowi, operation, renew) {
+    return finishDeletedPages(crowi, operation, renew);
   },
 
   release(crowi, operation, page) {
@@ -1267,16 +1814,7 @@ export const hierarchyMoveExtension: HierarchyOperationExtension = {
   },
 
   async cleanup(crowi, operation) {
-    // The joint finalizer: every child's own evidence must hold before any of them ends, and only this ends them.
-    const children = await listJointChildren(crowi, operation._id);
-    for (const child of children) {
-      if (child.result != null) continue;
-      if (!(await jointHierarchyPredicate(crowi, child))) return 'pending';
-    }
-    for (const child of children) {
-      if (child.result == null) await completeJointChildOperation(crowi, child, { status: 'succeeded' });
-    }
-    return 'done';
+    return finishJointChildren(crowi, operation._id);
   },
 
   result(operation) {
@@ -1287,6 +1825,38 @@ export const hierarchyMoveExtension: HierarchyOperationExtension = {
       command: h?.command ?? null,
       rootPageId: h?.rootPageId ? objectIdHex(h.rootPageId) : null,
     };
+  },
+
+  batch: {
+    handles(operation) {
+      const h = readStoredHierarchy(operation);
+      return h !== null && h.command !== 'hard-delete';
+    },
+
+    async finalsOf(crowi, operation, pages) {
+      const finals = new Map<string, PageTransitionFinal>();
+      const h = readStoredHierarchy(operation);
+      if (!h) return finals;
+      const children = await moverChildrenOf(
+        crowi,
+        operation,
+        h,
+        pages.map((page) => page.pageId),
+      );
+      for (const page of pages) {
+        const final = finalOfMarked(h, page.marker, isMoverIn(h, children, page.pageId));
+        if (final) finals.set(objectIdHex(page.pageId), final);
+      }
+      return finals;
+    },
+
+    apply(crowi, operation, members, renew) {
+      return applyHierarchyUnit(crowi, operation, members, renew);
+    },
+
+    release(crowi, operation, pages, context) {
+      return releaseHierarchyUnit(crowi, operation, pages, context);
+    },
   },
 };
 

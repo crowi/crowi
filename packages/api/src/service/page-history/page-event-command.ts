@@ -293,7 +293,8 @@ export type MarkerReleaseEventBatchResult =
 /**
  * The marker release of {@link runPageEventCommand} (`clearMarker`, an event when the Page is `ready`) for many
  * Pages, sent once: each Page's release and outbox entry are still one `updateOne` with the single command's filter.
- * A busy outbox is drained first; a Page whose outbox stays busy is left for the caller's next attempt.
+ * A busy outbox is drained first; a Page whose outbox stays busy is left for the caller's next attempt. With
+ * `keepMarker` the entry is written under the marker, which stays: a Page that is not `ready` writes nothing then.
  */
 export async function runMarkerReleaseEventBatch(
   crowi: Crowi,
@@ -303,6 +304,7 @@ export async function runMarkerReleaseEventBatch(
     operationId: string;
     items: readonly MarkerReleaseEventItem[];
     renew: () => Promise<'ok' | 'lease-lost'>;
+    keepMarker?: boolean;
   },
 ): Promise<MarkerReleaseEventBatchResult> {
   const read = async (ids: Types.ObjectId[]): Promise<Map<string, PageCommandSnapshot>> => {
@@ -337,9 +339,9 @@ export async function runMarkerReleaseEventBatch(
   for (const item of input.items) {
     const snapshot = snapshots.get(String(item.pageId));
     if (!snapshot) continue;
-    const release = { pageId: item.pageId, marker: item.marker, clearMarker: true as const, expected: item.expected, set: {} };
+    const release = { pageId: item.pageId, marker: item.marker, clearMarker: input.keepMarker ? undefined : (true as const), expected: item.expected, set: {} };
     if (snapshot.historyTracking?.state !== 'ready') {
-      noEvents.push(noEventTerminalWrite({ ...release, isReady: false }));
+      if (!input.keepMarker) noEvents.push(noEventTerminalWrite({ ...release, isReady: false }));
       continue;
     }
     const sequence = snapshot.historySequence;

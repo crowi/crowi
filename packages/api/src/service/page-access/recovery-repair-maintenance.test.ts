@@ -1,10 +1,10 @@
-import type { SearchDriver } from '@crowi/plugin-api';
 import type { RecoveryRepairCommand } from '@crowi/api-contract';
+import type { SearchDriver } from '@crowi/plugin-api';
 import { Types } from 'mongoose';
 import * as auditModel from 'src/models/authorization-audit-event';
 import { readAuthorizationOperationPrimary, terminalize } from 'src/models/authorization-operation';
-import { acquirePointerOperationGate } from 'src/models/pointer-operation-gate';
 import { type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
+import { acquirePointerOperationGate } from 'src/models/pointer-operation-gate';
 import { readUserAuthorizationState } from 'src/models/user-authorization-state';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import { openSearchMaintenanceContext, repairPageSearchWork } from 'src/service/page-search-work';
@@ -23,15 +23,21 @@ import {
 import { expireLease } from 'src/test/authorization-operation-fixtures';
 import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
 import { crowi } from 'src/test/setup';
+import * as captureModule from './access-change-capture';
 import { createAdminAuthorizationDispatcher, readRepairAuditDescriptor } from './admin-operations';
 import { writePageAccessPolicyCommand } from './anchor-ops';
 import * as anchorResolverModule from './anchor-resolver';
-import * as operationsModule from './authorization-operations';
 import type { AuthorizationOperationPorts } from './authorization-operations';
+import * as operationsModule from './authorization-operations';
 import * as transitionModule from './page-transition';
 import { setPageAccessTransition } from './page-transition';
 import { previewRecoveryRepair, repairDispatchFor } from './recovery-repair';
-import { openRecoveryMaintenance, resumeMaintenanceRecoveryRepair, runMaintenanceRecoveryRepair } from './recovery-repair-maintenance';
+import {
+  openRecoveryMaintenance,
+  previewMaintenanceRecoveryRepair,
+  resumeMaintenanceRecoveryRepair,
+  runMaintenanceRecoveryRepair,
+} from './recovery-repair-maintenance';
 import * as repairPageModule from './recovery-repair-page';
 
 /**
@@ -505,6 +511,31 @@ describe('maintenance recovery repair', () => {
         ),
       ).toEqual({ kind: 'refused', code: 'REPAIR_PREVIEW_STALE' });
       expect(await operations().countDocuments()).toBe(0);
+    });
+
+    it('counts readers for a preview and reads no user to apply', async () => {
+      setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+      await enableArmsForTest('page-marker-producers');
+      for (const kind of ['repoint-page', 'adopt-marker'] as const) {
+        await gates().deleteMany({});
+        const { pageId, own } = await ownNarrow();
+        const command = await commandFor(kind, pageId, own._id);
+        const counting = jest.spyOn(captureModule, 'captureActiveUsers');
+        const preview = await previewMaintenanceRecoveryRepair(crowi, command);
+        if ('kind' in preview) throw new Error('setup: invalid command');
+        expect(preview.targets?.map((target) => target.readers?.total)).toEqual([1, 2]);
+        expect(counting).toHaveBeenCalled();
+        counting.mockClear();
+        const applied = await runMaintenanceRecoveryRepair(
+          crowi,
+          { actorId: admin._id, idempotencyKey: nextKey(), dispatcher: dispatcher() },
+          { command, expected: preview.expected, confirmationDigest: preview.confirmationDigest, confirm: true },
+          capability(),
+        );
+        expect(resultOf(applied)).toMatchObject({ outcome: 'repaired' });
+        expect(counting).not.toHaveBeenCalled();
+        counting.mockRestore();
+      }
     });
 
     it.each([
