@@ -2043,12 +2043,8 @@ async function execute(exec: Execution): Promise<ResumeOutcome> {
       () => markRegion(exec),
       () => recheckStructure(exec),
       async () => {
-        const markedCount = exec.intent.extension ? undefined : await countMarkedPages(handle.crowi, handle.id);
-        const recorded = await advanceOperationProgress(handle, {
-          firstDurableStep: true,
-          applyStarted: true,
-          ...(markedCount === undefined ? {} : { markedCount }),
-        });
+        const markedCount = await countMarkedPages(handle.crowi, handle.id);
+        const recorded = await advanceOperationProgress(handle, { firstDurableStep: true, applyStarted: true, markedCount });
         return recorded === 'recorded' ? CONTINUE : stop('lease-lost');
       },
     );
