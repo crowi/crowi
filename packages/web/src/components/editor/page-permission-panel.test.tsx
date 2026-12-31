@@ -1849,6 +1849,28 @@ describe('a change the server is still carrying out (202 running)', () => {
     expect(api.put).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps an edit whose save was refused when the change from before a reload ends', async () => {
+    api.progress.mockImplementation(() => respond(200, progress({ state: 'waiting' })));
+    renderPanel();
+    await ready();
+    await save();
+    await waitFor(() => expect(row()).toHaveTextContent(m['edit.page_access.held_waiting']()));
+    cleanup();
+
+    api.put.mockImplementation(() => respond(409, { error: { code: 'AUTHORIZATION_OPERATION_IN_PROGRESS', message: 'x' } }));
+    const { client } = renderPanel();
+    await ready();
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.create_own']() }));
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(button(m['edit.page_access.save']()));
+    await waitFor(() => expect(screen.getByText(m['edit.page_access.held_pending']())).toBeTruthy());
+    api.progress.mockImplementation(() => respond(200, progress({ state: 'applied', stage: null, done: 250 })));
+    await reread(client);
+    await waitFor(() => expect(screen.getByText(m['edit.page_access.earlier_applied']())).toBeTruthy());
+    expect(screen.getByRole('checkbox')).toBeChecked();
+    expect(screen.queryByText(m['edit.page_access.saved']())).toBeNull();
+  });
+
   it.each([
     ['CONFLICT', () => m['edit.page_access.conflict']()],
     ['POLICY_UNUSABLE', () => m['edit.page_access.unusable']()],

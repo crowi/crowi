@@ -198,6 +198,8 @@ const CONFIRMATION_FIELDS = new Set(['confirmDestructive', 'confirmationDigest',
 const unconfirmed = (request: PageAccessRequest): PageAccessRequest =>
   ({ method: request.method, body: Object.fromEntries(Object.entries(request.body).filter(([key]) => !CONFIRMATION_FIELDS.has(key))) }) as PageAccessRequest;
 
+const sameRequest = (a: PageAccessRequest, b: PageAccessRequest): boolean => JSON.stringify(unconfirmed(a)) === JSON.stringify(unconfirmed(b));
+
 /** The confirmations a request was sent with: the link-claim digest, and the one of any other reason. */
 const heldConfirmations = (request: PageAccessRequest): { existing?: CarriedConfirmation; link?: CarriedConfirmation } => {
   const body = request.body as Record<string, unknown>;
@@ -271,8 +273,6 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
   useEffect(() => {
     edit.current = { draft, removal };
   }, [draft, removal]);
-  // The edit whose request was sent. Any other open one has never left the panel, so the end of a change keeps it.
-  const sentEdit = useRef<{ draft: Draft | null; removal: Removal | null }>({ draft: null, removal: null });
 
   const discardLocal = () => {
     setDraft(null);
@@ -321,7 +321,6 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
         setNotice({ kind: 'blocked' });
         return;
       }
-      sentEdit.current = sentFor;
       await followUp(request, result.outcome, sentFor);
     } finally {
       setSending(false);
@@ -437,11 +436,13 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
    * A running change ended, as its progress says. Its request is not passed on: a progress answer carries no digest,
    * and re-sending a request by itself would apply a change the reader only reopened the panel to look at.
    */
-  const onRunningFinished = (_entry: HeldPageAccessOperation | null, outcome: PageAccessOutcome) => {
+  const onRunningFinished = (entry: HeldPageAccessOperation | null, outcome: PageAccessOutcome) => {
     // A panel reopened while the Page was held could not read it then.
     if (cycle.status === 'error') reload();
+    // Only an open edit that is the ended change itself goes with it; any other was never applied.
     const { draft: openDraft, removal: openRemoval } = edit.current;
-    if ((openDraft !== null && openDraft !== sentEdit.current.draft) || (openRemoval !== null && openRemoval !== sentEdit.current.removal)) {
+    const open = openRemoval ? removalRequestOf(openRemoval) : openDraft ? requestOf(openDraft) : null;
+    if (open && !(entry && sameRequest(open, { method: entry.method, body: entry.body } as PageAccessRequest))) {
       setNotice({ kind: outcome.kind === 'failed' ? 'earlier-failed' : 'earlier-applied' });
       return;
     }
