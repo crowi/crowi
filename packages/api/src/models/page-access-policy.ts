@@ -120,6 +120,15 @@ export async function readPolicyByScope(crowi: Crowi, scope: PolicyScopeInput, b
   );
 }
 
+/** Whether a policy row of this Page's own exists, whatever it holds: one also stays behind after the Page went back to following its parent. */
+export async function hasPolicyOfPage(crowi: Crowi, pageId: Types.ObjectId): Promise<boolean> {
+  const { scopeKey } = deriveScope({ kind: 'page', anchorPageId: pageId });
+  return guarded(
+    MODULE,
+    async () => (await compilePageAccessPolicy(crowi).collection.findOne({ scopeKey }, { projection: { _id: 1 }, readPreference: 'primary' })) !== null,
+  );
+}
+
 /** Whether any page-scope policy row exists, whatever it holds. The root row is created on legacy boots too, so it does not count. */
 export async function hasPageScopePolicy(crowi: Crowi): Promise<boolean> {
   return guarded(

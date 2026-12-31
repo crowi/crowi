@@ -2,8 +2,8 @@ import { type RecoveryRepairCommand, RecoveryReportSchema } from '@crowi/api-con
 import { Types } from 'mongoose';
 import { readAuthorizationAuditEventByOperationId } from 'src/models/authorization-audit-event';
 import { readAuthorizationOperationPrimary, terminalize } from 'src/models/authorization-operation';
-import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
 import { type LowercaseObjectIdHex } from 'src/models/page-access-canonical';
+import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
 import { type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope, swapHead } from 'src/models/page-access-policy';
 import { readEveryoneRole } from 'src/models/role';
 import { readUserAuthorizationState } from 'src/models/user-authorization-state';
@@ -1440,6 +1440,12 @@ describe('a Page a change gave up on is found from the Page itself (AC-37)', () 
     await setUp();
     const open = await withoutPointer('/ac37/open', { grant: 1 });
     const restricted = await withoutPointer('/ac37/restricted', { grant: 4 });
+    const own = await withoutPointer('/ac37/own', { grant: 1 });
+    await publishPolicy(crowi, [binding('user', (await makeUser(crowi))._id, 'manage')], { kind: 'page', anchorPageId: own });
+    const elsewhere = await withoutPointer('/ac37/elsewhere', { grant: 1 });
+    await publishPolicy(crowi, [binding('user', (await makeUser(crowi))._id, 'manage')], { kind: 'page', anchorPageId: elsewhere });
+    const missing = newId();
+    await pages().updateOne({ _id: elsewhere }, { $set: { effectiveAccessPolicyId: missing } });
     const broken = await pageUnder(await rootHead(), { path: '/ac37/broken' });
     await pages().updateOne({ _id: broken }, { $set: { accessGeneration: 'broken' as never } });
     for (const [path, extra] of [
@@ -1455,6 +1461,8 @@ describe('a Page a change gave up on is found from the Page itself (AC-37)', () 
     expect(categories['dangling-pointer'].items.map((item) => [item.pageId, item.policyId, item.repairActions])).toEqual([
       [hexOf(open), null, [{ kind: 'repoint-page', mode: 'maintenance', available: true }]],
       [hexOf(restricted), null, [{ kind: 'repoint-page', mode: 'maintenance', available: false, code: 'REPAIR_EVIDENCE_UNPROVEN' }]],
+      [hexOf(own), null, [{ kind: 'repoint-page', mode: 'maintenance', available: false, code: 'REPAIR_EVIDENCE_UNPROVEN' }]],
+      [hexOf(elsewhere), hexOf(missing), [{ kind: 'repoint-page', mode: 'maintenance', available: false, code: 'REPAIR_EVIDENCE_UNPROVEN' }]],
     ]);
     expect(categories['malformed-marker-evidence'].items).toEqual([expect.objectContaining({ pageId: hexOf(broken), code: 'RESTORE_METADATA_REQUIRED' })]);
   });
