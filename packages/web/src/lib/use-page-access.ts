@@ -354,10 +354,15 @@ export function useRunningPageAccessOperations(actorId: string | null): readonly
   return pageAccessChangesOf(useOwnRunningRecords(actorId));
 }
 
-/** Whether a move this browser is waiting for is changing what stands at `path`. */
+/**
+ * Whether a move this browser is waiting for is changing what stands at `path`. One that waits for a repair is not:
+ * it can stay so for long, and the paths it names (a Page under one of them may never have existed) stay usable.
+ */
 export function useIsMoveRunningAt(actorId: string | null, path: string | undefined): boolean {
   const moves = useRunningPageMoves(actorId);
-  return path !== undefined && moves.some((move) => moveConcernsPath(move, path));
+  const move = path === undefined ? undefined : moves.find((candidate) => moveConcernsPath(candidate, path));
+  const { data: progress } = usePageAccessOperationProgress(move?.operationId ?? null);
+  return move !== undefined && progress?.state !== 'needs-recovery';
 }
 
 /** The actor's running moves this browser remembers, from before a reload as well. */

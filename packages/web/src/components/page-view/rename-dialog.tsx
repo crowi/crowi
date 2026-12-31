@@ -196,12 +196,16 @@ function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOp
     setStrategy(null);
     setDestructiveAcknowledged(false);
   };
+  // A move that got no answer, to be sent again as it was: reviewing it anew would read a destination it may have made.
+  const [unconfirmed, setUnconfirmed] = useState<MoveAttempt | null>(null);
   const setNewPath = (value: string) => {
     setNewPathState(value);
+    setUnconfirmed(null);
     dropReview();
   };
   const setIncludeDescendants = (value: boolean) => {
     setIncludeDescendantsState(value);
+    setUnconfirmed(null);
     dropReview();
   };
 
@@ -315,7 +319,7 @@ function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOp
   // itself has no page, so an empty subtree means there is nothing to move.
   // Without the list the subtree is unknown, so a move could silently leave
   // descendants behind — block it rather than treat the failure as "empty".
-  const canSubmit = !isMoving && !isUnchanged && !isInvalid && !descendantError && (!isFolder || descendantCount > 0);
+  const canSubmit = !isMoving && !isUnchanged && !isInvalid && !descendantError && (!isFolder || descendantCount > 0 || unconfirmed !== null);
 
   // The redirect is always requested (legacy behaviour), and the preview is sent the same value the execute is.
   const previewRequest = (chosen: MoveStrategy | null): MovePagePreviewRequest =>
@@ -344,6 +348,8 @@ function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOp
     if (!canSubmit) return;
 
     setFeedback(null);
+
+    if (unconfirmed) return execute(unconfirmed);
 
     try {
       // First the review. A move that changes nothing a user has to decide goes straight on; one that does (a scope
@@ -381,29 +387,24 @@ function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOp
     }
   };
 
+  const failureOf = (err: unknown): Feedback => {
+    // Accepted but not finished, with nothing to follow it by. Submitting again continues it.
+    if (err instanceof HierarchyPendingError || err instanceof MoveUnconfirmedError) return { kind: 'pending', message: err.message };
+    if (err instanceof HierarchyReviewRequiredError) return { kind: 'error', message: m['page.hierarchy.stale']() };
+    if (err instanceof PageRevisionConflictError) return { kind: 'conflict', message: err.message };
+    if (err instanceof RenameTreeConflictError) return { kind: 'tree_conflict', message: err.message, conflicts: err.conflicts, partial: err.partial };
+    return { kind: 'error', message: err instanceof Error ? err.message : m['page.rename.failed']() };
+  };
+
   const showFailure = (err: unknown) => {
-    if (err instanceof HierarchyPendingError || err instanceof MoveUnconfirmedError) {
-      // Accepted but not finished, with nothing to follow it by. Submitting again continues it.
-      setFeedback({ kind: 'pending', message: err.message });
+    const failure = failureOf(err);
+    // Closed while it was on its way: the dialog is the only other place that would have said it.
+    if (!mountedRef.current) {
+      notify.error(failure.message);
       return;
     }
-    if (err instanceof HierarchyReviewRequiredError) {
-      dropReview();
-      setFeedback({ kind: 'error', message: m['page.hierarchy.stale']() });
-      return;
-    }
-    if (err instanceof PageRevisionConflictError) {
-      setFeedback({ kind: 'conflict', message: err.message });
-      return;
-    }
-    if (err instanceof RenameTreeConflictError) {
-      setFeedback({ kind: 'tree_conflict', message: err.message, conflicts: err.conflicts, partial: err.partial });
-      return;
-    }
-    setFeedback({
-      kind: 'error',
-      message: err instanceof Error ? err.message : m['page.rename.failed'](),
-    });
+    if (err instanceof HierarchyReviewRequiredError) dropReview();
+    setFeedback(failure);
   };
 
   /** The dialog's part in a move is over: the record stays, and the page's banner reports the end. */
@@ -450,6 +451,7 @@ function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOp
       }
     } catch (err) {
       if (err instanceof HierarchyPendingError && err.operationId) {
+        setUnconfirmed(null);
         follow(attempt, err.operationId);
         return;
       }
@@ -471,6 +473,7 @@ function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOp
         }
       }
       stopFollowing();
+      setUnconfirmed(err instanceof MoveUnconfirmedError ? attempt : null);
       showFailure(err);
       return;
     }
@@ -481,6 +484,7 @@ function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOp
       return done({ navigate: false });
     }
     stopFollowing();
+    setUnconfirmed(null);
     onOpenChange(false);
     done({ navigate: true });
   };

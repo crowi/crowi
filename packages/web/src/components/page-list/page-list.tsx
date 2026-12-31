@@ -11,7 +11,7 @@ import { PageAccessEntry } from '@/components/editor/page-access-entry';
 import { CopyPageMarkdownButton } from '@/components/page-view/copy-page-markdown-button';
 import { PageReadForbidden } from '@/components/page-view/page-read-forbidden';
 import { PageContent } from '@/components/page-view/page-content';
-import { PageMoveProgress } from '@/components/page-view/page-move-progress';
+import { PageMovedNotice, PageMoveProgress } from '@/components/page-view/page-move-progress';
 import { useTocScrollSpy } from '@/components/page-view/page-toc';
 import { PageTocColumns } from '@/components/page-view/page-toc-columns';
 import { PortalizeBanner } from '@/components/page-view/portalize-dialog';
@@ -30,6 +30,7 @@ import { usePage } from '@/lib/use-page';
 import { usePageList } from '@/lib/use-page-list';
 import { useCanEditPageBodyInWeb } from '@/lib/use-page-level-gate';
 import type { PageListVariant } from './page-list-item';
+import { CommentDraftContext, useHeldThroughMove } from '@/lib/use-hold-through-move';
 import { useIsMoveRunningAt } from '@/lib/use-page-access';
 import { PageListEmptyCard, PageListSectionHeader, PageRowsCard, PageRowsSkeleton } from './page-list-shared';
 import { PageSortMenu } from './page-sort-menu';
@@ -99,16 +100,17 @@ function formatPageCount(count: number, pager: { offset: number; next: number | 
 
 export function PageList(props: PageListProps) {
   const { user } = useAuth();
+  const [unsent, setUnsent] = useState(false);
   return (
-    <>
+    <CommentDraftContext.Provider value={setUnsent}>
       {/* Outside the list's own loading and error states, so a move's end is heard across them. */}
       <PageMoveProgress path={props.initialParams?.path} actorId={user?.id ?? null} />
-      <PageListBody {...props} />
-    </>
+      <PageListBody {...props} unsent={unsent} />
+    </CommentDraftContext.Provider>
   );
 }
 
-function PageListBody({ initialParams = {}, variant = 'default', disableCreatePortal = false }: PageListProps) {
+function PageListBody({ initialParams = {}, variant = 'default', disableCreatePortal = false, unsent }: PageListProps & { unsent: boolean }) {
   const router = useRouter();
   const { user } = useAuth();
   const [params, setParams] = useState<ListPagesRequest>({
@@ -130,7 +132,12 @@ function PageListBody({ initialParams = {}, variant = 'default', disableCreatePo
   const isOtherUserNamespace = segments[0] === 'user' && !!segments[1] && segments[1] !== user?.username;
   const mayCreateHere = !isTrash && !disableCreatePortal && !!portalPath && portalPath !== '/' && !isOtherUserNamespace;
 
-  const { data, isLoading, error } = usePageList(params);
+  const read = usePageList(params);
+  const { isLoading } = read;
+  // The portal carries its own comment box, so it is kept on screen as a Page is.
+  const hold = useHeldThroughMove(user?.id ?? null, portalPath, !read.error && read.data?.portalPage ? read.data : null, unsent);
+  const data = hold.held ?? read.data;
+  const error = hold.held ? null : read.error;
   // While a move is changing this folder, nothing here offers to create.
   const moveRunningHere = useIsMoveRunningAt(user?.id ?? null, portalPath);
   const showCreateButton = mayCreateHere && !moveRunningHere;
@@ -250,6 +257,7 @@ function PageListBody({ initialParams = {}, variant = 'default', disableCreatePo
 
   const body = (
     <div className="space-y-6">
+      {hold.ended && portalPath && <PageMovedNotice move={hold.ended} path={portalPath} />}
       {/* --- Header block --- */}
       {portalPage ? (
         // Portal document — its own body + page-level actions (rename /

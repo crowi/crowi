@@ -130,7 +130,7 @@ export function PageListEmptyCard({ icon: Icon, message, action }: PageListEmpty
   return (
     <Card className="gap-0 p-10 text-center">
       {Icon && <Icon className="mb-3 h-10 w-10 mx-auto text-muted-foreground/50" />}
-      <p className="text-sm text-muted-foreground">{message}</p>
+      <p className="text-sm text-muted-foreground wrap-anywhere">{message}</p>
       {action && <div className="mt-4 flex justify-center">{action}</div>}
     </Card>
   );

@@ -4,6 +4,7 @@ import type { PageAccessOperationProgress } from '@crowi/api-contract';
 import * as m from '@paraglide/messages.js';
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, Info } from 'lucide-react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -34,11 +35,33 @@ export function moveProgressText(progress: Pick<PageAccessOperationProgress, 'st
       ? m['page.hierarchy.move_waiting']()
       : progress?.state === 'needs-recovery'
         ? m['page.hierarchy.move_needs_recovery']()
-        : progress?.done === 0
+        : !progress?.done
           ? m['page.hierarchy.move_preparing']()
           : m['page.hierarchy.move_running']();
   // Nothing is released for a while at the start, so a count of zero would read as stuck.
   return !progress?.done || progress.total === null ? head : `${head} ${m['edit.page_access.held_progress']({ done: progress.done, total: progress.total })}`;
+}
+
+/** Where `path` went: under the destination when it was under what moved. */
+function movedTo(move: RunningPageAccessOperation, path: string): string {
+  const from = move.pagePath === '/' ? '' : move.pagePath.replace(/\/+$/, '');
+  const to = move.toPath as string;
+  return path !== move.pagePath && path.startsWith(`${from}/`) ? `${to.replace(/\/+$/, '')}${path.slice(from.length)}` : to;
+}
+
+/** Said on a view kept on screen for its unsent text, after the move that took its path away. */
+export function PageMovedNotice({ move, path, redirectTo }: { move: RunningPageAccessOperation; path: string; redirectTo?: string | null }) {
+  return (
+    <Alert role="status" data-testid="page-moved" className="mb-4">
+      <Info className="h-4 w-4" />
+      <AlertDescription className="wrap-anywhere">
+        {m['page.hierarchy.move_done']()}{' '}
+        <Link href={pagePathToHref(redirectTo ?? movedTo(move, path))} className="font-medium text-foreground underline underline-offset-2">
+          {m['page.hierarchy.move_open']()}
+        </Link>
+      </AlertDescription>
+    </Alert>
+  );
 }
 
 function MoveRow({ move, onFailed }: { move: RunningPageAccessOperation; onFailed: (move: RunningPageAccessOperation) => void }) {

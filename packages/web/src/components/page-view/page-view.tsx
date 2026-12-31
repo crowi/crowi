@@ -29,6 +29,7 @@ import {
   usePageAccessSummary,
   useRunningPageAccessOperations,
 } from '@/lib/use-page-access';
+import { CommentDraftContext, useHeldThroughMove } from '@/lib/use-hold-through-move';
 import { useCanEditPageBodyInWeb } from '@/lib/use-page-level-gate';
 import { usePageChildren } from '@/lib/use-page-children';
 import { commentKeys } from '@/lib/use-page-comments';
@@ -46,7 +47,7 @@ import { initialLiveSyncBannerState, isDisplayingOld, type LiveSyncBannerEvent, 
 import { isHeadNewer, isLifecycleChanged, mergePageLevelFields, pageLevelFieldsChanged, pageUserDisplayName } from './live-sync-reconcile';
 import { PageContent } from './page-content';
 import { PageHeader } from './page-header';
-import { PageMoveProgress } from './page-move-progress';
+import { PageMovedNotice, PageMoveProgress } from './page-move-progress';
 import { PageReadForbidden } from './page-read-forbidden';
 import { useTocScrollSpy } from './page-toc';
 import { PageTocColumns } from './page-toc-columns';
@@ -108,17 +109,24 @@ interface PageViewProps {
  */
 export function PageView(props: PageViewProps) {
   const { user } = useAuth();
+  const [unsent, setUnsent] = useState(false);
   return (
-    <>
+    <CommentDraftContext.Provider value={setUnsent}>
       <PageMoveProgress path={props.path} actorId={user?.id ?? null} />
-      <PageViewBody {...props} />
-    </>
+      <PageViewBody {...props} unsent={unsent} />
+    </CommentDraftContext.Provider>
   );
 }
 
-function PageViewBody({ path, revisionId }: PageViewProps) {
+function PageViewBody({ path, revisionId, unsent }: PageViewProps & { unsent: boolean }) {
   const router = useRouter();
-  const { page, isLoading, isError, isFetching, error, notFound, notGranted, redirectTo, isDeleted, refetch } = usePage({ path, revision_id: revisionId });
+  const { isAuthenticated, user } = useAuth();
+  const read = usePage({ path, revision_id: revisionId });
+  const readable = read.page && !read.redirectTo && !read.notFound && !read.isError ? read.page : null;
+  const hold = useHeldThroughMove(user?.id ?? null, path, readable, unsent);
+  const { page, isLoading, isError, isFetching, error, notFound, notGranted, redirectTo, isDeleted, refetch } = hold.held
+    ? { ...read, page: hold.held, isError: false, error: null, notFound: false, notGranted: false, redirectTo: null, isDeleted: false }
+    : read;
   // RFC-0026 M: restore reviews first and asks for confirmation when the review does; a 202 keeps this trashed view.
   const restore = useReviewedRestore((restored) => router.replace(pagePathToHref(restored.path)));
 
@@ -192,7 +200,6 @@ function PageViewBody({ path, revisionId }: PageViewProps) {
   // `/presence` WebSocket is shared with PageHeader / LivePresenceRow via
   // the `presence` prop — opening a second socket here would regress the
   // 2-3s viewer-list lag the header lift originally fixed.
-  const { isAuthenticated, user } = useAuth();
   const queryClient = useQueryClient();
 
   // U-5: under model authority the share banner follows the Page's policy, read from the summary — and only for
@@ -882,6 +889,7 @@ function PageViewBody({ path, revisionId }: PageViewProps) {
       // RFC-0020 — an artifact has nothing for the TOC rail, so the whole
       // page column takes the rail's width.
       <PageTocColumns toc={toc} activeTocId={activeTocId} railActions={railActions} wide={isArtifact} readingWidthEnabled>
+        {hold.ended && <PageMovedNotice move={hold.ended} path={path} redirectTo={read.redirectTo} />}
         <LiveSyncBanner state={bannerState} onReadOld={handleReadOld} onShowLatest={handleShowLatest} onDismiss={handleDismiss} />
         <article className="space-y-12">
           {isStaleRevision && page.revision?._id && <StaleRevisionBanner pagePath={page.path} pageId={page._id} revisionId={page.revision._id} />}

@@ -6,20 +6,23 @@ import { createElement, type PropsWithChildren, type ReactElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type RenamePageResult, type RenamePageVariables, RenameTreeConflictError } from '@/lib/use-page-mutations';
 
-const { mutateAsync, previewAsync, replace, usePageList, useMovePreview, useRenamePage, useRenameSubtree, progressGet, notifyInfo } = vi.hoisted(() => ({
-  progressGet: vi.fn(),
-  notifyInfo: vi.fn(),
-  mutateAsync: vi.fn<(variables: RenamePageVariables) => Promise<RenamePageResult>>(),
-  previewAsync: vi.fn<(variables: MovePagePreviewRequest) => Promise<MovePreview>>(),
-  replace: vi.fn(),
-  usePageList: vi.fn(),
-  useMovePreview: vi.fn(),
-  useRenamePage: vi.fn(),
-  useRenameSubtree: vi.fn(),
-}));
+const { mutateAsync, previewAsync, replace, usePageList, useMovePreview, useRenamePage, useRenameSubtree, progressGet, notifyInfo, notifyError } = vi.hoisted(
+  () => ({
+    notifyError: vi.fn(),
+    progressGet: vi.fn(),
+    notifyInfo: vi.fn(),
+    mutateAsync: vi.fn<(variables: RenamePageVariables) => Promise<RenamePageResult>>(),
+    previewAsync: vi.fn<(variables: MovePagePreviewRequest) => Promise<MovePreview>>(),
+    replace: vi.fn(),
+    usePageList: vi.fn(),
+    useMovePreview: vi.fn(),
+    useRenamePage: vi.fn(),
+    useRenameSubtree: vi.fn(),
+  }),
+);
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ replace }) }));
-vi.mock('@/lib/notify', () => ({ notify: { info: notifyInfo } }));
+vi.mock('@/lib/notify', () => ({ notify: { info: notifyInfo, error: notifyError } }));
 vi.mock('@/lib/use-auth', () => ({ useAuth: () => ({ user: { id: 'u1' } }) }));
 vi.mock('@/lib/api-client', () => ({ apiClient: { pages: { 'access-operations': { ':operationId': { $get: progressGet } } } } }));
 vi.mock('@/lib/use-page-list', () => ({ usePageList }));
@@ -64,6 +67,7 @@ beforeEach(() => {
   window.localStorage.clear();
   progressGet.mockReset();
   notifyInfo.mockReset();
+  notifyError.mockReset();
   replace.mockReset();
   mutateAsync.mockReset();
   previewAsync.mockReset();
@@ -513,6 +517,46 @@ describe('RenameDialog — an answer that does not say how the move ended', () =
     await later();
     await waitFor(() => expect(replace).toHaveBeenCalledWith('/docs/renamed'));
     expect(window.localStorage.getItem(RECORDS)).toBeNull();
+  });
+
+  it.each(['refused', 'unanswered'])('says so when the first send was %s after it was closed', async (kind) => {
+    const { MoveUnconfirmedError } = await errors();
+    const failure = kind === 'refused' ? new Error('the move was refused') : new MoveUnconfirmedError();
+    let fail: (error: Error) => void = () => undefined;
+    mutateAsync.mockReset();
+    mutateAsync.mockReturnValueOnce(new Promise((_resolve, reject) => (fail = reject)));
+    const { view } = submitMove();
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
+    view.unmount();
+    await act(async () => fail(failure));
+    expect(notifyError).toHaveBeenCalledWith(failure.message);
+  });
+
+  it('sends an unanswered move again as it was, without reviewing it anew', async () => {
+    const { MoveUnconfirmedError } = await errors();
+    mutateAsync.mockReset();
+    mutateAsync.mockRejectedValueOnce(new MoveUnconfirmedError()).mockResolvedValue({ page: { ...page, path: '/docs/renamed' }, renamedCount: 1 });
+    submitMove();
+    await screen.findByText(m['page.rename.unconfirmed']());
+    previewAsync.mockClear();
+    previewAsync.mockRejectedValue(new Error('the destination already exists'));
+    fireEvent.click(screen.getByRole('button', { name: m['page.rename.submit']() }));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/docs/renamed'));
+    expect(previewAsync).not.toHaveBeenCalled();
+    expect(mutateAsync.mock.calls[1][0]).toEqual(mutateAsync.mock.calls[0][0]);
+  });
+
+  it('reviews again once the move was changed after an unanswered one', async () => {
+    const { MoveUnconfirmedError } = await errors();
+    mutateAsync.mockReset();
+    mutateAsync.mockRejectedValueOnce(new MoveUnconfirmedError()).mockResolvedValue({ page: { ...page, path: '/docs/other' }, renamedCount: 1 });
+    submitMove();
+    await screen.findByText(m['page.rename.unconfirmed']());
+    previewAsync.mockClear();
+    fireEvent.change(screen.getByLabelText(m['page.rename.new_path']()), { target: { value: '/docs/other' } });
+    fireEvent.click(screen.getByRole('button', { name: m['page.rename.submit']() }));
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+    expect(previewAsync).toHaveBeenCalledTimes(1);
   });
 
   it('records that the pages under it move too', async () => {
