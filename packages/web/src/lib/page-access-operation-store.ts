@@ -1,6 +1,6 @@
 import type { PageAccessMutationResult, RemovePageAccessPolicyRequest, ReplacePageAccessPolicyRequest } from '@crowi/api-contract';
 import type { QueryClient } from '@tanstack/react-query';
-import type { AdminMutationOutcome } from './use-admin-access';
+import { type AdminMutationOutcome, readMutationOutcome } from './use-admin-access';
 
 /**
  * Page access policy writes the client has sent and whose outcome is not final yet. The store belongs to the
@@ -12,7 +12,32 @@ import type { AdminMutationOutcome } from './use-admin-access';
 
 export type PageAccessRequest = { method: 'put'; body: ReplacePageAccessPolicyRequest } | { method: 'delete'; body: RemovePageAccessPolicyRequest };
 
-export type PageAccessOutcome = AdminMutationOutcome<PageAccessMutationResult>;
+/** `running`: accepted and still being carried out; its progress is read by operation id. */
+export type PageAccessOutcome = AdminMutationOutcome<PageAccessMutationResult> | { kind: 'running'; operationId: string };
+
+/**
+ * A write's answer. Only the 202 that says the change is still running is `running`; every other answer reads as an
+ * admin write's does, so a 202 for an owed invalidation stays `pending` and is settled by a resend.
+ */
+export async function readPageAccessOutcome(response: { status: number; json: () => Promise<unknown> }): Promise<PageAccessOutcome> {
+  let body: unknown = null;
+  try {
+    body = await response.json();
+  } catch {
+    body = null;
+  }
+  const running = body as { code?: unknown; operationId?: unknown } | null;
+  if (response.status === 202 && running?.code === 'AUTHORIZATION_OPERATION_RUNNING' && typeof running.operationId === 'string') {
+    return { kind: 'running', operationId: running.operationId };
+  }
+  return readMutationOutcome<PageAccessMutationResult>({
+    status: response.status,
+    json: async () => {
+      if (body === null) throw new Error('no body');
+      return body;
+    },
+  });
+}
 
 export type HeldPageAccessOperation = Readonly<
   PageAccessRequest & {
@@ -37,6 +62,8 @@ export interface PageAccessOperationStore {
   /** Record an answer: a final one lets the request go, any other keeps it for a status check. */
   settle(key: string, outcome: PageAccessOutcome): void;
   get(key: string): HeldPageAccessOperation | undefined;
+  /** Let a request go whose end was learned from its progress rather than from a resend. */
+  release(key: string): void;
   heldFor(actorId: string, pageId: string): HeldPageAccessOperation[];
   /** Requests this actor sent for a Page that had this path when sent; a not-found view uses it to find them. */
   heldAtPath(actorId: string, path: string): HeldPageAccessOperation[];
@@ -87,6 +114,7 @@ function createStore(): PageAccessOperationStore {
       else update(key, { outcome, inFlight: false });
     },
     get: (key) => entries.find((entry) => entry.key === key),
+    release: (key) => publish(entries.filter((entry) => entry.key !== key)),
     heldFor: (actorId, pageId) => entries.filter((entry) => entry.actorId === actorId && entry.pageId === pageId),
     heldAtPath: (actorId, path) => entries.filter((entry) => entry.actorId === actorId && entry.pagePath === path),
   };
@@ -94,7 +122,11 @@ function createStore(): PageAccessOperationStore {
 
 const stores = new WeakMap<QueryClient, PageAccessOperationStore>();
 
-/** The store of one QueryClient; it lives exactly as long as that client (no persistence across a reload). */
+/** The operation a held request's progress can be read for: a running one, or its own resend answered busy. */
+export const trackedOperationId = (outcome: PageAccessOutcome | null): string | null =>
+  outcome?.kind === 'running' || outcome?.kind === 'in-progress' ? (outcome.operationId ?? null) : null;
+
+/** The store of one QueryClient; it lives exactly as long as that client (a reload keeps only running operation ids, see `page-access-running-operations.ts`). */
 export function getPageAccessOperationStore(client: QueryClient): PageAccessOperationStore {
   let store = stores.get(client);
   if (!store) {

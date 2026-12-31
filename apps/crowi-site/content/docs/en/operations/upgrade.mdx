@@ -161,11 +161,11 @@ With page-marker-producers enabled, creating a page or a draft happens in two st
 
 ### When a permission change stays pending
 
-Setting or removing a page's own permissions first hides the page and the pages under it, and shows them again only after the pages under it are reflected in search. An operation that stopped part-way is resumed by resending the same request, by the next permission change, or by the administrator's sweep (`POST /api/admin/access/recovery/sweep`). Nothing resumes it at startup or on a timer.
+Setting or removing a page's own permissions first hides the page and the pages under it, and shows them again only after the pages under it are reflected in search. An operation that stopped part-way is resumed by resending the same request, by the next permission change, or by the administrator's sweep (`POST /api/admin/access/recovery/sweep`). In addition, the server resumes a permission set or removal that a user started automatically, within about 90 seconds. The exception is a change plan that stopped because its impact could not be checked: it is not resumed automatically, and the approver retries it on the review screen. Operations waiting for recovery, operations under repair and other kinds of operation are not resumed automatically.
 
 A permission change on a page whose range overlaps a pending operation (an ancestor of it, or a page under it) is refused with 409 until that operation finishes. Permission changes on pages outside that range, and page creation, go ahead. When an operation that has already ended still holds the gate, the sweep releases the gate once it has confirmed that the operation's cleanup is complete.
 
-When a permission change keeps answering 409 as pending, check `pointer-gate` and `recovery-required-operation` in the recovery listing and run the sweep. If it is pending because search could not be updated, recover search with the steps in the next section first, then run the sweep.
+When a permission change keeps answering 409 as pending, check `pointer-gate` and `recovery-required-operation` in the recovery listing and run the sweep. If it is pending because search could not be updated, recover search with the steps in the next section first, then run the sweep. An interrupted permission change resumes automatically within about 90 seconds, but an operation waiting for recovery and held search work are not fixed automatically and still need these steps.
 
 ### The search work queue
 

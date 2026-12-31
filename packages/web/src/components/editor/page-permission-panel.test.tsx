@@ -19,12 +19,14 @@ const api = vi.hoisted(() => ({
   linkRegenerate: vi.fn(),
   claimants: vi.fn(),
   revoke: vi.fn(),
+  progress: vi.fn(),
 }));
 const { useAuth } = vi.hoisted(() => ({ useAuth: vi.fn() }));
 
 vi.mock('@/lib/api-client', () => ({
   apiClient: {
     pages: {
+      'access-operations': { ':operationId': { $get: api.progress } },
       ':pageId': {
         access: {
           summary: { $get: api.summary },
@@ -213,6 +215,7 @@ beforeEach(() => {
   Element.prototype.hasPointerCapture ??= vi.fn(() => false);
   Element.prototype.releasePointerCapture ??= vi.fn();
   for (const fn of Object.values(api)) fn.mockReset();
+  window.localStorage.clear();
   useAuth.mockReturnValue({ user: { id: 'u1', admin: false }, isAuthenticated: true });
   api.summary.mockImplementation(() => respond(200, summary()));
   api.policy.mockImplementation(() => respond(200, inheritedPolicy()));
@@ -1743,5 +1746,250 @@ describe('a user page range', () => {
     act(() => button(m['edit.page_access.create_own']()).click());
     expect(screen.queryByTestId('page-access-owner-row')).toBeNull();
     expect(screen.getAllByTestId('page-access-row')).toHaveLength(1);
+  });
+});
+
+describe('a change the server is still carrying out (202 running)', () => {
+  const OPERATION = id('8');
+  const RUNNING = { operationId: OPERATION, outcome: 'running', code: 'AUTHORIZATION_OPERATION_RUNNING' };
+  const progress = (over: Record<string, unknown> = {}) => ({
+    operationId: OPERATION,
+    state: 'running',
+    stage: 'releasing',
+    done: 100,
+    total: 250,
+    code: null,
+    ...over,
+  });
+  const save = async () => {
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.create_own']() }));
+    fireEvent.click(button(m['edit.page_access.save']()));
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
+  };
+  const reread = (client: QueryClient) =>
+    act(async () => {
+      await client.refetchQueries({ queryKey: ['page-access', 'operation'] });
+    });
+  const row = () => screen.getByTestId('page-access-held-operation');
+
+  beforeEach(() => {
+    api.put.mockImplementation(() => respond(202, RUNNING));
+    api.progress.mockImplementation(() => respond(200, progress()));
+  });
+
+  it('shows the pages done out of all, then the save as successful once it ends', async () => {
+    const { client } = renderPanel();
+    await ready();
+    await save();
+    await waitFor(() => expect(row()).toHaveTextContent(m['edit.page_access.held_progress']({ done: 100, total: 250 })));
+    expect(row()).toHaveTextContent(m['edit.page_access.held_running']());
+    expect(screen.queryByText(m['edit.page_access.held_pending']())).toBeNull();
+    expect(callArg(api.put, 0).header.prefer).toBe('respond-async');
+    expect(window.localStorage.getItem('crowi.pageAccess.runningOperations')).toContain(OPERATION);
+
+    api.progress.mockImplementation(() => respond(200, progress({ state: 'applied', stage: null, done: 250 })));
+    await reread(client);
+    await waitFor(() => expect(screen.queryByTestId('page-access-held-operation')).toBeNull());
+    expect(screen.getByText(m['edit.page_access.saved']())).toBeTruthy();
+    expect(window.localStorage.getItem('crowi.pageAccess.runningOperations')).toBeNull();
+    expect(api.put).toHaveBeenCalledTimes(1);
+  });
+
+  it('follows an interrupted change until it is applied, without anything being pressed', async () => {
+    api.progress.mockImplementation(() => respond(200, progress({ state: 'waiting' })));
+    const { client } = renderPanel();
+    await ready();
+    await save();
+    await waitFor(() => expect(row()).toHaveTextContent(m['edit.page_access.held_waiting']()));
+    api.progress.mockImplementation(() => respond(200, progress({ state: 'applied', stage: null })));
+    await reread(client);
+    await waitFor(() => expect(screen.getByText(m['edit.page_access.saved']())).toBeTruthy());
+  });
+
+  it('says the save succeeded after a reload, from the record alone, once the change is applied', async () => {
+    api.progress.mockImplementation(() => respond(200, progress({ state: 'waiting' })));
+    renderPanel();
+    await ready();
+    await save();
+    await waitFor(() => expect(row()).toHaveTextContent(m['edit.page_access.held_waiting']()));
+    cleanup();
+
+    const { client } = renderPanel();
+    await waitFor(() => expect(row()).toHaveTextContent(m['edit.page_access.held_change']()));
+    api.progress.mockImplementation(() => respond(200, progress({ state: 'applied', stage: null, done: 250 })));
+    await reread(client);
+    await waitFor(() => expect(screen.getByText(m['edit.page_access.saved']())).toBeTruthy());
+    expect(screen.queryByTestId('page-access-held-operation')).toBeNull();
+    expect(window.localStorage.getItem('crowi.pageAccess.runningOperations')).toBeNull();
+    expect(api.put).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['applied', { state: 'applied', stage: null, done: 250 }, () => m['edit.page_access.earlier_applied']()],
+    ['failed', { state: 'failed', stage: null, code: 'CONFLICT' }, () => m['edit.page_access.earlier_failed']()],
+  ])('keeps an edit that was never sent when the change from before a reload has %s', async (_name, end, text) => {
+    api.progress.mockImplementation(() => respond(200, progress({ state: 'waiting' })));
+    renderPanel();
+    await ready();
+    await save();
+    await waitFor(() => expect(row()).toHaveTextContent(m['edit.page_access.held_waiting']()));
+    cleanup();
+
+    const { client } = renderPanel();
+    await ready();
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.create_own']() }));
+    fireEvent.click(screen.getByRole('checkbox'));
+    api.progress.mockImplementation(() => respond(200, progress(end)));
+    await reread(client);
+    await waitFor(() => expect(screen.getByText(text())).toBeTruthy());
+    expect(screen.getByRole('checkbox')).toBeChecked();
+    expect(screen.queryByText(m['edit.page_access.saved']())).toBeNull();
+    expect(screen.queryByTestId('page-access-held-operation')).toBeNull();
+    expect(button(m['edit.page_access.reload']())).toBeTruthy();
+    expect(api.put).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps an edit whose save was refused when the change from before a reload ends', async () => {
+    api.progress.mockImplementation(() => respond(200, progress({ state: 'waiting' })));
+    renderPanel();
+    await ready();
+    await save();
+    await waitFor(() => expect(row()).toHaveTextContent(m['edit.page_access.held_waiting']()));
+    cleanup();
+
+    api.put.mockImplementation(() => respond(409, { error: { code: 'AUTHORIZATION_OPERATION_IN_PROGRESS', message: 'x' } }));
+    const { client } = renderPanel();
+    await ready();
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.create_own']() }));
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(button(m['edit.page_access.save']()));
+    await waitFor(() => expect(screen.getByText(m['edit.page_access.held_pending']())).toBeTruthy());
+    api.progress.mockImplementation(() => respond(200, progress({ state: 'applied', stage: null, done: 250 })));
+    await reread(client);
+    await waitFor(() => expect(screen.getByText(m['edit.page_access.earlier_applied']())).toBeTruthy());
+    expect(screen.getByRole('checkbox')).toBeChecked();
+    expect(screen.queryByText(m['edit.page_access.saved']())).toBeNull();
+  });
+
+  it('keeps an edit changed after its save when the status check says the save succeeded', async () => {
+    api.put.mockImplementation(() => respond(202, { operationId: OPERATION, outcome: 'pending', code: 'AUTHORIZATION_INVALIDATION_PENDING' }));
+    renderPanel();
+    await ready();
+    await save();
+    await waitFor(() => expect(row()).toHaveTextContent(m['edit.page_access.held_pending']()));
+    fireEvent.click(screen.getByRole('checkbox'));
+    api.put.mockImplementation(() => respond(200, SUCCESS));
+    fireEvent.click(within(row()).getByRole('button', { name: m['edit.page_access.held_recheck']() }));
+    await waitFor(() => expect(screen.getByText(m['edit.page_access.earlier_applied']())).toBeTruthy());
+    expect(screen.getByRole('checkbox')).toBeChecked();
+    expect(screen.queryByText(m['edit.page_access.saved']())).toBeNull();
+  });
+
+  it('keeps an open return to the inherited settings when the change from before a reload ends', async () => {
+    api.progress.mockImplementation(() => respond(200, progress({ state: 'waiting' })));
+    renderPanel();
+    await ready();
+    await save();
+    await waitFor(() => expect(row()).toHaveTextContent(m['edit.page_access.held_waiting']()));
+    cleanup();
+
+    api.policy.mockImplementation(() => respond(200, explicitPolicy()));
+    const { client } = renderPanel();
+    await ready();
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.revert']() }));
+    api.progress.mockImplementation(() => respond(200, progress({ state: 'applied', stage: null, done: 250 })));
+    await reread(client);
+    await waitFor(() => expect(screen.getByText(m['edit.page_access.earlier_applied']())).toBeTruthy());
+    expect(screen.getByTestId('page-access-removal-preview')).toBeTruthy();
+    expect(screen.queryByText(m['edit.page_access.saved']())).toBeNull();
+  });
+
+  it('reads the settings again when another tab removes the record of a change to this Page', async () => {
+    api.progress.mockImplementation(() => respond(200, progress({ state: 'waiting' })));
+    renderPanel();
+    await ready();
+    await save();
+    await waitFor(() => expect(row()).toHaveTextContent(m['edit.page_access.held_waiting']()));
+    cleanup();
+
+    api.summary.mockImplementation(() => respond(404, { error: { code: 'PAGE_NOT_FOUND', message: 'x' } }));
+    renderPanel();
+    await waitFor(() => expect(screen.getByText(m['edit.page_access.not_found']())).toBeTruthy());
+    api.summary.mockImplementation(() => respond(200, summary()));
+    const raw = window.localStorage.getItem('crowi.pageAccess.runningOperations');
+    act(() => {
+      window.localStorage.removeItem('crowi.pageAccess.runningOperations');
+      window.dispatchEvent(new StorageEvent('storage', { key: 'crowi.pageAccess.runningOperations', oldValue: raw, newValue: null }));
+    });
+    await ready();
+    expect(screen.queryByTestId('page-access-held-operation')).toBeNull();
+  });
+
+  it.each([
+    ['CONFLICT', () => m['edit.page_access.conflict']()],
+    ['POLICY_UNUSABLE', () => m['edit.page_access.unusable']()],
+    ['POLICY_REVISION_STALE', () => m['edit.page_access.stale']()],
+    ['VALIDATION_ERROR', () => m['edit.page_access.failed']({ code: 'VALIDATION_ERROR' })],
+  ])('says a change that failed with %s as the synchronous failure does', async (code, text) => {
+    api.progress.mockImplementation(() => respond(200, progress({ state: 'failed', stage: null, code })));
+    renderPanel();
+    await ready();
+    await save();
+    await waitFor(() => expect(screen.getByText(text())).toBeTruthy());
+    expect(screen.queryByTestId('page-access-held-operation')).toBeNull();
+  });
+
+  it('sends nothing by itself when a confirmation was needed, keeps the edit, and asks on the next save', async () => {
+    api.progress.mockImplementation(() => respond(200, progress({ state: 'failed', stage: null, code: 'DESTRUCTIVE_CONFIRMATION_REQUIRED' })));
+    renderPanel();
+    await ready();
+    await save();
+    await waitFor(() => expect(screen.getByText(m['edit.page_access.confirm_again']())).toBeTruthy());
+    expect(api.put).toHaveBeenCalledTimes(1);
+    api.put.mockImplementation(() => respond(409, confirmRefusal));
+    await waitFor(() => expect(button(m['edit.page_access.save']())).toBeEnabled());
+    fireEvent.click(button(m['edit.page_access.save']()));
+    expect(await screen.findByRole('alertdialog')).toBeTruthy();
+  });
+
+  it('keeps a request a 202 for an owed invalidation answered, reads no progress for it, and resends it', async () => {
+    api.put.mockImplementation(() => respond(202, { operationId: OPERATION, outcome: 'pending', code: 'AUTHORIZATION_INVALIDATION_PENDING' }));
+    renderPanel();
+    await ready();
+    await save();
+    await waitFor(() => expect(row()).toHaveTextContent(m['edit.page_access.held_pending']()));
+    expect(api.progress).not.toHaveBeenCalled();
+    fireEvent.click(within(row()).getByRole('button', { name: m['edit.page_access.held_recheck']() }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(2));
+  });
+
+  it('keeps the held request and its status check when the progress is not found', async () => {
+    api.progress.mockImplementation(() => respond(404, { error: { code: 'NOT_FOUND' } }));
+    renderPanel();
+    await ready();
+    await save();
+    await waitFor(() => expect(window.localStorage.getItem('crowi.pageAccess.runningOperations')).toBeNull());
+    expect(within(row()).getByRole('button', { name: m['edit.page_access.held_recheck']() })).toBeEnabled();
+  });
+
+  it('shows the count again after the panel was closed, and from the record alone after a reload', async () => {
+    const view = renderPanel();
+    await ready();
+    await save();
+    await waitFor(() => expect(row()).toHaveTextContent('100'));
+    view.reopen(false);
+    view.reopen(true);
+    await waitFor(() => expect(row()).toHaveTextContent('100'));
+    cleanup();
+
+    renderPanel();
+    await waitFor(() => expect(row()).toHaveTextContent(m['edit.page_access.held_progress']({ done: 100, total: 250 })));
+    expect(row()).toHaveTextContent(m['edit.page_access.held_change']());
+    cleanup();
+
+    useAuth.mockReturnValue({ user: { id: 'u2', admin: false }, isAuthenticated: true });
+    renderPanel();
+    await ready();
+    expect(screen.queryByTestId('page-access-held-operation')).toBeNull();
   });
 });

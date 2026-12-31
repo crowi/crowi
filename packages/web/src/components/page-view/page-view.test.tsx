@@ -2,7 +2,7 @@ import type { PageWithRevision, TocEntryResponse } from '@crowi/api-contract';
 import { PageGrantEnum, PageStatusEnum } from '@crowi/api-contract';
 import * as m from '@paraglide/messages.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { PropsWithChildren, ReactNode } from 'react';
 import { createElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -41,7 +41,7 @@ vi.mock('@/lib/use-route-focus', () => ({ skipRouteFocusFor }));
 const { useAppInfo, usePageAccessSummary, accessApi } = vi.hoisted(() => ({
   useAppInfo: vi.fn(),
   usePageAccessSummary: vi.fn(),
-  accessApi: { put: vi.fn(), del: vi.fn() },
+  accessApi: { put: vi.fn(), del: vi.fn(), progress: vi.fn() },
 }));
 vi.mock('@/lib/use-app-info', () => ({ useAppInfo }));
 vi.mock('@/lib/use-page-link-share', async (importOriginal) => ({
@@ -66,7 +66,12 @@ vi.mock('@/lib/use-page-access', async () => {
 vi.mock('@/lib/api-client', async () => {
   const actual = await vi.importActual<typeof import('@/lib/api-client')>('@/lib/api-client');
   const pages = new Proxy(actual.apiClient.pages, {
-    get: (target, prop) => (prop === ':pageId' ? { access: { policy: { $put: accessApi.put, $delete: accessApi.del } } } : Reflect.get(target, prop)),
+    get: (target, prop) =>
+      prop === ':pageId'
+        ? { access: { policy: { $put: accessApi.put, $delete: accessApi.del } } }
+        : prop === 'access-operations'
+          ? { ':operationId': { $get: accessApi.progress } }
+          : Reflect.get(target, prop),
   });
   return { ...actual, apiClient: new Proxy(actual.apiClient, { get: (target, prop) => (prop === 'pages' ? pages : Reflect.get(target, prop)) }) };
 });
@@ -579,9 +584,65 @@ describe('Q-4: pending with marker または通信不明 → summary と Page �
     });
     fireEvent.click(screen.getByRole('button', { name: m['edit.page_access.held_recheck']() }));
     await waitFor(() => expect(store.get('held-key')).toBeUndefined());
-    expect(accessApi.put.mock.calls[0][0]).toEqual({ param: { pageId: 'page-1' }, header: { 'idempotency-key': 'held-key' }, json: BODY });
+    expect(accessApi.put.mock.calls[0][0]).toEqual({
+      param: { pageId: 'page-1' },
+      header: { 'idempotency-key': 'held-key', prefer: 'respond-async' },
+      json: BODY,
+    });
     expect(invalidate.mock.calls.some((call) => JSON.stringify(call[0]?.queryKey) === JSON.stringify(pageKeys.all))).toBe(true);
     await waitFor(() => expect(screen.queryByTestId('page-access-held-operation')).toBeNull());
+  });
+
+  it('shows the count of a change remembered from before a reload on the not-found view of its Page', async () => {
+    window.localStorage.setItem(
+      'crowi.pageAccess.runningOperations',
+      JSON.stringify([{ actorId: 'u1', pageId: 'page-9', pagePath: PATH, operationId: 'op-9' }]),
+    );
+    accessApi.progress.mockResolvedValue({
+      status: 200,
+      json: async () => ({ operationId: 'op-9', state: 'running', stage: 'releasing', done: 3, total: 7, code: null }),
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    render(createElement(PageView, { path: PATH }), {
+      wrapper: ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client }, children),
+    });
+    await waitFor(() => expect(screen.getByTestId('page-access-held-operation')).toHaveTextContent(m['edit.page_access.held_progress']({ done: 3, total: 7 })));
+    window.localStorage.clear();
+  });
+
+  const remember = () => {
+    const raw = JSON.stringify([{ actorId: 'u1', pageId: 'page-9', pagePath: PATH, operationId: 'op-9' }]);
+    window.localStorage.setItem('crowi.pageAccess.runningOperations', raw);
+    accessApi.progress.mockResolvedValue({
+      status: 200,
+      json: async () => ({ operationId: 'op-9', state: 'running', stage: 'releasing', done: 3, total: 7, code: null }),
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    render(createElement(PageView, { path: PATH }), {
+      wrapper: ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client }, children),
+    });
+    return { client, raw };
+  };
+
+  it('says a change is being applied, not that the Page does not exist, while one runs for this path', () => {
+    remember();
+    expect(screen.getByText(m['page.access_change_title']())).toBeTruthy();
+    expect(screen.getByText(m['page.access_change_description']())).toBeTruthy();
+    expect(screen.queryByText(m['page.not_found_description']())).toBeNull();
+    expect(screen.queryByText(m['page.not_found_body']())).toBeNull();
+    expect(screen.queryByRole('button', { name: m['page.create_page']() })).toBeNull();
+    window.localStorage.clear();
+  });
+
+  it('reads the Page again when another tab removes the record of the change', () => {
+    const { client, raw } = remember();
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    act(() => {
+      window.localStorage.removeItem('crowi.pageAccess.runningOperations');
+      window.dispatchEvent(new StorageEvent('storage', { key: 'crowi.pageAccess.runningOperations', oldValue: raw, newValue: null }));
+    });
+    expect(invalidate.mock.calls.some((call) => JSON.stringify(call[0]?.queryKey) === JSON.stringify(pageKeys.all))).toBe(true);
+    expect(screen.queryByTestId('page-access-held-operation')).toBeNull();
   });
 
   it('keeps the Page it knew at this route even when the request names another path', () => {

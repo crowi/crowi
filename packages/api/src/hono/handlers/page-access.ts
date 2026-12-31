@@ -15,6 +15,7 @@
 import {
   checkPageAccessRoute,
   getPageAccessAffectedPagesRoute,
+  getPageAccessOperationRoute,
   getPageAccessPolicyRoute,
   getPageAccessSummaryRoute,
   getPageLinkClaimantsRoute,
@@ -59,6 +60,7 @@ import {
   regeneratePageLinkShare,
   revokePageLinkClaim,
 } from 'src/service/page-access/link-share';
+import { readPageAccessOperationProgress } from 'src/service/page-access/page-access-operation-progress';
 import { snapshotOfEvidence } from 'src/service/page-authorization';
 import { decisionEvidenceKey, operationEligibility, readActiveUserPrimary, readRequestAuthority } from 'src/service/page-authorization-evaluator';
 import { authorizePageAccessView, authorizePageRead, evaluatePageAccessLevel, type PageAccessViewAuthorization } from 'src/service/page-authorization-read';
@@ -72,6 +74,7 @@ import { refuseUnlessRolesReader } from './_helpers/access-read-gate';
 import { errorBody, internalError, publicCodeOf, readIdempotencyKey, reply, validationError } from './_helpers/admin-authorization';
 import { callerCredentialOf } from './_helpers/caller-credential';
 import { PAGE_NOT_FOUND_BODY, USER_NOT_FOUND_BODY } from './_helpers/errors';
+import { prefersAsyncResponse, respondWithinBudget } from './_helpers/respond-within-budget';
 import { isWebSession } from './federated-auth';
 import { PAGE_NOT_GRANTED_BODY } from './page-hierarchy-responses';
 
@@ -403,6 +406,8 @@ function respondToCommand(c: Context, outcome: PageAccessPolicyCommandOutcome): 
   }
 }
 
+const runningBody = (operationId: string) => ({ operationId, outcome: 'running', code: 'AUTHORIZATION_OPERATION_RUNNING' });
+
 /**
  * A token proposes a policy change as a plan; only a Web session writes the policy itself. Registered ahead of the
  * writes' scope guard so a token without the scope, or with a malformed body, is still told it needs a Web approval.
@@ -417,7 +422,7 @@ const WEB_APPROVAL_REQUIRED_BODY = {
   error: { code: 'WEB_APPROVAL_REQUIRED' as const, message: 'A page access policy is changed from a Web session; propose it as an access change plan' },
 };
 
-export const registerPageAccessRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
+export const registerPageAccessRoutes = (app: CrowiRouteApp, crowi: Crowi, options: { responseBudgetMs?: number } = {}) => {
   for (const route of [
     replacePageAccessPolicyRoute,
     removePageAccessPolicyRoute,
@@ -425,6 +430,7 @@ export const registerPageAccessRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
     regeneratePageLinkShareRoute,
     getPageLinkClaimantsRoute,
     revokePageLinkClaimRoute,
+    getPageAccessOperationRoute,
   ]) {
     app.on(route.method, route.getRoutingPath(), requireWebCredential);
   }
@@ -433,6 +439,7 @@ export const registerPageAccessRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   applyScope(app, getPageAccessPolicyRoute, readContent.scope);
   applyScope(app, getPageAccessAffectedPagesRoute, readContent.scope);
   applyScope(app, checkPageAccessRoute, readContent.scope);
+  applyScope(app, getPageAccessOperationRoute, readContent.scope);
   applyScope(app, replacePageAccessPolicyRoute, changePolicy.scope);
   applyScope(app, removePageAccessPolicyRoute, changePolicy.scope);
   applyScope(app, getPageLinkShareRoute, readContent.scope);
@@ -459,15 +466,25 @@ export const registerPageAccessRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
       const key = readIdempotencyKey(c);
       if (!key) return validationError(c, ['idempotency-key']);
       if (readRequestAuthority(crowi).mode !== 'model') return c.json(POLICY_MODEL_REQUIRED_BODY, 409) as never;
-      const outcome = await writePageAccessPolicyCommand(crowi, {
+      const prefersAsync = prefersAsyncResponse(c.req.header('prefer'));
+      // Read now: the change can outlive the request, so nothing it runs may reach back into it.
+      const input = {
         pageId: new Types.ObjectId(pageId),
         actorId: c.get('user')._id as Types.ObjectId,
         idempotencyKey: key,
         action,
         source: toPageHistoryEventSource(c.get('authContext')?.kind),
         dispatcher: createAdminAuthorizationDispatcher(crowi),
+      };
+      const waited = await respondWithinBudget(crowi, {
+        prefersAsync,
+        budgetMs: options.responseBudgetMs,
+        run: (onAccepted) => writePageAccessPolicyCommand(crowi, { ...input, onAccepted }),
       });
-      return respondToCommand(c, outcome);
+      if (waited.kind === 'deferred') return reply(c, runningBody(waited.operationId), 202);
+      // An accepted change that came back unfinished is completed later by the resume timer, so it is followed the same way.
+      if (prefersAsync && waited.operationId && waited.result.outcome === 'pending') return reply(c, runningBody(waited.operationId), 202);
+      return respondToCommand(c, waited.result);
     });
 
   /** One link-share request: decide who the caller is to the Page, then hand that to the service. */
@@ -566,6 +583,20 @@ export const registerPageAccessRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
     .openapi(revokePageLinkClaimRoute, async (c) => {
       const { pageId, userId } = c.req.valid('param');
       return runLinkShare(c, pageId, (input) => revokePageLinkClaim(crowi, { ...input, userId: new Types.ObjectId(userId) }));
+    })
+    .openapi(getPageAccessOperationRoute, async (c) => {
+      const { operationId } = c.req.valid('param');
+      try {
+        const progress = await readPageAccessOperationProgress(crowi, {
+          operationId: new Types.ObjectId(operationId),
+          actorId: c.get('user')._id as Types.ObjectId,
+        });
+        if (!progress) return reply(c, errorBody('NOT_FOUND'), 404);
+        return reply(c, { ...progress, code: progress.code === null ? null : publicCodeOf(progress.code) }, 200);
+      } catch (err) {
+        logger().warn('page access operation read failed', { errorName: err instanceof Error ? err.name : 'unknown', operationId });
+        return internalError(c);
+      }
     })
     .openapi(removePageAccessPolicyRoute, async (c) => {
       const { pageId } = c.req.valid('param');

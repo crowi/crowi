@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import { useCallback, useSyncExternalStore } from 'react';
 import { apiClient } from './api-client';
+import { forgetOtherActorsRunningPageAccessOperations } from './page-access-running-operations';
 import { clearTokens, getRefreshToken } from './auth-token';
 import { useHasAccessToken } from './auth-token-store';
 import { getConnectionErrorHandlers } from './connection-error-ref';
@@ -150,6 +151,7 @@ export function useAuth() {
       // Non-fatal — local cleanup happens regardless.
     }
     clearTokens(); // reactive notify → `enabled` false
+    forgetOtherActorsRunningPageAccessOperations(null); // the paths the user managed are not left for the next one
     queryClient.clear(); // wipe ALL cache so the next user can't see the previous user's pages/notifications
     router.push('/login');
   }, [router, queryClient]);

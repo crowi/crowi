@@ -94,7 +94,7 @@ describe('Q-2/Q-4 の 200/202/busy/通信不明/5xx、同一再送 body/key、�
     expect(sent).toMatchObject({ kind: 'sent', outcome: { kind: 'pending' } });
     expect(result.current.held).toHaveLength(1);
     const key = result.current.held[0].key;
-    expect(putPolicy.mock.calls[0][0]).toEqual({ param: { pageId: 'page1' }, header: { 'idempotency-key': key }, json: PUT_BODY });
+    expect(putPolicy.mock.calls[0][0]).toEqual({ param: { pageId: 'page1' }, header: { 'idempotency-key': key, prefer: 'respond-async' }, json: PUT_BODY });
 
     // A new save is refused while one is held.
     await act(async () => {
@@ -124,7 +124,8 @@ describe('Q-2/Q-4 の 200/202/busy/通信不明/5xx、同一再送 body/key、�
       await result.current.recheck(key);
     });
     expect(result.current.held).toHaveLength(0);
-    for (const call of putPolicy.mock.calls) expect(call[0]).toEqual({ param: { pageId: 'page1' }, header: { 'idempotency-key': key }, json: PUT_BODY });
+    for (const call of putPolicy.mock.calls)
+      expect(call[0]).toEqual({ param: { pageId: 'page1' }, header: { 'idempotency-key': key, prefer: 'respond-async' }, json: PUT_BODY });
   });
 
   it('shows and resends a held request only to its own actor and Page', async () => {
@@ -309,7 +310,8 @@ describe('Q-4: pending with marker → summary 404 → resend still possible。�
       await result.current.recheck(held.key);
     });
     expect(getPageAccessOperationStore(client).get(held.key)).toBeUndefined();
-    for (const call of putPolicy.mock.calls) expect(call[0]).toEqual({ param: { pageId: 'page1' }, header: { 'idempotency-key': held.key }, json: PUT_BODY });
+    for (const call of putPolicy.mock.calls)
+      expect(call[0]).toEqual({ param: { pageId: 'page1' }, header: { 'idempotency-key': held.key, prefer: 'respond-async' }, json: PUT_BODY });
   });
 });
 
