@@ -765,6 +765,24 @@ describe('existing user pages are brought up to "the owner always manages"', () 
     }
   });
 
+  it('keeps the gate over an unreadable marked Page when a resumed install is refused before marking', async () => {
+    const alice = await user();
+    const { child } = await rangeInOrder(alice, 'home');
+    const stopped = stopIn(transitionModule, 'setPageAccessTransitionsBatch', (original, db, input) => original(db, input));
+    await pass();
+    stopped.mockRestore();
+    expect(await markedPages()).toBe(2);
+    await pages().updateOne({ _id: child }, { $set: { accessGeneration: 'broken' as never } });
+
+    await setRoot([await everyoneAt('read')]);
+    await lapseLeases();
+    await pass();
+
+    const [install] = await installs();
+    expect(install).toMatchObject({ state: 'pending', progress: { recovery: 'required', recoveryCode: 'marker-source-mismatch' } });
+    expect(String(await gateHolder())).toBe(String(install._id));
+  });
+
   it('goes on forward after stopping once the writes had begun', async () => {
     const alice = await user();
     const { home } = await rangeInOrder(alice, 'home');

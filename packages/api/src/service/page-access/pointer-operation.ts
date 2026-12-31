@@ -664,13 +664,26 @@ async function abandonMarkers(exec: Execution, code: string, details?: { digest?
   return failBeforeMarkers(exec, code, details);
 }
 
+/** A Page still carrying this operation's marker, whether or not its row can be read. */
+async function findMarkedPageId(exec: Execution): Promise<Types.ObjectId | null> {
+  const { handle } = exec;
+  const row = await guarded('page', () =>
+    handle.crowi.model('Page').collection.findOne({ 'accessPolicyTransition.operationId': handle.id }, { projection: { _id: 1 }, readPreference: 'primary' }),
+  );
+  return (row?._id as Types.ObjectId | undefined) ?? null;
+}
+
 /** {@link abandonMarkers} a batch at a time, reading again until no marker of this operation is left. */
 async function abandonMarkerBatches(exec: Execution, code: string, details?: { digest?: string; reason?: string }): Promise<Step> {
   const { handle, intent } = exec;
   let failures = 0;
   for (let pass = 1; ; pass++) {
     const marked = await loadMarkedPages(handle.crowi, handle.id);
-    if (marked.length === 0) return failBeforeMarkers(exec, code, details);
+    if (marked.length === 0) {
+      // An unreadable Page is left out of `marked`, and the gate must not be handed back over its marker.
+      const stranded = givesUpWhenBlocked(exec) ? await findMarkedPageId(exec) : null;
+      return stranded ? stopForRecovery(exec, 'marker-source-mismatch', stranded) : failBeforeMarkers(exec, code, details);
+    }
     if (pass > REGION_PASSES) return stop('pending');
     for (const unit of unitsOf(marked)) {
       const cleared = await clearPageAccessTransitionsBatch(handle.crowi, {
