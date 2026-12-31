@@ -1009,6 +1009,20 @@ describe('a user always manages their user page and below', () => {
     expect(await readCurrentPolicyGrants(crowi, await headOf(home))).toHaveLength(2);
   });
 
+  it("records a child left behind by the trash of a deleted user's page as having followed the default", async () => {
+    const home = (await readyPage(`/user/${alice.username}`, alice, { head: await rootHead() }))._id as Types.ObjectId;
+    expect(await ensureUserHomeAccess(crowi, alice.username)).toEqual({ state: 'done' });
+    const child = (await readyPage(`/user/${alice.username}/notes`, alice, { head: await headOf(home) }))._id as Types.ObjectId;
+    await collectionOf('users' as never).updateOne({ _id: alice._id }, { $set: { username: `gone-${alice.username}`, status: 4 } });
+    await collectionOf('users' as never).updateOne({ _id: bob._id }, { $set: { admin: true } });
+
+    const request = { command: 'trash' as const, pageId: home, createRedirect: true };
+    const plan = await planFor({ ...request, actor: bob, oldPath: null, newPath: null, includeDescendants: false, strategy: null });
+    expect(await runHierarchyCommand({ ...request, actor: bob, ...confirmationOf(plan) })).toMatchObject({ kind: 'completed' });
+    const event = await collectionOf('pagehistoryevents' as never).findOne({ page: child, kind: 'access_policy_changed' });
+    expect((event?.payload as { before: { source: string } }).before.source).toBe('root');
+  });
+
   describe('permission change plans', () => {
     afterEach(async () => {
       await clearCollections('accesschangeplans' as never);

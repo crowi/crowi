@@ -1467,10 +1467,10 @@ async function followEventOf(
   if (h.authority !== 'model' || !cause || !change) return null;
   const intent = operation.intent as Record<string, unknown>;
   const revisions = new Map(readIntentPolicyRevisions(intent));
-  // A move that rewrote the root's own policy: what a Page left behind followed before is the earlier head.
+  // A move that rewrote the root's own policy row: what a Page left behind followed before is the earlier head.
   const policy = intent.policy;
-  if (isRecord(policy) && policy.replacesOwn === true && change.before && objectIdHex(change.before) === policy.policyId) {
-    revisions.set(policy.policyId, hexOf(policy.sourceHeadRevision) as LowercaseObjectIdHex);
+  if (isRecord(policy) && policy.sourcePolicyId === policy.policyId && change.before && objectIdHex(change.before) === policy.policyId) {
+    revisions.set(policy.policyId as string, hexOf(policy.sourceHeadRevision) as LowercaseObjectIdHex);
   }
   return accessPolicyFollowedEvent(sides, {
     operationId: objectIdHex(operation._id),
