@@ -194,16 +194,16 @@ page-marker-producers が有効なとき、ページと下書きの作成は「�
 | コマンド (`kind`) | 対象 | すること |
 | --- | --- | --- |
 | `add-manager` | 管理者のいないポリシー、行のないポリシー | 有効なユーザーまたはロールを 1 つ `manage` で加える。既存の設定 (停止したユーザーや無効化したロールを含む) はそのまま残す |
-| `repoint-page` | 壊れた参照を持つ通常のページ | ページを、今の場所で正しい祖先のポリシーへ参照し直す。ゴミ箱のページとリダイレクトは対象外 |
+| `repoint-page` | 壊れた参照を持つ通常のページ | ページを、そのページ自身のポリシーか、今の場所で正しい祖先のポリシーへ参照し直す。ゴミ箱のページとリダイレクトは対象外 |
 | `resume-operation` | 回復待ち・期限切れの操作 | 受け付けた内容のまま、その操作の本来の処理で再開する |
 | `repair-marker` | 終了した操作が残した印 | 操作の保存された結果が証明する状態に限り、印を外す |
-| `adopt-marker` | 操作がない・不明・内容が合わない印 | ページの今の値を保ったまま、正しい祖先のポリシーへ参照し直して印を外す |
+| `adopt-marker` | 操作がない・不明・内容が合わない印 | ページの今の値を保ったまま、そのページ自身のポリシーか正しい祖先のポリシーへ参照し直して印を外す |
 | `close-unproven-operation` | 結果を判定できない操作 | 「以前の適用は不明、今後は実行しない」として終える。成功も失敗もでっち上げない |
 | `reconcile-relations` | ユーザーの所属・リンク取得の関係行 | ユーザーの正本の状態から関係行を作り直す |
 
 2.0 以降を新しくインストールした Wiki では、アクセスポリシーのないページが見つかると、サーバーは `cutover-unmigrated-data` で起動を拒否し、エラーの `ids` に対象のページの id を 20 件まで出します。`crowi-admin access-repair` はその状態でも起動するので、出たページを 1 件ずつ `repoint-page` で直してから、サーバーを起動してください。従来のバージョンから移行した Wiki ではサーバーは起動し、対象のページは回復一覧に出ます。
 
-アクセスポリシーのない (または存在しないポリシーを指す) ページに個別の権限の設定が残っているとき、または従来の公開範囲が限定されているときは、`repoint-page` は `REPAIR_EVIDENCE_UNPROVEN` で断ります。上のページの権限につなぎ直すと、非公開だった内容が見えるおそれがあるためです。このページは、バックアップにある同じページの `effectiveAccessPolicyId` の値に戻してください。
+アクセスポリシーのない (または存在しないポリシーを指す) ページに個別の権限の設定が残っているときは、バックアップがなくても、そのページ自身のポリシーと、上のページのポリシーのどちらにもつなぎ直せます。どちらが壊れる前の権限だったかは自動では判定できないため、見える人が増えるおそれがある先には確認が要ります (下の「付け直しの先を選ぶ」)。ポリシーの参照も個別の権限の設定もなく、従来の公開範囲が限定されているページは、`repoint-page` が `REPAIR_EVIDENCE_UNPROVEN` で断ります。上のページの権限につなぎ直すと、非公開だった内容が見えるおそれがあるためです。このページは、バックアップにある同じページの `effectiveAccessPolicyId` の値に戻してください。
 
 #### 手順
 
@@ -217,9 +217,9 @@ page-marker-producers が有効なとき、ページと下書きの作成は「�
    crowi-admin access-repair preview --request-file repair.json --actor-user-id <adminUserId>
    ```
 
-   `preview` は何も書き込みません。`executable: false` のときは `code` が理由です。`repoint-page` と `adopt-marker` で `REPAIR_PREVIEW_STALE` とともに `expected.canonicalTargetPolicyId` が返ったときは、指定したポリシーがそのページの今の正しい祖先ではありません。その id を `targetPolicyId` にして preview し直します。正しいポリシーの id が分からないときは、対象のページの id を仮に入れて preview すると、この形で返ります。
+   `preview` は何も書き込みません。`executable: false` のときは `code` が理由です。`repoint-page` と `adopt-marker` で `REPAIR_PREVIEW_STALE` とともに `expected.canonicalTargetPolicyId` が返ったときは、指定したポリシーはそのページの付け直しの先に選べません。その id (上のページのポリシー。自分のポリシーしか選べないときは自分のポリシー) か、`targets` にある別の `policyId` を `targetPolicyId` にして preview し直します。正しいポリシーの id が分からないときは、対象のページの id を仮に入れて preview すると、この形で返ります。
 
-5. preview が返した `command`・`expected`・`confirmationDigest` に `"confirm": true` を加えた要求ファイルを作り、停止の確認を付けて適用する。`add-manager` で `bindingConfirmationDigest` と `confirmationReason` が返ったときは、それらと `"confirmDestructive": true` も加えます。
+5. preview が返した `command`・`expected`・`confirmationDigest` に `"confirm": true` を加えた要求ファイルを作り、停止の確認を付けて適用する。`add-manager` で `bindingConfirmationDigest` と `confirmationReason` が返ったときは、それらと `"confirmDestructive": true` も加えます。`code: REPAIR_ACCESS_MAY_WIDEN` が返ったときは、見える人が増えてもよいことを確かめてから `"acknowledgeWiden": true` を加えます。
 
    ```bash
    crowi-admin access-repair apply --request-file apply.json --actor-user-id <adminUserId> \
@@ -237,6 +237,17 @@ crowi-admin access-repair resume --operation-id <operationId> --actor-user-id <a
 ```
 
 CLI の終了コードは、0 が修復済み (または実行できる preview)、1 が保留・拒否・復元が必要・停止、2 が入力の誤りです。出力は識別子と固定のコードだけで、要求ファイルの中身やエラーの本文は出しません。
+
+#### 付け直しの先を選ぶ
+
+`repoint-page` と `adopt-marker` の preview は、選べる先を `targets` に、選ぶ手がかりを `evidence` に返します。
+
+- `targets`: 先ごとの `policyId`、`source` (`own` はそのページ自身のポリシー、`inherited` は上のページのポリシー)、`access`、比べた `bindings` (種類・ID・レベル。検証できないポリシーは `null`)。
+- `access`: そのページが壊れる前に従っていたポリシーと比べた結果です。`kept` は従っていたポリシーそのもの、`not-wider` は見える人が増えない、`may-widen` は増えるおそれがある (比べられない場合を含む) です。従っていたポリシーが分からないときは、候補のどれと比べても増えない先だけが `not-wider` です。
+- `evidence.lastChange`: そのページの最後の権限の変更 (`install`・`replace`・`remove`・`follow`、記録がなければ `null`)。
+- `evidence.pagesFollowingOwn`: このページより下で、このページ自身のポリシーに従っているページの数。1 件以上あるときに `inherited` を選ぶと、下のページは自分の権限に従ったまま残ります。
+
+`access` が `may-widen` の先は `code: REPAIR_ACCESS_MAY_WIDEN` が付きます。適用するには、要求ファイルに `"acknowledgeWiden": true` を加えます (ほかの種類の修復に付けると入力の誤りになります)。迷ったら狭いほうを選び、起動の後に画面から直してください。
 
 #### 結果の読み方
 
@@ -256,9 +267,9 @@ CLI の終了コードは、0 が修復済み (または実行できる preview)
 
 #### 一覧の行ごとの対処
 
-- `dangling-pointer`: `repoint-page`。`policyId: -` と表示される行は、ポリシーの参照を持たないページです。旧方式の公開範囲が全体公開でないページと、個別の権限の設定が残っているページは `REPAIR_EVIDENCE_UNPROVEN` と表示され、付け直しはできません (付け直すと非公開だった内容が見えるようになります)。バックアップから参照を復元してください。
+- `dangling-pointer`: `repoint-page`。`policyId: -` と表示される行は、ポリシーの参照を持たないページです。個別の権限の設定が残っているページは実行でき、確認が要るかどうかは preview で分かります。個別の権限の設定がなく、旧方式の公開範囲が全体公開でないページは `REPAIR_EVIDENCE_UNPROVEN` と表示され、付け直しはできません (付け直すと非公開だった内容が見えるようになります)。バックアップから参照を復元してください。
 - `head-without-rows`・`manager-less`: `add-manager`。行のあるスナップショットが壊れている (`healthIssues` で `SNAPSHOT_REPAIR_REQUIRED`) ときは、バックアップから復元してから行う。
-- `stale-marker`: 操作がない・不明・内容が合わない印は `adopt-marker`、終了した操作の印は `repair-marker`、回復待ちの操作の印は `resume-operation`。修復自身の印は、その修復の `resume` で続ける。
+- `stale-marker`: 操作がない・不明・内容が合わない印は `adopt-marker`、終了した操作の印は `repair-marker`、回復待ちの操作の印は `resume-operation`。修復自身の印は、その修復の `resume` で続ける。`adopt-marker` で今の参照が正しいときは、同じ先を選べば印だけが外れます。
 - `expired-operation`・`recovery-required-operation`: `resume-operation`、判定できなければ `close-unproven-operation`。一部の印を `adopt-marker` で引き取った操作は、再開できず、残りの印を片付けてから `close-unproven-operation` で終える。
 - `marker-value-diverged`: `resume-operation`。直せないときは `adopt-marker`。
 - `pending-creation`: 上の「作成待ちのページ」の再開・取り消し。
