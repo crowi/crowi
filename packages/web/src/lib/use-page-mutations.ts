@@ -113,6 +113,37 @@ export class HierarchyPendingError extends Error {
   }
 }
 
+/**
+ * A move got no answer that settles it (the connection dropped, the wait timed out, or a 5xx): it may still be running
+ * or be over. Never to be reported as a failure.
+ */
+export class MoveUnconfirmedError extends Error {
+  constructor() {
+    super(m['page.rename.unconfirmed']());
+    this.name = 'MoveUnconfirmedError';
+  }
+}
+
+/**
+ * Send one move and read its answer's body with it, so that a body cut off on the way keeps the attempt's key as a
+ * missing answer does.
+ */
+async function sendMove<R extends ResponseLike>(attempts: ReturnType<typeof useAttemptKeys>, body: Record<string, unknown>, send: (key: string) => Promise<R>) {
+  try {
+    const response = await sendAttempt(attempts, body, async (key) => {
+      const answer = await send(key);
+      if (!answer.ok || answer.status === 202) return answer;
+      const read = await answer.json();
+      return { status: answer.status, ok: true, json: async () => read };
+    });
+    if (response.status >= 500) throw new MoveUnconfirmedError();
+    return response;
+  } catch (err) {
+    if (err instanceof HierarchyPendingError || err instanceof MoveUnconfirmedError) throw err;
+    throw new MoveUnconfirmedError();
+  }
+}
+
 /** The 409s that mean "review again": the review is stale, or a choice / confirmation it asked for is missing. */
 export const HIERARCHY_REVIEW_CODES = [
   'PREVIEW_STALE',
@@ -603,7 +634,9 @@ export function useRenamePage() {
 
   return useMutation({
     mutationFn: async (data: RenamePageVariables): Promise<RenamePageResult> => {
-      const response = await sendAttempt(attempts, { ...data }, (key) => apiClient.pages.rename.$post({ json: data, header: { 'idempotency-key': key } }));
+      const response = await sendMove(attempts, { ...data }, (key) =>
+        apiClient.pages.rename.$post({ json: data, header: { 'idempotency-key': key, prefer: 'respond-async' } }),
+      );
       if (response.ok) {
         const body = (await response.json()) as { page: PageWithRevision; renamed_count?: number };
         return {
@@ -661,8 +694,8 @@ export function useRenameSubtree() {
 
   return useMutation({
     mutationFn: async (data: RenameSubtreeVariables): Promise<number> => {
-      const response = await sendAttempt(attempts, { ...data }, (key) =>
-        apiClient.pages['rename-subtree'].$post({ json: data, header: { 'idempotency-key': key } }),
+      const response = await sendMove(attempts, { ...data }, (key) =>
+        apiClient.pages['rename-subtree'].$post({ json: data, header: { 'idempotency-key': key, prefer: 'respond-async' } }),
       );
       if (response.ok) {
         const body = (await response.json()) as { renamed_count: number };

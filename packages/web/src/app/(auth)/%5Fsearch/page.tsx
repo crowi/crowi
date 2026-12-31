@@ -181,6 +181,7 @@ function SearchPageInner() {
       {hasQuery && !error && !isLoading && data && (
         <div aria-busy={isFetching} className="space-y-4">
           <PageListSectionHeader
+            wrapLabel
             icon={Search}
             label={data.meta.total === 0 ? m['search.results.none']() : m['search.results.summary']({ total: data.meta.total, q: urlQ })}
           />

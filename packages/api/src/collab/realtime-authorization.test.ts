@@ -152,7 +152,7 @@ describe('realtime authorization with a real engine (D-2)', () => {
   });
 
   describe('D-2: load/afterLoad Redis失敗、reused doc、早期close、acquire中close、double dispose、cap release-once', () => {
-    const slots = async () => harness.call<Array<{ method: string; slot: string }>>('capCalls');
+    const slots = async () => harness.call<Array<{ method: string; pageId: string; slot: string }>>('capCalls');
     const balance = (calls: Array<{ method: string; slot: string }>) => {
       const counts = new Map<string, number>();
       for (const call of calls) counts.set(call.slot, (counts.get(call.slot) ?? 0) + (call.method === 'tryAcquire' ? 1 : -1));
@@ -187,24 +187,40 @@ describe('realtime authorization with a real engine (D-2)', () => {
 
     it('a socket that closes during authentication, or while the slot acquire is in flight, leaves no slot behind', async () => {
       const pageId = await seedPage('');
-      const before = (await slots()).length;
+      const calls = async () => (await slots()).filter((call) => call.pageId === pageId);
+      // The server learns of a close from its own socket event, which a busy machine delays.
+      const serverSawClose = () => until(async () => (await harness.call<number>('openTransports')) === 0, 5000, 'server saw the close');
       await harness.call('fault', { point: 'authorization.probe', hold: true });
       const early = await connect(pageId);
       await until(async () => (await harness.call<number>('entered', { point: 'authorization.probe' })) > 0, 5000, 'probe entered');
       early.destroy();
+      await serverSawClose();
       await harness.call('fault', { point: 'authorization.probe', hold: false });
       await new Promise((resolve) => setTimeout(resolve, 200));
-      expect(balance((await slots()).slice(before)).every((n) => n === 0)).toBe(true);
+      expect(await calls()).toEqual([]);
 
-      const mid = (await slots()).length;
       await harness.call('fault', { point: 'cap.tryAcquire', hold: true, reset: true });
       const acquiring = await connect(pageId);
       await until(async () => (await harness.call<number>('entered', { point: 'cap.tryAcquire' })) > 0, 5000, 'acquire entered');
       acquiring.destroy();
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await serverSawClose();
       await harness.call('fault', { point: 'cap.tryAcquire', hold: false });
-      await until(async () => (await slots()).slice(mid).some((call) => call.method === 'release'), 5000, 'late acquire released');
-      expect(balance((await slots()).slice(mid))).toEqual([0]);
+      await until(async () => (await calls()).some((call) => call.method === 'release'), 5000, 'late acquire released');
+      expect(balance(await calls())).toEqual([0]);
+    });
+
+    it('a socket that closes while its document loads gives its slot back without waiting for the load', async () => {
+      const pageId = await seedPage('');
+      const methods = async () => (await slots()).filter((call) => call.pageId === pageId).map((call) => call.method);
+      await harness.call('fault', { point: 'persistence.readPage', hold: true, reset: true });
+      const client = await connect(pageId);
+      await until(async () => (await harness.call<number>('entered', { point: 'persistence.readPage' })) > 0, 5000, 'load entered');
+      expect(await methods()).toEqual(['tryAcquire']);
+      client.destroy();
+      await until(async () => (await methods()).length === 2, 5000, 'slot given back during the load');
+      await harness.call('fault', { point: 'persistence.readPage', hold: false });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(await methods()).toEqual(['tryAcquire', 'release']);
     });
 
     it('a server close followed by the peer close releases the slot exactly once', async () => {

@@ -87,6 +87,8 @@ interface PageListSectionHeaderProps {
   labelAction?: React.ReactNode;
   /** Optional right-aligned slot (e.g. a sort control). */
   action?: React.ReactNode;
+  /** For a label that carries what a user typed; a count stays on one line. */
+  wrapLabel?: boolean;
 }
 
 /**
@@ -94,11 +96,11 @@ interface PageListSectionHeaderProps {
  * reader what they are looking at (`23 件のページ`, `12 件のブックマーク`).
  * An optional `action` slot hugs the right edge for controls like sort.
  */
-export function PageListSectionHeader({ icon: Icon = List, label, labelAction, action }: PageListSectionHeaderProps) {
+export function PageListSectionHeader({ icon: Icon = List, label, labelAction, action, wrapLabel = false }: PageListSectionHeaderProps) {
   return (
-    <div className="flex items-center gap-1.5 px-1 text-sm text-muted-foreground">
-      <Icon className="h-4 w-4" />
-      <span>{label}</span>
+    <div className="flex flex-wrap items-center gap-1.5 px-1 text-sm text-muted-foreground">
+      <Icon className="h-4 w-4 shrink-0" />
+      <span className={wrapLabel ? 'min-w-0 wrap-anywhere' : 'whitespace-nowrap'}>{label}</span>
       {labelAction}
       {action && <div className="ml-auto">{action}</div>}
     </div>
@@ -128,7 +130,7 @@ export function PageListEmptyCard({ icon: Icon, message, action }: PageListEmpty
   return (
     <Card className="gap-0 p-10 text-center">
       {Icon && <Icon className="mb-3 h-10 w-10 mx-auto text-muted-foreground/50" />}
-      <p className="text-sm text-muted-foreground">{message}</p>
+      <p className="text-sm text-muted-foreground wrap-anywhere">{message}</p>
       {action && <div className="mt-4 flex justify-center">{action}</div>}
     </Card>
   );
