@@ -64,6 +64,15 @@
 - Updated dependencies [a74b606]
   - @crowi/api@2.1.0-rc.0
 
+## 2.0.12
+
+### Patch Changes
+
+- Updated dependencies [56aa1f8]
+- Updated dependencies [563314e]
+- Updated dependencies [fbb0bda]
+  - @crowi/api@2.0.12
+
 ## 2.0.11
 
 ### Patch Changes

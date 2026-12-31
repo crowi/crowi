@@ -1,8 +1,10 @@
 import type { SearchableDoc, SearchDriver } from '@crowi/plugin-api';
 import { Types } from 'mongoose';
 import { searchWorkRebuild } from 'src/migration/rebuilds';
-import { enqueuePageSearchWork, readPageSearchWork } from 'src/models/page-search-work';
+import { claimPageSearchWork, enqueuePageSearchWork, readPageSearchWork } from 'src/models/page-search-work';
 import * as cutoverState from 'src/service/page-access/cutover-state';
+import { buildRecoveryReport } from 'src/service/page-access/recovery-inventory';
+import { collectionOf } from 'src/test/authorization-fixtures';
 import { crowi } from 'src/test/setup';
 import { createPageViaApi, createTestUser } from 'src/test/test-helpers';
 import { indexPageInSearch, indexPageInSearchById, indexPageInSearchByIdStrict, removePageFromSearch } from 'src/util/page-search-index';
@@ -147,6 +149,48 @@ describe('page search work (I)', () => {
     const row = await readPageSearchWork(crowi, pageId);
     expect(row?.completed).toBe(row?.requested);
     expect(driver.indexed.length).toBeGreaterThanOrEqual(2);
+  });
+
+  describe('a row whose worker was killed before it could say how its write ended', () => {
+    const MINUTE = 60_000;
+    /** What a killed process leaves: an owner, no recorded code, and callers that keep asking. */
+    const abandoned = async (name: string, ownedForMs: number, fields: Record<string, unknown> = {}) => {
+      const pageId = await settledPage(name);
+      await enqueuePageSearchWork(crowi, pageId);
+      if (!(await claimPageSearchWork(crowi, pageId))) throw new Error('not claimed');
+      await collectionOf('pagesearchworks' as never).updateOne(
+        { pageId } as never,
+        { $set: { ownedAt: new Date(Date.now() - ownedForMs), ...fields } } as never,
+      );
+      await enqueuePageSearchWork(crowi, pageId);
+      return pageId;
+    };
+
+    it('is listed after a while, however often the page is asked for again', async () => {
+      const gone = await abandoned('gone', 6 * MINUTE);
+      const older = await abandoned('gone-before-the-field', 0, { ownedAt: null });
+      await abandoned('working', 0);
+      const held = await inspectHeldPageSearchWork(crowi);
+      expect(held.map((row) => [row.pageId, row.code]).sort()).toEqual(
+        [String(gone), String(older)].sort().map((pageId) => [pageId, 'SEARCH_WORK_UNFINISHED']),
+      );
+      const report = await buildRecoveryReport(crowi);
+      expect(report.categories['held-search-work'].items.map((item) => item.code)).toEqual(['SEARCH_WORK_UNFINISHED', 'SEARCH_WORK_UNFINISHED']);
+    });
+
+    it('is repaired in a maintenance stop without naming its page, even right after the kill', async () => {
+      const pageId = await abandoned('killed-now', 0);
+      const driver = buildDriver();
+      await withDriver(driver, async () => {
+        expect(await repairPageSearchWork(crowi, { context: openSearchMaintenanceContext({ isolation: 'drained' }) })).toEqual({
+          kind: 'repaired',
+          acknowledged: [String(pageId)],
+          failed: [],
+        });
+      });
+      const row = await readPageSearchWork(crowi, pageId);
+      expect([row?.ownerToken, row?.completed]).toEqual([null, row?.requested]);
+    });
   });
 
   it('keeps the owner of a row whose repair sync failed', async () => {
