@@ -1,9 +1,10 @@
 'use client';
 
-import { useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { Loader2, Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
+import { CommentDraftContext } from '@/lib/use-hold-through-move';
 import * as m from '@paraglide/messages.js';
 
 interface CommentFormProps {
@@ -17,6 +18,13 @@ interface CommentFormProps {
 export function CommentForm({ isSubmitting, error, onSubmit, isFirstComment = false }: CommentFormProps) {
   const [value, setValue] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
+
+  const reportUnsent = useContext(CommentDraftContext);
+  const unsent = value.trim() !== '';
+  useEffect(() => {
+    reportUnsent(unsent);
+    return () => reportUnsent(false);
+  }, [reportUnsent, unsent]);
 
   // Local validation / catch errors take precedence over the external mutation error.
   const displayError = localError ?? error?.message ?? null;

@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import type { PropsWithChildren, ReactNode } from 'react';
 import { createElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { type NotifyPayload, setNotifyBackend } from '@/lib/notify';
 
 /**
  * `PageView` composes a large tree of hooks and child components. This test
@@ -93,7 +94,17 @@ vi.mock('./page-content', () => ({ PageContent: () => createElement('div', { 'da
 vi.mock('./artifact-view', () => ({ ArtifactView: () => createElement('div', { 'data-testid': 'artifact-view-stub' }) }));
 vi.mock('./backlink-list', () => ({ BacklinkList: () => createElement('div', { 'data-testid': 'backlink-list-stub' }) }));
 vi.mock('./attachment-list', () => ({ AttachmentList: () => createElement('div', { 'data-testid': 'attachment-list-stub' }) }));
-vi.mock('@/components/page-comments', () => ({ PageComments: () => createElement('div', { 'data-testid': 'page-comments-stub' }) }));
+vi.mock('@/components/page-comments', async () => {
+  const { CommentForm } = await vi.importActual<typeof import('@/components/page-comments/comment-form')>('@/components/page-comments/comment-form');
+  return {
+    PageComments: () =>
+      createElement(
+        'div',
+        { 'data-testid': 'page-comments-stub' },
+        createElement(CommentForm, { isSubmitting: false, error: null, onSubmit: () => undefined }),
+      ),
+  };
+});
 
 // RFC-0020 (AC-CH-1/AC-CH-2) — `PageTocColumns` owns its own geometry
 // (`page-toc-columns.test.tsx`); it is stubbed JUST so `toc` / `railActions` /
@@ -787,5 +798,251 @@ describe('PageView — visibility chip inputs on the header', () => {
   it('a deleted page header gets no query status', () => {
     renderWith(state(makePage({ path: '/trash/docs/guide/example' }), { isDeleted: true }));
     expect(pageHeaderProps.at(-1)?.pageQueryStatus).toBeUndefined();
+  });
+});
+
+describe('the banner of a move this browser is waiting for', () => {
+  const PATH = '/docs/moving';
+  const RECORDS = 'crowi.pageAccess.runningOperations';
+  const base = { isLoading: false, isError: false, isFetching: false, error: null, notGranted: false, redirectTo: null, isDeleted: false, refetch: vi.fn() };
+  const missing = { ...base, page: null, notFound: true };
+  const found = { ...base, page: makePage({ path: PATH }), notFound: false };
+  const shown: NotifyPayload[] = [];
+
+  const progress = (over: Record<string, unknown> = {}) => ({
+    status: 200,
+    json: async () => ({ operationId: 'op-m', state: 'running', stage: 'releasing', done: 3, total: 7, code: null, ...over }),
+  });
+
+  const mount = (record: Record<string, unknown> = {}, state: typeof missing | typeof found = missing) => {
+    window.localStorage.setItem(
+      RECORDS,
+      JSON.stringify([{ kind: 'move', actorId: 'u1', pageId: 'page-m', pagePath: PATH, toPath: '/archive/moving', operationId: 'op-m', ...record }]),
+    );
+    usePage.mockImplementation(() => state);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    const { rerender } = render(createElement(PageView, { path: PATH }), {
+      wrapper: ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client }, children),
+    });
+    return { client, rerender, invalidate: vi.spyOn(client, 'invalidateQueries') };
+  };
+  const reread = (client: QueryClient) => act(async () => void (await client.refetchQueries({ queryKey: ['page-access', 'operation'] })));
+  const banner = () => screen.queryByTestId('page-move-progress');
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    shown.length = 0;
+    setNotifyBackend({ show: (payload) => shown.push(payload), dismiss: () => undefined });
+    useAuth.mockReturnValue({ isAuthenticated: true, user: { id: 'u1' } });
+    accessApi.progress.mockReset();
+    accessApi.progress.mockResolvedValue(progress());
+  });
+  afterEach(() => {
+    setNotifyBackend(null);
+    window.localStorage.clear();
+  });
+
+  it.each([
+    ['the not-found view of the source', {}, missing],
+    ['the Page itself', {}, found],
+    ['the destination', { pagePath: '/old/place', toPath: PATH }, missing],
+  ] as const)('counts the Pages on %s', async (_name, record, state) => {
+    mount(record, state);
+    await waitFor(() => expect(banner()).toHaveTextContent(m['edit.page_access.held_progress']({ done: 3, total: 7 })));
+    expect(banner()).toHaveTextContent(m['page.hierarchy.move_running']());
+  });
+
+  it('goes once the move ends, re-reads the Pages and offers the destination', async () => {
+    const { client, invalidate } = mount();
+    await waitFor(() => expect(banner()).toBeTruthy());
+    accessApi.progress.mockResolvedValue(progress({ state: 'applied', stage: null, done: 7 }));
+    await reread(client);
+    await waitFor(() => expect(banner()).toBeNull());
+    expect(shown.map((payload) => [payload.message, payload.action?.label])).toEqual([[m['page.hierarchy.move_done'](), m['page.hierarchy.move_open']()]]);
+    expect(invalidate.mock.calls.some((call) => JSON.stringify(call[0]?.queryKey) === JSON.stringify(pageKeys.all))).toBe(true);
+    expect(window.localStorage.getItem(RECORDS)).toBeNull();
+  });
+
+  it('says a failed move left the Pages where they were', async () => {
+    accessApi.progress.mockResolvedValue(progress({ state: 'failed', stage: null, code: 'CONFLICT' }));
+    mount();
+    await waitFor(() => expect(screen.getByTestId('page-move-failed')).toHaveTextContent(m['page.hierarchy.move_failed']()));
+    expect(banner()).toBeNull();
+    expect(shown).toEqual([]);
+    expect(window.localStorage.getItem(RECORDS)).toBeNull();
+  });
+
+  it('shows nothing for another actor’s move, or on a Page under the moved one', () => {
+    mount({ actorId: 'u2' });
+    expect(banner()).toBeNull();
+    cleanup();
+    mount({ pagePath: '/docs', toPath: '/archive' });
+    expect(banner()).toBeNull();
+    expect(accessApi.progress).not.toHaveBeenCalled();
+  });
+
+  it('says the Page is moving instead of offering to create it', () => {
+    mount();
+    expect(screen.getByText(m['page.move_running_title']())).toBeTruthy();
+    expect(screen.queryByText(m['page.not_found_body']())).toBeNull();
+    expect(screen.queryByRole('button', { name: m['page.create_page']() })).toBeNull();
+    expect(screen.queryByTestId('page-access-held-operation')).toBeNull();
+  });
+
+  it.each([
+    ['source', { pagePath: '/docs', toPath: '/archive', subtree: true }],
+    ['destination', { pagePath: '/old', toPath: '/docs', subtree: true }],
+    ['folder source', { pageId: '', pagePath: '/docs/', toPath: '/archive/', subtree: true }],
+  ])('counts the Pages under the moved %s', async (_name, record) => {
+    mount(record);
+    await waitFor(() => expect(banner()).toHaveTextContent('3 / 7'));
+    expect(screen.queryByRole('button', { name: m['page.create_page']() })).toBeNull();
+  });
+
+  it('does not take a path that only begins with the same letters as under it', () => {
+    mount({ pagePath: '/docs/mov', toPath: '/archive', subtree: true });
+    expect(banner()).toBeNull();
+    expect(screen.getByRole('button', { name: m['page.create_page']() })).toBeTruthy();
+  });
+
+  it('shows nothing under a Page that moves on its own', () => {
+    mount({ pagePath: '/docs', toPath: '/archive' });
+    expect(banner()).toBeNull();
+  });
+
+  it('matches only / itself when the move starts or ends there', () => {
+    mount({ pagePath: '/', toPath: '/archive', subtree: true });
+    expect(banner()).toBeNull();
+  });
+
+  it('says it is preparing while nothing is counted yet, and keeps the waiting words', async () => {
+    accessApi.progress.mockResolvedValue(progress({ stage: 'preparing', done: 0 }));
+    const { client } = mount();
+    await waitFor(() => expect(banner()).toHaveTextContent(m['page.hierarchy.move_preparing']()));
+    expect(banner()).not.toHaveTextContent('0 / 7');
+    accessApi.progress.mockResolvedValue(progress({ state: 'waiting', stage: 'preparing', done: 0 }));
+    await reread(client);
+    await waitFor(() => expect(banner()).toHaveTextContent(m['page.hierarchy.move_waiting']()));
+  });
+
+  describe('with a comment not yet sent', () => {
+    const redirected = { ...base, page: makePage({ path: PATH, redirectTo: '/archive/moving' }), notFound: false, redirectTo: '/archive/moving' };
+    const draft = () => screen.getByLabelText(m['page_comments.body_aria']()) as HTMLTextAreaElement;
+    const moved = () => screen.queryByTestId('page-moved');
+    const endMove = async (mounted: ReturnType<typeof mount>, next: Record<string, unknown>) => {
+      usePage.mockImplementation(() => next);
+      accessApi.progress.mockResolvedValue(progress({ state: 'applied', stage: null, done: 7 }));
+      await reread(mounted.client);
+      await waitFor(() => expect(window.localStorage.getItem(RECORDS)).toBeNull());
+      mounted.rerender(createElement(PageView, { path: PATH }));
+    };
+    beforeEach(() => routerReplace.mockClear());
+
+    it.each([
+      ['follows a redirect', redirected],
+      ['is gone', missing],
+      ['cannot be read', { ...base, page: null, notFound: false, isError: true }],
+    ] as const)('keeps it on screen when the path %s at the end of the move, and offers the destination', async (_name, next) => {
+      const mounted = mount({}, found);
+      await waitFor(() => expect(banner()).toBeTruthy());
+      fireEvent.change(draft(), { target: { value: 'half written' } });
+      await endMove(mounted, next);
+      expect(draft().value).toBe('half written');
+      expect(routerReplace).not.toHaveBeenCalled();
+      expect(moved()).toHaveTextContent(m['page.hierarchy.move_done']());
+      expect(screen.getByRole('link', { name: m['page.hierarchy.move_open']() }).getAttribute('href')).toBe('/archive/moving');
+      // Emptying the field afterwards must not take the screen away under the reader.
+      fireEvent.change(draft(), { target: { value: '' } });
+      expect(routerReplace).not.toHaveBeenCalled();
+    });
+
+    it('offers the Page under the destination on a tab below the moved one', async () => {
+      const mounted = mount({ pagePath: '/docs', toPath: '/archive', subtree: true }, found);
+      await waitFor(() => expect(banner()).toBeTruthy());
+      fireEvent.change(draft(), { target: { value: 'half written' } });
+      await endMove(mounted, missing);
+      expect(screen.getByRole('link', { name: m['page.hierarchy.move_open']() }).getAttribute('href')).toBe('/archive/moving');
+    });
+
+    it('does not say a failed move went through', async () => {
+      const mounted = mount({}, found);
+      await waitFor(() => expect(banner()).toBeTruthy());
+      fireEvent.change(draft(), { target: { value: 'half written' } });
+      usePage.mockImplementation(() => missing);
+      accessApi.progress.mockResolvedValue(progress({ state: 'failed', stage: null, code: 'CONFLICT' }));
+      await reread(mounted.client);
+      await waitFor(() => expect(screen.getByTestId('page-move-failed')).toBeTruthy());
+      mounted.rerender(createElement(PageView, { path: PATH }));
+      expect(draft().value).toBe('half written');
+      expect(moved()).toBeNull();
+    });
+
+    it('keeps text written after the move ended but before the Page was read again', async () => {
+      const mounted = mount({}, found);
+      await waitFor(() => expect(banner()).toBeTruthy());
+      accessApi.progress.mockResolvedValue(progress({ state: 'applied', stage: null, done: 7 }));
+      await reread(mounted.client);
+      await waitFor(() => expect(window.localStorage.getItem(RECORDS)).toBeNull());
+      fireEvent.change(draft(), { target: { value: 'half written' } });
+      usePage.mockImplementation(() => redirected);
+      mounted.rerender(createElement(PageView, { path: PATH }));
+      expect(draft().value).toBe('half written');
+      expect(routerReplace).not.toHaveBeenCalled();
+    });
+
+    it('lets go of what it kept once the path is left', async () => {
+      const mounted = mount({}, found);
+      await waitFor(() => expect(banner()).toBeTruthy());
+      fireEvent.change(draft(), { target: { value: 'half written' } });
+      await endMove(mounted, redirected);
+      fireEvent.change(draft(), { target: { value: '' } });
+      usePage.mockImplementation(() => found);
+      mounted.rerender(createElement(PageView, { path: '/elsewhere' }));
+      usePage.mockImplementation(() => redirected);
+      mounted.rerender(createElement(PageView, { path: PATH }));
+      expect(routerReplace).toHaveBeenCalledWith(`/archive/moving?redirectFrom=${encodeURIComponent(PATH)}`);
+      expect(moved()).toBeNull();
+    });
+
+    it('keeps it while the move is still running', async () => {
+      const mounted = mount({}, found);
+      await waitFor(() => expect(banner()).toBeTruthy());
+      fireEvent.change(draft(), { target: { value: 'half written' } });
+      usePage.mockImplementation(() => missing);
+      mounted.rerender(createElement(PageView, { path: PATH }));
+      expect(draft().value).toBe('half written');
+      expect(moved()).toBeNull();
+    });
+
+    it('follows the redirect as before when nothing was written', async () => {
+      const mounted = mount({}, found);
+      await waitFor(() => expect(banner()).toBeTruthy());
+      await endMove(mounted, redirected);
+      expect(routerReplace).toHaveBeenCalledWith(`/archive/moving?redirectFrom=${encodeURIComponent(PATH)}`);
+      expect(moved()).toBeNull();
+    });
+  });
+
+  it('offers to create again while the move waits for a repair', async () => {
+    accessApi.progress.mockResolvedValue(progress({ state: 'needs-recovery', stage: 'writing' }));
+    mount();
+    await waitFor(() => expect(screen.getByRole('button', { name: m['page.create_page']() })).toBeTruthy());
+    expect(screen.getByText(m['page.not_found_title']())).toBeTruthy();
+    expect(banner()).toHaveTextContent(m['page.hierarchy.move_needs_recovery']());
+  });
+
+  it('says it is preparing until the first count is read', () => {
+    accessApi.progress.mockReturnValue(new Promise(() => undefined));
+    mount();
+    expect(banner()).toHaveTextContent(m['page.hierarchy.move_preparing']());
+  });
+
+  it('drops what it said about a failed move once the path is left', async () => {
+    accessApi.progress.mockResolvedValue(progress({ state: 'failed', stage: null, code: 'CONFLICT' }));
+    const { rerender } = mount();
+    await waitFor(() => expect(screen.getByTestId('page-move-failed')).toBeTruthy());
+    rerender(createElement(PageView, { path: '/elsewhere' }));
+    rerender(createElement(PageView, { path: PATH }));
+    expect(screen.queryByTestId('page-move-failed')).toBeNull();
   });
 });
