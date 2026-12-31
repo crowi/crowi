@@ -31,6 +31,7 @@ import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers
 import { crowi } from 'src/test/setup';
 import { createAdminAuthorizationDispatcher, readRepairAuditDescriptor } from './admin-operations';
 import { writePageAccessPolicyCommand } from './anchor-ops';
+import * as anchorResolverModule from './anchor-resolver';
 import type { AuthorizationOperationPorts } from './authorization-operations';
 import * as operationsModule from './authorization-operations';
 import { executeBatchMoveCommand } from './batch-move-operations';
@@ -41,6 +42,7 @@ import * as pageTransitionModule from './page-transition';
 import { setPageAccessTransition } from './page-transition';
 import * as repairModule from './recovery-repair';
 import { openRecoveryMaintenance, resumeMaintenanceRecoveryRepair, runMaintenanceRecoveryRepair } from './recovery-repair-maintenance';
+import * as repairPageModule from './recovery-repair-page';
 
 /**
  * The stopped-maintenance entry (D-9): every operation kind has a way to end — resumed from its evidence, or closed as
@@ -51,6 +53,7 @@ import { openRecoveryMaintenance, resumeMaintenanceRecoveryRepair, runMaintenanc
 const operations = () => collectionOf('authorizationoperations');
 const pages = () => collectionOf('pages');
 const audits = () => collectionOf('authorizationauditevents');
+const gates = () => collectionOf('pointeroperationgates' as never);
 
 let keySeq = 0;
 const nextKey = () => `maint-${Date.now()}-${keySeq++}`;
@@ -474,6 +477,112 @@ describe('maintenance recovery repair', () => {
       const done = await withDriver(driver, () => apply(command, repairKey));
       expect(resultOf(done)).toMatchObject({ outcome: 'repaired', resolution: 'applied' });
       expect(await pages().countDocuments({ 'accessPolicyTransition.operationId': install._id })).toBe(0);
+    });
+  });
+
+  describe('the widening confirmation across a preview, an apply and a resume', () => {
+    /** A Page below an anchor, with a narrower policy of its own and no pointer: the anchor above would widen it. */
+    async function ownNarrow() {
+      const alice = await makeUser(crowi);
+      const bob = await makeUser(crowi);
+      const anchorId = newId();
+      const upper = [binding('user', alice._id, 'manage'), binding('user', bob._id, 'manage')];
+      const above = await publishPolicy(crowi, upper, { kind: 'page', anchorPageId: anchorId });
+      const base = `/saved-${hexOf(newId()).slice(-10)}`;
+      await pageUnder(above, { _id: anchorId, path: base });
+      const pageId = newId();
+      const own = await publishPolicy(crowi, [binding('user', alice._id, 'manage')], { kind: 'page', anchorPageId: pageId });
+      await pageUnder(own, { _id: pageId, path: `${base}/p` });
+      await pages().updateOne({ _id: pageId }, { $unset: { effectiveAccessPolicyId: '' } });
+      return { pageId, above, upper, own };
+    }
+    async function orphanMarker(pageId: Types.ObjectId) {
+      const operationId = newId();
+      const set = await setPageAccessTransition(crowi, { operationId, kind: 'pointer', targetDigest: 'f'.repeat(64), pageId });
+      if (set.kind !== 'set') throw new Error(`setup: marker ${set.kind}`);
+      return operationId;
+    }
+    const commandFor = async (kind: 'repoint-page' | 'adopt-marker', pageId: Types.ObjectId, targetPolicyId: Types.ObjectId): Promise<RecoveryRepairCommand> =>
+      kind === 'repoint-page'
+        ? { kind, pageId: hexOf(pageId), targetPolicyId: hexOf(targetPolicyId) }
+        : { kind, pageId: hexOf(pageId), operationId: hexOf(await orphanMarker(pageId)), targetPolicyId: hexOf(targetPolicyId) };
+
+    it('refuses an apply whose access changed since the preview', async () => {
+      setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+      await enableArmsForTest('page-marker-producers');
+      const { pageId, above, upper } = await ownNarrow();
+      const followed = await publishPolicy(crowi, upper);
+      await pages().updateOne({ _id: pageId }, { $set: { effectiveAccessPolicyId: followed._id } });
+      const command: RecoveryRepairCommand = { kind: 'repoint-page', pageId: hexOf(pageId), targetPolicyId: hexOf(above._id) };
+      const preview = await repairModule.previewRecoveryRepair(crowi, command);
+      expect(preview.expected.access).toBe('not-wider');
+      // What the Page follows can no longer be compared, so the same target may now widen.
+      await collectionOf('pageaccessgrants').deleteMany({ policyId: followed._id });
+      expect(
+        await runMaintenanceRecoveryRepair(
+          crowi,
+          { actorId: admin._id, idempotencyKey: nextKey(), dispatcher: dispatcher() },
+          { command, expected: preview.expected, confirmationDigest: preview.confirmationDigest, confirm: true },
+          capability(),
+        ),
+      ).toEqual({ kind: 'refused', code: 'REPAIR_PREVIEW_STALE' });
+      expect(await operations().countDocuments()).toBe(0);
+    });
+
+    it.each([
+      ['repoint-page', 'before'],
+      ['repoint-page', 'after'],
+      ['adopt-marker', 'before'],
+      ['adopt-marker', 'after'],
+    ] as const)('resumes a %s stored without its access, stopped %s its child or receipt', async (kind, stage) => {
+      setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+      await enableArmsForTest('page-marker-producers');
+      for (const direction of ['not-wider', 'may-widen'] as const) {
+        await gates().deleteMany({});
+        const { pageId, above, own } = await ownNarrow();
+        const target = direction === 'may-widen' ? above : own;
+        const command = await commandFor(kind, pageId, target._id);
+        const preview = await repairModule.previewRecoveryRepair(crowi, command);
+        expect(preview.expected.access).toBe(direction);
+        if (stage === 'before') {
+          if (kind === 'repoint-page') jest.spyOn(repairPageModule, 'repointSinglePage').mockRejectedValueOnce(new Error('stopped'));
+          else jest.spyOn(anchorResolverModule, 'resolveRepairTarget').mockRejectedValueOnce(new Error('stopped'));
+        } else if (kind === 'repoint-page') {
+          jest.spyOn(pageTransitionModule, 'setPageAccessTransition').mockRejectedValueOnce(new Error('stopped'));
+        } else {
+          jest.spyOn(pageTransitionModule, 'writePageUnderAccessTransition').mockRejectedValueOnce(new Error('stopped'));
+        }
+        const key = nextKey();
+        await expect(
+          runMaintenanceRecoveryRepair(
+            crowi,
+            { actorId: admin._id, idempotencyKey: key, dispatcher: dispatcher() },
+            {
+              command,
+              expected: preview.expected,
+              confirmationDigest: preview.confirmationDigest,
+              confirm: true,
+              ...(direction === 'may-widen' ? { acknowledgeWiden: true as const } : {}),
+            },
+            capability(),
+          ),
+        ).rejects.toThrow('stopped');
+        jest.restoreAllMocks();
+        const repair = await operations().findOne({ kind: 'recovery-repair', idempotencyKey: key });
+        if (!repair) throw new Error('setup: no repair');
+        await operations().updateOne({ _id: repair._id }, { $unset: { 'intent.repair.expected.access': '' } });
+        for (const row of await operations().find({ state: 'pending' }).toArray()) await expireLease(operations(), row._id);
+        const before = await pages().findOne({ _id: pageId });
+
+        const resumed = resultOf(await resumeMaintenanceRecoveryRepair(crowi, { actorId: admin._id, dispatcher: dispatcher() }, repair._id, capability()));
+        if (stage === 'before' && direction === 'may-widen') {
+          expect({ direction, resumed }).toMatchObject({ direction, resumed: { outcome: 'failed', partial: false } });
+          expect(await pages().findOne({ _id: pageId })).toEqual(before);
+        } else {
+          expect({ direction, resumed }).toMatchObject({ direction, resumed: { outcome: 'repaired' } });
+          expect(await pages().findOne({ _id: pageId })).toMatchObject({ effectiveAccessPolicyId: target._id, accessPolicyTransition: null });
+        }
+      }
     });
   });
 });
