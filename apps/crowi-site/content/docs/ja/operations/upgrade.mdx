@@ -265,7 +265,7 @@ CLI の終了コードは、0 が修復済み (または実行できる preview)
 どちらを選ぶかは、次の順で決めます。`readers` は読めるかどうかだけを比べ、レベルの違いは表しません。適用の前に、選ぶ先の `bindings` でレベルも確かめます。
 
 1. `access` が `kept` の先があれば、それを選びます。
-2. `evidence.unusableOwnPolicyId` が `null` でなく、`evidence.lastChange` が `remove` 以外 (`null` を含む) なら、`inherited` を選ばず、先にページ自身のポリシーを直します。その id を `policyId` にし、管理者にする有効な利用者 (ユーザーページなら本人。本人が停止されているときは、ほかの有効な利用者) を指定して `add-manager` を行い、preview からやり直します。`add-manager` が `SNAPSHOT_REPAIR_REQUIRED` なら、バックアップから復元します。そのまま `inherited` を選ぶと、非公開だったページが、上のページを読める人全員に見えるようになることがあります。
+2. `evidence.unusableOwnPolicyId` が `null` でなく、`evidence.lastChange` が `remove` 以外 (`null` を含む) なら、`inherited` を選ばず、先にページ自身のポリシーを直します。その id を `policyId` にし、管理者にする有効な利用者 (ユーザーページなら本人。本人が停止されているときは、ほかの有効な利用者) を指定して `add-manager` を行い、preview からやり直します。`adopt-marker` で直すページでは、`add-manager` が `pending` / `REPAIR_CHILD_PENDING` を返すことがあります。やり直した preview の `targets` に `own` が出ていれば、ポリシーは直っています。そのまま先を選んで `adopt-marker` を適用し、その後に `add-manager` の修復を `resume` で終えます。`add-manager` が `SNAPSHOT_REPAIR_REQUIRED` なら、バックアップから復元します。そのまま `inherited` を選ぶと、非公開だったページが、上のページを読める人全員に見えるようになることがあります。
 3. 先が 1 つだけなら、次のとおりにします。
    - `inherited` だけで、`lastChange` が `install` か `replace` なら、ページ自身のポリシーが行ごと失われています。選ばずに、バックアップから復元します。
    - `inherited` だけで、`lastChange` がそれ以外なら、`total` と `byLink` (`readers` が `null` のときは `bindings`) を見て、読まれて困る人がいないことを確かめてから選びます。
