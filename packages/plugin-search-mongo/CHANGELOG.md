@@ -1,5 +1,12 @@
 # @crowi/plugin-search-mongo
 
+## 0.1.3-rc.0
+
+### Patch Changes
+
+- Carry the changes released in 0.1.2-rc.1 over 0.1.2.
+- @crowi/plugin-api@2.1.0-rc.4
+
 ## 0.1.2-rc.1
 
 ### Patch Changes
