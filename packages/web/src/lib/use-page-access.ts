@@ -1,12 +1,27 @@
 'use client';
 
-import type { PageAccessAffectedPages, PageAccessPolicy, PageAccessSummary } from '@crowi/api-contract';
+import type { PageAccessAffectedPages, PageAccessOperationProgress, PageAccessPolicy, PageAccessSummary } from '@crowi/api-contract';
 import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { apiClient } from './api-client';
-import { getPageAccessOperationStore, type HeldPageAccessOperation, type PageAccessOutcome, type PageAccessRequest } from './page-access-operation-store';
+import {
+  getPageAccessOperationStore,
+  type HeldPageAccessOperation,
+  isFinalPageAccessOutcome,
+  type PageAccessOutcome,
+  type PageAccessRequest,
+  readPageAccessOutcome,
+  trackedOperationId,
+} from './page-access-operation-store';
+import {
+  forgetRunningPageAccessOperation,
+  type RunningPageAccessOperation,
+  readRunningPageAccessOperations,
+  rememberRunningPageAccessOperation,
+  subscribeRunningPageAccessOperations,
+} from './page-access-running-operations';
 import { invalidateUserSubpagesQueries, pageAccessKeys, userPageKeys } from './page-query-keys';
-import { newIdempotencyKey, readMutationOutcome } from './use-admin-access';
+import { newIdempotencyKey } from './use-admin-access';
 import { invalidatePageContentQueries } from './use-page-mutations';
 import { pageLinkShareKeys } from './use-page-link-share';
 
@@ -20,6 +35,8 @@ import { pageLinkShareKeys } from './use-page-link-share';
  * - A write is held by the QueryClient's store (`page-access-operation-store.ts`) from before it is sent until a
  *   final answer arrives, whatever happens to the components that sent it. Only a 200 is a success; a 202, a busy
  *   answer, a 5xx or no answer at all are shown as not finished, and the same key resends the same body.
+ * - A 202 that says the change is still running is followed by reading its progress, which also ends it. Its id is
+ *   kept in the browser so the progress is shown again after a reload.
  */
 
 export class PageAccessReadError extends Error {
@@ -176,7 +193,8 @@ export function usePageAccessCycle(pageId: string | null, open: boolean): { cycl
 // ---------------------------------------------------------------------------------------------
 
 async function sendHeld(entry: HeldPageAccessOperation): Promise<WireResponse> {
-  const header = { 'idempotency-key': entry.key };
+  // A long change answers before it has finished, and its progress is read separately.
+  const header = { 'idempotency-key': entry.key, prefer: 'respond-async' };
   const route = apiClient.pages[':pageId'].access.policy;
   if (entry.method === 'put') return route.$put({ param: { pageId: entry.pageId }, header, json: entry.body });
   return route.$delete({ param: { pageId: entry.pageId }, header, json: entry.body });
@@ -202,12 +220,22 @@ export async function sendHeldPageAccessOperation(client: QueryClient, key: stri
   const store = getPageAccessOperationStore(client);
   const entry = store.get(key);
   if (!entry || entry.inFlight) return null;
+  const running = entry.outcome?.kind === 'running' ? entry.outcome.operationId : null;
   store.setInFlight(key, true);
   let outcome: PageAccessOutcome;
   try {
-    outcome = await readMutationOutcome(await sendHeld(entry));
+    outcome = await readPageAccessOutcome(await sendHeld(entry));
   } catch {
     outcome = { kind: 'unknown' };
+  }
+  // A resend starts the progress read over: the change may have moved since an earlier read answered.
+  const tracked = trackedOperationId(outcome);
+  if (tracked) client.removeQueries({ queryKey: pageAccessKeys.operation(tracked) });
+  if (outcome.kind === 'running') {
+    const { actorId, pageId, pagePath } = entry;
+    rememberRunningPageAccessOperation({ actorId, pageId, pagePath, operationId: outcome.operationId });
+  } else if (running && isFinalPageAccessOutcome(outcome)) {
+    forgetRunningPageAccessOperation(running);
   }
   store.settle(key, outcome);
   if (outcome.kind === 'succeeded') invalidateAfterPageAccessChange(client);
@@ -249,4 +277,43 @@ export function usePageAccessOperationRunner(input: { actorId: string | null; pa
   );
 
   return { held, run, recheck, isHolding: held.length > 0 };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Progress
+// ---------------------------------------------------------------------------------------------
+
+export const PAGE_ACCESS_PROGRESS_POLL_MS = 2000;
+
+export const isEndedPageAccessProgress = (progress: PageAccessOperationProgress): boolean =>
+  progress.state === 'applied' || progress.state === 'applied-then-superseded' || progress.state === 'failed';
+
+/**
+ * Where one of the reader's own policy changes stands, read every two seconds while the tab is visible until it has
+ * ended. `null` data means the server does not know it as the reader's (404). A failed read keeps the last answer and
+ * is tried again; it is never an outcome of the change.
+ */
+export function usePageAccessOperationProgress(operationId: string | null) {
+  return useQuery({
+    queryKey: pageAccessKeys.operation(operationId ?? ''),
+    enabled: operationId !== null,
+    queryFn: async (): Promise<PageAccessOperationProgress | null> => {
+      const response: WireResponse = await apiClient.pages['access-operations'][':operationId'].$get({ param: { operationId: operationId as string } });
+      return response.status === 404 ? null : readOrThrow<PageAccessOperationProgress>(response);
+    },
+    retry: false,
+    staleTime: 0,
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      return data === null || (data && isEndedPageAccessProgress(data)) ? false : PAGE_ACCESS_PROGRESS_POLL_MS;
+    },
+  });
+}
+
+const NO_RECORDS: readonly RunningPageAccessOperation[] = [];
+
+/** The actor's running changes this browser remembers, from before a reload as well. */
+export function useRunningPageAccessOperations(actorId: string | null): readonly RunningPageAccessOperation[] {
+  const all = useSyncExternalStore(subscribeRunningPageAccessOperations, readRunningPageAccessOperations, () => NO_RECORDS);
+  return actorId ? all.filter((record) => record.actorId === actorId) : NO_RECORDS;
 }

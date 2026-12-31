@@ -121,6 +121,7 @@ type NoticeKind =
   | 'root-follows-default'
   | 'held'
   | 'blocked'
+  | 'confirm-again'
   | 'link-claims-resubmit'
   | 'link-claims-remove-again'
   | 'link-claims-redo';
@@ -143,6 +144,7 @@ const NOTICE_TEXT: Record<NoticeKind, () => string> = {
   'root-follows-default': () => m['edit.page_access.root_refused'](),
   held: () => m['edit.page_access.held_pending'](),
   blocked: () => m['edit.page_access.held_blocked'](),
+  'confirm-again': () => m['edit.page_access.confirm_again'](),
   'link-claims-resubmit': () => m['edit.page_access.link_claims_resubmit'](),
   'link-claims-remove-again': () => m['edit.page_access.link_claims_remove_again'](),
   'link-claims-redo': () => m['edit.page_access.link_claims_redo'](),
@@ -325,7 +327,7 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
    * panel was closed, or the edit changed, is a late refusal and asks nothing.
    */
   const followUp = async (
-    request: PageAccessRequest,
+    request: PageAccessRequest | null,
     outcome: PageAccessOutcome,
     sentFor?: { turn: number; draft: Draft | null; removal: Removal | null },
   ): Promise<void> => {
@@ -335,6 +337,11 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
       discardLocal();
       setNotice({ kind: 'saved' });
       reload();
+      return;
+    }
+    // Followed by its progress below; neither a failure nor "not finished".
+    if (outcome.kind === 'running') {
+      setNotice(null);
       return;
     }
     if (outcome.kind !== 'failed') {
@@ -347,6 +354,11 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
     }
     switch (outcome.code) {
       case 'DESTRUCTIVE_CONFIRMATION_REQUIRED': {
+        // A change that ended this way names no digest, so nothing is sent again on its own: the edit stays to be saved.
+        if (!request) {
+          setNotice({ kind: 'confirm-again' });
+          return;
+        }
         const held = heldConfirmations(request);
         if (outcome.details?.reason === 'link-claims-retired') {
           const warning = LinkClaimRetirementConfirmationSchema.safeParse(outcome.details);
@@ -414,6 +426,16 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
     void followUp({ method: entry.method, body: entry.body } as PageAccessRequest, outcome);
   };
 
+  /**
+   * A running change ended, as its progress says. Its request is not passed on: a progress answer carries no digest,
+   * and re-sending a request by itself would apply a change the reader only reopened the panel to look at.
+   */
+  const onRunningFinished = (_entry: HeldPageAccessOperation | null, outcome: PageAccessOutcome) => {
+    // A panel reopened while the Page was held could not read it then.
+    if (cycle.status === 'error') reload();
+    void followUp(null, outcome);
+  };
+
   /** C-3: a stale edit is never re-sent with a fresh source; the caller reads the latest and edits again. */
   const reviewLatest = () => {
     discardLocal();
@@ -422,7 +444,7 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
   };
 
   const settingsHeadingId = useId();
-  const recovery = <PageAccessOperationRecovery actorId={actorId} pageId={pageId} onRecheckOutcome={onRecheckOutcome} />;
+  const recovery = <PageAccessOperationRecovery actorId={actorId} pageId={pageId} onRecheckOutcome={onRecheckOutcome} onRunningFinished={onRunningFinished} />;
 
   if (pageId === null) {
     return <p className="text-muted-foreground text-sm">{m['edit.page_access.unsaved']()}</p>;

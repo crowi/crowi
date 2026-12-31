@@ -41,7 +41,7 @@ vi.mock('@/lib/use-route-focus', () => ({ skipRouteFocusFor }));
 const { useAppInfo, usePageAccessSummary, accessApi } = vi.hoisted(() => ({
   useAppInfo: vi.fn(),
   usePageAccessSummary: vi.fn(),
-  accessApi: { put: vi.fn(), del: vi.fn() },
+  accessApi: { put: vi.fn(), del: vi.fn(), progress: vi.fn() },
 }));
 vi.mock('@/lib/use-app-info', () => ({ useAppInfo }));
 vi.mock('@/lib/use-page-link-share', async (importOriginal) => ({
@@ -66,7 +66,12 @@ vi.mock('@/lib/use-page-access', async () => {
 vi.mock('@/lib/api-client', async () => {
   const actual = await vi.importActual<typeof import('@/lib/api-client')>('@/lib/api-client');
   const pages = new Proxy(actual.apiClient.pages, {
-    get: (target, prop) => (prop === ':pageId' ? { access: { policy: { $put: accessApi.put, $delete: accessApi.del } } } : Reflect.get(target, prop)),
+    get: (target, prop) =>
+      prop === ':pageId'
+        ? { access: { policy: { $put: accessApi.put, $delete: accessApi.del } } }
+        : prop === 'access-operations'
+          ? { ':operationId': { $get: accessApi.progress } }
+          : Reflect.get(target, prop),
   });
   return { ...actual, apiClient: new Proxy(actual.apiClient, { get: (target, prop) => (prop === 'pages' ? pages : Reflect.get(target, prop)) }) };
 });
@@ -579,9 +584,30 @@ describe('Q-4: pending with marker または通信不明 → summary と Page �
     });
     fireEvent.click(screen.getByRole('button', { name: m['edit.page_access.held_recheck']() }));
     await waitFor(() => expect(store.get('held-key')).toBeUndefined());
-    expect(accessApi.put.mock.calls[0][0]).toEqual({ param: { pageId: 'page-1' }, header: { 'idempotency-key': 'held-key' }, json: BODY });
+    expect(accessApi.put.mock.calls[0][0]).toEqual({
+      param: { pageId: 'page-1' },
+      header: { 'idempotency-key': 'held-key', prefer: 'respond-async' },
+      json: BODY,
+    });
     expect(invalidate.mock.calls.some((call) => JSON.stringify(call[0]?.queryKey) === JSON.stringify(pageKeys.all))).toBe(true);
     await waitFor(() => expect(screen.queryByTestId('page-access-held-operation')).toBeNull());
+  });
+
+  it('shows the count of a change remembered from before a reload on the not-found view of its Page', async () => {
+    window.localStorage.setItem(
+      'crowi.pageAccess.runningOperations',
+      JSON.stringify([{ actorId: 'u1', pageId: 'page-9', pagePath: PATH, operationId: 'op-9' }]),
+    );
+    accessApi.progress.mockResolvedValue({
+      status: 200,
+      json: async () => ({ operationId: 'op-9', state: 'running', stage: 'releasing', done: 3, total: 7, code: null }),
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    render(createElement(PageView, { path: PATH }), {
+      wrapper: ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client }, children),
+    });
+    await waitFor(() => expect(screen.getByTestId('page-access-held-operation')).toHaveTextContent(m['edit.page_access.held_progress']({ done: 3, total: 7 })));
+    window.localStorage.clear();
   });
 
   it('keeps the Page it knew at this route even when the request names another path', () => {

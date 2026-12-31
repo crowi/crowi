@@ -6,6 +6,7 @@ import { getLocale } from '@paraglide/runtime.js';
 import { CircleAlert, CircleCheck, Info, TriangleAlert } from 'lucide-react';
 import Link from 'next/link';
 import { type ReactNode, type Ref, useEffect, useRef, useState } from 'react';
+import { pageAccessProgressText } from '@/components/editor/page-access-operation-recovery';
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -41,6 +42,7 @@ import { linkClaimRetirementCopy } from '@/lib/link-claim-retirement-copy';
 import { pagePathToHref } from '@/lib/page-path';
 import { type LastResult, useAccessChangePlanRunner } from '@/lib/use-access-change-plans';
 import { useAuth } from '@/lib/use-auth';
+import { isEndedPageAccessProgress, usePageAccessOperationProgress } from '@/lib/use-page-access';
 
 /**
  * The review screen of a permission-change plan. Every button is shown from the plan's `capabilities`; the only
@@ -437,6 +439,15 @@ export function AccessChangePlanReview({ planId }: { planId: string }) {
     onExpire: () => void status.refetch(),
   });
 
+  // The count of an approval that is still running; only its approver can read it.
+  const operationId = plan?.state === 'executing' ? (plan.execution?.operationId ?? null) : null;
+  const { data: progress } = usePageAccessOperationProgress(operationId);
+  const ended = !!progress && isEndedPageAccessProgress(progress);
+  const { refetch } = status;
+  useEffect(() => {
+    if (ended) void refetch();
+  }, [ended, refetch]);
+
   // The tick belongs to what is on the screen: a re-taken review that says the same keeps it, any other clears it.
   const ackKey = review ? `${actorId}\u0000${planId}\u0000${review.fingerprint}` : '';
   // Content that may no longer be read takes the tick with it, even if the same review is taken again later.
@@ -494,7 +505,10 @@ export function AccessChangePlanReview({ planId }: { planId: string }) {
   const approvable = showApprove && reviewDisplay.approvable && reviewDisplay.hasChanges && (sentence === null || checked);
   const showRecheck = proposed && caps.canReview && details !== null && review === null && !runner.reviewing && runner.autoReviewStarted;
   const showReject = proposed && caps.canReject;
-  const showResume = plan.state === 'executing' && caps.canResume;
+  const running = progress && !isEndedPageAccessProgress(progress) ? progress : null;
+  // A retry has nothing to do while the change runs; a plan waiting for its impact to be evaluated keeps it.
+  const stillRunning = running?.state === 'running' && plan.execution?.pendingReason === 'in-progress';
+  const showResume = plan.state === 'executing' && caps.canResume && !stillRunning;
   const showResend = heldSend !== null;
   const repeatsCard = lastResult?.outcome.kind === 'refused' && SAID_BY_CARD[plan.state] === lastResult.outcome.code;
   const noticeResult = !linkClaimConfirmation && !repeatsCard ? lastResult : null;
@@ -525,6 +539,11 @@ export function AccessChangePlanReview({ planId }: { planId: string }) {
       </div>
 
       <ConclusionCard ref={cardRef} conclusion={conclusion} />
+      {running && running.done !== null && (
+        <p className="text-muted-foreground text-sm" aria-live="polite" data-testid="access-plan-progress">
+          {pageAccessProgressText(running)}
+        </p>
+      )}
       {runner.reviewing && (
         <p className="text-muted-foreground text-sm" aria-live="polite">
           {m['access_plan.checking']()}

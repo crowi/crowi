@@ -22,7 +22,7 @@ import { isStalePageRevision } from '@/lib/page-revision';
 import { useAppInfo } from '@/lib/use-app-info';
 import { useAuth } from '@/lib/use-auth';
 import { usePage } from '@/lib/use-page';
-import { usePageAccessSummary } from '@/lib/use-page-access';
+import { usePageAccessSummary, useRunningPageAccessOperations } from '@/lib/use-page-access';
 import { useCanEditPageBodyInWeb } from '@/lib/use-page-level-gate';
 import { usePageChildren } from '@/lib/use-page-children';
 import { commentKeys } from '@/lib/use-page-comments';
@@ -185,6 +185,7 @@ export function PageView({ path, revisionId }: PageViewProps) {
   // (a removal in progress hides it), by the id they were sent for — the path only finds them.
   const actorId = user?.id ?? null;
   const accessStore = getPageAccessOperationStore(queryClient);
+  const runningAccessOperations = useRunningPageAccessOperations(actorId);
   useSyncExternalStore(accessStore.subscribe, accessStore.getSnapshot, accessStore.getSnapshot);
   const [knownPage, setKnownPage] = useState<{ actorId: string; path: string; pageId: string } | null>(null);
   if (page && actorId && !isDeleted && (knownPage?.actorId !== actorId || knownPage.path !== path || knownPage.pageId !== page._id)) {
@@ -195,6 +196,8 @@ export function PageView({ path, revisionId }: PageViewProps) {
         ...new Set([
           ...(knownPage && knownPage.actorId === actorId && knownPage.path === path ? [knownPage.pageId] : []),
           ...accessStore.heldAtPath(actorId, path).map((entry) => entry.pageId),
+          // Changes remembered from before a reload, while their Page still reads as not found.
+          ...runningAccessOperations.filter((record) => record.pagePath === path).map((record) => record.pageId),
         ]),
       ]
     : [];
