@@ -1,5 +1,14 @@
 # @crowi/web
 
+## 2.0.11
+
+### Patch Changes
+
+- ca3a980: Fixed: a permission change that took longer than the browser waits showed as failed while it was still running. It now shows its progress (pages done out of all) on the permission panel and the change review screen, keeps going if you close the screen, and continues automatically after a server restart.
+- Updated dependencies [ca3a980]
+- Updated dependencies [e4d0d08]
+  - @crowi/api-contract@2.0.11
+
 ## 2.0.10
 
 ### Patch Changes
