@@ -12,8 +12,9 @@ export { CutoverError };
 const ACTIVATION_ROW_MISSING_REMEDY =
   'Pages point to access policies, or page-scope policies exist, but the authorizationactivationstates row is missing, so this database cannot be read as legacy. Stop every replica and restore the database, that row included, from one backup taken at a single point in time; if the row never existed because authorization-backfill ran before any other upgrade migration, restore the backup taken before authorization-backfill. If you deleted the row on a wiki that was installed under the model authority, load the legacy data into an empty database instead. Never create or delete that row by hand';
 
+const UNMIGRATED_IDS_SHOWN = 20;
 const BORN_MODEL_WITH_LEGACY_PAGES_REMEDY =
-  'This wiki was installed under the model authority, then legacy data was loaded into it. Stop every replica, load the legacy data into an empty database instead, start this release on it and apply the upgrade migrations. Deleting the authorizationactivationstates row is possible only when no page has ever been created on this wiki (trashed or deleted pages included); startup refuses it otherwise';
+  'These live pages (at most 20 are listed) have no access policy. If this wiki was already in use, their permission data was damaged: keep every replica stopped and repair each page with `crowi-admin access-repair` (repoint-page), or restore its effectiveAccessPolicyId from a backup when that command refuses it, then start again. If legacy data was loaded into this wiki after it was installed, load that data into an empty database instead, start this release on it and apply the upgrade migrations. Deleting the authorizationactivationstates row is possible only when no page has ever been created on this wiki (trashed or deleted pages included); startup refuses it otherwise';
 
 /**
  * The cutover mode a process runs under, read once at boot. Every mode change happens while every API replica and
@@ -64,21 +65,27 @@ export function assertCutoverBootConsistency(cutover: CutoverState, arms: Author
  * A deployment born under the model authority never ran the migrations that give legacy Pages a policy pointer. Data
  * restored into it afterwards (a legacy dump loaded after the first boot) would then be hidden from everyone, the
  * cutover migration would report nothing to migrate, and only a recovery re-point under the root could reach it. One
- * indexed probe for a live real Page without a pointer finds that state; Pages a creation has not published yet carry
- * no pointer by design and are left out.
+ * indexed probe for live real Pages without a pointer finds that state; Pages a creation has not published yet carry
+ * no pointer by design and are left out. A single Page whose pointer was damaged looks the same, so the refusal names
+ * the Pages, and the access repair, which is what puts a pointer back, does not run this check.
  */
 export async function assertBornModelHoldsNoLegacyData(crowi: Crowi, cutover: CutoverState): Promise<void> {
   if (!isBornModelCutover(cutover)) return;
   const unmigrated = await guarded('page', () =>
     crowi
       .model('Page')
-      .collection.findOne(
+      .collection.find(
         { effectiveAccessPolicyId: null, status: { $ne: STATUS_DELETED }, redirectTo: null, 'creationReceipt.state': { $nin: ['prepared', 'cancelled'] } },
-        { projection: { _id: 1 }, readPreference: 'primary' },
-      ),
+        { projection: { _id: 1 }, readPreference: 'primary', limit: UNMIGRATED_IDS_SHOWN },
+      )
+      .toArray(),
   );
-  if (!unmigrated) return;
-  throw new CutoverError('cutover-unmigrated-data', { reason: 'born-model-with-legacy-pages', remedy: BORN_MODEL_WITH_LEGACY_PAGES_REMEDY });
+  if (unmigrated.length === 0) return;
+  throw new CutoverError('cutover-unmigrated-data', {
+    reason: 'born-model-with-legacy-pages',
+    ids: unmigrated.map((page) => String(page._id)),
+    remedy: BORN_MODEL_WITH_LEGACY_PAGES_REMEDY,
+  });
 }
 
 /**

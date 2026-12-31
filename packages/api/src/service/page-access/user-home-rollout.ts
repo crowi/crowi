@@ -34,6 +34,7 @@ import { isFollowsDefaultHead } from './default-overlay';
 import { reconcilePointerOperation, USER_HOME_COMMAND } from './pointer-operation';
 import { type EnsureUserHomeResult, ensureUserHomeAccess, isSettledUserHomeCode, readHomeRow, resolveUserHomeOwner } from './user-home-access';
 
+const FOLLOW_UP_MS = 1_000;
 const RETRY_MS = 60_000;
 const MAX_RETRY_MS = 60 * 60_000;
 const USER_BATCH = 100;
@@ -156,7 +157,7 @@ async function createUserHome(crowi: Crowi, userId: Types.ObjectId): Promise<Use
   const marker = await UserActivation.findOne({ userId }).read('primary');
   if (marker?.status !== 'done') {
     await UserActivation.ensurePendingMarker(userId);
-    return drainUserActivation(crowi, userId);
+    return drainUserActivation(crowi, userId, { followUp: false });
   }
   // A finished marker is never reopened: that would let a registration grant which is still valid be used again. The
   // creation is deduplicated by its path and by its identity under this marker instead.
@@ -279,10 +280,82 @@ export function nextRolloutDelayMs(
 }
 
 /**
- * Run passes until nothing is left that another one could move on. `shutdown` starts no further user; the one in
- * progress is left for the next boot to finish.
+ * Finish the user pages of activations that ended before theirs was ready, one user at a time: they share one wiki-wide
+ * gate, so users activated together get in each other's way. Returns whether another round can still move one on.
  */
-export function startUserHomeRollout(crowi: Crowi): { shutdown(): Promise<void> } {
+export async function drainPendingActivations(crowi: Crowi, options: { stopped?: () => boolean } = {}): Promise<boolean> {
+  const User = crowi.model('User');
+  // A blocked one waits for an administrator.
+  const rows = await crowi
+    .model('UserActivation')
+    .find({ status: { $ne: 'done' }, homeState: { $ne: 'blocked' } })
+    .sort({ _id: 1 })
+    .select('userId homeCode')
+    .read('primary')
+    .lean<{ userId: Types.ObjectId; homeCode?: string | null }[]>()
+    .exec();
+  let again = false;
+  let searchFailed = 0;
+  for (const { userId, homeCode } of rows) {
+    if (options.stopped?.()) return false;
+    if (homeCode && isSettledUserHomeCode(homeCode)) continue;
+    // Not claimed for a user who is not active: the activation itself may be about to claim it.
+    if (!(await User.exists({ _id: userId, status: User.STATUS_ACTIVE }).read('primary'))) continue;
+    const outcome = await drainUserActivation(crowi, userId, { followUp: false });
+    again ||= outcome.state === 'holding' || (outcome.state === 'pending' && !isSettledUserHomeCode(outcome.code));
+    if (outcome.state === 'pending' && outcome.code === 'search-failed' && ++searchFailed >= SEARCH_FAILED_LIMIT) break;
+  }
+  return again;
+}
+
+/** Runs {@link drainPendingActivations} soon after it is asked to, and again at growing intervals while that helps. */
+function createActivationFollowUp(crowi: Crowi): { request(): void; stop(): void } {
+  let stopped = false;
+  let running = false;
+  let requested = false;
+  let delayMs = FOLLOW_UP_MS;
+  let timer: NodeJS.Timeout | undefined;
+  const schedule = (): void => {
+    clearTimeout(timer);
+    timer = setTimeout(() => void run(), delayMs);
+    timer.unref();
+  };
+  const run = async (): Promise<void> => {
+    running = true;
+    requested = false;
+    let again = true;
+    try {
+      again = await drainPendingActivations(crowi, { stopped: () => stopped });
+    } catch (err) {
+      logger().warn('pending user pages could not be finished', { errorName: errorNameOf(err) });
+    }
+    running = false;
+    if (stopped || !(again || requested)) return;
+    delayMs = requested ? FOLLOW_UP_MS : Math.min(delayMs * 2, MAX_RETRY_MS);
+    schedule();
+  };
+  return {
+    request() {
+      if (stopped) return;
+      requested = true;
+      if (running) return;
+      delayMs = FOLLOW_UP_MS;
+      schedule();
+    },
+    stop() {
+      stopped = true;
+      clearTimeout(timer);
+    },
+  };
+}
+
+/**
+ * Run passes until nothing is left that another one could move on, and finish the activations whose user page was not
+ * ready when they ended: the ones left at boot, and each one reported through `followUpActivations`. `shutdown` starts
+ * no further user; the one in progress is left for the next boot to finish.
+ */
+export function startUserHomeRollout(crowi: Crowi): { followUpActivations(): void; shutdown(): Promise<void> } {
+  const followUp = createActivationFollowUp(crowi);
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
   let previous: Parameters<typeof nextRolloutDelayMs>[0] = null;
@@ -302,10 +375,15 @@ export function startUserHomeRollout(crowi: Crowi): { shutdown(): Promise<void> 
       timer.unref();
     }
   };
-  if (readRequestAuthority(crowi).mode === 'model') void run();
+  if (readRequestAuthority(crowi).mode === 'model') {
+    void run();
+    followUp.request();
+  }
   return {
+    followUpActivations: () => followUp.request(),
     async shutdown() {
       stopped = true;
+      followUp.stop();
       clearTimeout(timer);
     },
   };

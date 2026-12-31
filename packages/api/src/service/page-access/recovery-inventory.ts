@@ -21,8 +21,8 @@ import { loadRawPageVersionEvidence, PageEvidenceMalformedError, readRequestAuth
 import { AUTHORIZATION_OPERATION_KINDS, readOperationProgress } from './authorization-operations';
 import { composeStored, followsDefaultOwnerOf, isFollowsDefaultHead } from './default-overlay';
 import { markerFenceMatches, markerOwnedBy, readPageTransitionIntent } from './page-transition';
-import { computeActionableManagers, isLegacyPublicGrant } from './policy-bindings';
-import { isCreationMarker, judgeRecoveryPageRow, RECOVERY_METADATA_PROJECTION, readRecoveryPageMetadata } from './recovery-repair-page';
+import { computeActionableManagers } from './policy-bindings';
+import { isCreationMarker, judgeRecoveryPageRow, mayHaveBeenNarrower, RECOVERY_METADATA_PROJECTION, readRecoveryPageMetadata } from './recovery-repair-page';
 import { loadStagedCreationSeed } from './revision-staging';
 
 /**
@@ -259,6 +259,10 @@ async function collectDanglingPointers(
       malformed.add({ pageId, ...(operationId ? { operationId: objectIdHex(operationId) } : {}), code: 'RESTORE_METADATA_REQUIRED' }, []);
     listedMalformed.add(pageId);
   };
+  const repointAction = async (pageId: Types.ObjectId, effectiveAccessPolicyId: Types.ObjectId | null, grant: unknown) => {
+    const refused = await mayHaveBeenNarrower(crowi, { pageId, effectiveAccessPolicyId, grant });
+    return maintenance('repoint-page', !refused, refused ? 'REPAIR_EVIDENCE_UNPROVEN' : undefined);
+  };
   let after: Types.ObjectId | null = null;
   do {
     const batch = await scanRecoveryPages(crowi, { kind: 'pointer', after });
@@ -275,16 +279,14 @@ async function collectDanglingPointers(
       }
       if (!pointer) {
         if (!model || meta.kind === 'malformed') continue;
-        const { status, grant } = meta.evidence;
+        const { status } = meta.evidence;
         if (status === STATUS_DELETED || meta.creationReceiptState === 'prepared' || meta.creationReceiptState === 'cancelled') continue;
-        // Re-pointing a Page whose legacy grant restricts it would publish what that grant kept private.
-        const open = isLegacyPublicGrant(grant);
-        dangling.add({ pageId: pageHex, policyId: null }, [maintenance('repoint-page', open, open ? undefined : 'REPAIR_EVIDENCE_UNPROVEN')]);
+        dangling.add({ pageId: pageHex, policyId: null }, [await repointAction(row._id, null, meta.evidence.grant)]);
         continue;
       }
       const key = objectIdHex(pointer);
       if (!exists.has(key)) exists.set(key, (await readCurrentPolicy(crowi, pointer)) !== null);
-      if (!exists.get(key)) dangling.add({ pageId: pageHex, policyId: key }, [maintenance('repoint-page')]);
+      if (!exists.get(key)) dangling.add({ pageId: pageHex, policyId: key }, [await repointAction(row._id, pointer, null)]);
     }
     after = batch.next;
   } while (after);

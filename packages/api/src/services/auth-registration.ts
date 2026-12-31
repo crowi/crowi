@@ -155,9 +155,14 @@ export type UserActivationDrainResult = UserHomeOutcome | { state: 'holding' };
 /**
  * CAS-claim the durable activation marker for `userId` and prepare the home Page under it. A done home marks the
  * marker done; a pending or blocked home hands the marker back with the outcome recorded, so the next sign-in, the
- * activation event or an administrator retry drains it again. A user that is gone or not active gets no Page.
+ * activation event or an administrator retry drains it again, and the server does by itself shortly after a pending one
+ * (`followUp: false` for the drains it makes itself). A user that is gone or not active gets no Page.
  */
-export async function drainUserActivation(crowi: Crowi, userId: Types.ObjectId | string): Promise<UserActivationDrainResult> {
+export async function drainUserActivation(
+  crowi: Crowi,
+  userId: Types.ObjectId | string,
+  options: { followUp?: boolean } = {},
+): Promise<UserActivationDrainResult> {
   const UserActivation = crowi.model('UserActivation');
   const claimed = await UserActivation.claimActivationLease(userId);
   if (!claimed) {
@@ -184,6 +189,7 @@ export async function drainUserActivation(crowi: Crowi, userId: Types.ObjectId |
     return outcome;
   }
   await UserActivation.releaseActivationLease(userId, { state: outcome.state, code: outcome.code, creationPageId: outcome.creationPageId });
+  if (outcome.state === 'pending' && options.followUp !== false) crowi.userHomeRollout?.followUpActivations();
   return outcome;
 }
 
