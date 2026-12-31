@@ -194,16 +194,16 @@ A repair never reads page content as an administrator. It repairs policies, page
 | Command (`kind`) | Target | What it does |
 | --- | --- | --- |
 | `add-manager` | A policy without a manager, or without grant rows | Gives one active user or Role `manage`. Every existing binding, including suspended users and deactivated Roles, is kept |
-| `repoint-page` | An ordinary page with a broken pointer | Points the page again at the correct ancestor policy for where it is now. Pages in the trash and redirects are not targets |
+| `repoint-page` | An ordinary page with a broken pointer | Points the page again at its own policy or at the correct ancestor policy for where it is now. Pages in the trash and redirects are not targets |
 | `resume-operation` | An operation waiting for recovery, or expired | Resumes it with its own processing, exactly as it was accepted |
 | `repair-marker` | A marker an ended operation left | Removes the marker only when the operation's stored result proves the page's state |
-| `adopt-marker` | A marker whose operation is missing, unknown or does not match | Keeps the page's current values, points it at the correct ancestor policy and removes the marker |
+| `adopt-marker` | A marker whose operation is missing, unknown or does not match | Keeps the page's current values, points it at its own policy or the correct ancestor policy and removes the marker |
 | `close-unproven-operation` | An operation whose outcome cannot be judged | Ends it as "earlier outcome unknown, never runs again". It invents neither a success nor a failure |
 | `reconcile-relations` | A user's membership and link-claim relation rows | Rebuilds the relation rows from the user's canonical state |
 
 On a wiki newly installed with 2.0 or later, a page without an access policy makes the server refuse to start with `cutover-unmigrated-data`, naming up to 20 of the pages in the error's `ids`. `crowi-admin access-repair` still starts in that state, so repair each of those pages with `repoint-page` and then start the server. On a wiki upgraded from an earlier version the server starts, and the pages appear in the recovery listing.
 
-When a page without an access policy, or pointing at one that does not exist, still has permissions of its own, or its earlier visibility was restricted, `repoint-page` refuses it with `REPAIR_EVIDENCE_UNPROVEN`: connecting it to the permissions above it could reveal what was private. Set that page's `effectiveAccessPolicyId` back to the value the same page has in a backup.
+When a page without an access policy, or pointing at one that does not exist, still has permissions of its own, you can connect it again without a backup, either to its own policy or to the policy above it. Which of the two it followed before the damage cannot be judged automatically, so a target that may let more people read the page needs an acknowledgement (see "Choosing where to point a page" below). A page with no pointer and no permissions of its own whose earlier visibility was restricted is refused with `REPAIR_EVIDENCE_UNPROVEN`: connecting it to the permissions above it could reveal what was private. Set that page's `effectiveAccessPolicyId` back to the value the same page has in a backup.
 
 #### Procedure
 
@@ -217,18 +217,27 @@ When a page without an access policy, or pointing at one that does not exist, st
    crowi-admin access-repair preview --request-file repair.json --actor-user-id <adminUserId>
    ```
 
-   `preview` writes nothing. When it says `executable: false`, `code` is the reason. When `repoint-page` or `adopt-marker` answers `REPAIR_PREVIEW_STALE` together with `expected.canonicalTargetPolicyId`, the policy you named is not the page's correct ancestor now; preview again with that id as `targetPolicyId`. When you do not know the policy's id, put the page's own id there for the first preview and it answers this way.
+   An `adopt-marker` request needs, besides the page's id, the `operationId` shown on the page's `stale-marker` row in the recovery listing.
 
-5. Write a request file with the `command`, `expected` and `confirmationDigest` the preview returned plus `"confirm": true`, and apply it with the stop confirmations. When `add-manager` returned `bindingConfirmationDigest` and `confirmationReason`, add them together with `"confirmDestructive": true`.
+   ```bash
+   echo '{ "command": { "kind": "adopt-marker", "pageId": "<pageId>", "operationId": "<operationId>", "targetPolicyId": "<policyId>" } }' > repair.json
+   ```
+
+   `preview` writes nothing. When it says `executable: false`, `code` is the reason. When `repoint-page` or `adopt-marker` answers `REPAIR_PREVIEW_STALE` together with `expected.canonicalTargetPolicyId`, the policy you named cannot be chosen for this page; preview again with that id (the policy above the page, or its own when that is the only choice) or another `policyId` from `targets` as `targetPolicyId`. When you do not know the policy's id, put the page's own id there for the first preview and it answers this way.
+
+5. Write a request file with the `command`, `expected` and `confirmationDigest` the preview returned plus `"confirm": true`, and apply it with the stop confirmations. When `add-manager` returned `bindingConfirmationDigest` and `confirmationReason`, add them together with `"confirmDestructive": true`. When the preview returned `code: REPAIR_ACCESS_MAY_WIDEN`, confirm that letting more people read the page is acceptable and add `"acknowledgeWiden": true`.
 
    ```bash
    crowi-admin access-repair apply --request-file apply.json --actor-user-id <adminUserId> \
      --idempotency-key <key> --maintenance --confirm-quiesced
    ```
 
+   An apply usually answers `pending` / `AUTHORIZATION_INVALIDATION_PENDING` and exits 1. That is normal: the repair is applied, and step 8 sends the notification it still owes. When the answer also carries `"expectedOutcome": "failed"`, however, the repair stopped without repairing: once the notification is sent, `failed` / `REPAIR_INCOMPLETE` means nothing is fixed, so stop again and start over from `preview`.
+
 6. Check the result. Settle any marker, gate, page waiting to be created or held search work that remains with its own procedure.
 7. Start every replica with the same build and restore automatic restarts.
 8. For a repair left at `AUTHORIZATION_INVALIDATION_PENDING`, finish its notification with "Retry notifications" in the admin screens or `POST /api/admin/access/recovery/operations/<operationId>/resume` with the body `{}`.
+9. If a repair is still not `repaired` after the retry (`REPAIR_MAINTENANCE_REQUIRED`, for example), stop everything again as in steps 2 and 3, finish it with the `resume` below, and repeat steps 7 and 8.
 
 `--maintenance` and `--confirm-quiesced` are required every time for `apply` and for a `resume` that continues the repair itself; one without the other is refused. A `resume` with neither only retries notifications. Sending the same request with the same `--idempotency-key` continues the same repair; a different request under that key is refused.
 
@@ -237,6 +246,25 @@ crowi-admin access-repair resume --operation-id <operationId> --actor-user-id <a
 ```
 
 The CLI exits 0 when the repair is done (or the preview can run), 1 when it is pending, refused, needs a metadata restore or stopped, and 2 when the input is wrong. It prints identifiers and fixed codes only, never the request file or an error's text.
+
+#### Choosing where to point a page
+
+The preview of `repoint-page` and `adopt-marker` returns the policies you can choose in `targets`, and what helps you choose in `evidence`.
+
+- `targets`: for each, `policyId`, `source` (`own` is the page's own policy, `inherited` the policy above it), `access`, and the `bindings` that were compared (kind, id and level; `null` for a policy that cannot be verified).
+- `access`: how the target compares with the policy the page followed before the damage. `kept` is that very policy, `not-wider` lets no one more read the page, `may-widen` may (including when it cannot be compared). When the followed policy cannot be told, only a target that widens none of the candidates is `not-wider`.
+- `evidence.lastChange`: the page's last permission change (`install`, `replace`, `remove`, `follow`, or `null` when none is recorded).
+- `evidence.pagesFollowingOwn`: how many pages below this one follow the page's own policy. If it is above 0 and you choose `inherited`, those pages keep following that own policy.
+
+A `may-widen` target comes with `code: REPAIR_ACCESS_MAY_WIDEN`. To apply it, add `"acknowledgeWiden": true` to the request file (adding it to any other kind of repair is an input error).
+
+`may-widen` means that at least one person may gain some permission. Both targets can carry it; `access` does not decide then, so choose by the `bindings` (who could do what) and `evidence.lastChange`. When one set of `bindings` is clearly narrower, choose it and correct it from the screens after starting the servers.
+
+Find the user and Role names behind the `principalId`s in `bindings` with the following, which works while the servers are stopped (`crowi` is the database name). A row whose `principalType` is `linkClaimant` (its `principalId` is `*`) stands for whoever holds the link, so leave it out of the ids.
+
+```bash
+mongosh crowi --eval 'const ids = ["<id1>", "<id2>"].map((id) => ObjectId(id)); printjson({ users: db.users.find({ _id: { $in: ids } }, { username: 1 }).toArray(), roles: db.roles.find({ _id: { $in: ids } }, { displayName: 1 }).toArray() })'
+```
 
 #### Reading a result
 
@@ -250,20 +278,20 @@ The CLI exits 0 when the repair is done (or the preview can run), 1 when it is p
 | `pending` / `AUTHORIZATION_INVALIDATION_PENDING` | The repair is decided and its notification is still owed. Retry after starting the replicas |
 | `pending` / `REPAIR_MAINTENANCE_REQUIRED` | The rest needs the CLI during a maintenance stop |
 | `pending` / `REPAIR_BUSY` | Something else holds the target. Run again after its lease expires |
-| `failed` / `REPAIR_INCOMPLETE` | The repair stopped. With `partial: true` it may already have changed something |
+| `failed` / `REPAIR_INCOMPLETE` | The repair stopped. With `partial: true` it may already have changed something. If you see this after sending the notification, nothing is fixed; start over from `preview` |
 
 Not every repair finishes within one restart. When the target operation's notification has to be sent after the restart, send it, stop again, and finish the same repair with `resume`.
 
 #### What to do for each row
 
-- `dangling-pointer`: `repoint-page`. A row shown with `policyId: -` is a page that holds no policy pointer. A page whose legacy visibility was not public, or that still has permissions of its own, is shown with `REPAIR_EVIDENCE_UNPROVEN` and cannot be repointed (that would show content that was private); restore its pointer from a backup.
+- `dangling-pointer`: `repoint-page`. A row shown with `policyId: -` is a page that holds no policy pointer. A page that still has permissions of its own can be repaired, and the preview shows whether it needs an acknowledgement. A page with none whose legacy visibility was not public is shown with `REPAIR_EVIDENCE_UNPROVEN` and cannot be repointed (that would show content that was private); restore its pointer from a backup.
 - `head-without-rows` and `manager-less`: `add-manager`. When a snapshot with rows is broken (`SNAPSHOT_REPAIR_REQUIRED` in `healthIssues`), restore it from a backup first.
-- `stale-marker`: `adopt-marker` for a marker whose operation is missing, unknown or does not match; `repair-marker` for a marker of an ended operation; `resume-operation` for a marker of an operation waiting for recovery. A repair's own marker is continued with that repair's `resume`.
+- `stale-marker`: `adopt-marker` for a marker whose operation is missing, unknown or does not match; `repair-marker` for a marker of an ended operation; `resume-operation` for a marker of an operation waiting for recovery. A repair's own marker is continued with that repair's `resume`. When the pointer the page holds is already right, choosing it with `adopt-marker` only removes the marker.
 - `expired-operation` and `recovery-required-operation`: `resume-operation`, or `close-unproven-operation` when the outcome cannot be judged. An operation whose markers were partly taken over with `adopt-marker` cannot be resumed; settle its remaining markers, then end it with `close-unproven-operation`.
 - `marker-value-diverged`: `resume-operation`, or `adopt-marker` when that cannot fix it.
 - `pending-creation`: resume or cancel it as described in "Pages waiting to be created" above.
+- `pointer-gate`: the holder of the lock that lets only one operation rewrite page permission pointers at a time. When it shows `gate-holder-terminal` and the holder is a finished repair, `resume` that repair (with `--maintenance --confirm-quiesced`) to give the lock back. It is not given back while a page still carries a marker of that repair; restore that page from a backup first, then `resume`. When the holder is not a repair, use `resume-operation`, or `repair-marker` when that operation has ended.
 - `held-search-work`: `crowi-admin rebuild search-work --repair` as described in "The search work queue" above. Time alone never releases it.
-- `pointer-gate`: `resume-operation` for the operation holding the gate, or `repair-marker` when that operation has ended.
 - `malformed-marker-evidence`: the page's permission values cannot be read. Restore them from a backup, then check the listing again.
 
 If a permission change keeps failing because a page cannot be verified and the listing shows no such page, a stopped page move may have left its marker behind. Stop every replica and run `crowi-admin page-history repair --transitions`.

@@ -443,7 +443,13 @@ describe('admin sweep — recovery repair isolation (RFC-0026 §9)', () => {
       const pageId = await pageUnder(root, { path: `/sw-child-${hexOf(newId()).slice(-8)}`, effectiveAccessPolicyId: newId() });
       const command = { kind: 'repoint-page' as const, pageId: hexOf(pageId), targetPolicyId: hexOf(root._id) };
       const preview = await repairModule.previewRecoveryRepair(crowi, command);
-      const request = { command, expected: preview.expected, confirmationDigest: preview.confirmationDigest, confirm: true as const };
+      const request = {
+        command,
+        expected: preview.expected,
+        confirmationDigest: preview.confirmationDigest,
+        confirm: true as const,
+        ...(preview.code === 'REPAIR_ACCESS_MAY_WIDEN' ? { acknowledgeWiden: true as const } : {}),
+      };
       const key = `sw-${hexOf(newId())}`;
       // The CLI stops right after the child marked the Page.
       jest.spyOn(transition, 'writePageUnderAccessTransition').mockRejectedValueOnce(new Error('stopped'));
