@@ -41,6 +41,13 @@
 - Updated dependencies [29ec2ba]
   - @crowi/api-contract@2.1.0-rc.0
 
+## 2.0.9
+
+### Patch Changes
+
+- Updated dependencies [2eb4ca9]
+  - @crowi/api-contract@2.0.9
+
 ## 2.0.8
 
 ### Patch Changes
