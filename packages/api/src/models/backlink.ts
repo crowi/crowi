@@ -72,6 +72,8 @@ export default (crowi: Crowi) => {
   // Backs `findByPageId`: the target's backlinks in their listing order, so the match and the sort run on the
   // index before any source Page is joined.
   backlinkSchema.index({ page: 1, updatedAt: -1, _id: -1 });
+  // Backs the per-source scan that replaces one Page's outbound rows.
+  backlinkSchema.index({ fromPage: 1, _id: 1 });
 
   /**
    * The backlinks of `pageId` whose source Page `viewer` may read, newest first (ties broken by id), with

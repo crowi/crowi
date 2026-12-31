@@ -641,6 +641,14 @@ describe('Backlink', () => {
       }, 120000);
     });
 
+    it("replaces a Page's outbound rows through an index, not a scan of the whole collection", async () => {
+      await Backlink.init();
+      const pageId = new mongoose.Types.ObjectId();
+      const plan = await Backlink.collection.find({ fromPage: pageId }).explain('queryPlanner');
+      expect(JSON.stringify(plan.queryPlanner.winningPlan)).toContain('"fromPage":1');
+      expect(JSON.stringify(plan.queryPlanner.winningPlan)).not.toContain('COLLSCAN');
+    });
+
     describe('has the listing index behind the match and sort, and joins on the _id index of Pages and Revisions', () => {
       it('B-1の実DB join・updatedAt同値の_id降順・可読offsetの重複欠落なし、10,001件以上が全hiddenでも空、hidden後のreadable・可読offset>10,000・終端超過、複合索引とlookup先_id索引', async () => {
         await Backlink.createIndexes();
