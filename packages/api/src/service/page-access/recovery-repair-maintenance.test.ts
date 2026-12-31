@@ -1,10 +1,10 @@
-import type { SearchDriver } from '@crowi/plugin-api';
 import type { RecoveryRepairCommand } from '@crowi/api-contract';
+import type { SearchDriver } from '@crowi/plugin-api';
 import { Types } from 'mongoose';
 import * as auditModel from 'src/models/authorization-audit-event';
 import { readAuthorizationOperationPrimary, terminalize } from 'src/models/authorization-operation';
-import { acquirePointerOperationGate } from 'src/models/pointer-operation-gate';
 import { type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
+import { acquirePointerOperationGate } from 'src/models/pointer-operation-gate';
 import { readUserAuthorizationState } from 'src/models/user-authorization-state';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import { openSearchMaintenanceContext, repairPageSearchWork } from 'src/service/page-search-work';
@@ -25,8 +25,8 @@ import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers
 import { crowi } from 'src/test/setup';
 import { createAdminAuthorizationDispatcher, readRepairAuditDescriptor } from './admin-operations';
 import { writePageAccessPolicyCommand } from './anchor-ops';
-import * as operationsModule from './authorization-operations';
 import type { AuthorizationOperationPorts } from './authorization-operations';
+import * as operationsModule from './authorization-operations';
 import { setPageAccessTransition } from './page-transition';
 import { previewRecoveryRepair, repairDispatchFor } from './recovery-repair';
 import { openRecoveryMaintenance, resumeMaintenanceRecoveryRepair, runMaintenanceRecoveryRepair } from './recovery-repair-maintenance';

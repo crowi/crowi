@@ -30,7 +30,7 @@ export type AccessRepairResult = { lines: string[]; exitCode: 0 | 1 | 2 };
 
 /** The pieces of `@crowi/api` the command uses, loaded from the runner's installed `dist/` (or injected in tests). */
 export interface AccessRepairApi {
-  Crowi: new (rootDir: string, env: NodeJS.ProcessEnv) => { initForCli(): Promise<void>; teardownForCli(): Promise<void> };
+  Crowi: new (rootDir: string, env: NodeJS.ProcessEnv) => { initForCli(options?: { accessRepair?: boolean }): Promise<void>; teardownForCli(): Promise<void> };
   previewMaintenanceRecoveryRepair(crowi: unknown, command: unknown): Promise<Record<string, unknown>>;
   runMaintenanceRecoveryRepair(crowi: unknown, context: unknown, request: unknown, capability: unknown): Promise<Record<string, unknown>>;
   resumeMaintenanceRecoveryRepair(crowi: unknown, context: unknown, repairOperationId: unknown, capability: unknown): Promise<Record<string, unknown>>;
@@ -149,7 +149,7 @@ export async function runAccessRepair(
   let crowi: InstanceType<AccessRepairApi['Crowi']> | undefined;
   try {
     crowi = new api.Crowi(deps.cwd(), deps.env);
-    await crowi.initForCli();
+    await crowi.initForCli({ accessRepair: true });
   } catch (err) {
     await crowi?.teardownForCli().catch(() => undefined);
     return { lines: [formatFatalErrorLine('crowi-admin: access-repair: failed to initialise Crowi: ', err, api.redactErrorReason)], exitCode: 1 };

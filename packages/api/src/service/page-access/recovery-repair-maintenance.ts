@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import {
   type RecoveryRepairCode,
   RecoveryRepairCommandSchema,
@@ -5,7 +6,6 @@ import {
   RecoveryRepairRequestSchema,
   type RecoveryRepairResult,
 } from '@crowi/api-contract';
-import { randomBytes } from 'node:crypto';
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { canonicalJson, isRecord, sha256Hex } from 'src/models/authorization-model-support';

@@ -160,6 +160,18 @@ describe('access repair command', () => {
       expect((await runAccessRepair('preview', { actorUserId: ACTOR, requestFile: 'r' }, depsOf(null, {}))).exitCode).toBe(1);
     });
 
+    it('boots as an access repair, so that it starts on a wiki whose damage keeps every other process from starting', async () => {
+      const init = jest.fn(async () => undefined);
+      const { api } = fakeApi({
+        Crowi: class {
+          initForCli = init;
+          teardownForCli = async () => undefined;
+        } as unknown as AccessRepairApi['Crowi'],
+      });
+      await runAccessRepair('preview', { actorUserId: ACTOR, requestFile: 'r' }, depsOf(api, { command: {} }));
+      expect(init).toHaveBeenCalledWith({ accessRepair: true });
+    });
+
     it('registers preview, apply and resume under the root program', () => {
       const program = createProgram();
       const command = program.commands.find((candidate) => candidate.name() === 'access-repair');
