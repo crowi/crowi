@@ -970,3 +970,53 @@ describe('move preview (M) — a broken row the move would re-point is refused',
     expect(await markedPages()).toBe(0);
   });
 });
+
+describe('move preview (M) — a subtree of more than one read', () => {
+  afterEach(async () => {
+    await armOff();
+    await clearCollections('pages', 'authorizationoperations', 'pagehistoryoperations');
+    await resetNonRootPolicies();
+  });
+
+  it('lists the destinations that are taken, and the redirects in them, in the order of the moved Pages', async () => {
+    const alice = await makeUser(crowi);
+    const root = await rootHead();
+    const tag = randomTag();
+    const top = await readyPage(`/mp-${tag}/a`, alice, { head: root });
+    for (let i = 1; i <= 101; i++) await readyPage(`/mp-${tag}/a/m${String(i).padStart(3, '0')}`, alice, { head: root });
+    await armOn('model');
+    const move = {
+      command: 'subtree-rename' as const,
+      actor: alice,
+      pageId: top._id,
+      oldPath: null,
+      newPath: `/mp-${tag}/b`,
+      includeDescendants: true,
+      createRedirect: false,
+      strategy: null,
+    };
+    const taken = ['m101', 'm002', 'm100'].map((name) => `/mp-${tag}/b/${name}`);
+    const real = [];
+    for (const path of taken) real.push((await readyPage(path, alice, { head: root }))._id);
+
+    const refused = await plan(move);
+    const order = async (paths: string[]) => {
+      const moved = (
+        await collectionOf('pages')
+          .find({ path: { $regex: `^/mp-${tag}/a` } }, { sort: { _id: 1 } })
+          .toArray()
+      ).map((page) => page.path);
+      return [...paths].sort((a, b) => moved.indexOf(a.replace('/b', '/a')) - moved.indexOf(b.replace('/b', '/a')));
+    };
+    expect(refused).toMatchObject({ ok: false, refusal: { status: 400, body: { error: { code: 'PAGE_RENAME_TREE_FAILED' } } } });
+    const conflicts = (refused as { refusal: { body: { error: { conflicts: { path: string }[] } } } }).refusal.body.error.conflicts;
+    expect(conflicts.map((conflict) => conflict.path)).toEqual(await order(taken));
+
+    await collectionOf('pages').deleteMany({ _id: { $in: real } });
+    for (const path of taken) await rawStub(path, `/mp-${tag}/elsewhere`, { head: root, creator: alice._id });
+    const built = await plan(move);
+    if (!built.ok) throw new Error(JSON.stringify(built.refusal));
+    expect(built.plan.pages).toHaveLength(102);
+    expect(built.plan.replacedStubs.map((stub) => stub.path)).toEqual(await order(taken));
+  });
+});

@@ -13,7 +13,13 @@ import type { UserDocument } from 'src/models/user';
 import { findActiveUserIdsPrimary } from 'src/models/user';
 import { resolveSignedTokenSecret } from 'src/util/signed-token-factory';
 import { AuthorizationUnstableError, type Decision, getPageAuthorizationService, snapshotOfEvidence } from '../page-authorization';
-import { loadRawPageVersionEvidence, PageEvidenceMalformedError, type PageVersionEvidence, readRequestAuthority } from '../page-authorization-evaluator';
+import {
+  loadRawPageVersionEvidence,
+  loadRawPageVersionEvidenceMany,
+  PageEvidenceMalformedError,
+  type PageVersionEvidence,
+  readRequestAuthority,
+} from '../page-authorization-evaluator';
 import { authorizePagesRead } from '../page-authorization-read';
 import { authorizePageMutation } from '../page-authorization-write';
 import {
@@ -178,6 +184,8 @@ export function restoreDestinationOf(page: { path: string; status: string | null
 
 const MAX_TARGETS = 4096;
 const PATH_BATCH = 500;
+/** How many Pages the plan reads at once, evidence and destination occupants alike. */
+const PAGE_UNIT = 100;
 const TOKEN_DOMAIN = 'crowi-hierarchy-preview-v1';
 const TOKEN_PREFIX = 'v1.';
 
@@ -192,6 +200,20 @@ async function readEvidence(crowi: Crowi, pageId: Types.ObjectId): Promise<PageV
     if (err instanceof PageEvidenceMalformedError) return 'malformed';
     throw err;
   }
+}
+
+/** {@link readEvidence} for many Pages, {@link PAGE_UNIT} to a read, answered in the order asked. */
+async function readEvidenceMany(crowi: Crowi, ids: readonly Types.ObjectId[]): Promise<(PageVersionEvidence | null | 'malformed')[]> {
+  const out: (PageVersionEvidence | null | 'malformed')[] = [];
+  for (let i = 0; i < ids.length; i += PAGE_UNIT) {
+    const unit = ids.slice(i, i + PAGE_UNIT);
+    const entries = await loadRawPageVersionEvidenceMany(crowi, unit);
+    for (const id of unit) {
+      const entry = entries.get(String(id));
+      out.push(entry?.kind === 'evidence' ? entry.evidence : entry?.kind === 'malformed' ? 'malformed' : null);
+    }
+  }
+  return out;
 }
 
 const hexOrNull = (id: Types.ObjectId | null | undefined): string | null => (id ? objectIdHex(id) : null);
@@ -735,8 +757,7 @@ export async function buildMovePlan(crowi: Crowi, request: MovePlanRequest): Pro
       if (all === 'too-many') return badRequest('PAGE_RENAME_TREE_FAILED', 'Too many pages to move at once.', []);
       ids = all.filter((id) => !root || !id.equals(root.page._id));
     }
-    for (const id of ids) {
-      const evidence = await readEvidence(crowi, id);
+    for (const evidence of await readEvidenceMany(crowi, ids)) {
       if (!evidence || evidence === 'malformed' || evidence.redirectTo !== null) continue;
       movers.push(evidence);
     }
@@ -813,15 +834,31 @@ export async function buildMovePlan(crowi: Crowi, request: MovePlanRequest): Pro
         return badRequest('PAGE_RENAME_TREE_FAILED', TREE_DESTINATION_MESSAGE, conflicts);
       }
     }
-    for (const destination of destinations) {
-      const found = await readOccupant(crowi, destination, null);
-      if (!found || moverIds.has(objectIdHex(found._id)) || found.redirectTo == null) continue;
-      const evidence = await readEvidence(crowi, found._id);
+    const stubs: PageDocument[] = [];
+    for (let i = 0; i < destinations.length; i += PAGE_UNIT) {
+      const unit = destinations.slice(i, i + PAGE_UNIT);
+      const found = (await crowi
+        .model('Page')
+        .find({ path: { $in: unit } })
+        .read('primary')
+        .exec()) as PageDocument[];
+      const byPath = new Map(found.map((page) => [page.path, page]));
+      for (const destination of unit) {
+        const occupant = byPath.get(destination);
+        if (occupant && !moverIds.has(objectIdHex(occupant._id)) && occupant.redirectTo != null) stubs.push(occupant);
+      }
+    }
+    const stubEvidence = await readEvidenceMany(
+      crowi,
+      stubs.map((stub) => stub._id),
+    );
+    for (const [index, stub] of stubs.entries()) {
+      const evidence = stubEvidence[index];
       if (!evidence || evidence === 'malformed' || evidence.redirectTo === null) continue;
       const generation = evidence.raw.accessGeneration;
       replacedStubs.push({
-        pageId: found._id,
-        path: found.path,
+        pageId: stub._id,
+        path: stub.path,
         redirectTo: evidence.redirectTo,
         generation: generation.present && typeof generation.value === 'number' ? generation.value : 0,
       });
@@ -1126,11 +1163,18 @@ async function buildModelPlan(
   const pages: MovePlanPage[] = [];
   const evidenceOf = new Map<string, PageVersionEvidence>();
   const anchorHeads = new Map<string, PolicySnapshotHead>();
+  // One read per policy, however many Pages follow it.
+  const policyHeads = new Map<string, PolicySnapshotHead | null>();
+  const headOf = async (policyId: Types.ObjectId): Promise<PolicySnapshotHead | null> => {
+    const key = objectIdHex(policyId);
+    if (!policyHeads.has(key)) policyHeads.set(key, await readCurrentPolicy(crowi, policyId));
+    return policyHeads.get(key) ?? null;
+  };
   for (const mover of movers) {
     evidenceOf.set(objectIdHex(mover.pageId), mover);
     let anchorHead: PolicySnapshotHead | null = null;
     if (mover.effectiveAccessPolicyId) {
-      const head = await readCurrentPolicy(crowi, mover.effectiveAccessPolicyId);
+      const head = await headOf(mover.effectiveAccessPolicyId);
       if (!head) return refuse({ status: 409, code: 'POLICY_UNUSABLE' });
       if (head.anchorPageId?.equals(mover.pageId) === true) {
         anchorHead = head;
@@ -1166,10 +1210,13 @@ async function buildModelPlan(
       excludeRoot: true,
     });
     if (members === 'too-many') return badRequest('PAGE_RENAME_TREE_FAILED', 'Too many pages to move at once.', []);
-    for (const member of members) {
-      // Judged by the scanned path: a row that cannot be read still has to be refused here, before it is marked.
-      if (!isRemainderOf(member.path, rule.remainderFrom, { rootFrom, rule })) continue;
-      const evidence = await readEvidence(crowi, member._id);
+    // Judged by the scanned path: a row that cannot be read still has to be refused here, before it is marked.
+    const from = rule.remainderFrom;
+    const remaining = members.filter((member) => isRemainderOf(member.path, from, { rootFrom, rule }));
+    for (const evidence of await readEvidenceMany(
+      crowi,
+      remaining.map((member) => member._id),
+    )) {
       if (evidence === 'malformed') return refuse({ status: 409, code: 'POLICY_UNUSABLE' });
       if (!evidence) continue;
       if (evidence.accessPolicyTransition || evidence.historyTransition) return refuse({ status: 409, code: 'PAGE_TRANSITION_IN_PROGRESS' });
@@ -1186,8 +1233,10 @@ async function buildModelPlan(
       excludeRoot: false,
     });
     if (members === 'too-many') return badRequest('PAGE_RENAME_TREE_FAILED', 'Too many pages to move at once.', []);
-    for (const member of members) {
-      const evidence = await readEvidence(crowi, member._id);
+    for (const evidence of await readEvidenceMany(
+      crowi,
+      members.map((member) => member._id),
+    )) {
       if (evidence === 'malformed') return refuse({ status: 409, code: 'POLICY_UNUSABLE' });
       if (!evidence) continue;
       if (evidence.accessPolicyTransition || evidence.historyTransition) return refuse({ status: 409, code: 'PAGE_TRANSITION_IN_PROGRESS' });
@@ -1209,7 +1258,7 @@ async function buildModelPlan(
     if (!page.pointer) continue;
     const changes = page.class === 'mover' || finalPointer(page) !== page.pointer || page.anchor;
     if (!changes || structural.has(page.pointer)) continue;
-    const head = anchorHeads.get(page.pointer) ?? (await readCurrentPolicy(crowi, new Types.ObjectId(page.pointer)));
+    const head = await headOf(new Types.ObjectId(page.pointer));
     if (!head) return refuse({ status: 409, code: 'POLICY_UNUSABLE' });
     structural.set(page.pointer, head);
   }
@@ -1225,10 +1274,12 @@ async function buildModelPlan(
     targets.push({ policy: head });
   }
   // M-7: each stub a subtree move replaces is replaced on MANAGE over its own policy — never its target's.
-  for (const stub of input.replacedStubs) {
-    const evidence = await readEvidence(crowi, stub.pageId);
+  for (const evidence of await readEvidenceMany(
+    crowi,
+    input.replacedStubs.map((stub) => stub.pageId),
+  )) {
     const pointer = evidence && evidence !== 'malformed' ? evidence.effectiveAccessPolicyId : null;
-    const head = pointer ? await readCurrentPolicy(crowi, pointer) : null;
+    const head = pointer ? await headOf(pointer) : null;
     if (!head) return refuse({ status: 409, code: 'POLICY_UNUSABLE' });
     targets.push({ policy: head });
   }

@@ -612,7 +612,7 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
   ),
   site(
     'model-access',
-    'packages/api/src/service/page-history/commands/rename.ts#runJointRenameEffects:model-access',
+    'packages/api/src/service/page-history/commands/rename.ts#syncVacatedRevisionPaths:model-access',
     'D',
     'revision-path-update',
     PHASE4,
@@ -633,16 +633,6 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
   site(
     'model-access',
     'packages/api/src/service/page-history/commands/trash.ts#trashPageCommand:model-access',
-    'D',
-    'revision-path-update',
-    PHASE4,
-    'user',
-    'updates Revision.path; reads no body',
-    true,
-  ),
-  site(
-    'model-access',
-    'packages/api/src/service/page-history/commands/trash.ts#runJointTrashEffects:model-access',
     'D',
     'revision-path-update',
     PHASE4,
