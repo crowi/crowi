@@ -71,6 +71,15 @@ You can always manage your own user page (`/user/<username>`) and every page bel
 
 On old data where `/user` itself has its own permissions, a user page keeps a copy of them as its own settings, so narrowing `/user` later does not reach it (pages can no longer be created at `/user` or `/user/`).
 
+### User pages that already exist
+
+After you upgrade, the server gives owners their manage permission on the user pages that already exist. It does this in the background once it is running, with no action from the operator. A page with its own permissions keeps them, and only the owner's manage permission is added. An active user with pages below their user page but no user page gets one created. Suspended users are covered too.
+
+- While a user's range is being updated, its pages are briefly hidden from everyone (usually a few seconds). If this is interrupted, it continues at the next start or retry, and the range stays hidden until then. Once two users have a range left hidden by a failed search update, no further user is started.
+- Check completion in the server log. When the `user page access pass finished` line from `crowi:authorization:user-home-rollout` shows `retry: false`, there is nothing more to do. For `skipped` users, the `code` in the `user page access skipped` line says why.
+- A permission change proposed before the upgrade may turn out stale when reviewed, if the pages it targets were changed. Propose it again.
+- Before going back to an older version, confirm in the log that this has finished. Going back in the middle leaves the pages that were being updated hidden.
+
 If you go back to an older version, only the owner can read a user page and the pages below it (nobody sees more than before). Editing such a page's permissions there makes it, after upgrading again, individual settings that no longer follow the default.
 
 ## Roles
