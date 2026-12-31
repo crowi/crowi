@@ -1302,11 +1302,12 @@ async function buildModelPlan(
   // Only Pages the caller can read are counted; a hidden Page contributes no id, path or count.
   const changed = pages.filter((page) => page.class === 'mover' || finalPointer(page) !== page.pointer);
   const count = (predicate: (page: MovePlanPage) => boolean) => changed.filter((page) => page.readable && predicate(page)).length;
+  // A policy the move creates has no id until the accept, which makes it every moved Page's target.
+  const createsTarget = publish !== null && rule.movedTarget === null && !publish.rewritesOwn;
   const removedAnchors = (page: MovePlanPage) =>
     page.class === 'mover' &&
     page.anchor &&
-    rule.movedTarget !== null &&
-    page.pointer !== rule.movedTarget &&
+    (createsTarget || (rule.movedTarget !== null && page.pointer !== rule.movedTarget)) &&
     (!root || !page.pageId.equals(root.page._id) || strategy === 'adopt-destination');
   const effects: MovePreview['effects'] = [
     { kind: 'source-remainder', visiblePageCount: count((page) => page.class === 'remainder') },

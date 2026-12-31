@@ -296,6 +296,55 @@ describe('move preview (M) — AC-1', () => {
     });
     expect(await collectionOf('pages').countDocuments({})).toBe(before);
   });
+
+  it('counts the anchors under a root that keeps its access as a policy created by the move', async () => {
+    const tag = randomTag();
+    const otherId = newId();
+    const other = await publishPolicy(crowi, [binding('user', alice._id, 'manage'), binding('user', bob._id, 'manage')], {
+      kind: 'page',
+      anchorPageId: otherId,
+    });
+    await collectionOf('pages').insertOne({
+      _id: otherId,
+      path: `/mp-${tag}/dest`,
+      status: 'published',
+      grant: 1,
+      redirectTo: null,
+      effectiveAccessPolicyId: other._id,
+      accessGeneration: 1,
+      creator: alice._id,
+    });
+    const top = await readyPage(`/mp-${tag}/top`, alice, { head: root });
+    const child = await readyPage(`/mp-${tag}/top/mine`, alice, { head: root });
+    await armOn('model');
+    const request = {
+      command: 'subtree-rename' as const,
+      actor: alice,
+      pageId: top._id,
+      oldPath: null,
+      newPath: `/mp-${tag}/dest/top`,
+      includeDescendants: true,
+      createRedirect: false,
+      strategy: 'keep-original' as const,
+    };
+    const plain = await planFor(request);
+    expect(toMovePreview(plain)).toMatchObject({ visibleAnchorCount: 0 });
+
+    const own = await publishPolicy(crowi, [binding('user', alice._id, 'manage')], { kind: 'page', anchorPageId: child._id });
+    await collectionOf('pages').updateOne({ _id: child._id }, { $set: { effectiveAccessPolicyId: own._id } });
+    const built = await planFor(request);
+    const preview = toMovePreview(built);
+    expect(preview.visibleAnchorCount).toBe(1);
+    expect(preview.effects).toContainEqual({ kind: 'flatten', visiblePageCount: 1 });
+    expect(built.previewToken).not.toBe(plain.previewToken);
+    // Removing that policy takes MANAGE over it.
+    await expect(plan({ ...request, actor: bob })).resolves.toEqual({ ok: false, refusal: { status: 403 } });
+
+    const outcome = await runHierarchyCommand({ ...request, ...confirmationOf(built) });
+    expect(outcome).toMatchObject({ kind: 'completed' });
+    const moved = await collectionOf('pages').findOne({ _id: top._id });
+    expect(await collectionOf('pages').findOne({ _id: child._id })).toMatchObject({ effectiveAccessPolicyId: moved?.effectiveAccessPolicyId });
+  });
 });
 
 describe('move preview token (M-6 / M-7) — AC-3', () => {
