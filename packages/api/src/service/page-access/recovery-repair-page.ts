@@ -11,7 +11,7 @@ import {
   renewLease,
 } from 'src/models/authorization-operation';
 import { objectIdHex } from 'src/models/page-access-canonical';
-import { readCurrentPolicy } from 'src/models/page-access-policy';
+import { hasPolicyOfPage, readCurrentPolicy } from 'src/models/page-access-policy';
 import { STATUS_DELETED } from 'src/models/page-visibility';
 import { acquirePageWriteSite, PageWriteBoundaryError } from 'src/models/page-write-site';
 import {
@@ -43,6 +43,7 @@ import {
   sourceDigestInputsOf,
 } from './page-transition';
 import { beginPointerOperation, buildRecoveryPointerIntent, readPointerOperationFinal, reconcilePointerOperation } from './pointer-operation';
+import { isLegacyPublicGrant } from './policy-bindings';
 import { findRevisionOwnerRef } from './revision-reachability';
 
 /**
@@ -196,6 +197,18 @@ export async function readPointerHealth(crowi: Crowi, evidence: PageVersionEvide
   }
   if (canonical.anchor.policy._id.equals(pointer)) return { kind: 'healthy' };
   return (await readCurrentPolicy(crowi, pointer)) ? { kind: 'broken', reason: 'unreachable' } : { kind: 'broken', reason: 'policy-missing' };
+}
+
+/**
+ * Whether a Page whose pointer is missing, or names no policy, may have been narrower than the anchor above it: it has
+ * a policy of its own, or it never had a pointer and its legacy grant restricts it. Nothing says which policy it
+ * followed before the damage, so re-pointing it could publish what was private.
+ */
+export async function mayHaveBeenNarrower(
+  crowi: Crowi,
+  page: { pageId: Types.ObjectId; effectiveAccessPolicyId: Types.ObjectId | null; grant: unknown },
+): Promise<boolean> {
+  return (!page.effectiveAccessPolicyId && !isLegacyPublicGrant(page.grant)) || (await hasPolicyOfPage(crowi, page.pageId));
 }
 
 export type CanonicalTarget = { kind: 'ok'; policyId: Types.ObjectId; headRevision: string; epoch: number } | { kind: 'unavailable' };

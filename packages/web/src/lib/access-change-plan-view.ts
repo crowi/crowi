@@ -143,6 +143,19 @@ const failedReason: Record<NonNullable<AccessChangeExecution['failureCode']>, ()
   'recovery-closed': () => m['access_plan.failed_recovery_closed'](),
 };
 
+/** Refusals of a command that have a cause of their own to name, by the operation's code. */
+const refusedByRegion: Record<string, () => string[]> = {
+  'region-unusable': () => [m['access_plan.failed_region_unusable'](), m['access_plan.next_region_unusable']()],
+  'region-busy': () => [m['access_plan.failed_region_busy'](), m['access_plan.next_region_busy']()],
+};
+
+function failedLines(execution: AccessChangeExecution | null): string[] {
+  const code = execution?.failureCode ?? null;
+  const byRegion = code === 'command-rejected' ? refusedByRegion[execution?.operationFailureCode ?? ''] : undefined;
+  if (byRegion) return byRegion();
+  return [code === null ? m['access_plan.failed_unknown']() : failedReason[code](), failedNext(code)];
+}
+
 function failedNext(code: AccessChangeExecution['failureCode']): string {
   switch (code) {
     case 'command-rejected':
@@ -194,10 +207,8 @@ function stateConclusion({ plan, kind, view, now = new Date() }: ConclusionInput
       const note = execution?.outcome === 'applied-then-superseded' ? m['access_plan.completed_superseded']() : m['access_plan.completed_applied']();
       return card(headline, [note], 'success');
     }
-    case 'failed': {
-      const code = execution?.failureCode ?? null;
-      return card(m['access_plan.state_failed'](), [code === null ? m['access_plan.failed_unknown']() : failedReason[code](), failedNext(code)]);
-    }
+    case 'failed':
+      return card(m['access_plan.state_failed'](), failedLines(execution));
     case 'stale': {
       const reason = plan.staleReason;
       const lines = reason === null ? [] : [staleReasonText[reason]()];
