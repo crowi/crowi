@@ -11,6 +11,7 @@ import { PageAccessEntry } from '@/components/editor/page-access-entry';
 import { CopyPageMarkdownButton } from '@/components/page-view/copy-page-markdown-button';
 import { PageReadForbidden } from '@/components/page-view/page-read-forbidden';
 import { PageContent } from '@/components/page-view/page-content';
+import { PageMovedNotice, PageMoveProgress } from '@/components/page-view/page-move-progress';
 import { useTocScrollSpy } from '@/components/page-view/page-toc';
 import { PageTocColumns } from '@/components/page-view/page-toc-columns';
 import { PortalizeBanner } from '@/components/page-view/portalize-dialog';
@@ -29,6 +30,8 @@ import { usePage } from '@/lib/use-page';
 import { usePageList } from '@/lib/use-page-list';
 import { useCanEditPageBodyInWeb } from '@/lib/use-page-level-gate';
 import type { PageListVariant } from './page-list-item';
+import { CommentDraftContext, useHeldThroughMove } from '@/lib/use-hold-through-move';
+import { useIsMoveRunningAt } from '@/lib/use-page-access';
 import { PageListEmptyCard, PageListSectionHeader, PageRowsCard, PageRowsSkeleton } from './page-list-shared';
 import { PageSortMenu } from './page-sort-menu';
 import { Pagination } from './pagination';
@@ -95,7 +98,19 @@ function formatPageCount(count: number, pager: { offset: number; next: number | 
   return knownTotal ? m['page_list.page_count']({ count }) : m['page_list.page_count_more']({ count });
 }
 
-export function PageList({ initialParams = {}, variant = 'default', disableCreatePortal = false }: PageListProps) {
+export function PageList(props: PageListProps) {
+  const { user } = useAuth();
+  const [unsent, setUnsent] = useState(false);
+  return (
+    <CommentDraftContext.Provider value={setUnsent}>
+      {/* Outside the list's own loading and error states, so a move's end is heard across them. */}
+      <PageMoveProgress path={props.initialParams?.path} actorId={user?.id ?? null} />
+      <PageListBody {...props} unsent={unsent} />
+    </CommentDraftContext.Provider>
+  );
+}
+
+function PageListBody({ initialParams = {}, variant = 'default', disableCreatePortal = false, unsent }: PageListProps & { unsent: boolean }) {
   const router = useRouter();
   const { user } = useAuth();
   const [params, setParams] = useState<ListPagesRequest>({
@@ -115,9 +130,17 @@ export function PageList({ initialParams = {}, variant = 'default', disableCreat
   // user's `/user/<name>/` namespace (you only create under your own).
   const segments = portalPath?.split('/').filter(Boolean) ?? [];
   const isOtherUserNamespace = segments[0] === 'user' && !!segments[1] && segments[1] !== user?.username;
-  const showCreateButton = !isTrash && !disableCreatePortal && !!portalPath && portalPath !== '/' && !isOtherUserNamespace;
+  const mayCreateHere = !isTrash && !disableCreatePortal && !!portalPath && portalPath !== '/' && !isOtherUserNamespace;
 
-  const { data, isLoading, error } = usePageList(params);
+  const read = usePageList(params);
+  const { isLoading } = read;
+  // The portal carries its own comment box, so it is kept on screen as a Page is.
+  const hold = useHeldThroughMove(user?.id ?? null, portalPath, !read.error && read.data?.portalPage ? read.data : null, unsent);
+  const data = hold.held ?? read.data;
+  const error = hold.held ? null : read.error;
+  // While a move is changing this folder, nothing here offers to create.
+  const moveRunningHere = useIsMoveRunningAt(user?.id ?? null, portalPath);
+  const showCreateButton = mayCreateHere && !moveRunningHere;
 
   // A portal opened at a past revision carries that old version in `revision`,
   // so whether the Markdown editor may be offered is judged from the portal's
@@ -234,6 +257,7 @@ export function PageList({ initialParams = {}, variant = 'default', disableCreat
 
   const body = (
     <div className="space-y-6">
+      {hold.ended && portalPath && <PageMovedNotice move={hold.ended} path={portalPath} />}
       {/* --- Header block --- */}
       {portalPage ? (
         // Portal document — its own body + page-level actions (rename /
@@ -285,13 +309,14 @@ export function PageList({ initialParams = {}, variant = 'default', disableCreat
         portalPath && (
           <PortalFallbackHeader
             path={portalPath}
-            showCreatePortal={portalPathFree && !isTrash && !ownDraftPortalId && !disableCreatePortal}
+            showCreatePortal={portalPathFree && !moveRunningHere && !isTrash && !ownDraftPortalId && !disableCreatePortal}
             draftPortalId={disableCreatePortal ? undefined : ownDraftPortalId}
             canContinueDraft={canContinueDraftPortal}
             // A portal-less folder can still be renamed (moving its whole
             // subtree). Same gating as the create-page button: own, non-root,
             // non-trash, non-reserved namespace.
-            renamable={showCreateButton}
+            // Not gated on a running move: the rename dialog that follows it lives in this menu.
+            renamable={mayCreateHere}
             // A policy anchors on a Page, so a folder with no page of its own has nothing to set access on.
             explainAccess={!isTrash && portalPath !== '/'}
           />
@@ -322,7 +347,7 @@ export function PageList({ initialParams = {}, variant = 'default', disableCreat
         // button (trash / root / member dir / other-user namespace hide it),
         // and a failed fetch (`!data`) shows the empty card without a CTA.
         <PageListEmptyCard
-          message={isTrash ? m['page_list.empty_trash']() : m['page_list.empty_default']()}
+          message={moveRunningHere ? m['page.move_running_title']() : isTrash ? m['page_list.empty_trash']() : m['page_list.empty_default']()}
           action={data && showCreateButton && portalPath ? <CreatePageCtaButton path={portalPath} /> : undefined}
         />
       )}
@@ -407,11 +432,11 @@ function PortalFallbackHeader({
           title already say "this is a folder without a portal", so the
           PORTAL chip (reserved for an actual portal document) is omitted. */}
       <PortalOverline path={path} />
-      <div className="mt-3 flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <h1 className="text-3xl font-bold flex items-center gap-2">
-            <Folder className="h-7 w-7 text-muted-foreground shrink-0" aria-hidden="true" />
-            <span>
+      <div className="mt-3 flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0 max-w-full">
+          <h1 className="text-2xl sm:text-3xl font-bold flex items-start gap-2">
+            <Folder className="mt-0.5 h-6 w-6 sm:mt-1 sm:h-7 sm:w-7 text-muted-foreground shrink-0" aria-hidden="true" />
+            <span className="min-w-0 wrap-anywhere">
               {title}
               {!isRoot && '/'}
             </span>
@@ -420,7 +445,7 @@ function PortalFallbackHeader({
         </div>
         {draftPortalId ? (
           canContinueDraft && (
-            <Button size="sm" className="shrink-0" onClick={() => router.push(draftEditHref(draftPortalId))}>
+            <Button size="sm" className="ml-auto shrink-0" onClick={() => router.push(draftEditHref(draftPortalId))}>
               <Pencil className="mr-1 h-4 w-4" />
               {m['page_list.continue_portal_draft']()}
             </Button>
@@ -429,7 +454,7 @@ function PortalFallbackHeader({
           // Layout: [?] [Create Portal] [⋮]. The help icon sits left of the
           // CTA it explains; the overflow menu (rename) takes the conventional
           // far-right slot.
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="ml-auto flex shrink-0 items-center gap-1">
             {showCreatePortal && <PortalHelpButton />}
             {showCreatePortal && <CreatePortalButton path={path} />}
             {explainAccess && <PageAccessEntry kind="folder" createPortal={showCreatePortal && <CreatePortalButton path={path} />} />}

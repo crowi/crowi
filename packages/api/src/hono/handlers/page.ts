@@ -157,8 +157,10 @@ import {
   PAGE_NOT_GRANTED_BODY,
   PAGE_WRITE_NOT_GRANTED_BODY,
 } from './_helpers/errors';
+import { prefersAsyncResponse, respondWithinBudget } from './_helpers/respond-within-budget';
+import { isWebSession } from './federated-auth';
 import { creationCancelledBody, creationConflictBody, creationPendingBody, creationReceiptBody } from './page-creation-responses';
-import { answerOutcome, answerRefusal, hierarchyConflictBody, sendHierarchyAnswer } from './page-hierarchy-responses';
+import { answerOutcome, answerRefusal, hierarchyConflictBody, hierarchyPendingBody, sendHierarchyAnswer } from './page-hierarchy-responses';
 import { handlePageChildren } from './page-children';
 import { handleCreatorPageList, handlePageList, validateListPagesQuery } from './page-list';
 import { handleSeenUsers, handleWatchStatus } from './page-relations-read';
@@ -495,6 +497,7 @@ export const registerPageRoutes = (
     listPageChildren: ListPageChildren;
   }>,
   writes: Readonly<{ setPageLike: SetPageLike; setWatchStatus: SetWatchStatus; markPageSeen: MarkPageSeen }>,
+  options: { responseBudgetMs?: number } = {},
 ) => {
   const Page = crowi.model('Page');
 
@@ -565,6 +568,20 @@ export const registerPageRoutes = (
   /** Run one path operation under the arm; the dispatcher is the shared one, so a request resumes what the sweep would. */
   const runHierarchy = (request: Omit<HierarchyCommandRequest, 'dispatcher'>): Promise<HierarchyCommandOutcome> =>
     executeHierarchyCommand(crowi, { ...request, dispatcher: createAdminAuthorizationDispatcher(crowi) });
+
+  /**
+   * Run a move, answering 202 once it outlives the budget when a Web session asked for that. The progress read is
+   * Web-only, so a token is answered when the move ends. `request` is read off the context by the caller: the move can
+   * outlive the request, so nothing it runs may reach back into it.
+   */
+  const runMove = (c: Context<CrowiHonoBindings>, request: Omit<HierarchyCommandRequest, 'dispatcher' | 'onAccepted'>) => {
+    const prefersAsync = isWebSession(c) && prefersAsyncResponse(c.req.header('prefer'));
+    return respondWithinBudget(crowi, {
+      prefersAsync,
+      budgetMs: options.responseBudgetMs,
+      run: (onAccepted) => runHierarchy({ ...request, onAccepted }),
+    });
+  };
 
   /**
    * A preview's answer: its refusal, a busy topology over the regions it would touch (decided after the root's own
@@ -2033,7 +2050,7 @@ export const registerPageRoutes = (
                 const current = await readCurrentForAnswer(String(page_id), user);
                 if (current && !current.isUpdatable(revision_id)) return c.json(pageRevisionConflictBody(), 409);
               }
-              const outcome = await runHierarchy({
+              const waited = await runMove(c, {
                 command,
                 actor: user,
                 idempotencyKey,
@@ -2047,6 +2064,8 @@ export const registerPageRoutes = (
                 strategy: body.strategy ?? null,
                 ...executeConfirmationOf(body),
               });
+              if (waited.kind === 'deferred') return c.json(hierarchyPendingBody(waited.operationId), 202);
+              const outcome = waited.result;
               if (outcome.kind === 'completed') {
                 const page = await completedPageResponse(c, String(page_id), user, outcome.replay);
                 if (!page) return c.json(PAGE_NOT_FOUND_BODY, 404);
@@ -2507,7 +2526,7 @@ export const registerPageRoutes = (
             });
             if (owner === 'identity-conflict') return c.json(hierarchyConflictBody('OPERATION_IDENTITY_CONFLICT'), 409);
             if (owner === 'hierarchy') {
-              const outcome = await runHierarchy({
+              const waited = await runMove(c, {
                 command: 'subtree-rename',
                 actor: user,
                 idempotencyKey,
@@ -2521,6 +2540,8 @@ export const registerPageRoutes = (
                 strategy: body.strategy ?? null,
                 ...executeConfirmationOf(body),
               });
+              if (waited.kind === 'deferred') return c.json(hierarchyPendingBody(waited.operationId), 202);
+              const outcome = waited.result;
               if (outcome.kind === 'completed') {
                 if (outcome.replay) c.header('Idempotency-Replayed', 'true');
                 return c.json({ renamed_count: await movedCountOf(outcome.operationId) }, 200);

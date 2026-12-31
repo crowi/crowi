@@ -1,7 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   forgetOtherActorsRunningPageAccessOperations,
+  followMoveHere,
   forgetRunningPageAccessOperation,
+  isMoveFollowedHere,
+  moveConcernsPath,
+  pageAccessChangesOf,
+  pageMovesOf,
   readRunningPageAccessOperations,
   rememberRunningPageAccessOperation,
   subscribeRunningPageAccessOperations,
@@ -51,5 +56,32 @@ describe('running page access operations kept in the browser', () => {
     });
     expect(readRunningPageAccessOperations()).toEqual([]);
     expect(() => rememberRunningPageAccessOperation(theirs)).not.toThrow();
+  });
+
+  it('reads a record without a kind as a policy change, and keeps a move apart from it', () => {
+    const move = { actorId: 'u1', pageId: '', pagePath: '/docs/', toPath: '/archive', operationId: 'op3', kind: 'move' as const };
+    window.localStorage.setItem('crowi.pageAccess.runningOperations', JSON.stringify([mine, move, { ...mine, kind: 'other', operationId: 'op4' }]));
+    const all = readRunningPageAccessOperations();
+    expect(pageAccessChangesOf(all)).toEqual([mine]);
+    expect(pageMovesOf(all)).toEqual([move]);
+  });
+
+  it('matches a move by where it started or goes, a trailing slash aside except for the top page', () => {
+    const move = { actorId: 'u1', pageId: '', pagePath: '/docs/', toPath: '/archive', operationId: 'op', kind: 'move' as const };
+    for (const path of ['/docs', '/docs/', '/archive', '/archive/']) expect(moveConcernsPath(move, path)).toBe(true);
+    for (const path of ['/', '/docs/child', '/arch']) expect(moveConcernsPath(move, path)).toBe(false);
+    expect(moveConcernsPath({ ...move, pagePath: '/' }, '/')).toBe(true);
+  });
+
+  it('tells subscribers when a dialog starts and stops following a move', () => {
+    const listener = vi.fn();
+    const unsubscribe = subscribeRunningPageAccessOperations(listener);
+    const release = followMoveHere('op-follow');
+    expect(isMoveFollowedHere('op-follow')).toBe(true);
+    release();
+    release();
+    expect(isMoveFollowedHere('op-follow')).toBe(false);
+    expect(listener).toHaveBeenCalledTimes(2);
+    unsubscribe();
   });
 });

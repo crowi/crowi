@@ -6,6 +6,7 @@ import { readAuthorizationOperationPrimary, readPrimaryServerTime } from 'src/mo
 import { objectIdHex } from 'src/models/page-access-canonical';
 import { isHeldForPerson, type OperationProgress, readOperationProgress } from './authorization-operations';
 import { POINTER_OPERATION_COMMANDS } from './pointer-commands';
+import { isHierarchyOperationCommand } from './hierarchy-operations';
 import { countMarkedPages } from './pointer-operation';
 
 const stageOf = (progress: OperationProgress): NonNullable<PageAccessOperationProgress['stage']> => {
@@ -23,10 +24,12 @@ async function countsOf(crowi: Crowi, operationId: Types.ObjectId, progress: Ope
   return { done: Math.min(total, Math.max(0, total - remaining)), total };
 }
 
+const isFollowable = (command: string): boolean => (POINTER_OPERATION_COMMANDS as readonly string[]).includes(command) || isHierarchyOperationCommand(command);
+
 /**
- * Where one of the actor's own page policy changes stands. The actor is checked against the operation rather than
+ * Where one of the actor's own page policy changes or path operations stands. The actor is checked against the operation rather than
  * against the Page, which cannot be read while the change holds it. Only counts and the ending are answered, never
- * a path, a binding or anything of the Page. `null` for anything that is not the actor's page policy change. A
+ * a path, a binding or anything of the Page. `null` for anything that is not one of those of the actor. A
  * failure's `code` is the stored one, for the route to turn into a public code.
  */
 export async function readPageAccessOperationProgress(
@@ -34,12 +37,7 @@ export async function readPageAccessOperationProgress(
   input: { operationId: Types.ObjectId; actorId: Types.ObjectId },
 ): Promise<PageAccessOperationProgress | null> {
   const operation = await readAuthorizationOperationPrimary(crowi, input.operationId);
-  if (
-    !operation ||
-    operation.kind !== 'page-transition' ||
-    !(POINTER_OPERATION_COMMANDS as readonly string[]).includes(operation.command) ||
-    operation.actorKey !== objectIdHex(input.actorId)
-  ) {
+  if (!operation || operation.kind !== 'page-transition' || !isFollowable(operation.command) || operation.actorKey !== objectIdHex(input.actorId)) {
     return null;
   }
   const progress = readOperationProgress(operation);

@@ -14857,6 +14857,7 @@ export interface paths {
                 query?: never;
                 header?: {
                     "idempotency-key"?: string;
+                    prefer?: string;
                 };
                 path?: never;
                 cookie?: never;
@@ -15026,7 +15027,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Accepted and not finished yet. Resend the same body with the same Idempotency-Key to continue, or ask an administrator to run the repair. */
+                /** @description Accepted and not finished yet. A Web session that sent `Prefer: respond-async` is answered this way once the move outlives the response budget: the move keeps running, its progress is at GET /pages/access-operations/{operationId}, and resending the same body with the same Idempotency-Key answers its result. A move that stops part way is resumed automatically. */
                 202: {
                     headers: {
                         [name: string]: unknown;
@@ -15272,6 +15273,7 @@ export interface paths {
                 query?: never;
                 header?: {
                     "idempotency-key"?: string;
+                    prefer?: string;
                 };
                 path?: never;
                 cookie?: never;
@@ -15304,7 +15306,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Accepted and not finished yet. Resend the same body with the same Idempotency-Key to continue, or ask an administrator to run the repair. */
+                /** @description Accepted and not finished yet. A Web session that sent `Prefer: respond-async` is answered this way once the move outlives the response budget: the move keeps running, its progress is at GET /pages/access-operations/{operationId}, and resending the same body with the same Idempotency-Key answers its result. A move that stops part way is resumed automatically. */
                 202: {
                     headers: {
                         [name: string]: unknown;
@@ -18247,7 +18249,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The progress of one of the caller's own page policy changes (Web session only) */
+        /** The progress of one of the caller's own page policy changes or moves (Web session only) */
         get: {
             parameters: {
                 query?: never;
@@ -18367,7 +18369,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description NOT_FOUND: an unknown operation, one of another user, or one that is not a page policy change */
+                /** @description NOT_FOUND: an unknown operation, one of another user, or one that is neither a page policy change nor a move, trash, restore or delete */
                 404: {
                     headers: {
                         [name: string]: unknown;

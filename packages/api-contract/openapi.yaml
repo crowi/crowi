@@ -41061,6 +41061,11 @@ paths:
           required: false
           name: idempotency-key
           in: header
+        - schema:
+            type: string
+          required: false
+          name: prefer
+          in: header
       requestBody:
         content:
           application/json:
@@ -41537,9 +41542,12 @@ paths:
                   - renamed_count
         '202':
           description: >-
-            Accepted and not finished yet. Resend the same body with the same
-            Idempotency-Key to continue, or ask an administrator to run the
-            repair.
+            Accepted and not finished yet. A Web session that sent `Prefer:
+            respond-async` is answered this way once the move outlives the
+            response budget: the move keeps running, its progress is at GET
+            /pages/access-operations/{operationId}, and resending the same body
+            with the same Idempotency-Key answers its result. A move that stops
+            part way is resumed automatically.
           content:
             application/json:
               schema:
@@ -42040,6 +42048,11 @@ paths:
           required: false
           name: idempotency-key
           in: header
+        - schema:
+            type: string
+          required: false
+          name: prefer
+          in: header
       requestBody:
         content:
           application/json:
@@ -42088,9 +42101,12 @@ paths:
                   - renamed_count
         '202':
           description: >-
-            Accepted and not finished yet. Resend the same body with the same
-            Idempotency-Key to continue, or ask an administrator to run the
-            repair.
+            Accepted and not finished yet. A Web session that sent `Prefer:
+            respond-async` is answered this way once the move outlives the
+            response budget: the move keeps running, its progress is at GET
+            /pages/access-operations/{operationId}, and resending the same body
+            with the same Idempotency-Key answers its result. A move that stops
+            part way is resumed automatically.
           content:
             application/json:
               schema:
@@ -47784,8 +47800,8 @@ paths:
       security:
         - bearerAuth: []
       summary: >-
-        The progress of one of the caller's own page policy changes (Web session
-        only)
+        The progress of one of the caller's own page policy changes or moves
+        (Web session only)
       parameters:
         - schema:
             type: string
@@ -48062,7 +48078,7 @@ paths:
         '404':
           description: >-
             NOT_FOUND: an unknown operation, one of another user, or one that is
-            not a page policy change
+            neither a page policy change nor a move, trash, restore or delete
           content:
             application/json:
               schema:
