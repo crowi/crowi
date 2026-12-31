@@ -252,13 +252,23 @@ The CLI exits 0 when the repair is done (or the preview can run), 1 when it is p
 The preview of `repoint-page` and `adopt-marker` returns the policies you can choose in `targets`, and what helps you choose in `evidence`.
 
 - `targets`: for each, `policyId`, `source` (`own` is the page's own policy, `inherited` the policy above it), `access`, and the `bindings` that were compared (kind, id and level; `null` for a policy that cannot be verified).
-- `access`: how the target compares with the policy the page followed before the damage. `kept` is that very policy, `not-wider` lets no one more read the page, `may-widen` may (including when it cannot be compared). When the followed policy cannot be told, only a target that widens none of the candidates is `not-wider`.
+- `readers`, on each target: how many active users can read the page if you choose it. `total` counts those who can read without any link share, `onlyHere` those among them who cannot read under the other target (`null` when there is only one target or the other one could not be counted), and `byLink` says whether the target includes a link share (with one, anyone who holds the link can read, which no head count shows). The page's status is ignored: for a draft, `total` is who could read it if it were published. `readers` is `null` for a policy that cannot be verified, when users or memberships cannot be read, and when counting does not finish in time. The counts are shown only; neither the apply nor its confirmation uses them.
+- `access`: how the target compares with the policy the page followed before the damage. `kept` is that very policy, `not-wider` raises no one's level (read, comment, edit, manage), `may-widen` may raise someone's (including when it cannot be compared). When the followed policy cannot be told, only a target that raises no one's level compared with any of the candidates is `not-wider`.
 - `evidence.lastChange`: the page's last permission change (`install`, `replace`, `remove`, `follow`, or `null` when none is recorded).
 - `evidence.pagesFollowingOwn`: how many pages below this one follow the page's own policy. If it is above 0 and you choose `inherited`, those pages keep following that own policy.
 
 A `may-widen` target comes with `code: REPAIR_ACCESS_MAY_WIDEN`. To apply it, add `"acknowledgeWiden": true` to the request file (adding it to any other kind of repair is an input error).
 
-`may-widen` means that at least one person may gain some permission. Both targets can carry it; `access` does not decide then, so choose by the `bindings` (who could do what) and `evidence.lastChange`. When one set of `bindings` is clearly narrower, choose it and correct it from the screens after starting the servers.
+A target is `may-widen` when anyone's level (read, comment, edit, manage) would rise, even if no one new can read the page. Both targets can carry it. Choose in this order:
+
+1. If a target's `access` is `kept`, choose it.
+2. If only one target has `readers.byLink` set to `true`, choose the one with `false`, whatever the counts. You can turn the link share back on from the screens after starting the servers.
+3. If the page is a user page (`/user/<username>`) or below one, the `bindings` of `own` give that user `manage`, and the `onlyHere` of `own` is 1 or less, choose `own`. Choosing `inherited` can leave the user unable to manage their own page.
+4. If one target has `onlyHere` 0 and the other 1 or more, choose the one with 0. Fewer people can read it, and you can widen it from the screens after starting the servers if that was wrong.
+5. If both have `onlyHere` 0, the same people can read either way. Choose by the levels in `bindings` and by `evidence`.
+6. If both have `onlyHere` 1 or more, or `readers` or `onlyHere` is `null`, choose by `bindings` and `evidence`. When you cannot decide, choose the one under which nobody can read it who should not.
+
+A target with `byLink` `true` also lets people who open the link read the page. A repair that changes the pointer means that people who opened the link before have to open it again.
 
 Find the user and Role names behind the `principalId`s in `bindings` with the following, which works while the servers are stopped (`crowi` is the database name). A row whose `principalType` is `linkClaimant` (its `principalId` is `*`) stands for whoever holds the link, so leave it out of the ids.
 
