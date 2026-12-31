@@ -3,6 +3,7 @@ import mongoose, { Types } from 'mongoose';
 import * as planModel from 'src/models/access-change-plan';
 import * as operationModel from 'src/models/authorization-operation';
 import { type PolicySnapshotHead, readPolicyByScope } from 'src/models/page-access-policy';
+import { claimPageSearchWork, enqueuePageSearchWork } from 'src/models/page-search-work';
 import { readPointerOperationGate } from 'src/models/pointer-operation-gate';
 import { readUserAuthorizationState } from 'src/models/user-authorization-state';
 import * as evaluatorModule from 'src/service/page-authorization-evaluator';
@@ -23,6 +24,7 @@ import {
 import { expireLease } from 'src/test/authorization-operation-fixtures';
 import { confirmationOf, hierarchyKey, planFor, readyPage, runHierarchyCommand } from 'src/test/hierarchy-fixtures';
 import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
+import { openSearchMaintenanceContext, repairPageSearchWork } from 'src/service/page-search-work';
 import { crowi } from 'src/test/setup';
 import * as historyOperationModule from '../page-history/operation';
 import * as eventModule from '../page-history/page-event-command';
@@ -467,6 +469,38 @@ describe('a path operation a stopped process left unfinished', () => {
     expect((await operationOf(request.idempotencyKey)).state).toBe('failed');
     expect(await pages().countDocuments({ accessPolicyTransition: { $ne: null } })).toBe(0);
     expect(await pages().countDocuments({ _id: { $in: ids }, path: { $regex: `^${path}(/|$)` } })).toBe(ids.length);
+    expect(await openChildren()).toBe(0);
+    expect(await gateHolder()).toBeNull();
+  });
+
+  it('cannot end a move by itself while a killed server still owns the search work of one of its Pages', async () => {
+    const { path, ids } = await movable(2);
+    const request = await renameOf(path, `${path}-to`);
+    // Stopped before any Page was reindexed: every try to write the paths fails.
+    jest.spyOn(jointTransitionModule, 'enterJointTransitionsBatch').mockImplementation(boom);
+    await runHierarchyCommand(request).catch(() => undefined);
+    jest.restoreAllMocks();
+    jest.spyOn(restoreModule, 'registerPolicyRestoreSourceCheck').mockImplementation(() => undefined);
+    // What a server killed in the middle of a backend write leaves: an owner that recorded nothing.
+    await enqueuePageSearchWork(crowi, ids[0]);
+    expect(await claimPageSearchWork(crowi, ids[0])).toBeTruthy();
+
+    const { driver, state } = failingDriver();
+    state.failing = false;
+    await withDriver(driver, async () => {
+      for (let i = 0; i < 2; i++) {
+        await expire(request.idempotencyKey);
+        await tick();
+        expect((await operationOf(request.idempotencyKey)).state).toBe('pending');
+        // The Page stays hidden; only its search update holds it.
+        expect(await pages().countDocuments({ accessPolicyTransition: { $ne: null } })).toBeGreaterThan(0);
+      }
+
+      expect((await repairPageSearchWork(crowi, { context: openSearchMaintenanceContext({ isolation: 'drained' }) })).kind).toBe('repaired');
+      await expire(request.idempotencyKey);
+      await tick();
+    });
+    expect((await operationOf(request.idempotencyKey)).state).toBe('succeeded');
     expect(await openChildren()).toBe(0);
     expect(await gateHolder()).toBeNull();
   });
