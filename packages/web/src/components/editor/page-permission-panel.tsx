@@ -421,7 +421,18 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
     }
   };
 
+  // Only an open edit that is the ended change itself goes with it; any other was never applied.
+  const hasOtherEdit = (entry: HeldPageAccessOperation | null): boolean => {
+    const { draft: openDraft, removal: openRemoval } = edit.current;
+    const open = openRemoval ? removalRequestOf(openRemoval) : openDraft ? requestOf(openDraft) : null;
+    return open !== null && !(entry && sameRequest(open, { method: entry.method, body: entry.body } as PageAccessRequest));
+  };
+
   const onRecheckOutcome = (entry: HeldPageAccessOperation, outcome: PageAccessOutcome) => {
+    if (outcome.kind === 'succeeded' && hasOtherEdit(entry)) {
+      setNotice({ kind: 'earlier-applied' });
+      return;
+    }
     // The request that was checked is gone from the store, and so is the dialog it would have asked in: say that the
     // change was not applied, and where to start it again from what is still on the panel.
     if (outcome.kind === 'failed' && outcome.code === 'DESTRUCTIVE_CONFIRMATION_REQUIRED' && outcome.details?.reason === 'link-claims-retired') {
@@ -439,10 +450,7 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
   const onRunningFinished = (entry: HeldPageAccessOperation | null, outcome: PageAccessOutcome) => {
     // A panel reopened while the Page was held could not read it then.
     if (cycle.status === 'error') reload();
-    // Only an open edit that is the ended change itself goes with it; any other was never applied.
-    const { draft: openDraft, removal: openRemoval } = edit.current;
-    const open = openRemoval ? removalRequestOf(openRemoval) : openDraft ? requestOf(openDraft) : null;
-    if (open && !(entry && sameRequest(open, { method: entry.method, body: entry.body } as PageAccessRequest))) {
+    if (hasOtherEdit(entry)) {
       setNotice({ kind: outcome.kind === 'failed' ? 'earlier-failed' : 'earlier-applied' });
       return;
     }

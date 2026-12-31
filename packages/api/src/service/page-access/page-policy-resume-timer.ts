@@ -44,15 +44,21 @@ const isResumable = (operation: AuthorizationOperationDocument): boolean =>
  * nothing else looks at an ended operation.
  */
 async function settleEndedPlans(crowi: Crowi, stopped: () => boolean): Promise<void> {
-  for (const plan of await readExecutingAccessChangePlans(crowi, BATCH)) {
-    if (stopped()) return;
-    try {
-      const operation = await readExecutionOperation(crowi, plan);
-      if (operation && operation.state !== 'pending') await settlePlanFromOperation(crowi, operation._id);
-    } catch (err) {
-      logger().warn('an ended plan could not be settled', { errorName: errorNameOf(err), planId: objectIdHex(plan._id) });
+  let after: Parameters<typeof readExecutingAccessChangePlans>[1]['after'] = null;
+  let page: Awaited<ReturnType<typeof readExecutingAccessChangePlans>>;
+  do {
+    page = await readExecutingAccessChangePlans(crowi, { after, limit: BATCH });
+    for (const plan of page) {
+      if (stopped()) return;
+      try {
+        const operation = await readExecutionOperation(crowi, plan);
+        if (operation && operation.state !== 'pending') await settlePlanFromOperation(crowi, operation._id);
+      } catch (err) {
+        logger().warn('an ended plan could not be settled', { errorName: errorNameOf(err), planId: objectIdHex(plan._id) });
+      }
     }
-  }
+    after = page.at(-1)?._id ?? null;
+  } while (page.length === BATCH && !stopped());
 }
 
 export async function runPagePolicyResumeTick(

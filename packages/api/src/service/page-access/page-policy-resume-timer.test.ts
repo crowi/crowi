@@ -246,6 +246,21 @@ describe('a change a stopped process left unfinished', () => {
     expect((await reload(plan)).state).toBe('completed');
   });
 
+  it('settles an ended plan that lies past more than 100 plans still executing', async () => {
+    const waiting = Array.from({ length: 105 }, () => ({ _id: newId(), proposerId: newId(), creationKey: nextKey(), state: 'executing', execution: null }));
+    await plans().insertMany(waiting);
+    const alice = await makeUser(crowi);
+    const { pageId } = await nestedAnchor(alice._id);
+    const who = principal(alice._id);
+    const plan = await propose(who, { kind: 'page-policy.inherit', pageId: hexOf(pageId) } as never);
+    const reviewed = await review(who, plan);
+    okOf(await approve(who, plan, approvalBody(plan, reviewed)));
+    await plans().updateOne({ _id: plan._id }, { $set: { state: 'executing' } });
+
+    await tick();
+    expect((await reload(plan)).state).toBe('completed');
+  });
+
   it('leaves a plan whose impact could not be evaluated for its approver to retry, who still can', async () => {
     const alice = await makeUser(crowi);
     const { pageId } = await nestedAnchor(alice._id);

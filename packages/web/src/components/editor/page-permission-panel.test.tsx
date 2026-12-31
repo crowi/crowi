@@ -1871,6 +1871,39 @@ describe('a change the server is still carrying out (202 running)', () => {
     expect(screen.queryByText(m['edit.page_access.saved']())).toBeNull();
   });
 
+  it('keeps an edit changed after its save when the status check says the save succeeded', async () => {
+    api.put.mockImplementation(() => respond(202, { operationId: OPERATION, outcome: 'pending', code: 'AUTHORIZATION_INVALIDATION_PENDING' }));
+    renderPanel();
+    await ready();
+    await save();
+    await waitFor(() => expect(row()).toHaveTextContent(m['edit.page_access.held_pending']()));
+    fireEvent.click(screen.getByRole('checkbox'));
+    api.put.mockImplementation(() => respond(200, SUCCESS));
+    fireEvent.click(within(row()).getByRole('button', { name: m['edit.page_access.held_recheck']() }));
+    await waitFor(() => expect(screen.getByText(m['edit.page_access.earlier_applied']())).toBeTruthy());
+    expect(screen.getByRole('checkbox')).toBeChecked();
+    expect(screen.queryByText(m['edit.page_access.saved']())).toBeNull();
+  });
+
+  it('keeps an open return to the inherited settings when the change from before a reload ends', async () => {
+    api.progress.mockImplementation(() => respond(200, progress({ state: 'waiting' })));
+    renderPanel();
+    await ready();
+    await save();
+    await waitFor(() => expect(row()).toHaveTextContent(m['edit.page_access.held_waiting']()));
+    cleanup();
+
+    api.policy.mockImplementation(() => respond(200, explicitPolicy()));
+    const { client } = renderPanel();
+    await ready();
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.revert']() }));
+    api.progress.mockImplementation(() => respond(200, progress({ state: 'applied', stage: null, done: 250 })));
+    await reread(client);
+    await waitFor(() => expect(screen.getByText(m['edit.page_access.earlier_applied']())).toBeTruthy());
+    expect(screen.getByTestId('page-access-removal-preview')).toBeTruthy();
+    expect(screen.queryByText(m['edit.page_access.saved']())).toBeNull();
+  });
+
   it.each([
     ['CONFLICT', () => m['edit.page_access.conflict']()],
     ['POLICY_UNUSABLE', () => m['edit.page_access.unusable']()],
