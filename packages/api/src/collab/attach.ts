@@ -81,16 +81,10 @@ export interface AttachedCollab {
    */
   shutdown(): Promise<void>;
   /**
-   * feature-editor-preview-reliability G1 — invalidate the live collab
-   * doc(s) for the given pages after an external edit committed (an HTTP /
-   * MCP / in-process `Page.updatePage` that nulled `yjsState` + bumped
-   * `currentRevision`). Broadcasts `crowi:force-reload`, tombstones the doc
-   * base so an in-flight stale save CONFLICTs, gates new connections during
-   * the drain, and force-closes the stale connections after a short grace.
-   *
-   * In-process / single-instance ONLY: a live doc on a DIFFERENT replica is
-   * not reachable here (RFC-0003 §5b — documented limitation). Best-effort:
-   * never throws back into the triggering write.
+   * Tell the clients of the given pages' live documents to reload after an external write committed (an HTTP / MCP /
+   * in-process `Page.updatePage`, a rename, a trash), and let the next connection load the page anew. It reaches the
+   * documents of this process; on the other replicas the epoch that write advanced stops the old ones.
+   * Best-effort: never throws back into the triggering write.
    */
   invalidatePages(pageIds: string[], reason: InvalidateReason): Promise<void>;
   /**
@@ -178,26 +172,6 @@ export async function attachCollabServer(httpServer: HttpServer, crowi: Crowi): 
     return { readonly: count >= cap };
   };
 
-  // Phase 9 — when this api process has a Redis client wired
-  // (`REDIS_URL` set), attach `@hocuspocus/extension-redis` so cross-
-  // instance Y.Doc updates + awareness fan out via Redis pub/sub.
-  // When `crowi.redis === null` (single-instance dev) the extensions
-  // array stays empty and Hocuspocus runs in standalone mode — same
-  // shape as Phase 8.5 landed.
-  //
-  // The extension creates its own ioredis clients (pub + sub) via the
-  // `createClient` callback we provide; api's existing node-redis v4
-  // client is not shared (the two libraries have incompatible APIs).
-  const extensions: Extension[] = [];
-  const redisExtension = buildCollabRedisExtension(crowi);
-  if (redisExtension !== null) {
-    extensions.push(redisExtension);
-  }
-
-  // With Redis, replicas share one contributors set per page; without it the engine keeps its own in-process set.
-  const keyspace = resolveRedisKeyspaceIfEnabled(crowi);
-  const contributorsTracker = keyspace ? createRedisContributorsTracker({ redisClient: crowi.redis, keyspace }) : undefined;
-
   // Lazy `require()` so Jest never tries to parse `crossws`'s ESM
   // bundle during test collection (the api boot graph reaches this
   // file via `src/crowi/index.ts` even when tests don't actually
@@ -206,6 +180,20 @@ export async function attachCollabServer(httpServer: HttpServer, crowi: Crowi): 
   //
   // eslint-disable-next-line @typescript-eslint/no-var-requires, @typescript-eslint/no-require-imports
   const collab = require('@crowi/collab') as typeof import('@crowi/collab');
+
+  // With Redis, live documents are relayed between the replicas. The relay must know which generation of a page each
+  // document is, so it shares the engine's own record of that.
+  const docEpochs = collab.createDocEpochStore();
+  const extensions: Extension[] = [];
+  const redisExtension = buildCollabRedisExtension(crowi, (document) => docEpochs.documentEpoch(document));
+  if (redisExtension !== null) {
+    extensions.push(redisExtension);
+  }
+
+  // With Redis, replicas share one contributors set per page; without it the engine keeps its own in-process set.
+  const keyspace = resolveRedisKeyspaceIfEnabled(crowi);
+  const contributorsTracker = keyspace ? createRedisContributorsTracker({ redisClient: crowi.redis, keyspace }) : undefined;
+
   // RFC-0005 — the api-side presence adapter so a collab connect /
   // disconnect records a short-lived editing signal (the `✏️` badge).
   // `@crowi/collab` is crowi-agnostic; this adapter resolves the
@@ -254,6 +242,7 @@ export async function attachCollabServer(httpServer: HttpServer, crowi: Crowi): 
     pageEventPublisher,
     contributorsTracker,
     extensions,
+    docEpochs,
     presence: presenceDeps,
     contentSequenceAllocator,
     draftPublisher,
@@ -395,9 +384,8 @@ export async function attachCollabServer(httpServer: HttpServer, crowi: Crowi): 
       // future per-counter client doesn't silently regress this
       // ordering.
       //
-      // Note (Phase 9): registered Hocuspocus extensions
-      // (`@hocuspocus/extension-redis`) define `onDestroy` lifecycle
-      // hooks, but the pure `Hocuspocus` engine we use here doesn't
+      // The Redis relay defines an `onDestroy` lifecycle
+      // hook, but the pure `Hocuspocus` engine we use here doesn't
       // expose a `destroy()` method — only the wrapping `Server`
       // class (= the crossws adapter we replaced with our own ws
       // attach) calls extension `onDestroy`. The extension's pub +

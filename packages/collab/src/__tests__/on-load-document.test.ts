@@ -1,9 +1,7 @@
 import { Types } from 'mongoose';
 import * as Y from 'yjs';
-import { createDocBaseRevisionStore } from '../doc-base-revision';
 import { createDocEpochStore } from '../doc-epoch';
 import { createOnLoadDocument } from '../hooks/on-load-document';
-import { createInvalidatedPagesStore } from '../invalidation';
 import { CONTENT_FIELD } from '../yjs-doc';
 import { createTestPersistence, encodeYjsDelta, makeBroadcastDoc, makeFixtures } from './fixtures';
 import { registerTestModels, type SmokeMongo, startInMemoryMongo, type TestModels } from './setup';
@@ -27,22 +25,18 @@ describe('createOnLoadDocument', () => {
 
   const setup = () => {
     const persistence = createTestPersistence(models);
-    const docBaseRevisions = createDocBaseRevisionStore();
     const docEpochRevisions = createDocEpochStore();
-    const invalidatedPages = createInvalidatedPagesStore();
     const compactDocument = jest.fn(async () => null);
     const onLoad = createOnLoadDocument({
       persistence: persistence.port,
       compactor: { compactDocument },
-      docBaseRevisions,
       docEpochRevisions,
-      invalidatedPages,
     });
     const load = async (pageId: string, doc = makeBroadcastDoc()) => {
       await onLoad({ documentName: pageId, document: doc, instance: { documents: new Map([[pageId, doc]]) } } as never);
       return doc;
     };
-    return { persistence, compactDocument, docBaseRevisions, docEpochRevisions, invalidatedPages, load };
+    return { persistence, compactDocument, docEpochRevisions, load };
   };
 
   const appendRow = (pageId: string, text: string, epoch: number | null, createdAt = new Date()) =>
@@ -53,14 +47,13 @@ describe('createOnLoadDocument', () => {
       ...(epoch === null ? {} : { collabLifecycleVersion: epoch }),
     });
 
-  test('a null checkpoint seeds the canonical body (CRLF → LF), records base and epoch, and broadcasts nothing', async () => {
+  test('a null checkpoint seeds the canonical body (CRLF → LF), records the epoch, and broadcasts nothing', async () => {
     const fixtures = makeFixtures(models);
     const { pageId } = await fixtures.seedPage({ collabLifecycleVersion: 3 });
-    const revisionId = await fixtures.seedRevision(pageId, 'line1\r\nline2\rline3');
-    const { load, docBaseRevisions, docEpochRevisions } = setup();
+    await fixtures.seedRevision(pageId, 'line1\r\nline2\rline3');
+    const { load, docEpochRevisions } = setup();
     const doc = await load(pageId);
     expect(doc.getText(CONTENT_FIELD).toString()).toBe('line1\nline2\nline3');
-    expect(docBaseRevisions.get(pageId)).toBe(revisionId);
     expect(docEpochRevisions.documentEpoch(doc)).toBe(3);
     expect(doc.broadcasts).toEqual([]);
   });
@@ -177,7 +170,7 @@ describe('createOnLoadDocument', () => {
     const fixtures = makeFixtures(models);
     const { pageId } = await fixtures.seedPage({ collabLifecycleVersion: 2 });
     await fixtures.seedRevision(pageId, 'body');
-    const { load, compactDocument, invalidatedPages } = setup();
+    const { load, compactDocument } = setup();
     await load(pageId);
     expect(compactDocument).not.toHaveBeenCalled();
 
@@ -185,10 +178,16 @@ describe('createOnLoadDocument', () => {
     const doc = await load(pageId);
     expect(compactDocument).toHaveBeenCalledTimes(1);
     expect(compactDocument).toHaveBeenCalledWith(pageId, doc, 2);
+  });
 
-    invalidatedPages.mark(pageId, 60_000);
-    await load(pageId);
+  test('an abandoned checkpoint is replaced by the load itself: left there, the next load would drop what was typed since', async () => {
+    const fixtures = makeFixtures(models);
+    const { pageId } = await fixtures.seedPage({ yjsState: Buffer.from(Y.encodeStateAsUpdate(new Y.Doc())) });
+    await fixtures.seedRevision(pageId, 'the body');
+    const { load, compactDocument } = setup();
+    const doc = await load(pageId);
     expect(compactDocument).toHaveBeenCalledTimes(1);
+    expect(compactDocument).toHaveBeenCalledWith(pageId, doc, 0);
   });
 
   test('no checkpoint is taken while a superseded row could not be swept: the candidate would fold it', async () => {
@@ -233,34 +232,21 @@ describe('createOnLoadDocument', () => {
     }
   });
 
-  test('the epoch is recorded during an external-edit drain while the sentinel doc base stays', async () => {
-    const fixtures = makeFixtures(models);
-    const { pageId } = await fixtures.seedPage({ collabLifecycleVersion: 2 });
-    const { load, docBaseRevisions, docEpochRevisions, invalidatedPages } = setup();
-    docBaseRevisions.set(pageId, '__crowi_invalidated__');
-    invalidatedPages.mark(pageId, 60_000);
-    const doc = await load(pageId);
-    expect(docEpochRevisions.documentEpoch(doc)).toBe(2);
-    expect(docBaseRevisions.get(pageId)).toBe('__crowi_invalidated__');
-  });
-
-  test('a pointer that moves under the snapshot restarts the load: the body and the doc base come from the same read', async () => {
+  test('a pointer that moves under the snapshot restarts the load: the body is the one of the pointer read last', async () => {
     const fixtures = makeFixtures(models);
     const { pageId } = await fixtures.seedPage();
     await fixtures.seedRevision(pageId, 'first');
-    const { persistence, load, docBaseRevisions } = setup();
+    const { persistence, load } = setup();
     const original = persistence.port.readCanonicalRevision;
     let moved = false;
-    let secondId = '';
     persistence.port.readCanonicalRevision = async (page) => {
       if (!moved) {
         moved = true;
-        secondId = await fixtures.seedRevision(pageId, 'second');
+        await fixtures.seedRevision(pageId, 'second');
       }
       return original(page);
     };
     const doc = await load(pageId);
     expect(doc.getText(CONTENT_FIELD).toString()).toBe('second');
-    expect(docBaseRevisions.get(pageId)).toBe(secondId);
   });
 });

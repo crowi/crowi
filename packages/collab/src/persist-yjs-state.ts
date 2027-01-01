@@ -13,9 +13,8 @@ const debug = Debug('crowi:collab:persist');
  * writes nothing, and the caller must not prune the journal rows it folded. A thrown error is an outcome nobody could
  * judge: no cleanup either.
  *
- * Only the checkpoint a user save opened may shrink (`allowShrink`): a save is explicit intent, so its merged candidate
- * persists even when later accepted deletions emptied it (the save flow refuses an empty save body earlier). Every automatic checkpoint keeps the desync guard: an empty candidate over a non-empty baseline
- * body is the tell-tale of a document that was materialised empty, and is never written.
+ * An empty candidate over a non-empty baseline body is the tell-tale of a document that was materialised empty, and is
+ * never written, whoever asks.
  */
 
 export interface PersistYjsStateInput {
@@ -25,8 +24,6 @@ export interface PersistYjsStateInput {
   document: Y.Doc;
   /** The canonical revision body of the attempt's base: the protected anti-shrink baseline. */
   baselineBody: string | null | undefined;
-  /** Set only by the checkpoint a user save opened. */
-  allowShrink?: boolean;
   /** Label of the write site for the warn log. */
   origin: 'save' | 'store' | 'count' | 'retry';
 }
@@ -41,7 +38,7 @@ const REJECT_LOG_SAMPLE = 20;
 const rejectCounts = new Map<string, number>();
 
 export async function persistYjsState(port: Pick<CollabPersistencePort, 'commitCheckpoint'>, input: PersistYjsStateInput): Promise<PersistYjsStateResult> {
-  const verdict = evaluateAntiShrink({ candidate: input.document, baselineBody: input.baselineBody, allowShrink: input.allowShrink });
+  const verdict = evaluateAntiShrink({ candidate: input.document, baselineBody: input.baselineBody });
   if (!verdict.ok) {
     const n = (rejectCounts.get(input.pageId) ?? 0) + 1;
     rejectCounts.set(input.pageId, n);

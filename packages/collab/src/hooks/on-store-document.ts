@@ -2,10 +2,7 @@ import type { onStoreDocumentPayload } from '@hocuspocus/server';
 import Debug from 'debug';
 import type * as Y from 'yjs';
 import type { Compactor } from '../compaction';
-import type { DocBaseRevisionStore } from '../doc-base-revision';
 import type { DocEpochStore } from '../doc-epoch';
-import type { InvalidatedPagesStore } from '../invalidation';
-import { INVALIDATED_DOC_BASE } from '../invalidation';
 import type { CollabPersistencePort } from '../models';
 
 const debug = Debug('crowi:collab:store');
@@ -17,27 +14,19 @@ export interface OnStoreDocumentDeps {
   persistence: Pick<CollabPersistencePort, 'readPage'>;
   compactor: Pick<Compactor, 'compactDocument'>;
   docEpochs: Pick<DocEpochStore, 'documentEpoch'>;
-  /** The invalidator's sentinel base: a document being drained after an external edit is never checkpointed. */
-  docBaseRevisions?: Pick<DocBaseRevisionStore, 'get'>;
-  invalidatedPages?: Pick<InvalidatedPagesStore, 'isInvalidating'>;
 }
 
 /**
  * Build the Hocuspocus `onStoreDocument` hook: the debounced (and last-close) checkpoint of a live document.
  *
  * Who happened to make the last change does not matter here: edits a connection made before it became readonly were
- * already admitted, and checkpointing them is a maintenance write, not that user's write. What does gate it: a
- * document an external edit is draining (its stale state must not be persisted over the new body), and a document
- * with no recorded epoch.
+ * already admitted, and checkpointing them is a maintenance write, not that user's write. What does gate it is the
+ * document's epoch: once an external write has moved the page's on, the checkpoint of an older document is refused.
  */
 export function createOnStoreDocument(deps: OnStoreDocumentDeps) {
   return async (data: onStoreDocumentPayload): Promise<void> => {
     const name = String(data.documentName);
     const document = data.document as unknown as Y.Doc;
-    if (deps.docBaseRevisions?.get(name) === INVALIDATED_DOC_BASE || deps.invalidatedPages?.isInvalidating(name)) {
-      debug('onStoreDocument SKIPPED for page %s — page is mid external-edit invalidation', name);
-      return;
-    }
     const epoch = deps.docEpochs.documentEpoch(document);
     if (epoch === undefined) {
       debug('onStoreDocument SKIPPED for page %s — no recorded epoch', name);

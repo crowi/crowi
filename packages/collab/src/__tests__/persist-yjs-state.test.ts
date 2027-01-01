@@ -47,25 +47,11 @@ describe('persistYjsState', () => {
     expect(decoded.getText(CONTENT_FIELD).toString()).toBe('hello');
   });
 
-  test('an empty automatic candidate over a non-empty baseline is never committed', async () => {
+  test('an empty candidate over a non-empty baseline is never committed', async () => {
     const port = makePort('accepted');
     const result = await persistYjsState(port, { pageId: 'p', attempt, document: docWith(''), baselineBody: 'real content', origin: 'count' });
     expect(result).toMatchObject({ ok: false, reason: 'anti-shrink' });
     expect(port.commits).toHaveLength(0);
-  });
-
-  test('the checkpoint a save opened may persist an empty document', async () => {
-    const port = makePort('accepted');
-    const result = await persistYjsState(port, {
-      pageId: 'p',
-      attempt,
-      document: docWith(''),
-      baselineBody: 'real content',
-      allowShrink: true,
-      origin: 'save',
-    });
-    expect(result.ok).toBe(true);
-    expect(port.commits).toHaveLength(1);
   });
 
   test('a compare-and-set miss is reported without retrying here', async () => {

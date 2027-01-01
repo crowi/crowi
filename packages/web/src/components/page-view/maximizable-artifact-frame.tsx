@@ -36,8 +36,9 @@ function isForwardedEscape(data: unknown): boolean {
 type ArtifactFrameVariant = 'page' | 'embedded';
 
 export function ArtifactFrameTitle({ title, children }: { title: string; children?: ReactNode }) {
+  // The basis makes the controls wrap below on a narrow screen instead of squeezing the title into a thin column.
   return (
-    <div className="min-w-0 flex-1">
+    <div className="min-w-0 flex-1 basis-64">
       <div title={title} className="line-clamp-2 text-sm font-semibold wrap-anywhere text-foreground">
         {title}
       </div>
@@ -226,7 +227,7 @@ export function ArtifactFrameShell({ overlay, bridge, frameRef, title, actions, 
           ) : (
             blocked && <div className="min-w-0 flex-1">{blockedNotice}</div>
           )}
-          <div className="flex shrink-0 gap-1">
+          <div className="ml-auto flex shrink-0 gap-1">
             {actions}
             {maximized && fullscreenAvailable && (
               <Button type="button" variant="ghost" size="sm" onClick={overlay.toggleFullscreen} className="text-muted-foreground hover:text-foreground">

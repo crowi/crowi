@@ -13,8 +13,8 @@
  *       production code, same construction path `attachCollabServer` uses).
  *
  *       `buildCollabRedisExtension()` can NOT be called directly inside this
- *       (or any) Jest test file — `require('@hocuspocus/extension-redis')`
- *       transitively pulls in `@hocuspocus/server`'s CJS build, which itself
+ *       (or any) Jest test file — the relay it builds loads
+ *       `@hocuspocus/server`'s CJS build, which itself
  *       `require()`s `crossws/adapters/node` (ESM-only), which Jest's CJS
  *       transform cannot parse. This is the exact same constraint that
  *       forces consumer #1's collab smoke to run

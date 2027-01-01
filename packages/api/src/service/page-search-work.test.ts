@@ -317,6 +317,34 @@ describe('page search work (I)', () => {
     expect(row?.completed).toBe(row?.requested);
   });
 
+  it('releases the owner when the index refused the mapping: no document was sent, so the next request writes it', async () => {
+    const pageId = await settledPage('mapping');
+    const driver = recordingDriver();
+    const write = driver.index.bind(driver);
+    driver.index = async () => {
+      throw Object.assign(new Error('mapping'), { code: 'SEARCH_INDEX_MAP_FAILED' });
+    };
+    await withDriver(driver, async () => {
+      expect(await strictPageSearchSync(crowi, pageId, driver)).toEqual({ ok: false, reason: 'SEARCH_INDEX_MAP_FAILED' });
+      expect(await inspectHeldPageSearchWork(crowi)).toEqual([]);
+      expect((await readPageSearchWork(crowi, pageId))?.ownerToken ?? null).toBeNull();
+      driver.index = write;
+      expect(await strictPageSearchSync(crowi, pageId, driver)).toEqual({ ok: true });
+    });
+  });
+
+  it('a saved page whose mapping was refused for a moment is written by the same request, since nobody asks again', async () => {
+    const pageId = await settledPage('mapping-event');
+    const driver = recordingDriver();
+    const write = driver.index.bind(driver);
+    driver.index = async () => {
+      driver.index = write;
+      throw Object.assign(new Error('mapping'), { code: 'SEARCH_INDEX_MAP_FAILED' });
+    };
+    await withDriver(driver, async () => expect(await requestPageSearchSync(crowi, pageId, driver)).toEqual({ kind: 'acked' }));
+    expect(driver.calls.map((call) => call.op)).toEqual(['index']);
+  });
+
   it('a rejected driver write that lands late never acknowledges or releases the next save', async () => {
     const pageId = await settledPage('late');
     let land: () => void = () => undefined;

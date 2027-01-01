@@ -1,9 +1,7 @@
 import type { CollabLiveActor, CollabLiveEdit } from '@crowi/api-contract';
 import Debug from 'debug';
 import * as Y from 'yjs';
-import type { DocBaseRevisionStore } from './doc-base-revision';
 import type { DocEpochStore } from './doc-epoch';
-import type { InvalidatedPagesStore } from './invalidation';
 import { type AvoidLines, dropsAbsorbedInput, type LiveTextOp, mergeWithOurs, type PreparedTheirs, prepareTheirs } from './live-merge';
 import {
   type CollabAuthorizationPort,
@@ -12,12 +10,12 @@ import {
   type CollabPageSnapshot,
   type CollabPersistencePort,
   type CollabSaveErrorCode,
-  type CollabSaveSnapshot,
   isSnapshotConflict,
 } from './models';
 import { describeLiveChange } from './live-change-runs';
 import { DELETED_STATUS } from './page-status';
-import { CollabSaveError, type SaveFlow } from './save-flow';
+import { CHECKPOINT_ORIGIN, CollabSaveError, type SaveFlow } from './save-flow';
+import { judgeStoredCheckpoint } from './stored-checkpoint';
 import { CONTENT_FIELD, normalizeBodyNewlines } from './yjs-doc';
 
 const debug = Debug('crowi:collab:live-write');
@@ -26,6 +24,12 @@ const debug = Debug('crowi:collab:live-write');
  * A full-body write from outside the editor (REST, MCP, CLI) into a document people are editing: only the writer's
  * change is applied to the live `Y.Text`, and the whole document is then saved once, so nobody's unsaved typing is
  * discarded and nobody has to reload.
+ *
+ * The change is merged against the body of the canonical Revision, so the live text has to hold that body's edits first.
+ * Another replica may have saved some that the relay did not bring here; the page's checkpoint has them (a save puts its
+ * bytes there before it moves the pointer) and is folded into the document right before the merge. Within one
+ * generation that is always safe, and on a single replica it adds nothing. The save is the editor's own
+ * (`SaveFlow.saveSnapshot`): it starts again when another save got in first.
  *
  * Only a document live in this process is written to; one is never loaded for a write. The server-side direct
  * connection API of the engine is not usable for this, because the engine only materialises documents for an
@@ -51,8 +55,6 @@ export type LiveWriteNotLiveReason =
   | 'no-document'
   | 'page-not-eligible'
   | 'snapshot-moved'
-  | 'base-mismatch'
-  | 'invalidating'
   | 'epoch-mismatch'
   | 'empty-body'
   | 'not-authorized'
@@ -63,7 +65,8 @@ export type LiveWriteResult =
   | Readonly<{ kind: 'not-live'; reason: LiveWriteNotLiveReason }>
   | Readonly<{ kind: 'stale' }>
   /**
-   * The change overlaps unsaved typing; the document was not touched. `avoid` names the lines of the saved revision
+   * The change overlaps unsaved typing and is not in the document, which at most took in what another replica had
+   * stored. `avoid` names the lines of the saved revision
    * `revisionId` that hold unsaved edits, when the overlap was found against that revision's body.
    */
   | Readonly<{ kind: 'conflict'; avoid?: LiveWriteAvoid }>
@@ -83,32 +86,29 @@ export interface CreateLiveWriterOptions {
   persistence: Pick<CollabPersistencePort, 'readPage' | 'readCanonicalRevision'>;
   authorization: Pick<CollabAuthorizationPort, 'probe'>;
   saveFlow: Pick<SaveFlow, 'saveSnapshot'>;
-  docBaseRevisions: Pick<DocBaseRevisionStore, 'get'>;
   docEpochRevisions: Pick<DocEpochStore, 'documentEpoch'>;
-  invalidatedPages: Pick<InvalidatedPagesStore, 'isInvalidating'>;
 }
 
 type ApplyLiveMergeResult =
-  | Readonly<{ kind: 'applied'; snapshot: CollabSaveSnapshot }>
+  | Readonly<{ kind: 'applied'; document: LiveDocument; bytes: Uint8Array; epoch: number }>
   | Readonly<{ kind: 'conflict'; avoidLines?: AvoidLines }>
   | Readonly<{ kind: 'too-complex'; oursEqualsBase: boolean }>;
 
 /**
- * Read the live text, merge, apply and take the snapshot to save. Synchronous on purpose: an update arriving between
+ * Read the live text, merge, apply and take the bytes to save. Synchronous on purpose: an update arriving between
  * the read and the apply would be missing from the merge and would shift every position.
  */
 export function applyLiveMerge(
   input: Readonly<{
     document: LiveDocument;
     prepared: PreparedTheirs;
-    docBase: string | null;
     epoch: number;
     actor: Readonly<{ userId: string; pageId: string }>;
     /** Who wrote, shown to the editors once the change is in. */
     notice?: CollabLiveActor;
   }>,
 ): ApplyLiveMergeResult {
-  const { document, prepared, docBase, epoch, actor, notice } = input;
+  const { document, prepared, epoch, actor, notice } = input;
   const text = document.getText(CONTENT_FIELD);
   const ours = text.toString();
   const merge = mergeWithOurs(prepared, ours);
@@ -128,9 +128,9 @@ export function applyLiveMerge(
       { source: 'local', context: actor },
     );
   }
-  const snapshot = Object.freeze({ body: text.toString(), bytes: Y.encodeStateAsUpdate(document), docBase, epoch });
+  const bytes = Y.encodeStateAsUpdate(document);
   if (notice && merge.ops.length > 0) announceLiveEdit(document, text, merge.ops, notice);
-  return { kind: 'applied', snapshot };
+  return { kind: 'applied', document, bytes, epoch };
 }
 
 /**
@@ -162,7 +162,7 @@ const notLive = (reason: LiveWriteNotLiveReason): Rejected => ({ kind: 'not-live
 const conflict: Rejected = { kind: 'conflict' };
 
 export function createLiveWriter(opts: CreateLiveWriterOptions): LiveWriter {
-  const { persistence, authorization, saveFlow, docBaseRevisions, docEpochRevisions, invalidatedPages } = opts;
+  const { persistence, authorization, saveFlow, docEpochRevisions } = opts;
 
   const liveDocument = (pageId: string): LiveDocument | null => {
     const document = opts.getDocument(pageId);
@@ -198,6 +198,7 @@ export function createLiveWriter(opts: CreateLiveWriterOptions): LiveWriter {
     const base = onSent ? normalizeBodyNewlines(sent) : body;
     const prepared = await prepareTheirs({ base, theirs });
     if (sent !== undefined && onBody && dropsAbsorbedInput({ liveWriteBase: normalizeBodyNewlines(sent), body, theirs })) return conflict;
+    const stored = await judgeStoredCheckpoint(page.yjsState, async () => revision.body);
 
     const probe = await authorization.probe(pageId, userId);
     if (probe.kind !== 'versioned' || probe.decisions.edit !== 'allow') return notLive('not-authorized');
@@ -205,10 +206,8 @@ export function createLiveWriter(opts: CreateLiveWriterOptions): LiveWriter {
     // From here to the end of `applyLiveMerge` nothing is awaited.
     const document = liveDocument(pageId);
     if (!document) return notLive('no-document');
-    if (invalidatedPages.isInvalidating(pageId)) return notLive('invalidating');
-    const docBase = docBaseRevisions.get(pageId);
-    if (docBase !== page.canonicalRevisionId) return notLive('base-mismatch');
     if (docEpochRevisions.documentEpoch(document) !== page.epoch) return notLive('epoch-mismatch');
+    if (stored.kind === 'usable' && page.yjsState) Y.applyUpdate(document, page.yjsState, CHECKPOINT_ORIGIN);
 
     // A merge too complex to do may still go the ordinary way, but only when that way discards no unsaved typing. Against
     // `liveWriteBase` it is retried on the saved body, where `dropsAbsorbedInput` refuses to lose others' input.
@@ -217,7 +216,7 @@ export function createLiveWriter(opts: CreateLiveWriterOptions): LiveWriter {
       return oursEqualsBase ? notLive('too-complex') : conflict;
     };
     if (prepared.kind === 'too-complex') return tooComplex(document.getText(CONTENT_FIELD).toString() === base);
-    const applied = applyLiveMerge({ document, prepared, docBase, epoch: page.epoch, actor: { userId, pageId }, notice: input.actor });
+    const applied = applyLiveMerge({ document, prepared, epoch: page.epoch, actor: { userId, pageId }, notice: input.actor });
     if (applied.kind === 'too-complex') return tooComplex(applied.oursEqualsBase);
     if (applied.kind === 'conflict') {
       // Lines counted in what the writer sent before would not match any revision it can read.
@@ -238,15 +237,16 @@ export function createLiveWriter(opts: CreateLiveWriterOptions): LiveWriter {
     if (merged.kind === 'retry-on-body') return conflict;
     if (merged.kind !== 'applied') return merged;
 
-    const { snapshot } = merged;
     try {
       const saved = await saveFlow.saveSnapshot({
         pageId: input.pageId,
         userId: input.userId,
-        snapshot,
+        document: merged.document,
+        bytes: merged.bytes,
+        epoch: merged.epoch,
         editVia: input.editVia,
         publishDraft: false,
-        liveWriteBase: theirs !== snapshot.body ? theirs : undefined,
+        sentBody: theirs,
       });
       return { kind: 'saved', revisionId: saved.revisionId, committed: saved.committed };
     } catch (err) {

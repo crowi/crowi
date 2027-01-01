@@ -1,5 +1,6 @@
 'use client';
 
+import * as m from '@paraglide/messages.js';
 import { notFound, usePathname, useSearchParams } from 'next/navigation';
 import { IdRedirector } from '@/components/id-redirector';
 import { PageList } from '@/components/page-list/page-list';
@@ -53,7 +54,7 @@ export default function CatchAllPage() {
       {redirectFrom && (
         <Alert className="mb-6">
           <AlertDescription>
-            Redirected from <code className="bg-muted px-2 py-0.5 rounded">{redirectFrom}</code>
+            {m['page.redirected_from']()} <code className="bg-muted px-2 py-0.5 rounded">{redirectFrom}</code>
           </AlertDescription>
         </Alert>
       )}

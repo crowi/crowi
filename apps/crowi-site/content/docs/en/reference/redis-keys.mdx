@@ -9,7 +9,7 @@ Every key and channel Crowi creates sits under the per-instance namespace `crowi
 
 | Purpose | Commands needed | Keys / channels |
 | --- | --- | --- |
-| Collaboration fan-out | `SUBSCRIBE`, `UNSUBSCRIBE`, `PUBLISH` | `crowi:<slug>:collab:<documentName>` — one channel per document |
+| Collaboration fan-out | `SUBSCRIBE`, `UNSUBSCRIBE`, `PUBLISH` | `crowi:<slug>:collab:<pageId>:<epoch>` — one channel per open page; `<epoch>` is a number that grows each time the body is replaced from outside the editor |
 | Collaboration contributors | `SADD`, `EXPIRE`, `MULTI`, `SMEMBERS`, `DEL`, `EXEC` | `crowi:<slug>:collab:contributors:<pageId>:<epoch>` |
 | Editor cap counter | `SADD`, `SCARD`, `SREM`, `EXPIRE` | `crowi:<slug>:collab:editors:<pageId>` |
 | Presence | `HSET`, `HGET`, `HGETALL`, `HDEL`, `EXPIRE`, `PUBLISH`, `SUBSCRIBE` | `crowi:<slug>:presence:viewers:<pageId>`, `crowi:<slug>:presence:editing:<pageId>`, `crowi:<slug>:presence:feed` |
