@@ -28,6 +28,7 @@ import { crowi } from 'src/test/setup';
 import * as loggerModule from 'src/util/logger';
 import { nestedAnchors, scanRegion, segmentRegex } from './anchor-resolver';
 import * as operationsModule from './authorization-operations';
+import * as creationModule from './hierarchy-creation';
 import * as transitionModule from './page-transition';
 import * as stagingModule from './revision-staging';
 import { validatePageAccessBindings } from './policy-bindings';
@@ -444,18 +445,74 @@ describe('existing user pages are brought up to "the owner always manages"', () 
     });
   };
 
+  const finishMarker = async (owner: User) => {
+    const UserActivation = crowi.model('UserActivation');
+    await UserActivation.ensurePendingMarker(owner._id);
+    await UserActivation.claimActivationLease(owner._id);
+    await UserActivation.markActivationDone(owner._id);
+  };
+
   it('withdraws its own creation when another pass created the page first', async () => {
     const alice = await user();
     await pageUnder(await rootHead(), { path: `/user/${alice.username}/notes`, creator: alice._id, revision: newId() });
-    const UserActivation = crowi.model('UserActivation');
-    await UserActivation.ensurePendingMarker(alice._id);
-    await UserActivation.claimActivationLease(alice._id);
-    await UserActivation.markActivationDone(alice._id);
+    await finishMarker(alice);
 
     overtakeNextCreation(pass);
     await pass();
     expect(await homeRowsOf(alice.username)).toBe(1);
     expect(await creationsOf(alice)).toEqual(['cancelled', 'published']);
+  });
+
+  it('withdraws its own creation when it was answered while the pass that created the page held the gate', async () => {
+    const alice = await user();
+    await pageUnder(await rootHead(), { path: `/user/${alice.username}/notes`, creator: alice._id, revision: newId() });
+    await finishMarker(alice);
+
+    const acquire = gateModel.acquirePointerOperationGate;
+    let signalHeld: () => void = () => undefined;
+    const gateHeld = new Promise<void>((resolve) => (signalHeld = resolve));
+    let releaseWinner: () => void = () => undefined;
+    const loserEnded = new Promise<void>((resolve) => (releaseWinner = resolve));
+    jest.spyOn(gateModel, 'acquirePointerOperationGate').mockImplementationOnce(async (...args) => {
+      const taken = await acquire(...args);
+      signalHeld();
+      await loserEnded;
+      return taken;
+    });
+    let winner: Promise<unknown> = Promise.resolve();
+    overtakeNextCreation(async () => {
+      winner = pass();
+      await gateHeld;
+    });
+
+    expect(await pass()).toMatchObject({ codes: { 'gate-busy': 1 }, retry: true });
+    releaseWinner();
+    await winner;
+    expect(await creationsOf(alice)).toEqual(['cancelled', 'published']);
+  });
+
+  it('withdraws on a later pass the creation it failed to withdraw, or an earlier version left behind', async () => {
+    const alice = await user();
+    await pageUnder(await rootHead(), { path: `/user/${alice.username}/notes`, creator: alice._id, revision: newId() });
+    await finishMarker(alice);
+
+    jest.spyOn(creationModule, 'cancelHierarchyCreation').mockRejectedValueOnce(new Error('db')).mockRejectedValueOnce(new Error('db'));
+    overtakeNextCreation(pass);
+    expect(await pass()).toMatchObject({ pending: 0, retry: true });
+    expect(await creationsOf(alice)).toEqual(['prepared', 'published']);
+
+    expect(await pass()).toMatchObject({ retry: false });
+    expect(await creationsOf(alice)).toEqual(['cancelled', 'published']);
+  });
+
+  it('keeps a creation that waits while no live page holds its path', async () => {
+    const alice = await user();
+    await crowi.model('UserActivation').ensurePendingMarker(alice._id);
+    overtakeNextCreation(() => pages().insertOne({ _id: newId(), path: `/user/${alice.username}`, status: 'deleted' } as never));
+    await drainUserActivation(crowi, alice._id, { followUp: false });
+
+    await pass();
+    expect(await creationsOf(alice)).toEqual(['prepared']);
   });
 
   it('withdraws the creation an activation left waiting once the page exists', async () => {

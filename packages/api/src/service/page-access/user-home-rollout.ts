@@ -18,7 +18,7 @@ import { type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope } from 's
 import { STATUS_DELETED } from 'src/models/page-visibility';
 import { acquirePageWriteSite } from 'src/models/page-write-site';
 import type { UserDocument } from 'src/models/user';
-import { drainUserActivation, ensureUserPage, type UserActivationDrainResult } from 'src/services/auth-registration';
+import { drainUserActivation, ensureUserPage, isLiveSeededHome, type UserActivationDrainResult } from 'src/services/auth-registration';
 import { createLogger } from 'src/util/logger';
 import { readRequestAuthority } from '../page-authorization-evaluator';
 import { createPagePolicyEditResumer } from './anchor-ops';
@@ -31,6 +31,7 @@ import {
   reclaimAuthorizationOperation,
 } from './authorization-operations';
 import { isFollowsDefaultHead } from './default-overlay';
+import { cancelHierarchyCreation } from './hierarchy-creation';
 import { USER_HOME_COMMAND } from './pointer-commands';
 import { reconcilePointerOperation } from './pointer-operation';
 import { type EnsureUserHomeResult, ensureUserHomeAccess, isSettledUserHomeCode, readHomeRow, resolveUserHomeOwner } from './user-home-access';
@@ -169,6 +170,35 @@ async function createUserHome(crowi: Crowi, userId: Types.ObjectId): Promise<Use
   }
 }
 
+/**
+ * Withdraw the user page creations whose path a live page already holds: they can never publish, and nothing else would
+ * look at them again. Creating the page answers before it knows that it lost when the winner holds the wiki-wide gate,
+ * and a finished activation marker keeps no id of what was left. Returns whether a failure left one for another pass.
+ */
+async function withdrawLostHomeCreations(crowi: Crowi): Promise<boolean> {
+  const Page = crowi.model('Page');
+  const prepared = (await Page.collection
+    .find(
+      { 'creationReceipt.state': 'prepared', 'creationReceipt.command': 'user-home' },
+      { projection: { 'creationReceipt.requestedPath': 1 }, readPreference: 'primary' },
+    )
+    .toArray()) as unknown as { _id: Types.ObjectId; creationReceipt: { requestedPath: string } }[];
+  let left = false;
+  for (const { _id, creationReceipt } of prepared) {
+    try {
+      const home = await Page.collection.findOne(
+        { path: creationReceipt.requestedPath },
+        { projection: { redirectTo: 1, status: 1, revision: 1, currentRevision: 1 }, readPreference: 'primary' },
+      );
+      if (home && isLiveSeededHome(home)) await cancelHierarchyCreation(crowi, { pageId: _id, requester: { kind: 'internal' } });
+    } catch (err) {
+      left = true;
+      logger().warn('a user page creation that lost its path could not be withdrawn', { pageId: objectIdHex(_id), errorName: errorNameOf(err) });
+    }
+  }
+  return left;
+}
+
 async function applyForUser(crowi: Crowi, user: UserRow): Promise<UserOutcome> {
   const path = `/user/${user.username}`;
   const home = await readHomeRow(crowi, user.username);
@@ -254,9 +284,10 @@ export async function runUserHomeRolloutPass(crowi: Crowi, options: { stopped?: 
     after = users[users.length - 1]._id;
   }
 
+  const creationsLeft = !interrupted && (await withdrawLostHomeCreations(crowi));
   // A pending operation counts too: its user can already read as done, with history and notifications still owed.
   report.openOperations = (await readOpenOperations(crowi)).length;
-  report.retry = interrupted || report.pending > 0 || searchFailed.size > 0 || report.openOperations > 0;
+  report.retry = interrupted || report.pending > 0 || searchFailed.size > 0 || report.openOperations > 0 || creationsLeft;
   // Operators read the "finished" line as completion, so a pass cut short must not log it.
   // Pages whose search update failed stay hidden until it succeeds, so that is a warning.
   logger()[searchFailed.size > 0 ? 'warn' : 'info'](interrupted ? 'user page access pass stopped' : 'user page access pass finished', {
