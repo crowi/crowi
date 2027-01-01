@@ -63,7 +63,7 @@ export class AuthorizedHocuspocus extends Hocuspocus<CollabContext> {
       if (!sameGeneration) rechecker.closeAccess(access.connectionId, 'page-lifecycle-changed');
       await rechecker.disposeAccess(access.connectionId);
       // A document this refusal loaded has no connection to unload it later.
-      if (document.getConnectionsCount() === 0) void this.unloadDocument(document);
+      if (document.getConnectionsCount() === 0) this.unloadUnawaited(document);
       throw new CollabNotAuthorizedError();
     }
     return document;
@@ -112,5 +112,24 @@ export class AuthorizedHocuspocus extends Hocuspocus<CollabContext> {
     if (document.isDestroyed || this.documents.get(document.name) === document) return;
     if (document.getConnectionsCount() > 0 || document.saveMutex.isLocked()) return;
     document.destroy();
+  }
+
+  /**
+   * Unload a document an invalidation detached, once its last connection closed and its last store ended. Upstream does
+   * neither: after a store it unloads only a registered document, and at a last close it asks whether a store is due by
+   * name, so one due for the document that replaced this one is run instead. The detached document would stay for good,
+   * with its timer and its Redis subscription.
+   */
+  public releaseDetached(document: Document): void {
+    if (this.documents.get(document.name) === document) return;
+    // After the hook that calls this: a store's lock is still held inside it.
+    setTimeout(() => this.unloadUnawaited(document), 0);
+  }
+
+  /** Nobody awaits the unload, and an unhandled rejection would end the api process. */
+  private unloadUnawaited(document: Document): void {
+    this.unloadDocument(document).catch((err: unknown) => {
+      console.warn(`[crowi:collab] unloading a document failed (${err instanceof Error ? err.name : 'unknown error'})`);
+    });
   }
 }

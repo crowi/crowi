@@ -6,7 +6,7 @@
  * the test file's own database, builds the engine with `createCollabServer` exactly as `attachCollabServer` does —
  * the api's real persistence and authorization adapters, a real `http.Server` and `ws` upgrade with the transport
  * registered before Hocuspocus sees the socket — and wraps each port method in a fault point the test can hold,
- * delay or fail. With `CROWI_RT_REDIS_URL` set it also attaches the real Redis extension, so two harnesses behave as
+ * delay or fail. With `CROWI_RT_REDIS_URL` set it also attaches the real Redis relay, so two harnesses behave as
  * two replicas.
  *
  * Protocol: one JSON line `{"ready":true,"port":N}` on stdout once listening; then requests `{id, op, args}` on stdin,
@@ -139,6 +139,9 @@ async function main(): Promise<void> {
   const realPersistence = createCollabPersistenceAdapter(crowi);
   const persistence: CollabPersistencePort = wrapPort('persistence', realPersistence);
 
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const collab = require('@crowi/collab') as typeof import('@crowi/collab');
+  const docEpochs = collab.createDocEpochStore();
   const extensions: Extension[] = [];
   const redisUrl = process.env.CROWI_RT_REDIS_URL;
   if (redisUrl) {
@@ -148,10 +151,8 @@ async function main(): Promise<void> {
       getBaseUrl: () => 'https://collab-rt-harness.example.com',
       getEnv: () => ({}) as NodeJS.ProcessEnv,
     } as unknown as Crowi;
-    const extension = buildCollabRedisExtension(fakeCrowi);
-    if (!extension) throw new Error('realtime-test-harness: the Redis extension was not built');
-    // Upstream's store lock expires after a second. Were it ever taken again, it must fail a test, not time out first.
-    (extension as unknown as { configuration: { lockTimeout: number } }).configuration.lockTimeout = 600_000;
+    const extension = buildCollabRedisExtension(fakeCrowi, (document) => docEpochs.documentEpoch(document));
+    if (!extension) throw new Error('realtime-test-harness: the Redis relay was not built');
     if (process.env.CROWI_RT_REDIS_MAX_RETRIES) {
       // ioredis gives up on queued commands after this many reconnects; its default takes about ten seconds to reach.
       const { pub, sub } = extension as unknown as Record<'pub' | 'sub', { options: { maxRetriesPerRequest: number } }>;
@@ -175,8 +176,6 @@ async function main(): Promise<void> {
   } as Extension);
 
   const draftsPublished: string[] = [];
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const collab = require('@crowi/collab') as typeof import('@crowi/collab');
   const engine = collab.createCollabServer({
     persistence,
     authorization,
@@ -187,6 +186,7 @@ async function main(): Promise<void> {
     },
     editorCapCounter: capCounter,
     extensions,
+    docEpochs,
     debounce: Number(process.env.CROWI_RT_DEBOUNCE ?? 50),
     maxDebounce: Number(process.env.CROWI_RT_MAX_DEBOUNCE ?? 200),
     recheckTickMs: Number(process.env.CROWI_RT_TICK_MS ?? 0),

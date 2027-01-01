@@ -1,172 +1,60 @@
 import Debug from 'debug';
-import type { afterLoadDocumentPayload, Extension } from '@hocuspocus/server';
 import type Crowi from 'src/crowi';
 import { parseRedisDatabaseOrThrow } from 'src/util/redis-database';
 import { resolveRedisKeyspace } from 'src/util/redis-keyspace';
+import { createRedisRelay, type RedisRelay, type RedisRelayOptions, type RelayRedisClient } from './redis-relay';
 
 const debug = Debug('crowi:collab:extension-redis');
 
 /**
- * Namespace for the Redis keys + pub/sub channels owned by
- * `@hocuspocus/extension-redis`, resolved through the shared instance
- * keyspace (feature-redis-key-prefix §1/§2 — `crowi:<instance-slug>:collab`).
- * The extension's own prefix is concatenated with sub-keys like
- * `:awareness:<docname>` / `:y-update:<docname>`, so this prefix is
- * **disjoint** from the editor cap counter's keyspace
- * (`crowi:<instance-slug>:collab:editors:<pageId>` — the `editors` segment
- * is the discriminator). Documenting the carve-up here so a future
- * operator-side prefix override doesn't accidentally collide.
- */
-function collabRedisPrefix(crowi: Crowi): string {
-  return resolveRedisKeyspace(crowi).prefix('collab');
-}
-
-/** The part of an ioredis client used here (its types are deliberately not a dependency of this module). */
-interface RedisClient {
-  publish(channel: unknown, message: unknown): Promise<number>;
-  on(event: 'error', listener: (err: unknown) => void): unknown;
-  on(event: 'ready', listener: () => void): unknown;
-}
-
-/**
- * Hocuspocus starts the extension's hooks and never awaits them, so a publish that rejects ends the api process as an
- * unhandled rejection; and one that is waited for holds back the journal append that follows it in the same hook chain
- * for as long as Redis is away. A publish therefore never fails and never makes its caller wait. ioredis queues the
- * commands in call order, so the order on the wire does not change.
- */
-function surviveOutages(client: RedisClient, onReady: () => void): void {
-  let warned = false;
-  // One line until the connection is ready again: every edit and every reconnect attempt ends up here.
-  const failed = (err: unknown): void => {
-    if (warned) return;
-    warned = true;
-    console.warn(
-      `[crowi:collab] Redis is unavailable (${err instanceof Error ? err.name : 'unknown error'}); edits are not relayed between servers until it returns`,
-    );
-  };
-  client.on('error', failed);
-  client.on('ready', () => {
-    warned = false;
-    onReady();
-  });
-  const publish = client.publish.bind(client);
-  client.publish = (channel, message) => {
-    publish(channel, message).catch(failed);
-    return Promise.resolve(0);
-  };
-}
-
-/**
- * Build the `@hocuspocus/extension-redis` instance the api injects into
- * `createCollabServer` for cross-instance pub/sub of Y.Doc updates +
- * awareness state. Returns `null` when this api process is not wired
- * to Redis (`crowi.redis === null` ⇔ `REDIS_URL` unset) — single-
- * instance dev keeps working unchanged.
+ * Build the relay of live documents between replicas (`createRedisRelay`) on its own pair of Redis connections, or
+ * `null` when this process is not wired to Redis (`crowi.redis === null`: `REDIS_URL` unset, or unreachable at boot),
+ * which leaves the engine in single-instance mode.
  *
- * Design (Phase 9):
- * - api uses node-redis v4 (`crowi.redis`); the extension expects
- *   ioredis. The two clients can't be shared, so the extension creates
- *   its own pub + sub ioredis clients via the `createClient` callback
- *   we hand it. `crowi.redisUrl` is parsed into the host/port/auth/tls
- *   shape ioredis accepts.
- * - `identifier` is `process.env.HOSTNAME ?? crowi-<pid>`. In docker /
- *   k8s `HOSTNAME` is set to the container / pod name automatically,
- *   which is the right cross-instance discriminator; bare-metal dev
- *   falls back to the pid.
- * - When `REDIS_URL` is set but `crowi.redis === null` (boot warned
- *   that Redis is unreachable), we still skip the extension —
- *   `crowi.redis` is the single source of truth for "Redis is
- *   actually usable from this process".
+ * The relay uses ioredis while `crowi.redis` is a node-redis client, so the connections cannot be shared;
+ * `crowi.redisUrl` is parsed into the options ioredis accepts. Its channels are
+ * `crowi:<instance-slug>:collab:<pageId>:<collabLifecycleVersion>`.
  */
-export function buildCollabRedisExtension(crowi: Crowi): Extension | null {
-  // `crowi.redis` is the api's node-redis client; null when REDIS_URL
-  // is unset OR when the boot-time connection failed. Either way we
-  // can't safely run the extension here — fall back to single-instance
-  // mode and let the operator notice the boot-time Redis warning.
+export function buildCollabRedisExtension(crowi: Crowi, documentEpoch: RedisRelayOptions['documentEpoch']): RedisRelay | null {
   if (crowi.redis === null) {
-    debug('skip extension-redis: crowi.redis is null (single-instance mode)');
+    debug('skip the Redis relay: crowi.redis is null (single-instance mode)');
     return null;
   }
   if (!crowi.redisUrl) {
     // Defensive: `crowi.redis` non-null without `redisUrl` should be
     // unreachable today, but guard so a future refactor that injects
-    // a client without an URL doesn't silently mint an extension with
+    // a client without an URL doesn't silently mint a relay with
     // no connection target. `debug` instead of `console.warn` because
     // this only fires on bug, not on operator misconfiguration.
-    debug('skip extension-redis: crowi.redis set but redisUrl missing (likely a refactor regression)');
+    debug('skip the Redis relay: crowi.redis set but redisUrl missing (likely a refactor regression)');
     return null;
   }
 
   // Always include `pid` so two api processes on the same host (= same
   // `HOSTNAME`, common in systemd / bare-metal multi-worker setups)
-  // don't dedupe their extension-redis broadcasts under the same
+  // don't dedupe their relayed messages under the same
   // identifier. In docker / k8s the `HOSTNAME` part is the container
   // / pod id and pid is typically `1`, but the suffix keeps the shape
   // consistent across runtimes.
   const identifier = `${process.env.HOSTNAME ?? 'crowi'}-${process.pid}`;
   const ioredisOptions = parseRedisUrlForIoredis(crowi.redisUrl);
-  const prefix = collabRedisPrefix(crowi);
+  const prefix = resolveRedisKeyspace(crowi).prefix('collab');
 
-  // Lazy `require()` so this module's TS surface doesn't pull
-  // `@hocuspocus/extension-redis` into Jest's CJS loader at test
-  // collect time (the package's transitive dep graph is fine, but
-  // keeping the require local matches the pattern used for
-  // `@crowi/collab` in `attach.ts`). `ioredis` is loaded the same way
-  // — we don't import it statically because it's a transitive dep of
-  // the extension (no @types/ioredis needed in api's package.json).
-  // eslint-disable-next-line @typescript-eslint/no-var-requires, @typescript-eslint/no-require-imports
-  const { Redis: RedisExtension } = require('@hocuspocus/extension-redis') as typeof import('@hocuspocus/extension-redis');
+  // Lazy `require()`: the api boot graph reaches this file without Redis, and no ioredis types are needed here.
   // eslint-disable-next-line @typescript-eslint/no-var-requires, @typescript-eslint/no-explicit-any, @typescript-eslint/no-require-imports
   const IORedisModule = require('ioredis') as any;
   // ioredis exports both CJS (default) and ESM (named) shapes; pick
   // whichever the loader handed us.
-  const IORedisCtor: new (opts: unknown) => unknown = IORedisModule.default ?? IORedisModule.Redis ?? IORedisModule;
+  const IORedisCtor: new (opts: unknown) => RelayRedisClient = IORedisModule.default ?? IORedisModule.Redis ?? IORedisModule;
 
-  debug('attaching extension-redis (identifier=%s, prefix=%s)', identifier, prefix);
+  // `lazyConnect`: a slow or misconfigured Redis must not hang the api's `start()`, which awaits `attachCollabServer`.
+  // `connectTimeout` turns a permanent outage into a logged error instead of a silent stall.
+  // `autoResubscribe: false`: ioredis does not handle a failure of its own resubscription, which would be an unhandled
+  // rejection when Redis goes away again. The relay subscribes again itself.
+  const createClient = () => new IORedisCtor({ ...ioredisOptions, lazyConnect: true, connectTimeout: 10_000, autoResubscribe: false });
 
-  const extension = new RedisExtension({
-    identifier,
-    prefix,
-    // The extension wants two long-lived ioredis connections (one for
-    // PUB, one for SUB). The `createClient` callback is invoked twice
-    // internally and we hand back a fresh ioredis client each time
-    // pointing at the same Redis as `crowi.redis`.
-    //
-    // `lazyConnect: true` defers the TCP `connect()` until the
-    // extension actually uses the client — without this, a slow /
-    // misconfigured Redis would hang the api's `start()` (which
-    // awaits `attachCollabServer`) indefinitely while ioredis retries
-    // the initial socket. `connectTimeout: 10000` puts a hard ceiling
-    // on individual connection attempts so a permanent outage surfaces
-    // as a logged error instead of a silent stall.
-    //
-    // Cast on return because we intentionally don't drag ioredis
-    // types into api's surface; `RedisInstance` (the extension's own
-    // type) is structurally compatible.
-    //
-    // `autoResubscribe: false`: ioredis does not handle a failure of its own resubscription, which would be an unhandled
-    // rejection when Redis goes away again. `resync` subscribes instead.
-    createClient: () => {
-      const client = new IORedisCtor({ ...ioredisOptions, lazyConnect: true, connectTimeout: 10_000, autoResubscribe: false });
-      surviveOutages(client as RedisClient, resync);
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      return client as any;
-    },
-  });
-  // Messages sent during an outage are lost, and nothing sends them again until someone types. Subscribing again and
-  // asking the other replicas for their state, as a document load does, exchanges what either side missed.
-  function resync(): void {
-    for (const document of extension.instance?.documents.values() ?? []) {
-      // A rejection means the connection dropped again; the next `ready` comes back here.
-      extension.afterLoadDocument({ documentName: document.name, document } as afterLoadDocumentPayload).catch(() => undefined);
-    }
-  }
-  // Upstream takes a per-document Redis lock here and drops the store when it cannot: nothing runs it again, and the
-  // replica holding the lock may have captured its state before this edit, or there may be no such replica (any Redis
-  // error reads as "locked"). The edit then lives only in the journal, which expires after an hour. Replicas do not
-  // need to take turns: a checkpoint merges the stored one and commits by compare-and-set (`createCompactor`).
-  extension.onStoreDocument = async () => undefined;
-  return extension;
+  debug('attaching the Redis relay (identifier=%s, prefix=%s)', identifier, prefix);
+  return createRedisRelay({ pub: createClient(), sub: createClient(), prefix, identifier, documentEpoch });
 }
 
 /**

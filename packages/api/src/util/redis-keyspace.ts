@@ -42,7 +42,7 @@ type KeyspaceCrowi = Pick<Crowi, 'getBaseUrl' | 'getEnv'>;
  * naturally at their own use: `keyspace.key('presence', 'feed')` for a
  * literal Redis key/channel name, `keyspace.prefix('collab')` when handing
  * a prefix to something that appends its OWN sub-keys afterwards (e.g.
- * `@hocuspocus/extension-redis`'s `prefix` option).
+ * the collab relay's `prefix` option).
  */
 export interface RedisKeyspace {
   /** The resolved instance slug (the `<slug>` in `crowi:<slug>:<suffix>`), exposed for logging/debugging — never for reassembling a key by hand. */

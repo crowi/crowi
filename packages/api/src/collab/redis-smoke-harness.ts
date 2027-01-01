@@ -9,12 +9,11 @@
  * wiring. Deliberately does NOT go through `createCollabServer` /
  * `@crowi/collab`'s save-flow hooks (`onLoadDocument` / `onStoreDocument` /
  * `onChange`, which need real `Page`/`Revision` Mongo documents): the Y.Doc
- * sync + awareness fan-out this smoke verifies is entirely
- * `@hocuspocus/extension-redis`'s own `onChange` / `onAwarenessUpdate` hooks
- * relaying through Redis — a bare `Hocuspocus` instance (no custom
+ * sync + awareness fan-out this smoke verifies is entirely the Redis
+ * relay's own `onChange` hook and awareness listener relaying through Redis — a bare `Hocuspocus` instance (no custom
  * `onLoadDocument`, so each side starts from an empty Y.Doc) exercises that
  * exact mechanism. Storing is not exercised here: it does not go through
- * Redis (`buildCollabRedisExtension` turns the upstream store lock off).
+ * Redis.
  *
  * Run OUTSIDE Jest's CJS process, via `tsx` (ESM-capable) — see the spec's
  * "共同編集 smoke テスト" section for why: `@hocuspocus/server`'s CJS build
@@ -101,7 +100,8 @@ async function main(): Promise<void> {
     getBaseUrl: () => 'https://collab-redis-smoke.example.com',
     getEnv: () => ({}) as NodeJS.ProcessEnv,
   } as unknown as Crowi;
-  const redisExtension = buildCollabRedisExtension(fakeCrowi);
+  // No lifecycle here: every document is of one generation.
+  const redisExtension = buildCollabRedisExtension(fakeCrowi, () => 0);
   if (!redisExtension) {
     // Unreachable in practice (redisUrl is always provided above), but fail
     // loud rather than silently running in single-instance mode — a smoke
@@ -131,8 +131,8 @@ async function main(): Promise<void> {
     // bare engine accepts every connection (Hocuspocus's own "onAuthenticate
     // only if required" default) and starts each document from an empty
     // Y.Doc. That is sufficient: the sync + awareness relay this smoke
-    // exercises is entirely the Redis extension's own `onChange` /
-    // `onAwarenessUpdate` hooks, layered onto the engine via `extensions`
+    // exercises is entirely the Redis extension's own `onChange`
+    // hook and awareness listener, layered onto the engine via `extensions`
     // below — the same mechanism `attachCollabServer` wires in production,
     // independent of the save-flow hooks `createCollabServer` also adds.
     extensions: [redisExtension],
@@ -146,10 +146,8 @@ async function main(): Promise<void> {
   httpServer.on('upgrade', (request, socket, head) => {
     wss.handleUpgrade(request, socket, head, (ws: WsWebSocket) => {
       // Same wiring as `collab/attach.ts`'s `onOpen` — real WebSocket
-      // connection handed to Hocuspocus so it registers in
-      // `document.connections` (required for the extension's
-      // `onAwarenessUpdate` connections.size gate, and the reason this
-      // smoke does NOT use `openDirectConnection()`).
+      // connection handed to Hocuspocus, so the awareness it sends is that
+      // of a person connected to this replica, as in production.
       const clientConnection = hocuspocus.handleConnection(ws as never, request as never);
       ws.on('message', (data: Buffer | ArrayBuffer) => {
         const view: Uint8Array = data instanceof ArrayBuffer ? new Uint8Array(data) : data;
@@ -181,9 +179,7 @@ async function main(): Promise<void> {
     await new Promise<void>((resolve) => httpServer.close(() => resolve()));
     // Explicit extension teardown — the same `onDestroy` hook invocation
     // `@hocuspocus/server`'s own `Server.destroy()` runs (see that class's
-    // `destroy()` in `hocuspocus-server.esm.js`), calling
-    // `buildCollabRedisExtension`'s `@hocuspocus/extension-redis` instance's
-    // `onDestroy()`, which disconnects both its `pub`/`sub` ioredis clients.
+    // `destroy()` in `hocuspocus-server.esm.js`), calling the relay's `onDestroy()`, which disconnects both its `pub`/`sub` ioredis clients.
     // Relying on process exit alone to reclaim those sockets would work in
     // practice but isn't the extension's OWN teardown path — this harness
     // constructs a bare `Hocuspocus` core (no wrapping `Server`), so nothing

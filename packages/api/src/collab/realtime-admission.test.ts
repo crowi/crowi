@@ -2,7 +2,7 @@ import net from 'node:net';
 import { Types } from 'mongoose';
 import { collectionOf, makeUser, newId } from 'src/test/authorization-fixtures';
 import { openClient, type RealtimeHarness, spawnRealtimeHarness, type TestClient, until } from 'src/test/realtime-harness-client';
-import { REDIS_SMOKE_URLS, redisSmokeReachable } from 'src/test/redis-smoke';
+import { REDIS_SMOKE_URLS, redisSmokeReachable, withRedisClient } from 'src/test/redis-smoke';
 import { crowi } from 'src/test/setup';
 import * as Y from 'yjs';
 
@@ -127,6 +127,27 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
       .find({ pageId: new Types.ObjectId(pageId) })
       .toArray();
   const page = (pageId: string) => pages().findOne({ _id: new Types.ObjectId(pageId) });
+  /** What `Page.updatePage` writes: a new Revision as the pointer, the Yjs lineage dropped, the epoch advanced. */
+  const writeExternally = async (pageId: string, body: string, opts: { advanceEpoch: boolean }) => {
+    const row = await page(pageId);
+    const revisionId = newId();
+    await revisions().insertOne({
+      _id: revisionId,
+      page: new Types.ObjectId(pageId),
+      path: row?.path,
+      body,
+      format: 'markdown',
+      author: user._id,
+      createdAt: new Date(),
+    });
+    await pages().updateOne(
+      { _id: new Types.ObjectId(pageId) },
+      opts.advanceEpoch
+        ? { $set: { revision: revisionId, currentRevision: revisionId, yjsState: null, yjsCheckpointAt: null }, $inc: { collabLifecycleVersion: 1 } }
+        : { $set: { revision: revisionId, currentRevision: revisionId } },
+    );
+  };
+
   const resetFaults = async (on: RealtimeHarness) => {
     for (const point of [
       'authorization.probe',
@@ -424,26 +445,6 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
       save(client);
       return saveResult(client, from);
     };
-    /** What `Page.updatePage` writes: a new Revision as the pointer, the Yjs lineage dropped, the epoch advanced. */
-    const writeExternally = async (pageId: string, body: string, opts: { advanceEpoch: boolean }) => {
-      const row = await page(pageId);
-      const revisionId = newId();
-      await revisions().insertOne({
-        _id: revisionId,
-        page: new Types.ObjectId(pageId),
-        path: row?.path,
-        body,
-        format: 'markdown',
-        author: user._id,
-        createdAt: new Date(),
-      });
-      await pages().updateOne(
-        { _id: new Types.ObjectId(pageId) },
-        opts.advanceEpoch
-          ? { $set: { revision: revisionId, currentRevision: revisionId, yjsState: null, yjsCheckpointAt: null }, $inc: { collabLifecycleVersion: 1 } }
-          : { $set: { revision: revisionId, currentRevision: revisionId } },
-      );
-    };
 
     it('a client that reconnects inside the invalidation drain saves normally once it ends; saves that race a write still CONFLICT', async () => {
       const pageId = await seedPage('before');
@@ -615,13 +616,13 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
       });
 
       it('an update relayed over Redis is journalled on the receiving replica under its own document epoch, like a local one', async () => {
-        const pageId = await seedPage('');
+        const pageId = await seedPage('body');
         const onA = await connect(a, pageId);
         const onB = await connect(b, pageId);
         await Promise.all([onA.synced(), onB.synced()]);
         await b.call('fault', { point: 'persistence.appendJournal', hold: true, reset: true });
         onA.text.insert(0, 'from A');
-        await until(() => onB.text.toString() === 'from A', 10000, 'relayed to B');
+        await until(() => onB.text.toString() === 'from Abody', 10000, 'relayed to B');
         await until(async () => (await b.call<number>('entered', { point: 'persistence.appendJournal' })) > 0, 5000, 'B append held');
         await until(async () => (await rows(pageId)).length === 1, 5000, 'A journalled');
         // The shared epoch moves while B's append of the relayed update is in flight.
@@ -744,19 +745,19 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
       });
 
       it('an edit made and closed on B while A is storing reaches the checkpoint, so it outlives the journal', async () => {
-        const pageId = await seedPage('');
+        const pageId = await seedPage('body');
         const onA = await connect(a, pageId);
         const onB = await connect(b, pageId);
         await Promise.all([onA.synced(), onB.synced()]);
         onA.text.insert(0, 'hello');
-        await until(() => onB.text.toString() === 'hello', 10000, 'relayed to B');
+        await until(() => onB.text.toString() === 'hellobody', 10000, 'relayed to B');
         // A's store has written its checkpoint and not returned yet, so what it captured cannot include B's edit.
         await a.call('fault', { point: 'persistence.commitCheckpoint:after', hold: true, reset: true });
         await a.call('flushStores');
         await until(async () => (await a.call<number>('entered', { point: 'persistence.commitCheckpoint:after' })) === 1, 5000, 'A store held');
         await b.call('fault', { point: 'persistence.commitCheckpoint', reset: true });
         onB.text.insert(5, ' from B');
-        await until(async () => (await serverText(b, pageId)) === 'hello from B', 5000, 'edit on B');
+        await until(async () => (await serverText(b, pageId)) === 'hello from Bbody', 5000, 'edit on B');
         onB.destroy();
         await until(async () => (await b.call<number>('entered', { point: 'persistence.commitCheckpoint' })) === 1, 5000, 'B stored while A is still storing');
         const isLoaded = async (on: RealtimeHarness) => (await on.call<{ loaded: boolean }>('document', { pageId })).loaded;
@@ -768,25 +769,158 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
         await journal().deleteMany({ pageId: new Types.ObjectId(pageId) });
         const reopened = await connect(a, pageId);
         await reopened.synced();
-        expect(reopened.text.toString()).toBe('hello from B');
+        expect(reopened.text.toString()).toBe('hello from Bbody');
+      }, 60000);
+    });
+
+    /** The names of the people whose cursor `client` shows, its own included. */
+    const people = (client: TestClient) =>
+      [...(client.provider.awareness?.getStates().values() ?? [])]
+        .map((state) => state.name as string | undefined)
+        .filter(Boolean)
+        .sort();
+
+    it('a cursor crosses Redis once, and is gone everywhere as soon as its connection drops', async () => {
+      const pageId = await seedPage('body');
+      const [onA, onB] = await Promise.all([connect(a, pageId), connect(b, pageId)]);
+      await Promise.all([onA.synced(), onB.synced()]);
+      onB.provider.setAwarenessField('name', 'B');
+      await until(() => people(onA).join() === 'B', 5000, 'B seen on A');
+
+      await withRedisClient(redisUrl, async (monitor) => {
+        const names: string[] = [];
+        await monitor.pSubscribe(`*:collab:${pageId}:*`, (message) => {
+          // Only an awareness message carries the state itself.
+          if (message.includes('"name":"A"')) names.push(message);
+        });
+        onA.provider.setAwarenessField('name', 'A');
+        await until(() => people(onB).join() === 'A,B', 5000, 'A seen on B');
+        onB.text.insert(0, '!');
+        await until(() => onA.text.toString() === '!body', 5000, 'whatever B sent back has arrived');
+        expect(names).toHaveLength(1);
+      });
+
+      // The network goes away under A's only connection: the client says nothing, and its replica has no reader left.
+      (onA.socket.webSocket as unknown as { terminate(): void }).terminate();
+      await until(() => people(onB).join() === 'B', 3000, 'A gone from B');
+    });
+
+    describe('an external write while both replicas have the page open', () => {
+      /** Resolves once whatever `a` and `b` had sent each other before the call has been received, answers included. */
+      const settle = async (pair: { onA: TestClient; onB: TestClient }, mark: string) => {
+        pair.onA.text.insert(0, `a${mark}`);
+        await until(() => pair.onB.text.toString().includes(`a${mark}`), 10000, 'marker from A');
+        pair.onB.text.insert(0, `b${mark}`);
+        await until(() => pair.onA.text.toString().includes(`b${mark}`), 10000, 'marker from B');
+      };
+      const openOnBoth = async (body: string) => {
+        const pageId = await seedPage(body);
+        const [onA, onB] = await Promise.all([connect(a, pageId), connect(b, pageId)]);
+        await Promise.all([onA.synced(), onB.synced()]);
+        return { pageId, onA, onB };
+      };
+      const journalText = async (pageId: string, epoch: number) => {
+        const doc = new Y.Doc();
+        for (const row of await rows(pageId)) {
+          if (row.collabLifecycleVersion === epoch) Y.applyUpdate(doc, new Uint8Array((row.payload as { buffer: Buffer }).buffer));
+        }
+        return JSON.stringify(doc.store.clients.size ? [...doc.store.clients.values()].flat().map((struct) => (struct as Y.Item).content) : []);
+      };
+      const channelsOf = (pageId: string) => withRedisClient(redisUrl, (client) => client.pubSubChannels(`*:collab:${pageId}*`));
+
+      it('the document of the old body on B never mixes with the new one on A, in either direction, and B ends up on the new body', async () => {
+        const marker = await openOnBoth('');
+        const { pageId, onA, onB } = await openOnBoth('OLD body');
+        onB.text.insert(0, 'typed on B ');
+        await until(() => onA.text.toString() === 'typed on B OLD body', 10000, 'same generation relayed');
+        const idle = await connect(b, pageId, { readonly: true });
+        await idle.synced();
+
+        await writeExternally(pageId, 'new body', { advanceEpoch: true });
+        await a.call('invalidate', { pageIds: [pageId], reason: 'page-body-replaced' });
+        // The reload notice still reaches the readers on the other replica: it belongs to the old document.
+        for (const client of [onA, onB]) {
+          await until(() => client.stateless.some((payload) => payload.includes('crowi:force-reload')), 5000, 'force-reload');
+        }
+        const fresh = await connect(a, pageId);
+        await fresh.synced();
+        fresh.text.insert(0, 'fresh ');
+        await settle(marker, '1');
+        expect(await serverText(a, pageId)).toBe('fresh new body');
+        expect(await serverText(b, pageId)).toBe('typed on B OLD body');
+
+        // B's reader goes on typing into the old document: the connection is closed and the text goes nowhere.
+        onB.text.insert(0, 'LATE ');
+        await until(() => onB.closes.length > 0, 10000, 'stale editor closed');
+        expect(onB.closes).toEqual([4409]);
+        // A reader who types nothing is closed by the periodic re-check.
+        expect(idle.closes).toEqual([]);
+        await b.call('recheck', { target: { pageId } });
+        await until(() => idle.closes.length > 0, 5000, 'stale reader closed');
+        expect(idle.closes).toEqual([4409]);
+        await settle(marker, '2');
+        expect(fresh.text.toString()).toBe('fresh new body');
+        await a.call('flushStores');
+        await until(async () => decodeCheckpoint(await page(pageId)) === 'fresh new body', 5000, 'checkpoint of the new body');
+        expect(await journalText(pageId, 1)).not.toMatch(/OLD|typed|LATE/);
+
+        await until(async () => !(await b.call<{ loaded: boolean }>('document', { pageId })).loaded, 10000, 'old document unloaded on B');
+        const back = await connect(b, pageId);
+        await back.synced();
+        await until(() => back.text.toString() === 'fresh new body', 10000, 'B on the new body');
+        back.text.insert(0, 'again ');
+        await until(() => fresh.text.toString() === 'again fresh new body', 10000, 'new generation relayed');
+      }, 60000);
+
+      it('several writes in a row leave both replicas relaying the last body only, subscribed to nothing else', async () => {
+        const { pageId } = await openOnBoth('body 0');
+        for (const n of [1, 2, 3]) {
+          await writeExternally(pageId, `body ${n}`, { advanceEpoch: true });
+          await Promise.all([a, b].map((on) => on.call('invalidate', { pageIds: [pageId], reason: 'page-body-replaced' })));
+          const reopened = await Promise.all([connect(a, pageId), connect(b, pageId)]);
+          await Promise.all(reopened.map((client) => client.synced()));
+          // Each leaves an edit whose store is still due when the next write detaches its document.
+          reopened.forEach((client, i) => client.text.insert(0, `${i}`));
+        }
+        for (const on of [a, b]) {
+          await until(
+            async () =>
+              (await on.call<Array<{ registered: boolean; destroyed: boolean }>>('documentInstances', { pageId })).every(
+                (one) => one.registered || one.destroyed,
+              ),
+            10000,
+            'older documents destroyed',
+          );
+        }
+        await until(async () => (await channelsOf(pageId)).length === 1, 5000, 'one channel left');
+        const [lastA, lastB] = clients.slice(-2);
+        lastA.text.insert(0, 'x');
+        lastB.text.insert(0, 'y');
+        await until(
+          () => lastA.text.toString() === lastB.text.toString() && /^[xy01]{4}body 3$/.test(lastA.text.toString()),
+          10000,
+          'the last generation relays both ways',
+        );
+        for (const client of clients) client.destroy();
+        await until(async () => (await channelsOf(pageId)).length === 0, 10000, 'unsubscribed after the last close');
       }, 60000);
     });
 
     it('an edit neither replica could journal is in the checkpoint once everyone closed', async () => {
-      const pageId = await seedPage('');
+      const pageId = await seedPage('body');
       const onA = await connect(a, pageId);
       const onB = await connect(b, pageId);
       await Promise.all([onA.synced(), onB.synced()]);
       for (const replica of [a, b]) await replica.call('fault', { point: 'persistence.appendJournal', fail: 1000, reset: true });
       onA.text.insert(0, 'not journalled');
-      await until(() => onB.text.toString() === 'not journalled', 10000, 'relayed to B');
+      await until(() => onB.text.toString() === 'not journalledbody', 10000, 'relayed to B');
       for (const replica of [a, b]) {
         await until(async () => (await replica.call<number>('entered', { point: 'persistence.appendJournal' })) === 1, 5000, 'append refused');
       }
       // B has no store due for an edit that came over Redis. A, where it was typed, has one.
       onB.destroy();
       onA.destroy();
-      await until(async () => decodeCheckpoint(await page(pageId)) === 'not journalled', 10000, 'checkpointed at the last close');
+      await until(async () => decodeCheckpoint(await page(pageId)) === 'not journalledbody', 10000, 'checkpointed at the last close');
       expect(await rows(pageId)).toHaveLength(0);
       // Both processes still answer.
       await Promise.all([serverText(a, pageId), serverText(b, pageId)]);
@@ -796,29 +930,43 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
       const relay = await startRedisRelay(redisUrl);
       const cut = await spawnRealtimeHarness({ label: 'replica-cut', redisUrl: relay.url, redisMaxRetries: 1, debounce: 600_000, maxDebounce: 600_000 });
       try {
-        const pageId = await seedPage('');
+        const pageId = await seedPage('body');
         const onCut = await connect(cut, pageId);
         const onB = await connect(b, pageId);
         await Promise.all([onCut.synced(), onB.synced()]);
         onCut.text.insert(0, 'hello');
-        await until(() => onB.text.toString() === 'hello', 10000, 'relayed to B');
+        await until(() => onB.text.toString() === 'hellobody', 10000, 'relayed to B');
         await until(async () => (await rows(pageId)).length === 2, 5000, 'journalled on both');
+
+        // This is the one test with a third replica: each hears directly from the one a person is connected to.
+        const shared = await seedPage('body');
+        const readers = await Promise.all([a, b, cut].map((on) => connect(on, shared)));
+        await Promise.all(readers.map((client) => client.synced()));
+        readers[0].provider.setAwarenessField('name', 'A');
+        readers[2].provider.setAwarenessField('name', 'C');
+        for (const client of readers) await until(() => people(client).join() === 'A,C', 5000, 'seen on all three');
+        readers[0].destroy();
+        for (const client of readers.slice(1)) await until(() => people(client).join() === 'C', 3000, 'gone from the other two');
 
         relay.cut();
         onCut.text.insert(5, ' offline');
         await until(async () => (await rows(pageId)).length === 3, 5000, 'journalled without Redis');
-        // Opening another page cannot subscribe: that one connection is refused, nothing else.
-        const late = await connect(cut, await seedPage(''));
-        await until(() => late.denied.length > 0, 10000, 'refused without a subscription');
+        // Another page opens as well: its body does not come from Redis.
+        const latePage = await seedPage('late');
+        const late = await connect(cut, latePage);
+        await until(() => late.text.toString() === 'late', 5000, 'opened without Redis');
+        late.text.insert(4, ' edit');
         // Every command queued on either client has been given up at least once by now.
         await until(() => relay.refused() >= 8, 10000, 'retries exhausted');
-        expect(await serverText(cut, pageId)).toBe('hello offline');
+        expect(await serverText(cut, pageId)).toBe('hello offlinebody');
         onB.text.insert(0, 'B ');
-        await until(async () => (await serverText(b, pageId)) === 'B hello', 5000, 'edit on B');
+        await until(async () => (await serverText(b, pageId)) === 'B hellobody', 5000, 'edit on B');
 
         // Nobody types again: what was lost in the outage has to be exchanged by the reconnect itself.
         relay.restore();
-        await until(() => onB.text.toString() === 'B hello offline' && onCut.text.toString() === 'B hello offline', 10000, 'converged');
+        await until(() => onB.text.toString() === 'B hello offlinebody' && onCut.text.toString() === 'B hello offlinebody', 10000, 'converged');
+        const lateOnB = await connect(b, latePage);
+        await until(() => lateOnB.text.toString() === 'late edit', 10000, 'the page opened in the outage is relayed');
       } finally {
         for (const client of clients.splice(0)) client.destroy();
         await cut.stop();

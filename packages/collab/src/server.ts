@@ -5,7 +5,7 @@ import { AuthorizedHocuspocus } from './authorized-hocuspocus';
 import { createCompactor } from './compaction';
 import { type ContributorsTracker, createContributorsTracker } from './contributors';
 import { createDocBaseRevisionStore } from './doc-base-revision';
-import { createDocEpochStore } from './doc-epoch';
+import { createDocEpochStore, type DocEpochStore } from './doc-epoch';
 import { createBeforeSync } from './hooks/before-sync';
 import { createOnAuthenticate, createOnTokenSync, type OnAuthenticateDeps } from './hooks/on-authenticate';
 import { createOnChange } from './hooks/on-change';
@@ -49,8 +49,10 @@ export interface CreateCollabServerOptions {
   /** Pre-built save flow (tests). */
   saveFlow?: SaveFlow;
   editorCapCounter?: EditorCapCounter;
-  /** Host-injected Hocuspocus extensions (the Redis extension when `crowi.redis` is configured). */
+  /** Host-injected Hocuspocus extensions (the Redis relay when `crowi.redis` is configured). */
   extensions?: Array<Extension>;
+  /** Share the store with an injected extension that has to tell a document's generation. */
+  docEpochs?: DocEpochStore;
   presence?: PresenceHooks;
   invalidateGraceMs?: number;
   invalidateSchedule?: (fn: () => void, ms: number) => void;
@@ -112,7 +114,7 @@ export function createCollabServer(opts: CreateCollabServerOptions): CollabEngin
   const contributorsTracker = opts.contributorsTracker ?? createContributorsTracker();
   const editorCapCounter = opts.editorCapCounter ?? noopEditorCapCounter;
   const docBaseRevisions = createDocBaseRevisionStore();
-  const docEpochRevisions = createDocEpochStore();
+  const docEpochRevisions = opts.docEpochs ?? createDocEpochStore();
   const invalidatedPages = createInvalidatedPagesStore();
   const presence = opts.presence ?? noopPresenceHooks;
 
@@ -147,7 +149,7 @@ export function createCollabServer(opts: CreateCollabServerOptions): CollabEngin
   const onChange = createOnChange({ persistence, compactor, docEpochs: docEpochRevisions, contributorsTracker });
   const onStateless = createOnStateless({ saveFlow, rechecker });
 
-  const hocuspocus = new AuthorizedHocuspocus(
+  const hocuspocus: AuthorizedHocuspocus = new AuthorizedHocuspocus(
     {
       name: 'crowi-collab',
       debounce: debounce ?? 2000,
@@ -190,11 +192,15 @@ export function createCollabServer(opts: CreateCollabServerOptions): CollabEngin
       async onStoreDocument(payload) {
         await onStoreDocument(payload);
       },
+      async afterStoreDocument({ document }) {
+        hocuspocus.releaseDetached(document);
+      },
       async onStateless(payload) {
         await onStateless(payload);
       },
       async onDisconnect(payload) {
         await onDisconnect(payload);
+        hocuspocus.releaseDetached(payload.document);
       },
     },
     { authorization, rechecker, docEpochs: docEpochRevisions },
