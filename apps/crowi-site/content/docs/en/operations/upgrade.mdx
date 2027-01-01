@@ -163,7 +163,7 @@ Release them only during a maintenance stop:
 
 1. Stop every api replica and automatic restarts.
 2. On the search engine, confirm that no request is still in flight. If you cannot, build a new index, switch to it, and confirm that no earlier request can reach the new index.
-3. Inspect the held work:
+3. Inspect the held work. Within 5 minutes of the server being killed it may list nothing; run step 4 even then.
 
    ```bash
    crowi-admin rebuild search-work
