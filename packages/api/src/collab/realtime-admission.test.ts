@@ -1,3 +1,4 @@
+import net from 'node:net';
 import { Types } from 'mongoose';
 import { collectionOf, makeUser, newId } from 'src/test/authorization-fixtures';
 import { openClient, type RealtimeHarness, spawnRealtimeHarness, type TestClient, until } from 'src/test/realtime-harness-client';
@@ -38,6 +39,52 @@ const syncFrame = (documentName: string, syncType: 0 | 1 | 2, payload: Uint8Arra
   const name = new TextEncoder().encode(documentName);
   const MESSAGE_TYPE_SYNC = 0;
   return new Uint8Array([...varUint(name.length), ...name, MESSAGE_TYPE_SYNC, syncType, ...varUint(payload.length), ...payload]);
+};
+
+/** A TCP relay in front of the test Redis, so a test can take Redis away from one engine and give it back. */
+const startRedisRelay = async (target: string) => {
+  const { hostname, port } = new URL(target);
+  const sockets = new Set<net.Socket>();
+  let down = false;
+  let refused = 0;
+  const server = net.createServer((inbound) => {
+    inbound.on('error', () => undefined);
+    if (down) {
+      refused += 1;
+      inbound.destroy();
+      return;
+    }
+    const outbound = net.connect(Number(port), hostname);
+    outbound.on('error', () => undefined);
+    for (const socket of [inbound, outbound]) {
+      sockets.add(socket);
+      socket.on('close', () => {
+        sockets.delete(socket);
+        inbound.destroy();
+        outbound.destroy();
+      });
+    }
+    inbound.pipe(outbound).pipe(inbound);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const drop = () => {
+    for (const socket of sockets) socket.destroy();
+  };
+  return {
+    url: `redis://127.0.0.1:${(server.address() as net.AddressInfo).port}`,
+    refused: () => refused,
+    cut() {
+      down = true;
+      drop();
+    },
+    restore() {
+      down = false;
+    },
+    async close() {
+      drop();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
 };
 
 describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)', () => {
@@ -86,6 +133,7 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
       'authorization.readCollabAdmissionFacts',
       'persistence.appendJournal',
       'persistence.commitCheckpoint',
+      'persistence.commitCheckpoint:after',
       'persistence.beginCheckpoint',
       'persistence.prepareRevision',
       'persistence.commitPointer',
@@ -450,6 +498,75 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
     }, 30000);
   });
 
+  it('an edit that only the journal kept is checkpointed by opening the page, without further input', async () => {
+    const pageId = await seedPage('body');
+    const typing = await connect(harness, pageId);
+    await typing.synced();
+    await harness.call('fault', { point: 'persistence.commitCheckpoint', hold: true, reset: true });
+    typing.text.insert(4, ' typed');
+    await until(async () => (await rows(pageId)).length === 1, 5000, 'journalled');
+    const [row] = await rows(pageId);
+    await harness.call('fault', { point: 'persistence.commitCheckpoint', hold: false });
+    typing.destroy();
+    await until(async () => !(await harness.call<{ loaded: boolean }>('document', { pageId })).loaded, 10000, 'unloaded');
+    // What a killed process leaves: the row, and no checkpoint.
+    await pages().updateOne({ _id: new Types.ObjectId(pageId) }, { $set: { yjsState: null, yjsCheckpointAt: null } });
+    await journal().deleteMany({ pageId: new Types.ObjectId(pageId) });
+    await journal().insertOne(row);
+    const reading = await connect(harness, pageId);
+    await reading.synced();
+    expect(reading.text.toString()).toBe('body typed');
+    await until(async () => decodeCheckpoint(await page(pageId)) === 'body typed', 5000, 'checkpointed by the load');
+  });
+
+  it('an edit the journal refused is checkpointed without any further input, even when the first checkpoint fails too', async () => {
+    const pageId = await seedPage('');
+    const client = await connect(harness, pageId);
+    await client.synced();
+    await harness.call('fault', { point: 'persistence.appendJournal', fail: 1000 });
+    await harness.call('fault', { point: 'persistence.commitCheckpoint', fail: 1 });
+    client.text.insert(0, 'not journalled');
+    await until(async () => decodeCheckpoint(await page(pageId)) === 'not journalled', 5000, 'checkpointed by the retry');
+    expect(await rows(pageId)).toHaveLength(0);
+    expect(client.closes).toEqual([]);
+  });
+
+  describe('engine shutdown', () => {
+    it('returns only once a running store and the one queued behind it are in the checkpoint, and gives up on a store that never ends', async () => {
+      const quiet = { debounce: 600_000, maxDebounce: 600_000 };
+      const [slow, stuck] = await Promise.all([
+        spawnRealtimeHarness({ label: 'shutdown-slow', ...quiet }),
+        spawnRealtimeHarness({ label: 'shutdown-stuck', ...quiet, persistLimitMs: 300 }),
+      ]);
+      try {
+        const startStore = async (on: RealtimeHarness, fault: Record<string, unknown>) => {
+          const pageId = await seedPage('');
+          const client = await connect(on, pageId);
+          await client.synced();
+          await on.call('fault', { point: 'persistence.commitCheckpoint', reset: true, ...fault });
+          client.text.insert(0, 'one');
+          await until(async () => (await serverText(on, pageId)) === 'one', 5000, 'first edit');
+          await on.call('flushStores');
+          await until(async () => (await on.call<number>('entered', { point: 'persistence.commitCheckpoint' })) === 1, 5000, 'store running');
+          return { pageId, client };
+        };
+
+        const { pageId, client } = await startStore(slow, { delayMs: 200 });
+        client.text.insert(3, ' two');
+        await until(async () => (await serverText(slow, pageId)) === 'one two', 5000, 'edit during the store');
+        await slow.call('engineShutdown');
+        expect(decodeCheckpoint(await page(pageId))).toBe('one two');
+
+        const held = await startStore(stuck, { hold: true });
+        await stuck.call('engineShutdown');
+        expect(decodeCheckpoint(await page(held.pageId))).toBe('');
+      } finally {
+        for (const client of clients.splice(0)) client.destroy();
+        await Promise.all([slow.stop(), stuck.stop()]);
+      }
+    }, 60000);
+  });
+
   describe('two replicas over a real Redis', () => {
     const redisUrl = REDIS_SMOKE_URLS.config;
     let a: RealtimeHarness;
@@ -562,23 +679,21 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
           onB.text.insert(0, '>');
           await until(async () => (await serverText(b, pageId))?.startsWith('>') === true, 5000, 'edit on B');
           if (bFirst) {
-            // A store holds the extension's per-document Redis lock for its whole run, so B's begun-but-unfinished
-            // checkpoint is taken on the retry job, which runs outside that lock: B's store fails once, the job begins,
-            // and is held before its write while A's checkpoint lands.
-            await b.call('fault', { point: 'persistence.commitCheckpoint', fail: 1, reset: true });
+            // B's checkpoint has begun from the stored bytes and is held before its write while A's checkpoint lands.
+            await b.call('fault', { point: 'persistence.commitCheckpoint', hold: true, reset: true });
             await b.call('flushStores');
-            await until(async () => (await b.call<number>('entered', { point: 'persistence.commitCheckpoint' })) === 1, 5000, 'B store failed');
-            await b.call('fault', { point: 'persistence.commitCheckpoint', hold: true });
-            await until(async () => (await b.call<number>('entered', { point: 'persistence.commitCheckpoint' })) === 2, 5000, 'B retry begun and held');
-          } else {
-            await b.call('flushStores');
+            await until(async () => (await b.call<number>('entered', { point: 'persistence.commitCheckpoint' })) === 1, 5000, 'B begun and held');
           }
           await a.call('flushStores');
           await until(async () => decodeCheckpoint(await page(pageId)).includes('hello'), 5000, 'A checkpointed');
-          if (bFirst) {
+          if (!bFirst) {
+            await b.call('fault', { point: 'persistence.commitCheckpoint', reset: true });
+            await b.call('flushStores');
+            await until(async () => (await b.call<number>('entered', { point: 'persistence.commitCheckpoint' })) === 1, 5000, 'B stored after A');
+          } else {
             await b.call('fault', { point: 'persistence.commitCheckpoint', hold: false });
             // B's write was pinned to the bytes it began from, which A has since replaced: it misses and begins again.
-            await until(async () => (await b.call<number>('entered', { point: 'persistence.commitCheckpoint' })) >= 3, 10000, 'B missed and re-began');
+            await until(async () => (await b.call<number>('entered', { point: 'persistence.commitCheckpoint' })) >= 2, 10000, 'B missed and re-began');
           }
           await new Promise((resolve) => setTimeout(resolve, 500));
           onB.text.insert(onB.text.length, '!');
@@ -613,21 +728,56 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
         await b.call('flushStores');
         await until(async () => decodeCheckpoint(await page(pageId)) === '>hello', 10000, 'B store-only checkpoint keeps A’s insertion and deletion');
       }, 60000);
+
+      it('a page nobody edited yet shows its body once on both replicas, and an edit on each reaches the other', async () => {
+        const pageId = await seedPage('body');
+        const [onA, onB] = await Promise.all([connect(a, pageId), connect(b, pageId)]);
+        await Promise.all([onA.synced(), onB.synced()]);
+        onA.text.insert(0, 'A ');
+        onB.text.insert(onB.text.length, ' B');
+        await until(
+          () => onA.text.toString() === onB.text.toString() && onA.text.toString().includes('A ') && onA.text.toString().includes(' B'),
+          10000,
+          'exchanged',
+        );
+        expect(onA.text.toString()).toBe('A body B');
+      });
+
+      it('an edit made and closed on B while A is storing reaches the checkpoint, so it outlives the journal', async () => {
+        const pageId = await seedPage('');
+        const onA = await connect(a, pageId);
+        const onB = await connect(b, pageId);
+        await Promise.all([onA.synced(), onB.synced()]);
+        onA.text.insert(0, 'hello');
+        await until(() => onB.text.toString() === 'hello', 10000, 'relayed to B');
+        // A's store has written its checkpoint and not returned yet, so what it captured cannot include B's edit.
+        await a.call('fault', { point: 'persistence.commitCheckpoint:after', hold: true, reset: true });
+        await a.call('flushStores');
+        await until(async () => (await a.call<number>('entered', { point: 'persistence.commitCheckpoint:after' })) === 1, 5000, 'A store held');
+        await b.call('fault', { point: 'persistence.commitCheckpoint', reset: true });
+        onB.text.insert(5, ' from B');
+        await until(async () => (await serverText(b, pageId)) === 'hello from B', 5000, 'edit on B');
+        onB.destroy();
+        await until(async () => (await b.call<number>('entered', { point: 'persistence.commitCheckpoint' })) === 1, 5000, 'B stored while A is still storing');
+        const isLoaded = async (on: RealtimeHarness) => (await on.call<{ loaded: boolean }>('document', { pageId })).loaded;
+        await until(async () => !(await isLoaded(b)), 10000, 'B unloaded');
+        await a.call('fault', { point: 'persistence.commitCheckpoint:after', hold: false });
+        onA.destroy();
+        await until(async () => !(await isLoaded(a)), 10000, 'A unloaded');
+        // The journal's one-hour TTL.
+        await journal().deleteMany({ pageId: new Types.ObjectId(pageId) });
+        const reopened = await connect(a, pageId);
+        await reopened.synced();
+        expect(reopened.text.toString()).toBe('hello from B');
+      }, 60000);
     });
 
     describe('notices of a write and a read from outside the editor', () => {
       it('a write reaches the editor on the other replica once; a read reaches nobody there', async () => {
-        // Each replica would seed a document from the revision body on its own, so the text is saved through A first
-        // and B loads A's saved state.
-        const pageId = await seedPage('');
-        const onA = await connect(a, pageId);
-        await onA.synced();
-        onA.text.insert(0, 'alpha\n\nbeta\n');
-        onA.provider.sendStateless(JSON.stringify({ kind: 'crowi:save' }));
-        await until(() => onA.stateless.some((payload) => payload.includes('crowi:save-ok')), 10000, 'saved on A');
-        const onB = await connect(b, pageId);
-        await onB.synced();
-        await until(() => onB.text.toString() === 'alpha\n\nbeta\n', 10000, 'B loaded the saved state');
+        // Nobody edited the page yet, so each replica seeds its document from the revision body.
+        const pageId = await seedPage('alpha\n\nbeta\n');
+        const [onA, onB] = await Promise.all([connect(a, pageId), connect(b, pageId)]);
+        await Promise.all([onA.synced(), onB.synced()]);
         const actor = { user: { id: user._id.toHexString(), username: 'reader', name: 'Reader', image: null }, toolName: 'Claude Code', via: 'pat' };
         const edits = (client: TestClient) => client.stateless.filter((payload) => payload.includes('crowi:live-edit'));
         const write = (body: string) =>
@@ -645,5 +795,59 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
         expect(onB.stateless.some((payload) => payload.includes('crowi:live-read'))).toBe(false);
       }, 60000);
     });
+
+    it('an edit neither replica could journal is in the checkpoint once everyone closed', async () => {
+      const pageId = await seedPage('');
+      const onA = await connect(a, pageId);
+      const onB = await connect(b, pageId);
+      await Promise.all([onA.synced(), onB.synced()]);
+      for (const replica of [a, b]) await replica.call('fault', { point: 'persistence.appendJournal', fail: 1000, reset: true });
+      onA.text.insert(0, 'not journalled');
+      await until(() => onB.text.toString() === 'not journalled', 10000, 'relayed to B');
+      for (const replica of [a, b]) {
+        await until(async () => (await replica.call<number>('entered', { point: 'persistence.appendJournal' })) === 1, 5000, 'append refused');
+      }
+      // B has no store due for an edit that came over Redis. A, where it was typed, has one.
+      onB.destroy();
+      onA.destroy();
+      await until(async () => decodeCheckpoint(await page(pageId)) === 'not journalled', 10000, 'checkpointed at the last close');
+      expect(await rows(pageId)).toHaveLength(0);
+      // Both processes still answer.
+      await Promise.all([serverText(a, pageId), serverText(b, pageId)]);
+    });
+
+    it('edits made while Redis is down are journalled at once, the process survives, and the replicas converge when Redis returns', async () => {
+      const relay = await startRedisRelay(redisUrl);
+      const cut = await spawnRealtimeHarness({ label: 'replica-cut', redisUrl: relay.url, redisMaxRetries: 1, debounce: 600_000, maxDebounce: 600_000 });
+      try {
+        const pageId = await seedPage('');
+        const onCut = await connect(cut, pageId);
+        const onB = await connect(b, pageId);
+        await Promise.all([onCut.synced(), onB.synced()]);
+        onCut.text.insert(0, 'hello');
+        await until(() => onB.text.toString() === 'hello', 10000, 'relayed to B');
+        await until(async () => (await rows(pageId)).length === 2, 5000, 'journalled on both');
+
+        relay.cut();
+        onCut.text.insert(5, ' offline');
+        await until(async () => (await rows(pageId)).length === 3, 5000, 'journalled without Redis');
+        // Opening another page cannot subscribe: that one connection is refused, nothing else.
+        const late = await connect(cut, await seedPage(''));
+        await until(() => late.denied.length > 0, 10000, 'refused without a subscription');
+        // Every command queued on either client has been given up at least once by now.
+        await until(() => relay.refused() >= 8, 10000, 'retries exhausted');
+        expect(await serverText(cut, pageId)).toBe('hello offline');
+        onB.text.insert(0, 'B ');
+        await until(async () => (await serverText(b, pageId)) === 'B hello', 5000, 'edit on B');
+
+        // Nobody types again: what was lost in the outage has to be exchanged by the reconnect itself.
+        relay.restore();
+        await until(() => onB.text.toString() === 'B hello offline' && onCut.text.toString() === 'B hello offline', 10000, 'converged');
+      } finally {
+        for (const client of clients.splice(0)) client.destroy();
+        await cut.stop();
+        await relay.close();
+      }
+    }, 60000);
   });
 });

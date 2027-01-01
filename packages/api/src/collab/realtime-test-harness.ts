@@ -159,6 +159,13 @@ async function main(): Promise<void> {
     } as unknown as Crowi;
     const extension = buildCollabRedisExtension(fakeCrowi);
     if (!extension) throw new Error('realtime-test-harness: the Redis extension was not built');
+    // Upstream's store lock expires after a second. Were it ever taken again, it must fail a test, not time out first.
+    (extension as unknown as { configuration: { lockTimeout: number } }).configuration.lockTimeout = 600_000;
+    if (process.env.CROWI_RT_REDIS_MAX_RETRIES) {
+      // ioredis gives up on queued commands after this many reconnects; its default takes about ten seconds to reach.
+      const { pub, sub } = extension as unknown as Record<'pub' | 'sub', { options: { maxRetriesPerRequest: number } }>;
+      for (const client of [pub, sub]) client.options.maxRetriesPerRequest = Number(process.env.CROWI_RT_REDIS_MAX_RETRIES);
+    }
     extensions.push(extension);
   }
   // Every document instance the engine loads, per page in load order. The registry answers by name, so after an
@@ -200,6 +207,7 @@ async function main(): Promise<void> {
       setTimeout(() => void pass('engine.invalidateDrain').then(fn), Number(process.env.CROWI_RT_DRAIN_DELAY_MS ?? ms));
     },
     checkpointRetryBaseMs: Number(process.env.CROWI_RT_RETRY_MS ?? 5000),
+    shutdownPersistLimitMs: process.env.CROWI_RT_PERSIST_LIMIT_MS ? Number(process.env.CROWI_RT_PERSIST_LIMIT_MS) : undefined,
   });
   const { hocuspocus } = engine;
   // Count each instance's settled unloads: an unload that removes nothing leaves no other trace to wait on.

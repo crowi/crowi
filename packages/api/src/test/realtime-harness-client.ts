@@ -23,6 +23,8 @@ export interface RealtimeHarness {
 export interface SpawnRealtimeHarnessOptions {
   label?: string;
   redisUrl?: string;
+  /** Reconnects after which a Redis command issued during an outage fails (ioredis `maxRetriesPerRequest`). */
+  redisMaxRetries?: number;
   tickMs?: number;
   deadlineMs?: number;
   graceMs?: number;
@@ -31,6 +33,8 @@ export interface SpawnRealtimeHarnessOptions {
   debounce?: number;
   maxDebounce?: number;
   retryMs?: number;
+  /** How long the engine's shutdown waits for running stores. */
+  persistLimitMs?: number;
 }
 
 export function spawnRealtimeHarness(options: SpawnRealtimeHarnessOptions = {}): Promise<RealtimeHarness> {
@@ -44,12 +48,14 @@ export function spawnRealtimeHarness(options: SpawnRealtimeHarnessOptions = {}):
         CROWI_RT_MONGO_URI: TEST_MONGO_URI,
         CROWI_RT_LABEL: label,
         ...(options.redisUrl ? { CROWI_RT_REDIS_URL: options.redisUrl } : {}),
+        ...(options.redisMaxRetries !== undefined ? { CROWI_RT_REDIS_MAX_RETRIES: String(options.redisMaxRetries) } : {}),
         ...(options.tickMs !== undefined ? { CROWI_RT_TICK_MS: String(options.tickMs) } : {}),
         ...(options.deadlineMs !== undefined ? { CROWI_RT_DEADLINE_MS: String(options.deadlineMs) } : {}),
         ...(options.graceMs !== undefined ? { CROWI_RT_GRACE_MS: String(options.graceMs) } : {}),
         ...(options.drainDelayMs !== undefined ? { CROWI_RT_DRAIN_DELAY_MS: String(options.drainDelayMs) } : {}),
         ...(options.debounce !== undefined ? { CROWI_RT_DEBOUNCE: String(options.debounce) } : {}),
         ...(options.maxDebounce !== undefined ? { CROWI_RT_MAX_DEBOUNCE: String(options.maxDebounce) } : {}),
+        ...(options.persistLimitMs !== undefined ? { CROWI_RT_PERSIST_LIMIT_MS: String(options.persistLimitMs) } : {}),
         ...(options.retryMs !== undefined ? { CROWI_RT_RETRY_MS: String(options.retryMs) } : {}),
       },
       stdio: ['pipe', 'pipe', process.env.CROWI_RT_DEBUG_STDERR ? 'inherit' : 'pipe'],

@@ -5,6 +5,8 @@ import type { DocEpochStore } from './doc-epoch';
 import type { CollabAuthorizationPort } from './models';
 import type { CollabContext } from './types';
 
+const SETTLE_POLL_MS = 10;
+
 export interface AuthorizedHocuspocusDeps {
   authorization: Pick<CollabAuthorizationPort, 'probe'>;
   rechecker: CollabAuthorizationRechecker;
@@ -65,6 +67,27 @@ export class AuthorizedHocuspocus extends Hocuspocus<CollabContext> {
       throw new CollabNotAuthorizedError();
     }
     return document;
+  }
+
+  /**
+   * Run every store that is still due and wait until none is left, or until `expired`. A store can be due, running, or
+   * queued behind a running one, and a closing connection can add another, so this asks the engine's own state again
+   * instead of collecting promises. It is the question `shouldUnloadDocument` asks.
+   */
+  public async settleStores(expired: () => boolean): Promise<void> {
+    while (!expired()) {
+      let settled = true;
+      for (const document of this.documents.values()) {
+        const debounceId = `onStoreDocument-${document.name}`;
+        const running = this.debouncer.isCurrentlyExecuting(debounceId) || document.saveMutex.isLocked();
+        const due = this.debouncer.isDebounced(debounceId);
+        if (!running && !due) continue;
+        settled = false;
+        if (!running) void this.debouncer.executeNow(debounceId);
+      }
+      if (settled) return;
+      await new Promise((resolve) => setTimeout(resolve, SETTLE_POLL_MS));
+    }
   }
 
   /**
