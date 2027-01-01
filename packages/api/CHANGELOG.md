@@ -1,5 +1,39 @@
 # @crowi/api
 
+## 2.0.15
+
+### Patch Changes
+
+- fce418a: An unexpected failure while handling an edit or a disconnecting editor no longer stops the server.
+- b822690: Fixed the server querying the database once a minute, until it was restarted, for every page whose text someone had deleted without saving.
+- 52652ca: Fixed a page's old text mixing into its new text on deployments with several servers. When a page was updated through the API or reverted while people had it open on different servers, the editor could show the old and the new body joined together, and that text was stored in the draft.
+- 52652ca: Fixed the editor opening empty while Redis was unreachable. The page now opens with its text, and its edits reach the other servers once Redis is back.
+- d29861e: Fixed edits not reaching people connected to another server when two containers had the same host name.
+- 424cd25: Fixed unsaved edits that could be lost although everyone saw them. An edit that reached a second server was not stored by it when the server it was typed on went down first. An edit typed within a second and a half after the page was updated from outside the editor could be missing from the stored draft as well, with a single server too.
+- 1a8e8a4: Fixed a closed page occasionally staying in the server's memory when its text was replaced from outside the editor just as its last edit was being stored.
+- ab4955a: Fixed saving on deployments with several servers: once someone connected to another server had saved the page, your own save was refused as an external change, and reloading right away did not help. The save now goes through and keeps what the other person saved.
+- ccc882f: Fixed a save that could leave the page's stored draft empty when someone else had deleted all of the text without saving, and a save that did not go through leaving an extra entry in the page history.
+- ccc882f: Fixed a page staying in the server's memory after everyone had closed it, when its text was replaced from outside the editor within a second of a close. This affected servers that use Redis.
+- 44bf69c: Fix Mermaid diagrams that lost part of their look. Actor names in sequence diagrams are centred in their box, and a long note over several actors stays inside its box. Colors set with `style` and `classDef`, pie chart legends, journey section titles and C4 diagrams are drawn as written. Pages that already contain a diagram pick this up the next time they are saved.
+- 79990f9: Moving a page together with more than 4,096 pages below it now says that the limit was exceeded instead of blaming the destination path, and a move refused because of a page you may not move says so. The permission data list on the Access admin screen no longer shows an internal name, and "Redirected from" and the close button of dialogs follow the screen's language.
+- f293180: Fixed pages staying hidden after an upgrade when Elasticsearch or OpenSearch briefly refused to update the index mapping. The server now tries again by itself, sends the mapping once instead of once per page, and logs the kind of failure.
+- 7f9dbf7: Attaching a WAV file from Firefox or Safari, or a zip file from Windows, is no longer refused. A file declared under another name of an allowed type is stored under the usual name.
+- 80e2d5f: Fixed a user page creation staying in the recovery listing when two servers created the same missing user page at the same time and the second one was still waiting for the first. Creations already left behind this way are cleared after the server starts.
+- Updated dependencies [fce418a]
+- Updated dependencies [b822690]
+- Updated dependencies [52652ca]
+- Updated dependencies [424cd25]
+- Updated dependencies [1a8e8a4]
+- Updated dependencies [ab4955a]
+- Updated dependencies [ccc882f]
+- Updated dependencies [ccc882f]
+- Updated dependencies [79990f9]
+- Updated dependencies [f293180]
+- Updated dependencies [7f9dbf7]
+  - @crowi/collab@0.1.3
+  - @crowi/api-contract@2.0.15
+  - @crowi/plugin-api@2.0.15
+
 ## 2.0.14
 
 ### Patch Changes
