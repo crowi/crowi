@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { UPLOAD_ALLOWED_MIME } from '@crowi/api-contract';
+import { UPLOAD_ALLOWED_MIME, UPLOAD_MIME_ALIASES } from '@crowi/api-contract';
 import { Types } from 'mongoose';
 import { app, crowi, uploadRoot } from 'src/test/setup';
 import {
@@ -648,6 +648,17 @@ describe('Routes /api attachments (Hono)', () => {
           expect(res.body.attachment.fileFormat).toBe(mimeType);
         }
       });
+    });
+
+    it('stores a file declared under another name of an allowed type (a WAV from Safari, a zip from Windows) as that type', async () => {
+      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}mime-alias`, '# add');
+      for (const [alias, canonical] of UPLOAD_MIME_ALIASES) {
+        const res = await request(app)
+          .post(`/api/pages/${page._id}/attachments`)
+          .set(authHeaders(accessToken))
+          .attach('file', Buffer.from('stub bytes'), { filename: 'file.bin', contentType: alias });
+        expect({ alias, status: res.status, fileFormat: res.body.attachment?.fileFormat }).toEqual({ alias, status: 200, fileFormat: canonical });
+      }
     });
 
     describe('feature-attachment-mime-fallback — server-side extension fallback for an undeclared MIME', () => {
