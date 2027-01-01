@@ -129,7 +129,7 @@ Tokens issued by the old version are refused by the new api. Open editors fetch 
 
 - The synced state the editor shows means the server received and applied the edit, not that it is written to the database. If the server dies right after, the last few seconds of edits can be lost. Saving with the Save button writes to the database before it reports success.
 - Edits travel between replicas as a relay through Redis, not as delivery of deltas already written to the database. A replica may receive an edit before the replica that accepted it has written it.
-- When a body update through another route (the API, an AI tool, the CLI) is handled by a replica where nobody has the page open, editors on other replicas are not told right away, as described under Failure modes above.
+- Body updates through another route (the API, an AI tool, the CLI) do not reach editors outside the replica that handled them right away when nobody has the page open on that replica, as described under Failure modes above.
 
 ## Recovering text from before the connection changed
 
