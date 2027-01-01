@@ -424,7 +424,7 @@ test.describe('page body isolation (RFC-0026 §13)', () => {
     const expanded = tableDialog.locator('[data-crowi-content-boundary="expanded"]');
     await expect(expanded).toBeVisible();
     await expect(expanded.locator('button')).toHaveCount(0);
-    const close = tableDialog.getByRole('button', { name: 'Close' });
+    const close = tableDialog.getByRole('button', { name: /^(Close|閉じる)$/ });
     expect(await close.evaluate((el) => el.closest('[data-crowi-content-boundary]') === null)).toBe(true);
     await expectDialogControlHitTestable(close);
     // The enlarged table scrolls inside its boundary to the last row.
@@ -443,7 +443,7 @@ test.describe('page body isolation (RFC-0026 §13)', () => {
     const enlarged = lightbox.locator('[data-crowi-content-boundary="expanded"] img');
     await expect(enlarged).toBeVisible();
     await expect(enlarged).toHaveAttribute('src', /^data:image\/svg\+xml;base64,/);
-    await expectDialogControlHitTestable(lightbox.getByRole('button', { name: 'Close' }));
+    await expectDialogControlHitTestable(lightbox.getByRole('button', { name: /^(Close|閉じる)$/ }));
     await adminPage.keyboard.press('Escape');
     await expect(lightbox).toBeHidden();
 

@@ -480,8 +480,11 @@ const AUTHORIZATION_MAPPING_PROPERTIES = (() => {
   };
 })();
 
-/** Clients (per alias) whose index already carries the authorization mapping. A new client re-applies it. */
-const mappedAliases = new WeakMap<Client, Set<string>>();
+/**
+ * Per client and alias, the one request that puts the authorization mapping: writes that start together share it, and
+ * once it succeeded it is not sent again. A new client re-applies it.
+ */
+const mappedAliases = new WeakMap<Client, Map<string, Promise<boolean>>>();
 
 /**
  * Put the authorization fields' mapping on the index behind `aliasName` so
@@ -491,20 +494,35 @@ const mappedAliases = new WeakMap<Client, Set<string>>();
  * failure throws `SEARCH_INDEX_MAP_FAILED`, or the alias conflict.
  */
 async function ensureAuthorizationMapping(client: Client, aliasName: string, log?: PluginLogger): Promise<boolean> {
-  if (mappedAliases.get(client)?.has(aliasName)) return true;
+  const aliases = mappedAliases.get(client) ?? new Map<string, Promise<boolean>>();
+  mappedAliases.set(client, aliases);
+  const shared = aliases.get(aliasName);
+  if (shared) return shared;
+  const request = putAuthorizationMapping(client, aliasName, log);
+  aliases.set(aliasName, request);
+  let applied = false;
+  try {
+    applied = await request;
+    return applied;
+  } finally {
+    if (!applied) aliases.delete(aliasName);
+  }
+}
+
+async function putAuthorizationMapping(client: Client, aliasName: string, log?: PluginLogger): Promise<boolean> {
   try {
     await client.indices.putMapping({ index: aliasName, body: { properties: AUTHORIZATION_MAPPING_PROPERTIES } } as unknown as Parameters<
       Client['indices']['putMapping']
     >[0]);
+    return true;
   } catch (err) {
     if (isNotFoundError(err) && !(await checkUsableIndex(client, aliasName, log))) return false;
     if (err instanceof SearchIndexError) throw err;
+    // The client's message can carry the cluster's address, so only the kind of failure is logged.
+    const { name, statusCode } = (err ?? {}) as { name?: unknown; statusCode?: unknown };
+    log?.warn('search index mapping could not be updated', { code: 'SEARCH_INDEX_MAP_FAILED', module: MODULE, errorName: name, status: statusCode });
     throw new SearchIndexError('SEARCH_INDEX_MAP_FAILED');
   }
-  const aliases = mappedAliases.get(client) ?? new Set<string>();
-  aliases.add(aliasName);
-  mappedAliases.set(client, aliases);
-  return true;
 }
 
 /**

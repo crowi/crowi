@@ -198,6 +198,12 @@ export interface SearchDriver {
   /**
    * Index or update a document. Called from the page-saved event hook;
    * implementations must be idempotent on the same `doc.id`.
+   *
+   * Core tries the page again by itself after a rejection with
+   * `code: 'SEARCH_INDEX_MAP_FAILED'`: use it only when the index could
+   * not be prepared and the document was not sent. After any other
+   * rejection the write may still have landed, and the page waits for an
+   * operator.
    */
   index(doc: SearchableDoc): Promise<void>;
 
@@ -210,8 +216,7 @@ export interface SearchDriver {
    * (no client configured, or no index under the alias name yet) makes
    * core skip the write as a successful no-op. Throws when the check
    * itself fails, or with `code: 'SEARCH_INDEX_ALIAS_CONFLICT'` when a
-   * concrete index occupies the alias name. A driver's own mapping
-   * failure surfaces with `code: 'SEARCH_INDEX_MAP_FAILED'`.
+   * concrete index occupies the alias name.
    */
   isIndexingAvailable?(): Promise<boolean>;
 

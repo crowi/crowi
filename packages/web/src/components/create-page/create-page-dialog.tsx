@@ -230,7 +230,7 @@ function CreatePageForm({ defaultDir, onClose }: CreatePageFormProps) {
         e.preventDefault();
         handleSubmit();
       }}
-      className="flex min-h-0 flex-1 flex-col gap-3"
+      className="flex min-h-0 flex-1 flex-col gap-3 [@media(max-height:40rem)]:flex-none"
     >
       <Input
         ref={inputRef}
@@ -263,7 +263,7 @@ function CreatePageForm({ defaultDir, onClose }: CreatePageFormProps) {
         </span>
       </div>
 
-      <div id={listId} className="min-h-0 flex-1 overflow-y-auto">
+      <div id={listId} className="min-h-0 flex-1 overflow-y-auto [@media(max-height:40rem)]:max-h-40 [@media(max-height:40rem)]:flex-none">
         {hasList ? (
           <>
             {touched && !usingPrefixes && childPages.length > 0 ? (
@@ -357,8 +357,10 @@ export function CreatePageDialog({ defaultDir, trigger }: CreatePageDialogProps)
           ~40% of the viewport as the candidate list grows, instead of the
           whole dialog drifting upward. `max-h` lets it extend down to a
           ~2rem gap above the viewport bottom; the candidate list scrolls
-          internally past that. */}
-      <DialogContent className="top-[34dvh] flex max-h-[calc(100dvh-34dvh-2rem)] translate-y-0 flex-col overflow-hidden sm:max-w-xl">
+          internally past that. On a low viewport (a phone on its side) that
+          leaves no room for the buttons, so the dialog takes the whole
+          height and scrolls as one. */}
+      <DialogContent className="top-[34dvh] flex max-h-[calc(100dvh-34dvh-2rem)] translate-y-0 flex-col overflow-hidden sm:max-w-xl [@media(max-height:40rem)]:top-4 [@media(max-height:40rem)]:max-h-[calc(100dvh-2rem)] [@media(max-height:40rem)]:overflow-y-auto">
         <DialogHeader className="shrink-0">
           <DialogTitle>{m['create_page.title']()}</DialogTitle>
           <DialogDescription>{m['create_page.description']()}</DialogDescription>

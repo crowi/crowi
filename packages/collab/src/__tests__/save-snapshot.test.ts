@@ -1,6 +1,5 @@
 import { Types } from 'mongoose';
 import * as Y from 'yjs';
-import type { CollabSaveSnapshot } from '../models';
 import { CONTENT_FIELD } from '../yjs-doc';
 import { createSaveHarness, makeFixtures } from './fixtures';
 import { registerTestModels, type SmokeMongo, startInMemoryMongo, type TestModels } from './setup';
@@ -33,26 +32,20 @@ describe('SaveFlow.saveSnapshot', () => {
     document.getText(CONTENT_FIELD).insert(6, ' and typed');
     h.tracker.record(pageId, 0, contributor);
     h.tracker.record(pageId, 0, userId);
-    const snapshot: CollabSaveSnapshot = {
-      body: document.getText(CONTENT_FIELD).toString(),
-      bytes: Y.encodeStateAsUpdate(document),
-      docBase: seeded,
-      epoch: 0,
-    };
+    const snapshot = { document, bytes: Y.encodeStateAsUpdate(document), epoch: 0 };
     return { pageId, seeded, userId, contributor, draftPublisher, h, document, access, snapshot };
   }
 
-  test('writes a Revision of the snapshot, drains the contributors, advances the doc base and publishes one event', async () => {
+  test('writes a Revision of the snapshot, drains the contributors and publishes one event', async () => {
     const s = await setup();
     s.document.getText(CONTENT_FIELD).insert(0, 'typed after the snapshot ');
 
-    const result = await s.h.flow.saveSnapshot({ pageId: s.pageId, userId: s.userId, snapshot: s.snapshot, editVia: 'pat', publishDraft: false });
+    const result = await s.h.flow.saveSnapshot({ pageId: s.pageId, userId: s.userId, ...s.snapshot, editVia: 'pat', publishDraft: false });
 
     const saved = await revision(result.revisionId);
     expect(saved).toMatchObject({ body: 'seeded and typed', editVia: 'pat' });
     expect(saved?.contributors.map(String)).toEqual([s.contributor]);
     expect(String((await page(s.pageId))?.currentRevision)).toBe(result.revisionId);
-    expect(s.h.docBases.get(s.pageId)).toBe(result.revisionId);
     expect(result.committed.revisionId).toBe(result.revisionId);
     expect(s.h.events).toEqual([result.committed]);
     expect(await s.h.tracker._peek(s.pageId, 0)).toEqual([]);
@@ -63,7 +56,7 @@ describe('SaveFlow.saveSnapshot', () => {
     [true, 1],
   ])('a draft with publishDraft=%s runs the draft publisher %i times', async (publishDraft, calls) => {
     const s = await setup({ status: 'draft' });
-    await s.h.flow.saveSnapshot({ pageId: s.pageId, userId: s.userId, snapshot: s.snapshot, publishDraft });
+    await s.h.flow.saveSnapshot({ pageId: s.pageId, userId: s.userId, ...s.snapshot, publishDraft });
     expect(s.draftPublisher).toHaveBeenCalledTimes(calls);
   });
 
@@ -80,7 +73,7 @@ describe('SaveFlow.saveSnapshot', () => {
     const b = await bySnapshot.h.flow.saveSnapshot({
       pageId: bySnapshot.pageId,
       userId: bySnapshot.userId,
-      snapshot: bySnapshot.snapshot,
+      ...bySnapshot.snapshot,
       publishDraft: true,
     });
 
@@ -92,7 +85,6 @@ describe('SaveFlow.saveSnapshot', () => {
         parentIsSeed: String(row?.parentRevisionId) === s.seeded,
         contributorIsDrained: String(row?.contributors) === s.contributor,
         pointer: String((await page(s.pageId))?.revision) === revisionId,
-        docBase: s.h.docBases.get(s.pageId) === revisionId,
         events: s.h.events.length,
         published: s.draftPublisher.mock.calls.length,
       };

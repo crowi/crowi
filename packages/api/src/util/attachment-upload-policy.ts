@@ -4,7 +4,7 @@
  * limit as an argument and knows nothing about HTTP: status codes and response
  * bodies belong to the caller.
  */
-import { UPLOAD_ALLOWED_MIME } from '@crowi/api-contract';
+import { canonicalUploadMime, UPLOAD_ALLOWED_MIME } from '@crowi/api-contract';
 
 /**
  * The MIME check is intent-independent: `paste` / `dnd` / the general
@@ -89,16 +89,17 @@ export const UPLOAD_EXT_TO_MIME: Record<string, string> = {
 };
 
 /**
- * Resolve the effective upload MIME: the client's declared type when it is
- * anything other than `DEFAULT_UPLOAD_MIME`, otherwise a best-effort guess
- * from the last extension of `name`. An unknown/absent extension — or a
+ * Resolve the effective upload MIME: the client's declared type (under its
+ * canonical name, see `UPLOAD_MIME_ALIASES`) when it is anything other than
+ * `DEFAULT_UPLOAD_MIME`, otherwise a best-effort guess from the last
+ * extension of `name`. An unknown/absent extension — or a
  * filename ending in a bare dot — still resolves to `DEFAULT_UPLOAD_MIME`:
  * this only replaces a wrong default with a better one, it never changes what
  * may be uploaded or how a stored attachment is delivered.
  */
 export const resolveEffectiveUploadMimeFor = (name: string, declaredType: string): string => {
   const declared = declaredType || DEFAULT_UPLOAD_MIME;
-  if (declared !== DEFAULT_UPLOAD_MIME) return declared;
+  if (declared !== DEFAULT_UPLOAD_MIME) return canonicalUploadMime(declared);
 
   const dot = name.lastIndexOf('.');
   if (dot < 1 || dot === name.length - 1) return DEFAULT_UPLOAD_MIME;

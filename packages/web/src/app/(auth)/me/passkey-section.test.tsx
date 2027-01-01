@@ -74,6 +74,14 @@ const click = async (name: string) => {
     fireEvent.click(button(name));
   });
 };
+// The dialog's corner button and its "Close" button have the same name; only the corner one keeps it in a hidden span.
+const CLOSE_BUTTON = { selector: 'button' };
+const CLOSE_CORNER = { selector: 'button > .sr-only' };
+const clickCloseButton = async () => {
+  await act(async () => {
+    fireEvent.click(screen.getByText(m['passkey.s35.close'](), CLOSE_BUTTON));
+  });
+};
 const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const submitForm = async (input: HTMLElement) => {
   await act(async () => {
@@ -238,11 +246,11 @@ describe('adding a passkey', () => {
     type(m['passkey.s15.label'](), '  My key  ');
     await save();
 
-    expect(await screen.findByRole('button', { name: m['passkey.s35.close']() })).toHaveFocus();
+    expect(await screen.findByText(m['passkey.s35.close'](), CLOSE_BUTTON)).toHaveFocus();
     expect(server.sent('POST', FINISH)[0].body).toMatchObject({ name: 'My key', authorization: TOKEN });
     expect(localStorage.getItem('accessToken')).toBe(mkToken(OWNER, 'access', 9));
     expect(screen.getAllByText(m['passkey.s16']()).length).toBeGreaterThan(0);
-    await click(m['passkey.s35.close']());
+    await clickCloseButton();
     expect(await screen.findByText(m['passkey.s04']({ count: 2 }))).toBeInTheDocument();
     expect(server.sent('POST', CANCEL)).toHaveLength(0);
     const stored = JSON.stringify([{ ...localStorage }, { ...sessionStorage }, window.location.href]);
@@ -383,7 +391,7 @@ describe('adding a passkey', () => {
   it('notes on the card that a created passkey was never sent when the dialog closes', async () => {
     await loaded();
     await toName();
-    await click('Close');
+    await click(m['common.close']());
 
     expect(await screen.findByText(m['passkey.s48']())).toBeInTheDocument();
     expect(server.sent('POST', FINISH)).toHaveLength(0);
@@ -425,7 +433,7 @@ describe('adding a passkey', () => {
     await toName();
     await save();
 
-    expect(await screen.findByRole('button', { name: m['passkey.s35.close']() })).toBeInTheDocument();
+    expect(await screen.findByText(m['passkey.s35.close'](), CLOSE_BUTTON)).toBeInTheDocument();
     expect(server.sent('POST', FINISH)).toHaveLength(2);
     expect(localStorage.getItem('accessToken')).toBe(mkToken(OWNER, 'access', 9));
     expect(expired).not.toHaveBeenCalled();
@@ -513,7 +521,7 @@ describe('managing passkeys', () => {
 
     expect(await screen.findByText(m['passkey.s18.removed']())).toBeInTheDocument();
     expect(localStorage.getItem('accessToken')).toBe(mkToken(OWNER, 'access', 9));
-    await click(m['passkey.s35.close']());
+    await clickCloseButton();
     expect(await screen.findByText(m['passkey.s03']())).toBeInTheDocument();
     expect(screen.getByText(m['passkey.s01']())).toHaveFocus();
   });
@@ -600,7 +608,7 @@ describe('managing passkeys', () => {
     const { client } = await loaded();
     await toName();
     await save();
-    await screen.findByRole('button', { name: m['passkey.s35.close']() });
+    await screen.findByText(m['passkey.s35.close'](), CLOSE_BUTTON);
 
     const cached = JSON.stringify([
       client
@@ -763,11 +771,11 @@ describe('managing passkeys', () => {
       await openRemove();
       await confirmRemove();
     }
-    expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
+    expect(screen.queryByText(m['common.close'](), CLOSE_CORNER)).toBeNull();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(21_000);
     });
 
-    expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
+    expect(screen.getByText(m['common.close'](), CLOSE_CORNER)).toBeInTheDocument();
   });
 });

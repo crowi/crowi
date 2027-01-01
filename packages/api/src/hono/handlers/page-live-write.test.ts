@@ -85,18 +85,15 @@ const liveAttachment = async (pageId: string, text: string): Promise<AttachedCol
   const authorization = createCollabAuthorizationAdapter(crowi);
   const document = new Y.Doc();
   document.getText(collab.CONTENT_FIELD).insert(0, text);
-  const docBaseRevisions = collab.createDocBaseRevisionStore();
   const docEpochRevisions = collab.createDocEpochStore();
   const page = await persistence.readPage(pageId);
   if (!page) throw new Error('no page');
-  docBaseRevisions.set(pageId, page.canonicalRevisionId);
   docEpochRevisions.bindDocument(document, page.epoch);
   const saveFlow = collab.createSaveFlow({
     persistence,
     compactor: collab.createCompactor({ persistence }),
     contributorsTracker: collab.createContributorsTracker(),
     pageEventPublisher: collab.noopPageEventPublisher,
-    docBaseRevisions,
     docEpochRevisions,
     draftPublisher: async () => ({ status: 'skipped' }),
   });
@@ -105,9 +102,7 @@ const liveAttachment = async (pageId: string, text: string): Promise<AttachedCol
     persistence,
     authorization,
     saveFlow,
-    docBaseRevisions,
     docEpochRevisions,
-    invalidatedPages: collab.createInvalidatedPagesStore(),
   });
   return {
     async writeLive(input) {

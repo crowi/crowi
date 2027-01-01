@@ -9,7 +9,7 @@ Crowi が作るキーとチャンネルは、権限変更の伝達を除いて�
 
 | 用途 | 必要なコマンド | キー / チャンネル |
 | --- | --- | --- |
-| 共同編集の伝搬 | `SUBSCRIBE`, `UNSUBSCRIBE`, `PUBLISH` | `crowi:<slug>:collab:<documentName>` — ドキュメントごとに 1 チャンネル |
+| 共同編集の伝搬 | `SUBSCRIBE`, `UNSUBSCRIBE`, `PUBLISH` | `crowi:<slug>:collab:<pageId>:<epoch>` — 開いているページごとに 1 チャンネル。`<epoch>` は本文が外から置き換わるたびに増える番号 |
 | 共同編集者の記録 | `SADD`, `EXPIRE`, `MULTI`, `SMEMBERS`, `DEL`, `EXEC` | `crowi:<slug>:collab:contributors:<pageId>:<epoch>` |
 | 編集者上限カウンタ | `SADD`, `SCARD`, `SREM`, `EXPIRE` | `crowi:<slug>:collab:editors:<pageId>` |
 | プレゼンス | `HSET`, `HGET`, `HGETALL`, `HDEL`, `EXPIRE`, `PUBLISH`, `SUBSCRIBE` | `crowi:<slug>:presence:viewers:<pageId>`, `crowi:<slug>:presence:editing:<pageId>`, `crowi:<slug>:presence:feed` |

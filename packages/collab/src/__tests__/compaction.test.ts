@@ -1,11 +1,9 @@
 import { Types } from 'mongoose';
 import * as Y from 'yjs';
 import { type Compactor, createCompactor } from '../compaction';
-import { createDocBaseRevisionStore } from '../doc-base-revision';
 import { createDocEpochStore } from '../doc-epoch';
 import { createOnLoadDocument } from '../hooks/on-load-document';
 import { createOnStoreDocument } from '../hooks/on-store-document';
-import { createInvalidatedPagesStore } from '../invalidation';
 import { payloadToUint8Array } from '../yjs-payload';
 import { CONTENT_FIELD } from '../yjs-doc';
 import { createTestPersistence, encodeYjsDelta, makeBroadcastDoc, makeFixtures } from './fixtures';
@@ -178,7 +176,71 @@ describe('createCompactor', () => {
       expect(result).toBeNull();
       expect((await pageRow(pageId))?.yjsState ?? null).toBeNull();
       expect(await fixtures.countPending(pageId)).toBe(1);
-      expect(compactor.pendingJobs()).toEqual([{ pageId, epoch: 0 }]);
+      // Trying again would be refused again, until the process ends.
+      expect(compactor.pendingJobs()).toEqual([]);
+      expect(schedule.pending).toEqual([]);
+    });
+
+    test('a page emptied without a save: the refused checkpoint ends the job that carried it, and later text is stored', async () => {
+      const fixtures = makeFixtures(models);
+      const { pageId } = await fixtures.seedPage();
+      await fixtures.seedRevision(pageId, 'real body');
+      const persistence = createTestPersistence(models);
+      const schedule = manualSchedule();
+      const compactor = createCompactor({ persistence: persistence.port, schedule: schedule.schedule });
+      const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      try {
+        const document = docOf('real body');
+        const text = document.getText(CONTENT_FIELD);
+        // A checkpoint that failed for another reason is waiting to be tried again when the text goes.
+        persistence.controls.checkpointCommitFailures = 1;
+        await compactor.compactDocument(pageId, document, 0);
+        text.delete(0, text.length);
+        await appendRow(pageId, Buffer.from(Y.encodeStateAsUpdate(document)), 0);
+        await compactor.compactDocument(pageId, document, 0);
+        await schedule.runAll(compactor);
+        expect(compactor.pendingJobs()).toEqual([]);
+        expect((await pageRow(pageId))?.yjsState ?? null).toBeNull();
+        // The deletion is where it was: in the journal, for whoever opens the page within the hour.
+        expect(await fixtures.countPending(pageId)).toBe(1);
+
+        text.insert(0, 'written anew');
+        expect(await compactor.compactDocument(pageId, document, 0)).not.toBeNull();
+        expect(textOf(payloadToUint8Array((await pageRow(pageId))?.yjsState))).toBe('written anew');
+      } finally {
+        warnSpy.mockRestore();
+      }
+    });
+
+    test('text that arrives while a refused checkpoint runs is not dropped with the job', async () => {
+      const fixtures = makeFixtures(models);
+      const { pageId } = await fixtures.seedPage();
+      await fixtures.seedRevision(pageId, 'real body');
+      const persistence = createTestPersistence(models);
+      const schedule = manualSchedule();
+      const compactor = createCompactor({ persistence: persistence.port, schedule: schedule.schedule });
+      const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      try {
+        const document = new Y.Doc();
+        // Becomes a job without having been refused yet.
+        const begin = persistence.port.beginCheckpoint;
+        persistence.port.beginCheckpoint = async () => ({ kind: 'held' });
+        await compactor.compactDocument(pageId, document, 0);
+        persistence.port.beginCheckpoint = begin;
+        const readCanonical = persistence.port.readCanonicalRevision;
+        persistence.port.readCanonicalRevision = async (snapshot) => {
+          persistence.port.readCanonicalRevision = readCanonical;
+          document.getText(CONTENT_FIELD).insert(0, 'typed meanwhile');
+          await compactor.compactDocument(pageId, document, 0);
+          return readCanonical(snapshot);
+        };
+        await schedule.runAll(compactor);
+        await schedule.runAll(compactor);
+        expect(textOf(payloadToUint8Array((await pageRow(pageId))?.yjsState))).toBe('typed meanwhile');
+        expect(compactor.pendingJobs()).toEqual([]);
+      } finally {
+        warnSpy.mockRestore();
+      }
     });
   });
 
@@ -216,9 +278,7 @@ describe('createCompactor', () => {
       const docEpochs = createDocEpochStore();
       const onLoad = createOnLoadDocument({
         persistence: persistence.port,
-        docBaseRevisions: createDocBaseRevisionStore(),
         docEpochRevisions: docEpochs,
-        invalidatedPages: createInvalidatedPagesStore(),
       });
       const reloaded = makeBroadcastDoc();
       await onLoad({ documentName: pageId, document: reloaded, instance: { documents: new Map() } } as never);
@@ -245,7 +305,7 @@ describe('createCompactor', () => {
       expect(compactor.pendingJobs()).toEqual([]);
     });
 
-    test('the save-linked candidate excludes other epochs as well and prunes nothing', async () => {
+    test('the save-linked candidate takes nothing from the journal and prunes nothing', async () => {
       const fixtures = makeFixtures(models);
       const user = await fixtures.seedUser();
       const { pageId } = await fixtures.seedPage({ collabLifecycleVersion: 1 });
@@ -260,10 +320,7 @@ describe('createCompactor', () => {
       if (begun.kind !== 'ok') throw new Error('begin failed');
       const compactor = createCompactor({ persistence: persistence.port });
       expect(await compactor.saveCheckpoint(pageId, begun.attempt, Y.encodeStateAsUpdate(docOf('saved')), 1)).toBe('accepted');
-      const text = textOf(payloadToUint8Array((await pageRow(pageId))?.yjsState));
-      expect(text).toContain('saved');
-      expect(text).toContain('SAME');
-      expect(text).not.toContain('OLD');
+      expect(textOf(payloadToUint8Array((await pageRow(pageId))?.yjsState))).toBe('saved');
       expect(await fixtures.countPending(pageId)).toBe(2);
     });
   });
@@ -344,6 +401,23 @@ describe('createCompactor', () => {
       await compactor.flush();
       expect(textOf(payloadToUint8Array((await pageRow(pageId))?.yjsState))).toBe('flushed at shutdown');
       expect(schedule.pending.every((entry) => entry.cancelled)).toBe(true);
+    });
+
+    test('a document has unstored changes from an update until its bytes are taken, whatever becomes of that checkpoint', async () => {
+      const { pageId, persistence, compactor } = await setupMissing(0);
+      const document = docOf('x');
+      expect(compactor.hasUnstoredChanges(document)).toBe(false);
+      compactor.noteChange(document);
+      expect(compactor.hasUnstoredChanges(document)).toBe(true);
+      persistence.controls.checkpointCommitFailures = 1;
+      const stored = compactor.compactDocument(pageId, document, 0);
+      expect(compactor.hasUnstoredChanges(document)).toBe(false);
+      // Typing while it runs is not in those bytes.
+      compactor.noteChange(document);
+      await stored;
+      expect(compactor.hasUnstoredChanges(document)).toBe(true);
+      expect(compactor.pendingJobs()).toHaveLength(1);
+      await compactor.flush();
     });
 
     test('shutdown waits for a job that is already running and runs it again for the input it received meanwhile', async () => {

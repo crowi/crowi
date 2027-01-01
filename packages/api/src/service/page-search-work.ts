@@ -29,8 +29,9 @@ import {
  * Page's current state once, and an acknowledgement of exactly the ticket the worker captured. Events, the by-id
  * reindex, the strict barrier and removals all come through here; none of them writes the driver directly.
  *
- * A failure before the driver is called (readiness, the fresh read, the mapping) releases the row and completes
- * nothing, so the next request retries. A driver call that rejects, times out or is interrupted cannot be shown not
+ * A failure before the driver is called (readiness, the fresh read, the mapping), or one the driver reports as its own
+ * mapping failure, which it raises before it sends the document, releases the row and completes nothing, so the next
+ * request retries. Any other driver call that rejects, times out or is interrupted cannot be shown not
  * to have applied, so the row stays owned and records a fixed code (I-3): later requests still take tickets, but no
  * worker writes the Page and no strict caller is acknowledged until an operator resolves the row in a maintenance
  * stop. Elapsed time never releases it.
@@ -39,6 +40,7 @@ import {
 const WORKER_ROUNDS = 3;
 const STRICT_BUDGET_MS = 5_000;
 const STRICT_POLL_MS = 25;
+const MAPPING_RETRY_MS = 1_000;
 const DRAIN_BATCH = 100;
 const DRAIN_BUDGET_MS = 5_000;
 
@@ -80,6 +82,10 @@ async function writeOnce(crowi: Crowi, searcher: SearchDriver, claim: ClaimedPag
     else await searcher.remove(id);
   } catch (err) {
     const reason = reasonFor(err, projection.kind === 'index' ? 'SEARCH_INDEX_WRITE_FAILED' : 'SEARCH_INDEX_REMOVE_FAILED');
+    if (reason === 'SEARCH_INDEX_MAP_FAILED') {
+      await releasePageSearchWork(crowi, claim);
+      return { kind: 'failed', reason };
+    }
     await blockPageSearchWork(crowi, claim, reason);
     return { kind: 'blocked', reason };
   }
@@ -113,7 +119,8 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 /**
  * Request a write of the Page's current state and drive the worker until this request's own ticket is written, a
  * failure is recorded, or the bounded budget runs out (another request's live worker is waited for, never taken
- * over). For events and the by-id reindex.
+ * over). A mapping the index refused is tried again within that budget: nobody repeats a saved page's event. For events
+ * and the by-id reindex.
  */
 export async function requestPageSearchSync(crowi: Crowi, pageId: string | Types.ObjectId, searcher: SearchDriver): Promise<PageSearchWorkOutcome> {
   const id = toPageId(pageId);
@@ -123,10 +130,11 @@ export async function requestPageSearchSync(crowi: Crowi, pageId: string | Types
     const outcome = await runPageSearchWork(crowi, id, searcher);
     const row = await readPageSearchWork(crowi, id);
     if (row && row.completed >= ticket) return { kind: 'acked' };
-    if (outcome.kind === 'failed' || outcome.kind === 'blocked') return outcome;
+    const refused = outcome.kind === 'failed' && outcome.reason === 'SEARCH_INDEX_MAP_FAILED';
+    if (!refused && (outcome.kind === 'failed' || outcome.kind === 'blocked')) return outcome;
     if (outcome.kind === 'held' && outcome.code !== null) return outcome;
     if (Date.now() >= deadline) return outcome;
-    await sleep(STRICT_POLL_MS);
+    await sleep(refused ? MAPPING_RETRY_MS : STRICT_POLL_MS);
   }
 }
 

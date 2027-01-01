@@ -49,7 +49,7 @@ describe('MarkdownTableFullscreen — three-layer structure', () => {
     expect(toolbar.contains(button)).toBe(true);
     expect(document.body.contains(button)).toBe(true); // still mounted, now inside the portal-adjacent tree
 
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    fireEvent.click(screen.getByRole('button', { name: m['common.close']() }));
     expect(toolbar.contains(button)).toBe(true);
   });
 });
@@ -163,7 +163,7 @@ describe('MarkdownTableFullscreen — Dialog sizing and accessible name', () => 
     // The reserved strip sits before the boundary, not inside it.
     const strip = boundary.previousElementSibling as HTMLElement;
     expect(strip.className).toContain('h-10');
-    expect(screen.getByRole('button', { name: 'Close' }).closest('[data-crowi-content-boundary]')).toBeNull();
+    expect(screen.getByRole('button', { name: m['common.close']() }).closest('[data-crowi-content-boundary]')).toBeNull();
   });
 });
 

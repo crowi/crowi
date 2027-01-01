@@ -38,6 +38,7 @@ interface FakeHocuspocus {
 }
 
 jest.mock('@crowi/collab', () => ({
+  createDocEpochStore: () => ({ documentEpoch: () => undefined }),
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   createCollabServer: jest.fn((opts: any) => {
     lastCreateCalls += 1;
