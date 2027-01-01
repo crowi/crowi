@@ -103,7 +103,10 @@ export function createMermaidRenderer(): CodeBlockRenderer {
     //
     // 5: label geometry changed (text-anchor, rows, full-width characters),
     // so cached SVGs with misplaced labels must not be served.
-    cacheVersion: 5,
+    //
+    // 6: inline styles survive as rules, and notes over several actors fit
+    // their text, so cached SVGs without either must not be served.
+    cacheVersion: 6,
     reservation: { variant: 'aspect', aspectRatio: 16 / 9 },
     // spec §6 — sized to the fixed 4-worker child-process pool
     // (`render-engine.ts`); §7's preview dispatch is the only other
