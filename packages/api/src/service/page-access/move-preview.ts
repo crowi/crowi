@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { hasControlCharOrLoneSurrogate, type MovePreview, type MoveStrategy } from '@crowi/api-contract';
+import { hasControlCharOrLoneSurrogate, MOVE_TOO_MANY_PAGES_MESSAGE, type MovePreview, type MoveStrategy } from '@crowi/api-contract';
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { nullOrValue } from 'src/models/access-components';
@@ -754,14 +754,14 @@ export async function buildMovePlan(crowi: Crowi, request: MovePlanRequest): Pro
       ids = listed.filter((page) => !selfPaths.has(page.path)).map((page) => page._id as Types.ObjectId);
     } else {
       const all = await scanAllMembers(crowi, rootFrom);
-      if (all === 'too-many') return badRequest('PAGE_RENAME_TREE_FAILED', 'Too many pages to move at once.', []);
+      if (all === 'too-many') return badRequest('PAGE_RENAME_TREE_FAILED', MOVE_TOO_MANY_PAGES_MESSAGE, []);
       ids = all.filter((id) => !root || !id.equals(root.page._id));
     }
     for (const evidence of await readEvidenceMany(crowi, ids)) {
       if (!evidence || evidence === 'malformed' || evidence.redirectTo !== null) continue;
       movers.push(evidence);
     }
-    if (movers.length > MAX_TARGETS) return badRequest('PAGE_RENAME_TREE_FAILED', 'Too many pages to move at once.', []);
+    if (movers.length > MAX_TARGETS) return badRequest('PAGE_RENAME_TREE_FAILED', MOVE_TOO_MANY_PAGES_MESSAGE, []);
   }
   if (!root) {
     if (movers.length === 0) {
@@ -1209,7 +1209,7 @@ async function buildModelPlan(
       exclude: moverHex,
       excludeRoot: true,
     });
-    if (members === 'too-many') return badRequest('PAGE_RENAME_TREE_FAILED', 'Too many pages to move at once.', []);
+    if (members === 'too-many') return badRequest('PAGE_RENAME_TREE_FAILED', MOVE_TOO_MANY_PAGES_MESSAGE, []);
     // Judged by the scanned path: a row that cannot be read still has to be refused here, before it is marked.
     const from = rule.remainderFrom;
     const remaining = members.filter((member) => isRemainderOf(member.path, from, { rootFrom, rule }));
@@ -1232,7 +1232,7 @@ async function buildModelPlan(
       exclude: moverHex,
       excludeRoot: false,
     });
-    if (members === 'too-many') return badRequest('PAGE_RENAME_TREE_FAILED', 'Too many pages to move at once.', []);
+    if (members === 'too-many') return badRequest('PAGE_RENAME_TREE_FAILED', MOVE_TOO_MANY_PAGES_MESSAGE, []);
     for (const evidence of await readEvidenceMany(
       crowi,
       members.map((member) => member._id),
@@ -1244,7 +1244,7 @@ async function buildModelPlan(
       pages.push(planPage(evidence, evidence.path, 'absorption', null));
     }
   }
-  if (pages.length > MAX_TARGETS) return badRequest('PAGE_RENAME_TREE_FAILED', 'Too many pages to move at once.', []);
+  if (pages.length > MAX_TARGETS) return badRequest('PAGE_RENAME_TREE_FAILED', MOVE_TOO_MANY_PAGES_MESSAGE, []);
 
   // ---- M-3: MANAGE over every moved Page's policy, every policy whose pointer this changes and every anchor removed ----
   const finalPointer = (page: MovePlanPage): string | null => {

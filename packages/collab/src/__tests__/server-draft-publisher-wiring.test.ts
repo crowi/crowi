@@ -29,10 +29,9 @@ import { Types } from 'mongoose';
 import * as Y from 'yjs';
 import { createCompactor } from '../compaction';
 import { createContributorsTracker } from '../contributors';
-import { createDocBaseRevisionStore } from '../doc-base-revision';
 import { createDocEpochStore } from '../doc-epoch';
 import type { CollabAuthorizationPort, CollabDraftPublisher, CollabPersistencePort } from '../models';
-import { type CreateSaveFlowOptions, createSaveFlow } from '../save-flow';
+import { CHECKPOINT_ORIGIN, type CreateSaveFlowOptions, createSaveFlow } from '../save-flow';
 import { createCollabServer } from '../server';
 import type { CollabWsTokenUtil } from '../types';
 import { CONTENT_FIELD } from '../yjs-doc';
@@ -48,6 +47,60 @@ const stubAuthorization: CollabAuthorizationPort = {
 };
 
 describe('D-7: required dependency、inline fallback無し、publish失敗後の次save retry', () => {
+  test('createCollabServer contains the failures of hooks the engine does not await: its own and an injected extension’s', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const engine = createCollabServer({
+        persistence: stubPersistence,
+        authorization: stubAuthorization,
+        wsTokenUtil: stubWsTokenUtil,
+        draftPublisher: jest.fn(),
+        extensions: [{ onChange: () => Promise.reject(new TypeError('x')) }],
+      });
+      const configured = engine.hocuspocus as unknown as {
+        extensions: Array<{ onChange: (payload: unknown) => Promise<void> }>;
+        onChange: (payload: unknown) => Promise<void>;
+        beforeSync: (payload: unknown) => Promise<void>;
+      };
+      await expect(configured.extensions[0].onChange({})).resolves.toBeUndefined();
+      // No document in the payload: whatever a hook of the engine trips over stays inside as well.
+      await expect(configured.onChange({})).resolves.toBeUndefined();
+      await expect(configured.beforeSync({})).rejects.toThrow();
+      expect(warn).toHaveBeenCalledTimes(2);
+      await engine.shutdown();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test('a stored checkpoint a save applies to the live document is neither journalled nor taken for an unstored change', async () => {
+    const appendJournal = jest.fn().mockResolvedValue(undefined);
+    const docEpochs = createDocEpochStore();
+    const beginCheckpoint = jest.fn().mockResolvedValue({ kind: 'gone' });
+    const engine = createCollabServer({
+      persistence: { appendJournal, beginCheckpoint, countJournal: async () => 0 } as unknown as CollabPersistencePort,
+      authorization: stubAuthorization,
+      wsTokenUtil: stubWsTokenUtil,
+      draftPublisher: jest.fn(),
+      docEpochs,
+    });
+    const document = Object.assign(new Y.Doc(), { name: 'page-1' });
+    docEpochs.bindDocument(document, 0);
+    const { onChange, beforeUnloadDocument } = engine.hocuspocus as unknown as Record<'onChange' | 'beforeUnloadDocument', (payload: unknown) => Promise<void>>;
+    const change = (transactionOrigin: unknown) =>
+      onChange({ documentName: 'page-1', document, update: new Uint8Array([0, 0]), context: {}, transactionOrigin });
+    await change(CHECKPOINT_ORIGIN);
+    await beforeUnloadDocument({ document });
+    expect(appendJournal).not.toHaveBeenCalled();
+    expect(beginCheckpoint).not.toHaveBeenCalled();
+    // What another replica relayed is both, up to the moment the document is let go.
+    await change({ source: 'redis' });
+    await beforeUnloadDocument({ document });
+    expect(appendJournal).toHaveBeenCalledTimes(1);
+    expect(beginCheckpoint).toHaveBeenCalledTimes(1);
+    await engine.shutdown();
+  });
+
   describe('createCollabServer requires and forwards the draft publisher', () => {
     beforeEach(() => {
       lastCreateSaveFlowOpts = null;
@@ -82,7 +135,6 @@ describe('D-7: required dependency、inline fallback無し、publish失敗後の
           compactor: { saveCheckpoint: jest.fn() },
           contributorsTracker: createContributorsTracker(),
           pageEventPublisher: { publish: jest.fn() },
-          docBaseRevisions: createDocBaseRevisionStore(),
           docEpochRevisions: createDocEpochStore(),
           draftPublisher: undefined as unknown as CollabDraftPublisher,
         }),
@@ -110,7 +162,6 @@ describe('D-7: required dependency、inline fallback無し、publish失敗後の
       const persistence = createTestPersistence(models);
       const authorization = createTestAuthorization(models);
       const docEpochs = createDocEpochStore();
-      const docBases = createDocBaseRevisionStore();
       const rechecker = createTestRechecker(authorization.port, docEpochs);
       const calls: string[] = [];
       let failNext = true;
@@ -128,14 +179,12 @@ describe('D-7: required dependency、inline fallback無し、publish失敗後の
         compactor: createCompactor({ persistence: persistence.port }),
         contributorsTracker: createContributorsTracker(),
         pageEventPublisher: { publish: jest.fn() },
-        docBaseRevisions: docBases,
         docEpochRevisions: docEpochs,
         draftPublisher,
       });
 
       const doc = new Y.Doc();
       docEpochs.bindDocument(doc, 0);
-      docBases.set(pageId, null);
       const access = bindTestAccess(rechecker, { pageId, userId: user._id.toHexString(), epoch: 0, document: doc });
 
       doc.getText(CONTENT_FIELD).insert(0, 'first');

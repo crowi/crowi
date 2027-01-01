@@ -1,4 +1,4 @@
-import { UPLOAD_ALLOWED_MIME } from '@crowi/api-contract';
+import { canonicalUploadMime, UPLOAD_ALLOWED_MIME } from '@crowi/api-contract';
 
 /**
  * feature-attachment-upload-policy — the two INDEPENDENT questions the
@@ -49,7 +49,7 @@ export function isImageFile(file: File): boolean {
  */
 export function isUploadAllowedType(file: File): boolean {
   const declaredType = file.type || 'application/octet-stream';
-  return UPLOAD_MIME_SET.has(declaredType);
+  return UPLOAD_MIME_SET.has(canonicalUploadMime(declaredType));
 }
 
 /** Lower-cased file extension (without the dot), or `''` when none. */

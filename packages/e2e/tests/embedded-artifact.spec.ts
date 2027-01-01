@@ -150,5 +150,14 @@ test.describe('embedded artifact', () => {
     await inner.locator('button').click();
     await expect.poll(heights).toEqual([40, 80, 60, 100]);
     await expect(embeds.nth(0).getByText(notice)).toHaveCount(0);
+
+    await userAPage.setViewportSize({ width: 375, height: 800 });
+    const title = await embeds.nth(0).getByText('chart.html', { exact: true }).boundingBox();
+    const controls = await embeds
+      .nth(0)
+      .getByRole('button', { name: /^(最大化|Maximize)$/ })
+      .boundingBox();
+    expect(title?.width).toBeGreaterThan(280);
+    expect(controls?.y).toBeGreaterThan((title?.y ?? 0) + (title?.height ?? 0));
   });
 });
