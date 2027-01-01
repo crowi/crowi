@@ -23,10 +23,9 @@ import { payloadToUint8Array } from './yjs-payload';
  * case. Everything else — including a large deletion to a few chars, and a
  * legitimate empty clear when the baseline is itself empty — is persisted.
  *
- * The SAVE path bypasses this (a user save is explicit intent; see
- * `save-flow.ts`, which refuses an empty save body before its checkpoint). The on-load empty→body-seed
- * fallback (`on-load-document.ts`) is the complementary protection: a
- * stale/empty yjsState never even materialises empty over a non-empty body.
+ * A save passes the same check: it writes the very text of the Revision it
+ * makes, and an empty one is refused before (`save-flow.ts`). A checkpoint
+ * already stored is judged by it as well (`stored-checkpoint.ts`).
  *
  * Why a decoded-length check and NOT a `Buffer.length` check:
  * `Y.encodeStateAsUpdate` of an *empty* doc still returns a non-empty
@@ -40,12 +39,6 @@ export interface AntiShrinkInput {
   candidate: Buffer | Uint8Array | Y.Doc;
   /** Latest persisted `Revision.body` (the protected baseline). Empty / missing → no baseline. */
   baselineBody: string | null | undefined;
-  /**
-   * Bypass the desync check entirely. Set by the SAVE path (explicit user
-   * intent): its merged candidate may hold later accepted deletions. An
-   * empty save body itself is refused before its checkpoint.
-   */
-  allowShrink?: boolean;
 }
 
 export interface AntiShrinkVerdict {
@@ -93,10 +86,6 @@ export function evaluateAntiShrink(input: AntiShrinkInput): AntiShrinkVerdict {
   // Mirror the on-load CRLF→LF normalization so a v1-era CRLF body
   // isn't counted as artificially longer than the LF-only Y.Text.
   const baselineChars = (input.baselineBody ?? '').replace(/\r\n?/g, '\n').length;
-
-  if (input.allowShrink) {
-    return { ok: true, candidateChars, baselineChars };
-  }
 
   // No baseline to protect (new page, or last body was empty): persisting
   // an empty doc is a no-op-equivalent, not a loss.

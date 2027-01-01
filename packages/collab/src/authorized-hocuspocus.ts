@@ -6,6 +6,8 @@ import type { CollabAuthorizationPort } from './models';
 import type { CollabContext } from './types';
 
 const SETTLE_POLL_MS = 10;
+const MAX_LEFTOVER_PASSES = 5;
+const MAX_UNLOAD_PASSES = 5;
 
 export interface AuthorizedHocuspocusDeps {
   authorization: Pick<CollabAuthorizationPort, 'probe'>;
@@ -114,8 +116,20 @@ export class AuthorizedHocuspocus extends Hocuspocus<CollabContext> {
    * running, nothing can reach it again, so destroy it here without touching the registry.
    */
   public override async unloadDocument(document: Document): Promise<void> {
-    if (this.shouldUnloadDocument(document)) await this.storeLeftovers(document);
-    await super.unloadDocument(document);
+    for (let pass = 1; this.shouldUnloadDocument(document); pass += 1) {
+      await this.storeLeftovers(document);
+      // Upstream keeps one unload per page name and returns it for any document of that name. When it is an earlier
+      // document's, nothing was done for this one, which an external write put in its place, and nobody asks again.
+      const earlier = this.unloadingDocuments.has(document.name);
+      await super.unloadDocument(document);
+      if (!earlier) break;
+      if (pass === MAX_UNLOAD_PASSES) {
+        console.warn(`[crowi:collab] a closed document of page ${document.name} could not be unloaded; it goes with the next close`);
+        break;
+      }
+      // The name is given up right after the unload that held it ends.
+      await new Promise((resolve) => setImmediate(resolve));
+    }
     if (document.isDestroyed || this.documents.get(document.name) === document) return;
     if (document.getConnectionsCount() > 0 || document.saveMutex.isLocked()) return;
     document.destroy();
@@ -126,12 +140,15 @@ export class AuthorizedHocuspocus extends Hocuspocus<CollabContext> {
    * the other replica's to store, but that one may be gone before it did, and the journal keeps a row for an hour only.
    * So whatever this process never stored is stored before its document is let go.
    */
-  private async storeLeftovers(document: Document): Promise<void> {
-    const stored = this.authorizationDeps.storeLeftovers(document);
-    if (!stored) return;
-    this.leftovers.add(stored);
-    await stored;
-    this.leftovers.delete(stored);
+  public async storeLeftovers(document: Document): Promise<void> {
+    // Another replica's edit can arrive while a store runs. One that types without a pause has the edits itself.
+    for (let pass = 0; pass < MAX_LEFTOVER_PASSES; pass += 1) {
+      const stored = this.authorizationDeps.storeLeftovers(document);
+      if (!stored) return;
+      this.leftovers.add(stored);
+      await stored;
+      this.leftovers.delete(stored);
+    }
   }
 
   /**

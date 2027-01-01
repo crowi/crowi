@@ -2,6 +2,7 @@
 jest.mock('@hocuspocus/server', () => ({
   Hocuspocus: class {
     documents = new Map();
+    unloadingDocuments = new Map();
     debouncer = { isCurrentlyExecuting: () => false, isDebounced: () => false };
     shouldUnloadDocument(document: { getConnectionsCount(): number }) {
       return document.getConnectionsCount() === 0;
@@ -103,5 +104,129 @@ describe('AuthorizedHocuspocus, changes no store is due for', () => {
     const { engine, document, storeLeftovers } = setup(1);
     await engine.unloadDocument(document);
     expect(storeLeftovers).not.toHaveBeenCalled();
+  });
+
+  it('are stored again when another replica’s edit arrives while they are, but not without end', async () => {
+    const storeLeftovers = jest.fn<Promise<void> | null, []>(() => Promise.resolve());
+    storeLeftovers.mockReturnValueOnce(Promise.resolve()).mockReturnValueOnce(Promise.resolve()).mockReturnValueOnce(null);
+    const engine = new AuthorizedHocuspocus({}, { storeLeftovers } as never);
+    await engine.storeLeftovers({} as Document);
+    expect(storeLeftovers).toHaveBeenCalledTimes(3);
+    await engine.storeLeftovers({} as Document);
+    expect(storeLeftovers).toHaveBeenCalledTimes(8);
+  });
+});
+
+/** Upstream keeps one unload per page name, and hands it to whoever asks for another document of that name. */
+describe('AuthorizedHocuspocus.unloadDocument while an earlier document of the page is being unloaded', () => {
+  /** An engine with upstream's unload by name; `beforeUnload` stands for the hooks, the relay's wait among them. */
+  const setup = (beforeUnload: () => Promise<void>) => {
+    const engine = new AuthorizedHocuspocus({}, { storeLeftovers: () => null } as never);
+    const unloading = new Map<string, Promise<void>>();
+    const unload = jest.fn(async (document: Document) => {
+      if (!engine.shouldUnloadDocument(document)) return;
+      const running = unloading.get(document.name);
+      if (running) return running;
+      const own = (async () => {
+        await beforeUnload();
+        if (!engine.shouldUnloadDocument(document)) return;
+        engine.documents.delete(document.name);
+        document.destroy();
+      })();
+      unloading.set(document.name, own);
+      await own;
+      unloading.delete(document.name);
+    });
+    Object.assign(engine, { unloadingDocuments: unloading });
+    const upstream = Object.getPrototypeOf(AuthorizedHocuspocus.prototype) as { unloadDocument: unknown };
+    const original = upstream.unloadDocument;
+    upstream.unloadDocument = unload;
+    const document = () => {
+      const made = {
+        name: 'page',
+        readers: 0,
+        isDestroyed: false,
+        getConnectionsCount: () => made.readers,
+        saveMutex: { isLocked: () => false },
+        destroy: () => {
+          made.isDestroyed = true;
+        },
+      };
+      return made as unknown as Document & { readers: number };
+    };
+    return { engine, unload, document, restore: () => void (upstream.unloadDocument = original) };
+  };
+  const gate = () => {
+    let open!: () => void;
+    const opened = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    return { opened, open };
+  };
+
+  it('unloads the document that replaced it as well', async () => {
+    const first = gate();
+    const { engine, document, restore } = setup(() => first.opened);
+    try {
+      const old = document();
+      engine.documents.set('page', old);
+      const oldUnload = engine.unloadDocument(old);
+      // Into its hooks.
+      await new Promise((resolve) => setImmediate(resolve));
+      const next = document();
+      engine.documents.set('page', next);
+      const nextUnload = engine.unloadDocument(next);
+      first.open();
+      await Promise.all([oldUnload, nextUnload]);
+      expect(engine.documents.has('page')).toBe(false);
+      expect([old.isDestroyed, next.isDestroyed]).toEqual([true, true]);
+    } finally {
+      restore();
+    }
+  });
+
+  it('leaves it alone when someone came back in the meantime', async () => {
+    const first = gate();
+    const { engine, document, restore } = setup(() => first.opened);
+    try {
+      const old = document();
+      engine.documents.set('page', old);
+      const oldUnload = engine.unloadDocument(old);
+      // Into its hooks.
+      await new Promise((resolve) => setImmediate(resolve));
+      const next = document();
+      engine.documents.set('page', next);
+      const nextUnload = engine.unloadDocument(next);
+      next.readers = 1;
+      first.open();
+      await Promise.all([oldUnload, nextUnload]);
+      expect(engine.documents.get('page')).toBe(next);
+      expect(next.isDestroyed).toBe(false);
+    } finally {
+      restore();
+    }
+  });
+
+  it('does not ask for ever when the earlier unload never leaves the name', async () => {
+    const { engine, unload, document, restore } = setup(async () => undefined);
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const stuck = document();
+      engine.documents.set('page', stuck);
+      engine.unloadingDocuments.set('page', Promise.resolve());
+      await engine.unloadDocument(stuck);
+      expect(unload.mock.calls.length).toBeLessThanOrEqual(5);
+      expect(engine.documents.get('page')).toBe(stuck);
+      expect(warn).toHaveBeenCalledTimes(1);
+      // An unload of its own that was called off is not tried again either.
+      unload.mockClear();
+      engine.unloadingDocuments.clear();
+      unload.mockImplementation(async () => undefined);
+      await engine.unloadDocument(stuck);
+      expect(unload).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+      restore();
+    }
   });
 });

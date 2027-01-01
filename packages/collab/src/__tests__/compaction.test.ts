@@ -305,7 +305,7 @@ describe('createCompactor', () => {
       expect(compactor.pendingJobs()).toEqual([]);
     });
 
-    test('the save-linked candidate excludes other epochs as well and prunes nothing', async () => {
+    test('the save-linked candidate takes nothing from the journal and prunes nothing', async () => {
       const fixtures = makeFixtures(models);
       const user = await fixtures.seedUser();
       const { pageId } = await fixtures.seedPage({ collabLifecycleVersion: 1 });
@@ -320,10 +320,7 @@ describe('createCompactor', () => {
       if (begun.kind !== 'ok') throw new Error('begin failed');
       const compactor = createCompactor({ persistence: persistence.port });
       expect(await compactor.saveCheckpoint(pageId, begun.attempt, Y.encodeStateAsUpdate(docOf('saved')), 1)).toBe('accepted');
-      const text = textOf(payloadToUint8Array((await pageRow(pageId))?.yjsState));
-      expect(text).toContain('saved');
-      expect(text).toContain('SAME');
-      expect(text).not.toContain('OLD');
+      expect(textOf(payloadToUint8Array((await pageRow(pageId))?.yjsState))).toBe('saved');
       expect(await fixtures.countPending(pageId)).toBe(2);
     });
   });

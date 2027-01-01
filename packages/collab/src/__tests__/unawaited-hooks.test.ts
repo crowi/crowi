@@ -15,8 +15,15 @@ describe('containRejections', () => {
   class Relay {
     readonly priority = 1000;
     readonly seen: unknown[] = [];
+    #instance = 'none';
+    configured = '';
+    async afterLoadDocument(instance: string) {
+      this.#instance = instance;
+      this.configured = this.#instance;
+    }
     async onChange(payload: unknown) {
       this.seen.push(payload);
+      this.configured ||= 'no';
       throw new TypeError('the text of the page');
     }
     onStateless() {
@@ -46,6 +53,14 @@ describe('containRejections', () => {
     expect(warn).toHaveBeenCalledTimes(2);
   });
 
+  it('runs every hook on the extension itself, private fields and all', async () => {
+    const relay = new Relay();
+    const contained = containRejections(relay as unknown as Extension);
+    await contained.afterLoadDocument?.('loaded' as never);
+    await contained.onChange?.({} as never);
+    expect(relay.configured).toBe('loaded');
+  });
+
   it('leaves a hook whose failure means something as it is, and the rest of the extension', async () => {
     const contained = containRejections(new Relay() as unknown as Extension);
     await expect(contained.onLoadDocument?.({} as never)).rejects.toThrow('refuse the connection');
@@ -67,16 +82,14 @@ describe('the hooks of the installed @hocuspocus/server', () => {
   ];
 
   it('are all known', () => {
-    const known = new Set<string>([...UNAWAITED_HOOKS, ...AWAITED, 'onConfigure']);
+    const known = new Set<string>([...UNAWAITED_HOOKS, ...AWAITED]);
     const all = names(/\.hooks\(\s*"(\w+)"/g);
     expect(all.size).toBeGreaterThan(10);
     expect([...all].filter((name) => !known.has(name))).toEqual([]);
   });
 
   it('are contained wherever the engine starts them and goes on', () => {
-    // `onConfigure` runs inside the constructor, before there is anything to keep alive; nothing here implements it.
     const started = names(/(?<!await |return )this\.hooks\(\s*"(\w+)"/g);
-    started.delete('onConfigure');
     expect(started.size).toBeGreaterThan(0);
     expect([...started].filter((name) => !(UNAWAITED_HOOKS as readonly string[]).includes(name))).toEqual([]);
   });

@@ -17,7 +17,7 @@ import { createPageInvalidator, type PageInvalidator } from './invalidation';
 import type { CollabAuthorizationPort, CollabContentSequenceAllocator, CollabDraftPublisher, CollabPersistencePort } from './models';
 import { noopPresenceHooks, type PresenceHooks } from './presence';
 import { markEditingOnConnected, wrapOnDisconnectWithPresence } from './presence-wiring';
-import { createSaveFlow, type SaveFlow } from './save-flow';
+import { CHECKPOINT_ORIGIN, createSaveFlow, type SaveFlow } from './save-flow';
 import {
   type CollabContext,
   type CollabPageEventPublisher,
@@ -193,6 +193,7 @@ export function createCollabServer(opts: CreateCollabServerOptions): CollabEngin
       await onLoadDocument(payload);
     },
     async onChange(payload) {
+      if (payload.transactionOrigin === CHECKPOINT_ORIGIN) return;
       compactor.noteChange(payload.document);
       await onChange(payload);
     },
@@ -201,6 +202,10 @@ export function createCollabServer(opts: CreateCollabServerOptions): CollabEngin
     },
     async afterStoreDocument({ document }) {
       hocuspocus.releaseDetached(document);
+    },
+    async beforeUnloadDocument({ document }) {
+      // The relay's own part of this hook, which runs first, waits a second for the other replicas' last edits.
+      await hocuspocus.storeLeftovers(document);
     },
     async onStateless(payload) {
       await onStateless(payload);

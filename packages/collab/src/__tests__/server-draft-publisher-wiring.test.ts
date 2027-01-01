@@ -31,7 +31,7 @@ import { createCompactor } from '../compaction';
 import { createContributorsTracker } from '../contributors';
 import { createDocEpochStore } from '../doc-epoch';
 import type { CollabAuthorizationPort, CollabDraftPublisher, CollabPersistencePort } from '../models';
-import { type CreateSaveFlowOptions, createSaveFlow } from '../save-flow';
+import { CHECKPOINT_ORIGIN, type CreateSaveFlowOptions, createSaveFlow } from '../save-flow';
 import { createCollabServer } from '../server';
 import type { CollabWsTokenUtil } from '../types';
 import { CONTENT_FIELD } from '../yjs-doc';
@@ -71,6 +71,34 @@ describe('D-7: required dependency、inline fallback無し、publish失敗後の
     } finally {
       warn.mockRestore();
     }
+  });
+
+  test('a stored checkpoint a save applies to the live document is neither journalled nor taken for an unstored change', async () => {
+    const appendJournal = jest.fn().mockResolvedValue(undefined);
+    const docEpochs = createDocEpochStore();
+    const beginCheckpoint = jest.fn().mockResolvedValue({ kind: 'gone' });
+    const engine = createCollabServer({
+      persistence: { appendJournal, beginCheckpoint, countJournal: async () => 0 } as unknown as CollabPersistencePort,
+      authorization: stubAuthorization,
+      wsTokenUtil: stubWsTokenUtil,
+      draftPublisher: jest.fn(),
+      docEpochs,
+    });
+    const document = Object.assign(new Y.Doc(), { name: 'page-1' });
+    docEpochs.bindDocument(document, 0);
+    const { onChange, beforeUnloadDocument } = engine.hocuspocus as unknown as Record<'onChange' | 'beforeUnloadDocument', (payload: unknown) => Promise<void>>;
+    const change = (transactionOrigin: unknown) =>
+      onChange({ documentName: 'page-1', document, update: new Uint8Array([0, 0]), context: {}, transactionOrigin });
+    await change(CHECKPOINT_ORIGIN);
+    await beforeUnloadDocument({ document });
+    expect(appendJournal).not.toHaveBeenCalled();
+    expect(beginCheckpoint).not.toHaveBeenCalled();
+    // What another replica relayed is both, up to the moment the document is let go.
+    await change({ source: 'redis' });
+    await beforeUnloadDocument({ document });
+    expect(appendJournal).toHaveBeenCalledTimes(1);
+    expect(beginCheckpoint).toHaveBeenCalledTimes(1);
+    await engine.shutdown();
   });
 
   describe('createCollabServer requires and forwards the draft publisher', () => {

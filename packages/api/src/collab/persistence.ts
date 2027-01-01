@@ -533,6 +533,17 @@ export function createCollabPersistenceAdapter(crowi: Crowi): CollabPersistenceA
       }
     }
 
+    // Without a stage a row is history for every reader, so one that is known not to have become the page's has to go: a
+    // save that is tried again would leave an entry for each time. A staged one is seen by nobody until the sweep.
+    const discardCandidate = async (): Promise<void> => {
+      if (staging) return;
+      try {
+        await revision.deleteOne();
+      } catch {
+        // It stays as an entry of its own; the save goes on.
+      }
+    };
+
     // 2. The same base and vector, re-checked immediately before the compare-and-set.
     let validation: Awaited<ReturnType<typeof revalidateProtectedPageWrite>>;
     try {
@@ -546,6 +557,7 @@ export function createCollabPersistenceAdapter(crowi: Crowi): CollabPersistenceA
     } catch {
       return { kind: 'recovery-required' };
     }
+    if (validation.kind !== 'ok') await discardCandidate();
     if (validation.kind === 'denied') return { kind: 'not-applied', reason: 'denied' };
     if (validation.kind === 'conflict') return { kind: 'not-applied', reason: validation.reason === 'access-vector-changed' ? 'vector-changed' : 'base-moved' };
 
@@ -557,9 +569,11 @@ export function createCollabPersistenceAdapter(crowi: Crowi): CollabPersistenceA
       updatedAt: new Date(),
     });
     let accepted: boolean;
+    let answered = true;
     try {
       accepted = (await commitCollabPointer(crowi, { ...validation.predicate, contentType: { $ne: 'artifact' } }, set)).matchedCount === 1;
     } catch {
+      answered = false;
       const outcome = await classifyPageCasReadback(crowi, {
         pageId,
         base: {
@@ -573,7 +587,11 @@ export function createCollabPersistenceAdapter(crowi: Crowi): CollabPersistenceA
       if (outcome.kind === 'recovery-required') return { kind: 'recovery-required' };
       accepted = outcome.kind === 'accepted';
     }
-    if (!accepted) return { kind: 'lost' };
+    if (!accepted) {
+      // Without an answer it may have been the page's Revision for a moment, and then it is history.
+      if (answered) await discardCandidate();
+      return { kind: 'lost' };
+    }
 
     // 3. The accepted candidate is published; a lost publish leaves a canonical staged row every reader accepts.
     if (staging) await publishProtectedRevision(crowi, { revisionId: revision._id, pageId, stageId: identity.stageId });

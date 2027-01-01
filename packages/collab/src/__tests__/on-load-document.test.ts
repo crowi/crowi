@@ -180,6 +180,16 @@ describe('createOnLoadDocument', () => {
     expect(compactDocument).toHaveBeenCalledWith(pageId, doc, 2);
   });
 
+  test('an abandoned checkpoint is replaced by the load itself: left there, the next load would drop what was typed since', async () => {
+    const fixtures = makeFixtures(models);
+    const { pageId } = await fixtures.seedPage({ yjsState: Buffer.from(Y.encodeStateAsUpdate(new Y.Doc())) });
+    await fixtures.seedRevision(pageId, 'the body');
+    const { load, compactDocument } = setup();
+    const doc = await load(pageId);
+    expect(compactDocument).toHaveBeenCalledTimes(1);
+    expect(compactDocument).toHaveBeenCalledWith(pageId, doc, 0);
+  });
+
   test('no checkpoint is taken while a superseded row could not be swept: the candidate would fold it', async () => {
     const fixtures = makeFixtures(models);
     const { pageId } = await fixtures.seedPage();

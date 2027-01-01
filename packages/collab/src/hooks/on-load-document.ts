@@ -5,7 +5,9 @@ import * as Y from 'yjs';
 import type { Compactor } from '../compaction';
 import type { DocEpochStore } from '../doc-epoch';
 import type { CollabJournalRow, CollabPageSnapshot, CollabPersistencePort } from '../models';
+import { isSnapshotConflict } from '../models';
 import { DELETED_STATUS } from '../page-status';
+import { judgeStoredCheckpoint } from '../stored-checkpoint';
 import { CONTENT_FIELD } from '../yjs-doc';
 
 const debug = Debug('crowi:collab:load');
@@ -28,9 +30,6 @@ export interface OnLoadDocumentDeps {
  *   - `'yjs-state-corruption'` — `Y.applyUpdate(yjsState)` threw; same body-seed fallback, different cause.
  */
 export type ForceReloadReason = 'page-body-replaced' | 'yjs-state-corruption';
-
-const isSnapshotConflict = (err: unknown): boolean =>
-  typeof err === 'object' && err !== null && (err as { code?: unknown }).code === 'collab-snapshot-conflict';
 
 class LoadSnapshotConflict extends Error {}
 
@@ -103,44 +102,36 @@ export function createOnLoadDocument(deps: OnLoadDocumentDeps) {
   ): Promise<{ forceReload: ForceReloadReason | null; sweepIds: string[]; replay: CollabJournalRow[] }> {
     const pageId = page.pageId;
     const epoch = page.epoch;
-    let baseRestored = false;
-    let forceReload: ForceReloadReason | null = null;
-    let bodySeedFallback = false;
-    if (page.yjsState && page.yjsState.length > 0) {
-      try {
-        Y.applyUpdate(scratch, page.yjsState);
-        if (scratch.getText(CONTENT_FIELD).length > 0) {
-          baseRestored = true;
-        } else {
-          forceReload = 'page-body-replaced';
-          bodySeedFallback = true;
+    let revision: Awaited<ReturnType<typeof persistence.readCanonicalRevision>> | undefined;
+    const readRevision = async () => {
+      if (revision === undefined) {
+        try {
+          revision = await persistence.readCanonicalRevision(page);
+        } catch (err) {
+          if (isSnapshotConflict(err)) throw new LoadSnapshotConflict();
+          throw err;
         }
-      } catch (err) {
-        console.warn(`[crowi:collab] yjsState for page ${pageId} failed Y.applyUpdate; falling back to body seed.`, (err as Error).message);
-        forceReload = 'yjs-state-corruption';
-        bodySeedFallback = true;
       }
-    }
+      return revision;
+    };
+    const stored = await judgeStoredCheckpoint(page.yjsState, async () => (await readRevision())?.body ?? null);
+    const abandoned = stored.kind === 'abandoned';
+    const forceReload = abandoned ? stored.reason : null;
+    if (abandoned) console.warn(`[crowi:collab] the stored checkpoint of page ${pageId} is abandoned (${stored.reason}); the body seeds the document`);
+    if (stored.kind === 'usable' && page.yjsState) Y.applyUpdate(scratch, page.yjsState);
 
     let bodySeedChars = 0;
     let seededRevisionCreatedAt: Date | null = null;
-    let seedText: Y.Doc | null = null;
-    if (!baseRestored) {
-      let revision: Awaited<ReturnType<typeof persistence.readCanonicalRevision>>;
-      try {
-        revision = await persistence.readCanonicalRevision(page);
-      } catch (err) {
-        if (isSnapshotConflict(err)) throw new LoadSnapshotConflict();
-        throw err;
-      }
-      if (revision) seededRevisionCreatedAt = revision.createdAt;
-      if (revision && revision.body.length > 0) {
-        const body = revision.body.replace(/\r\n?/g, '\n');
-        // An abandoned lineage may already have put a (decoded-empty) state into the scratch doc; the body seeds a
-        // fresh doc instead so nothing of the abandoned lineage survives.
-        seedText = new Y.Doc();
-        seedText.clientID = seedClientId(page, body, bodySeedFallback ? page.yjsState : null);
-        seedText.getText(CONTENT_FIELD).insert(0, body);
+    if (stored.kind !== 'usable' || stored.chars === 0) {
+      const canonical = await readRevision();
+      if (canonical) seededRevisionCreatedAt = canonical.createdAt;
+      if (canonical && canonical.body.length > 0) {
+        const body = canonical.body.replace(/\r\n?/g, '\n');
+        const seed = new Y.Doc();
+        seed.clientID = seedClientId(page, body, abandoned ? page.yjsState : null);
+        seed.getText(CONTENT_FIELD).insert(0, body);
+        Y.applyUpdate(scratch, Y.encodeStateAsUpdate(seed));
+        seed.destroy();
         bodySeedChars = body.length;
       }
     }
@@ -152,16 +143,13 @@ export function createOnLoadDocument(deps: OnLoadDocumentDeps) {
       console.warn(`[crowi:collab] onLoadDocument: journal read failed for page ${pageId}:`, (err as Error).message);
     }
 
-    if (bodySeedFallback && bodySeedChars > 0) {
+    if (abandoned && bodySeedChars > 0) {
       // The rows descend from the abandoned lineage: drop them unapplied.
-      copyInto(seedText, scratch, true);
       return { forceReload, sweepIds: rows.map((row) => row.id), replay: [] };
     }
-    if (seedText) copyInto(seedText, scratch, bodySeedFallback);
-
     const sweepIds: string[] = [];
     const replay: CollabJournalRow[] = [];
-    const supersededBefore = !baseRestored && !bodySeedFallback && bodySeedChars > 0 ? seededRevisionCreatedAt : null;
+    const supersededBefore = !abandoned && bodySeedChars > 0 ? seededRevisionCreatedAt : null;
     for (const row of rows) {
       const rowEpoch = row.collabLifecycleVersion ?? 0;
       if (rowEpoch !== epoch || (supersededBefore && row.createdAt.getTime() < supersededBefore.getTime())) {
@@ -171,17 +159,6 @@ export function createOnLoadDocument(deps: OnLoadDocumentDeps) {
       replay.push(row);
     }
     return { forceReload, sweepIds, replay };
-  }
-
-  /** Copy a seed into the scratch doc; `replace` starts the scratch over so an abandoned lineage does not survive. */
-  function copyInto(seed: Y.Doc | null, scratch: Y.Doc, replace: boolean): void {
-    if (!seed) return;
-    if (replace) {
-      const text = scratch.getText(CONTENT_FIELD);
-      if (text.length > 0) text.delete(0, text.length);
-    }
-    Y.applyUpdate(scratch, Y.encodeStateAsUpdate(seed));
-    seed.destroy();
   }
 
   return async (data: onLoadDocumentPayload): Promise<void> => {
@@ -227,10 +204,11 @@ export function createOnLoadDocument(deps: OnLoadDocumentDeps) {
       docEpochRevisions.set(name, page.epoch);
       if (built.forceReload) broadcastForceReload(instance as Hocuspocus | undefined, name, built.forceReload);
       const swept = await sweep(name, built.sweepIds, 'stale-epoch, superseded or corrupt');
-      if (applied > 0 && swept) {
+      if ((applied > 0 || built.forceReload) && swept) {
         // Only a new change makes the engine store a document. Without this the replayed edits would stay in the journal
         // and expire with it an hour after they were typed. Only once the rows refused above are gone: the candidate folds
-        // every row of the epoch.
+        // every row of the epoch. An abandoned checkpoint is replaced in the same way: every later load would abandon it
+        // again, and drop the rows of what was typed since.
         void compactor?.compactDocument(name, document, page.epoch).catch((err: unknown) => {
           console.warn(`[crowi:collab] onLoadDocument: checkpoint of the replayed journal failed for page ${name}:`, (err as Error)?.name);
         });

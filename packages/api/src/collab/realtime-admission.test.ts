@@ -175,6 +175,7 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
       'persistence.pruneJournal',
       'persistence.readPage',
       'engine.invalidateDrain',
+      'engine.beforeUnloadDocument',
     ]) {
       await on.call('fault', { point, hold: false, fail: 0, delayMs: 0, reset: true });
     }
@@ -866,6 +867,44 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
         await until(() => fresh.text.toString() === 'again fresh new body', 10000, 'new generation relayed');
       }, 60000);
 
+      it('a page closed, replaced, reopened and closed within the relay’s wait is let go; one reopened during its own wait is not', async () => {
+        const pageId = await seedPage('body');
+        const instancesOnA = () => a.call<Array<{ registered: boolean; destroyed: boolean }>>('documentInstances', { pageId });
+        // The count is the replica's: a page of an earlier test may still be on its way out as well.
+        const unloadWaiting = async (which: string) => {
+          await until(async () => (await a.call<{ connections: number }>('document', { pageId })).connections === 0, 5000, `${which} closed`);
+          await until(async () => (await a.call<number>('entered', { point: 'engine.beforeUnloadDocument' })) > 0, 5000, `${which} unload waiting`);
+        };
+        const first = await connect(a, pageId);
+        await first.synced();
+        // The first document waits in its unload for as long as the test wants.
+        await a.call('fault', { point: 'engine.beforeUnloadDocument', hold: true, reset: true });
+        first.destroy();
+        await unloadWaiting('first');
+        await writeExternally(pageId, 'new body');
+        await a.call('invalidate', { pageIds: [pageId], reason: 'page-body-replaced' });
+        const second = await connect(a, pageId);
+        await second.synced();
+        expect(second.text.toString()).toBe('new body');
+        second.destroy();
+        await until(async () => (await a.call<{ connections: number }>('document', { pageId })).connections === 0, 5000, 'second closed');
+        await a.call('fault', { point: 'engine.beforeUnloadDocument', hold: false });
+        await until(async () => (await instancesOnA()).every((one) => one.destroyed && !one.registered), 10000, 'both documents gone');
+        await until(async () => (await channelsOf(pageId)).length === 0, 5000, 'unsubscribed');
+
+        const third = await connect(a, pageId);
+        await third.synced();
+        await a.call('fault', { point: 'engine.beforeUnloadDocument', hold: true, reset: true });
+        third.destroy();
+        await unloadWaiting('third');
+        const back = await connect(a, pageId);
+        await back.synced();
+        await a.call('fault', { point: 'engine.beforeUnloadDocument', hold: false });
+        back.text.insert(0, 'still here ');
+        await until(async () => (await serverText(a, pageId)) === 'still here new body', 5000, 'the reopened document is in use');
+        expect(await a.call('document', { pageId })).toMatchObject({ loaded: true, connections: 1 });
+      }, 60000);
+
       it('several writes in a row leave both replicas relaying the last body only, subscribed to nothing else', async () => {
         const { pageId } = await openOnBoth('body 0');
         for (const n of [1, 2, 3]) {
@@ -986,6 +1025,34 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
         const results = await Promise.all([saveResult(onA, from[0]), saveResult(onB, from[1])]);
         expect(results.map((result) => result.kind)).toEqual(['crowi:save-ok', 'crowi:save-ok']);
         expect(await bodyOf(String((await page(pageId))?.currentRevision))).toBe('A body B');
+        // The one that lost the pointer left nothing in the history: the first Revision and at most one per save.
+        expect(await revisions().countDocuments({ page: new Types.ObjectId(pageId) })).toBeLessThanOrEqual(3);
+      }, 60000);
+
+      it('a page emptied on one replica and saved by someone on the other opens with the saved text’s lineage, unsaved edits included', async () => {
+        const pageId = await seedPage('body');
+        const onB = await connect(b, pageId);
+        await onB.synced();
+        const relay = await startRedisRelay(redisUrl);
+        const apart = await spawnRealtimeHarness({ label: 'replica-apart', redisUrl: relay.url, redisMaxRetries: 1, debounce: 600_000, maxDebounce: 600_000 });
+        try {
+          const onA = await connect(apart, pageId);
+          await onA.synced();
+          relay.cut();
+          onB.text.delete(0, 4);
+          await until(async () => (await rows(pageId)).length === 1, 5000, 'deletion journalled');
+          onA.text.insert(4, ' A');
+          await until(async () => (await serverText(apart, pageId)) === 'body A', 5000, 'typed on A');
+          const saved = await saveNow(onA);
+          expect(saved.kind).toBe('crowi:save-ok');
+          expect(await bodyOf(saved.revisionId)).toBe('body A');
+          expect(decodeCheckpoint(await page(pageId))).toBe('body A');
+          expect(await rows(pageId)).toHaveLength(2);
+        } finally {
+          for (const client of clients.splice(0)) client.destroy();
+          await apart.stop();
+          await relay.close();
+        }
       }, 60000);
     });
 

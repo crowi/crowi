@@ -1,7 +1,7 @@
 import { Types } from 'mongoose';
 import * as Y from 'yjs';
 import type { CollabPersistencePort } from '../models';
-import { CollabSaveError } from '../save-flow';
+import { CHECKPOINT_ORIGIN, CollabSaveError } from '../save-flow';
 import { CONTENT_FIELD } from '../yjs-doc';
 import { createSaveHarness, makeFixtures } from './fixtures';
 import { registerTestModels, type SmokeMongo, startInMemoryMongo, type TestModels } from './setup';
@@ -246,7 +246,8 @@ describe('createSaveFlow.executeSave', () => {
       expect(await bodyOf(ours)).toBe('B body A');
       expect(await revision(ours.revisionId)).toMatchObject({ message: 'mine', parentRevisionId: new Types.ObjectId(theirs.revisionId) });
       expect(textIn(a.document)).toBe('B body A');
-      expect(origins).toEqual([{ source: 'redis' }]);
+      expect(origins).toEqual([CHECKPOINT_ORIGIN]);
+      expect(CHECKPOINT_ORIGIN.source).toBe('redis');
       // The next save begins from that Revision, and still has the other's text.
       a.text.insert(0, '!');
       expect(await bodyOf(await a.save())).toBe('!B body A');
@@ -306,6 +307,55 @@ describe('createSaveFlow.executeSave', () => {
       overtake(a, () => b.save(), Number.POSITIVE_INFINITY);
       await expect(a.save('a note')).rejects.toMatchObject({ code: 'CONFLICT' });
       expect(a.h.persistence.controls.pointerCommits).toBe(4);
+    });
+
+    test('a journalled deletion of everything does not empty the checkpoint under the Revision another save makes', async () => {
+      const { a, b, pageId } = await twoReplicas();
+      // B's deletion is in the journal only: an automatic checkpoint of an empty document is refused.
+      b.text.delete(0, b.text.length);
+      const row = { pageId, payload: Y.encodeStateAsUpdate(b.document), createdAt: new Date(), collabLifecycleVersion: 0 };
+      await b.h.persistence.port.appendJournal(row);
+      a.text.insert(4, ' A');
+      const saved = await a.save();
+      expect(await bodyOf(saved)).toBe('body A');
+      expect(textOfRow(await page(pageId))).toBe('body A');
+      // It still counts for whoever opens the page: an unsaved edit like any other.
+      expect(await b.h.persistence.port.countJournal(pageId)).toBe(1);
+    });
+
+    test('an automatic checkpoint that lands while the save runs stays out of the Revision and is kept in the checkpoint', async () => {
+      const { a, pageId } = await twoReplicas();
+      a.text.insert(4, ' A');
+      let once = true;
+      a.h.persistence.controls.beforeCheckpointCommit = async () => {
+        if (!once) return;
+        once = false;
+        a.text.insert(0, 'later ');
+        await a.h.compactor.compactDocument(pageId, a.document, 0);
+      };
+      expect(await bodyOf(await a.save())).toBe('body A');
+      expect(textOfRow(await page(pageId))).toBe('later body A');
+    });
+
+    test('a checkpoint a load would abandon is left out of the save and of the live document', async () => {
+      const { a, pageId } = await twoReplicas();
+      const emptied = new Y.Doc();
+      Y.applyUpdate(emptied, Y.encodeStateAsUpdate(a.document));
+      emptied.getText(CONTENT_FIELD).delete(0, 4);
+      await models.Page.collection.updateOne({ _id: new Types.ObjectId(pageId) }, { $set: { yjsState: Buffer.from(Y.encodeStateAsUpdate(emptied)) } });
+      a.text.insert(4, ' A');
+      expect(await bodyOf(await a.save())).toBe('body A');
+      expect(textOfRow(await page(pageId))).toBe('body A');
+      expect(textIn(a.document)).toBe('body A');
+    });
+
+    test('a refused save leaves the live document as it was', async () => {
+      const { a, b } = await twoReplicas();
+      b.text.insert(0, 'B ');
+      await b.save();
+      a.h.persistence.controls.saveDecision = () => 'deny-forbidden';
+      await expect(a.save()).rejects.toMatchObject({ code: 'READONLY' });
+      expect(textIn(a.document)).toBe('body');
     });
 
     test('a page both would leave empty is still refused', async () => {

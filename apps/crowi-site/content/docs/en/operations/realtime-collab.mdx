@@ -70,6 +70,7 @@ services:
 ## Failure modes
 
 - **Redis goes down after boot.** Clients keep reconnecting. Editing still flows between people on the same replica, but not across replicas, and the editor cap fails open. Saving still works, but edits made during the outage may not be recorded among a revision's contributors. Fan-out resumes by itself once Redis is back.
+- **Redis is up, but edits from people on another replica do not appear.** When something in the network drops a connection silently, the api still takes it for open and does not reconnect. Saving works, and what was saved on another replica is kept. **Restart the api.**
 - **Redis is unreachable at boot.** The api retries for a few seconds and then starts in a degraded, Redis-less mode. In that case cross-replica fan-out does **not** resume when Redis recovers — **restart the api**.
 - **Clients are disconnected right after connecting** and the editor stays on "could not connect". `SECRET_TOKEN` usually differs between replicas, so a token minted on one fails verification on another — check the `SECRET_TOKEN` row in [Environment variables](../reference/env) and replace the replicas with the same value everywhere (drain-first, so old and new replicas are never live with different values at once).
 - **The proxy strips `Upgrade`.** Connections to `/collab` fail with 400 or 426 — check the proxy configuration in [Deployment topologies](./deployment).

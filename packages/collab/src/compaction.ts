@@ -1,7 +1,9 @@
 import Debug from 'debug';
 import * as Y from 'yjs';
 import type { CollabCheckpointBegin, CollabJournalRow, CollabPageSnapshot, CollabPersistencePort, CollabSaveAttempt } from './models';
+import { isSnapshotConflict } from './models';
 import { persistYjsState } from './persist-yjs-state';
+import { judgeStoredCheckpoint } from './stored-checkpoint';
 import { CONTENT_FIELD } from './yjs-doc';
 
 const debug = Debug('crowi:collab:compact');
@@ -40,7 +42,11 @@ export interface Compactor {
   /** An update was applied to a live document, by whoever: until its bytes are next taken here, it has unstored changes. */
   noteChange(document: Y.Doc): void;
   hasUnstoredChanges(document: Y.Doc): boolean;
-  /** The checkpoint a user save must land before its pointer moves: the save's fixed bytes, merged, never pruning. */
+  /**
+   * The checkpoint a user save must land before its pointer moves: the stored one merged with the save's bytes and
+   * nothing else. Journal rows are unsaved edits nobody asked to save, a deletion of everything among them: they stay
+   * where they are. It holds more than the Revision only when an automatic checkpoint landed while the save ran.
+   */
   saveCheckpoint(pageId: string, attempt: CollabSaveAttempt, bytes: Uint8Array, epoch: number): Promise<SaveCheckpointOutcome>;
   /** Stop accepting new jobs, run every pending job once more, then stop its timers. */
   flush(): Promise<void>;
@@ -81,9 +87,6 @@ interface Job {
   timer: { cancel(): void } | null;
 }
 
-const isSnapshotConflict = (err: unknown): boolean =>
-  typeof err === 'object' && err !== null && (err as { code?: unknown }).code === 'collab-snapshot-conflict';
-
 const rowEpoch = (row: CollabJournalRow): number => row.collabLifecycleVersion ?? 0;
 
 const defaultSchedule = (fn: () => void, ms: number): { cancel(): void } => {
@@ -105,7 +108,7 @@ export function createCompactor(deps: CreateCompactorDeps): Compactor {
   const jobKey = (pageId: string, epoch: number): string => `${pageId}\u0000${epoch}`;
 
   /**
-   * Build one candidate: existing checkpoint → captured live bytes → this epoch's journal rows. Returns the rows it
+   * Build one candidate: existing checkpoint (unless its lineage is abandoned) → captured live bytes → this epoch's journal rows. Returns the rows it
    * actually folded (a corrupt row is skipped and never counted as folded).
    */
   function buildCandidate(
@@ -115,16 +118,7 @@ export function createCompactor(deps: CreateCompactorDeps): Compactor {
     pageId: string,
   ): { doc: Y.Doc; folded: string[] } {
     const doc = new Y.Doc();
-    if (state && state.length > 0) {
-      try {
-        Y.applyUpdate(doc, state);
-      } catch (err) {
-        console.warn(
-          `[crowi:collab] compaction: yjsState for page ${pageId} failed Y.applyUpdate; merging the remaining inputs over an empty doc.`,
-          (err as Error).message,
-        );
-      }
-    }
+    if (state) Y.applyUpdate(doc, state);
     if (live && live.length > 0) Y.applyUpdate(doc, live);
     const folded: string[] = [];
     for (const row of rows) {
@@ -138,18 +132,10 @@ export function createCompactor(deps: CreateCompactorDeps): Compactor {
     return { doc, folded };
   }
 
-  /** The anti-shrink baseline: only needed for an empty candidate; read from the same snapshot the write is pinned to. */
-  async function baselineFor(
-    candidate: Y.Doc,
-    page: CollabPageSnapshot,
-  ): Promise<{ kind: 'ok'; body: string | null } | { kind: 'conflict' } | { kind: 'failed' }> {
-    if (candidate.getText(CONTENT_FIELD).length > 0) return { kind: 'ok', body: null };
-    try {
-      const revision = await port.readCanonicalRevision(page);
-      return { kind: 'ok', body: revision?.body ?? null };
-    } catch (err) {
-      return isSnapshotConflict(err) ? { kind: 'conflict' } : { kind: 'failed' };
-    }
+  /** The canonical body of the very snapshot a write is pinned to. Needed only when something is empty; read at most once. */
+  function bodyReader(page: CollabPageSnapshot): () => Promise<string | null> {
+    let body: Promise<string | null> | undefined;
+    return () => (body ??= port.readCanonicalRevision(page).then((revision) => revision?.body ?? null));
   }
 
   async function run(input: {
@@ -158,6 +144,7 @@ export function createCompactor(deps: CreateCompactorDeps): Compactor {
     live: Uint8Array | null;
     expectedPath: string | null;
     begin: () => Promise<CollabCheckpointBegin>;
+    /** A save's checkpoint leaves the journal alone. */
     save: boolean;
     origin: 'save' | 'store' | 'count' | 'retry';
   }): Promise<RunOutcome & { path?: string }> {
@@ -177,28 +164,38 @@ export function createCompactor(deps: CreateCompactorDeps): Compactor {
       if (path === null) path = begun.page.path;
       if (begun.page.path !== path) return { kind: 'gone' };
 
-      let rows: readonly CollabJournalRow[];
-      try {
-        rows = (await port.readJournal(input.pageId)).filter((row) => rowEpoch(row) === input.epoch);
-      } catch (err) {
-        debug('journal read failed for page %s: %s', input.pageId, (err as Error)?.message);
-        return { kind: 'retry', path };
+      let rows: readonly CollabJournalRow[] = [];
+      if (!input.save) {
+        try {
+          rows = (await port.readJournal(input.pageId)).filter((row) => rowEpoch(row) === input.epoch);
+        } catch (err) {
+          debug('journal read failed for page %s: %s', input.pageId, (err as Error)?.message);
+          return { kind: 'retry', path };
+        }
+        if (input.live === null && rows.length === 0) return { kind: 'nothing' };
       }
-      if (!input.save && input.live === null && rows.length === 0) return { kind: 'nothing' };
 
-      const { doc, folded } = buildCandidate(begun.state, input.live, rows, input.pageId);
+      const readBody = bodyReader(begun.page);
+      let candidate: { doc: Y.Doc; folded: string[] } | null = null;
       try {
-        const baseline = await baselineFor(doc, begun.page);
-        if (baseline.kind === 'conflict') continue;
-        if (baseline.kind === 'failed') return { kind: 'retry', path };
+        let baselineBody: string | null;
+        try {
+          const stored = await judgeStoredCheckpoint(begun.state, readBody);
+          candidate = buildCandidate(stored.kind === 'usable' ? begun.state : null, input.live, rows, input.pageId);
+          const text = candidate.doc.getText(CONTENT_FIELD);
+          baselineBody = text.length > 0 ? null : await readBody();
+        } catch (err) {
+          if (isSnapshotConflict(err)) continue;
+          return { kind: 'retry', path };
+        }
+        const { doc, folded } = candidate;
         let persisted: Awaited<ReturnType<typeof persistYjsState>>;
         try {
           persisted = await persistYjsState(port, {
             pageId: input.pageId,
             attempt: begun.attempt,
             document: doc,
-            baselineBody: baseline.body,
-            allowShrink: input.save,
+            baselineBody,
             origin: input.origin,
           });
         } catch (err) {
@@ -207,7 +204,7 @@ export function createCompactor(deps: CreateCompactorDeps): Compactor {
         }
         if (!persisted.ok && persisted.reason === 'cas-miss') continue;
         if (!persisted.ok) return { kind: 'refused', path };
-        if (!input.save && folded.length > 0) {
+        if (folded.length > 0) {
           try {
             await port.pruneJournal(input.pageId, folded);
           } catch (err) {
@@ -217,9 +214,9 @@ export function createCompactor(deps: CreateCompactorDeps): Compactor {
             );
           }
         }
-        return { kind: 'accepted', result: { compactedCount: input.save ? 0 : folded.length, newYjsStateBytes: persisted.bytes }, path };
+        return { kind: 'accepted', result: { compactedCount: folded.length, newYjsStateBytes: persisted.bytes }, path };
       } finally {
-        doc.destroy();
+        candidate?.doc.destroy();
       }
     }
     return { kind: 'retry', path: path ?? undefined };
