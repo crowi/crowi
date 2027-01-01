@@ -192,7 +192,7 @@ describe('PageContent — legacy attachment URL canonicalization (feature-api-v2
 });
 
 describe('PageContent — internal <Link> routing for %20/+/<...> space-page destinations (feature-page-link-space-paths Phase 1)', () => {
-  // `toInternalHref` (page-content.tsx) only checks `href.startsWith('/')` —
+  // `toInternalHref` (lib/internal-href.ts) only checks `href.startsWith('/')` —
   // it never inspects/rewrites the string, so any of the three supported
   // notations for a space-containing destination (`%20`-encoded, the v1 `+`
   // convention, or an already-real-space destination as remark-parse
