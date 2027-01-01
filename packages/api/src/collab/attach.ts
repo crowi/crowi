@@ -66,16 +66,10 @@ export interface AttachedCollab {
    */
   shutdown(): Promise<void>;
   /**
-   * feature-editor-preview-reliability G1 — invalidate the live collab
-   * doc(s) for the given pages after an external edit committed (an HTTP /
-   * MCP / in-process `Page.updatePage` that nulled `yjsState` + bumped
-   * `currentRevision`). Broadcasts `crowi:force-reload`, tombstones the doc
-   * base so an in-flight stale save CONFLICTs, gates new connections during
-   * the drain, and force-closes the stale connections after a short grace.
-   *
-   * In-process / single-instance ONLY: a live doc on a DIFFERENT replica is
-   * not reachable here (RFC-0003 §5b — documented limitation). Best-effort:
-   * never throws back into the triggering write.
+   * Tell the clients of the given pages' live documents to reload after an external write committed (an HTTP / MCP /
+   * in-process `Page.updatePage`, a rename, a trash), and let the next connection load the page anew. It reaches the
+   * documents of this process; on the other replicas the epoch that write advanced stops the old ones.
+   * Best-effort: never throws back into the triggering write.
    */
   invalidatePages(pageIds: string[], reason: InvalidateReason): Promise<void>;
   /**

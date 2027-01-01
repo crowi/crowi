@@ -4,7 +4,6 @@ import { type Compactor, createCompactor } from '../compaction';
 import { createDocEpochStore } from '../doc-epoch';
 import { createOnLoadDocument } from '../hooks/on-load-document';
 import { createOnStoreDocument } from '../hooks/on-store-document';
-import { createInvalidatedPagesStore } from '../invalidation';
 import { payloadToUint8Array } from '../yjs-payload';
 import { CONTENT_FIELD } from '../yjs-doc';
 import { createTestPersistence, encodeYjsDelta, makeBroadcastDoc, makeFixtures } from './fixtures';
@@ -216,7 +215,6 @@ describe('createCompactor', () => {
       const onLoad = createOnLoadDocument({
         persistence: persistence.port,
         docEpochRevisions: docEpochs,
-        invalidatedPages: createInvalidatedPagesStore(),
       });
       const reloaded = makeBroadcastDoc();
       await onLoad({ documentName: pageId, document: reloaded, instance: { documents: new Map() } } as never);
@@ -342,6 +340,23 @@ describe('createCompactor', () => {
       await compactor.flush();
       expect(textOf(payloadToUint8Array((await pageRow(pageId))?.yjsState))).toBe('flushed at shutdown');
       expect(schedule.pending.every((entry) => entry.cancelled)).toBe(true);
+    });
+
+    test('a document has unstored changes from an update until its bytes are taken, whatever becomes of that checkpoint', async () => {
+      const { pageId, persistence, compactor } = await setupMissing(0);
+      const document = docOf('x');
+      expect(compactor.hasUnstoredChanges(document)).toBe(false);
+      compactor.noteChange(document);
+      expect(compactor.hasUnstoredChanges(document)).toBe(true);
+      persistence.controls.checkpointCommitFailures = 1;
+      const stored = compactor.compactDocument(pageId, document, 0);
+      expect(compactor.hasUnstoredChanges(document)).toBe(false);
+      // Typing while it runs is not in those bytes.
+      compactor.noteChange(document);
+      await stored;
+      expect(compactor.hasUnstoredChanges(document)).toBe(true);
+      expect(compactor.pendingJobs()).toHaveLength(1);
+      await compactor.flush();
     });
 
     test('shutdown waits for a job that is already running and runs it again for the input it received meanwhile', async () => {

@@ -21,41 +21,6 @@ const debug = Debug('crowi:collab:invalidate');
 export type InvalidateReason = 'page-body-replaced' | 'page-renamed' | 'page-deleted';
 
 /**
- * The pages whose document this process has just detached. An entry expires by the clock after the grace, so one whose
- * drain never ran does not stay.
- */
-export interface InvalidatedPagesStore {
-  /** Mark a page as invalidating until `now + graceMs`. */
-  mark(documentName: string, graceMs: number): void;
-  /** True while the page is within its drain window. */
-  isInvalidating(documentName: string): boolean;
-  /** Clear the mark (drain finished). */
-  clear(documentName: string): void;
-}
-
-export function createInvalidatedPagesStore(): InvalidatedPagesStore {
-  const expiries = new Map<string, number>();
-  return {
-    mark(documentName, graceMs) {
-      expiries.set(documentName, Date.now() + graceMs);
-      debug('mark invalidating: %s (grace=%dms)', documentName, graceMs);
-    },
-    isInvalidating(documentName) {
-      const expiry = expiries.get(documentName);
-      if (expiry === undefined) return false;
-      if (Date.now() >= expiry) {
-        expiries.delete(documentName);
-        return false;
-      }
-      return true;
-    },
-    clear(documentName) {
-      expiries.delete(documentName);
-    },
-  };
-}
-
-/**
  * Default drain grace (ms) between the force-reload broadcast and forcing
  * the stale connections closed. Long enough for a client to act on the
  * broadcast (open the force-reload dialog, snapshot its recovery buffer) and
@@ -138,8 +103,6 @@ const RESET_CONNECTION_CLOSE_EVENT = { code: 4205, reason: 'Reset Connection' };
 export interface CreatePageInvalidatorOptions {
   /** The live Hocuspocus engine whose documents we broadcast to / close. */
   instance: InvalidatorInstance;
-  /** Marked while a page drains. */
-  invalidatedPages: InvalidatedPagesStore;
   /** Drain grace (ms). Defaults to {@link DEFAULT_INVALIDATE_GRACE_MS}. */
   graceMs?: number;
   /**
@@ -151,7 +114,7 @@ export interface CreatePageInvalidatorOptions {
 }
 
 export function createPageInvalidator(opts: CreatePageInvalidatorOptions): PageInvalidator {
-  const { instance, invalidatedPages } = opts;
+  const { instance } = opts;
   const graceMs = opts.graceMs ?? DEFAULT_INVALIDATE_GRACE_MS;
   const schedule =
     opts.schedule ??
@@ -167,8 +130,6 @@ export function createPageInvalidator(opts: CreatePageInvalidatorOptions): PageI
     async invalidatePages(pageIds, reason) {
       for (const pageId of pageIds) {
         try {
-          invalidatedPages.mark(pageId, graceMs);
-
           // Step 2a — broadcast force-reload to whoever is connected now.
           const doc = instance.documents.get(pageId);
           if (doc) {
@@ -191,7 +152,6 @@ export function createPageInvalidator(opts: CreatePageInvalidatorOptions): PageI
           } else {
             // Nothing to drain: the next connection loads the new body.
             debug('invalidatePages: no active doc for page %s — nothing to drain', pageId);
-            invalidatedPages.clear(pageId);
             continue;
           }
 
@@ -218,15 +178,12 @@ export function createPageInvalidator(opts: CreatePageInvalidatorOptions): PageI
               debug('invalidatePages: closed %d stale connection(s) for page %s after %dms grace', connections.length, pageId, graceMs);
             } catch (err) {
               console.warn(`[crowi:collab] invalidatePages: closing stale connections failed for page ${pageId}:`, (err as Error).message);
-            } finally {
-              invalidatedPages.clear(pageId);
             }
           }, graceMs);
         } catch (err) {
           // Defensive — invalidation is best-effort and must never bubble
           // back into the triggering write.
           console.warn(`[crowi:collab] invalidatePages failed for page ${pageId}:`, (err as Error).message);
-          invalidatedPages.clear(pageId);
         }
       }
     },

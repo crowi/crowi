@@ -454,6 +454,11 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
       expect(await saveNow(old)).toMatchObject({ kind: 'crowi:save-error', code: 'CONFLICT' });
       expect(await saveNow(fresh)).toMatchObject({ kind: 'crowi:save-ok' });
 
+      // What is typed into it is checkpointed during the drain too.
+      fresh.text.insert(0, 'in the drain ');
+      await until(async () => decodeCheckpoint(await page(pageId)) === 'in the drain external', 5000, 'checkpoint during the drain');
+      fresh.text.delete(0, 'in the drain '.length);
+
       await harness.call('fault', { point: 'engine.invalidateDrain', hold: false });
       await until(
         async () => (await harness.call<Array<{ connections: number }>>('documentInstances', { pageId }))[0]?.connections === 0,
@@ -893,6 +898,24 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
         for (const client of clients) client.destroy();
         await until(async () => (await channelsOf(pageId)).length === 0, 10000, 'unsubscribed after the last close');
       }, 60000);
+    });
+
+    it('an edit that reached a replica only through Redis is checkpointed by it at the last close, journal or not', async () => {
+      const pageId = await seedPage('body');
+      const onA = await connect(a, pageId);
+      const onB = await connect(b, pageId);
+      await Promise.all([onA.synced(), onB.synced()]);
+      // A never gets to store it, as if it had been killed.
+      await a.call('fault', { point: 'persistence.beginCheckpoint', hold: true, reset: true });
+      onA.text.insert(0, 'typed on A ');
+      await until(() => onB.text.toString() === 'typed on A body', 10000, 'relayed to B');
+      await until(async () => (await rows(pageId)).length === 2, 5000, 'journalled on both');
+      onA.destroy();
+      await until(async () => (await a.call<number>('entered', { point: 'persistence.beginCheckpoint' })) === 1, 5000, 'A store held');
+      // The page stays open on B, where nobody types, for longer than the journal keeps a row.
+      await journal().deleteMany({ pageId: new Types.ObjectId(pageId) });
+      onB.destroy();
+      await until(async () => decodeCheckpoint(await page(pageId)) === 'typed on A body', 5000, 'checkpointed by B');
     });
 
     it('an edit neither replica could journal is in the checkpoint once everyone closed', async () => {

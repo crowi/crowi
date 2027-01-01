@@ -2,7 +2,15 @@
 jest.mock('@hocuspocus/server', () => ({
   Hocuspocus: class {
     documents = new Map();
-    async unloadDocument() {}
+    debouncer = { isCurrentlyExecuting: () => false, isDebounced: () => false };
+    shouldUnloadDocument(document: { getConnectionsCount(): number }) {
+      return document.getConnectionsCount() === 0;
+    }
+    async unloadDocument(document: { name: string; isDestroyed: boolean }) {
+      if (!this.shouldUnloadDocument(document as never)) return;
+      this.documents.delete(document.name);
+      document.isDestroyed = true;
+    }
   },
 }));
 
@@ -48,5 +56,52 @@ describe('AuthorizedHocuspocus.releaseDetached', () => {
       process.off('unhandledRejection', unhandled);
       warn.mockRestore();
     }
+  });
+});
+
+describe('AuthorizedHocuspocus, changes no store is due for', () => {
+  /** An engine whose one document has such changes until the checkpoint they are handed to is released. */
+  const setup = (connections: number) => {
+    let left = true;
+    let release!: () => void;
+    const stored = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const storeLeftovers = jest.fn(() => {
+      if (!left) return null;
+      left = false;
+      return stored;
+    });
+    const engine = new AuthorizedHocuspocus({}, { storeLeftovers } as never);
+    const document = { name: 'page', getConnectionsCount: () => connections, saveMutex: { isLocked: () => false } } as unknown as Document;
+    engine.documents.set('page', document);
+    return { engine, document, storeLeftovers, release };
+  };
+  const pending = async (promise: Promise<unknown>) =>
+    (await Promise.race([promise.then(() => false), new Promise((resolve) => setTimeout(() => resolve(true), 50))])) === true;
+
+  it('are stored before the document is unloaded', async () => {
+    const { engine, document, release } = setup(0);
+    const unloading = engine.unloadDocument(document);
+    expect(await pending(unloading)).toBe(true);
+    expect(engine.documents.has('page')).toBe(true);
+    release();
+    await unloading;
+    expect(engine.documents.has('page')).toBe(false);
+  });
+
+  it('are stored at shutdown, while the document still has connections as well', async () => {
+    const { engine, storeLeftovers, release } = setup(1);
+    const settling = engine.settleStores(() => false);
+    expect(await pending(settling)).toBe(true);
+    release();
+    await settling;
+    expect(storeLeftovers.mock.results[0].value).toBeInstanceOf(Promise);
+  });
+
+  it('are left alone when someone is still connected', async () => {
+    const { engine, document, storeLeftovers } = setup(1);
+    await engine.unloadDocument(document);
+    expect(storeLeftovers).not.toHaveBeenCalled();
   });
 });

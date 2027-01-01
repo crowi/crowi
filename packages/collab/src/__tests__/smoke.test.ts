@@ -12,7 +12,6 @@ import { createContributorsTracker } from '../contributors';
 import { createOnChange } from '../hooks/on-change';
 import { createOnLoadDocument } from '../hooks/on-load-document';
 import { createOnStoreDocument } from '../hooks/on-store-document';
-import { createInvalidatedPagesStore } from '../invalidation';
 import type { CollabWsTokenUtil } from '../types';
 import { CONTENT_FIELD } from '../yjs-doc';
 import { createTestAuthorization, createTestPersistence, createTestRechecker, makeBroadcastDoc, makeFixtures, testVector, testCredential } from './fixtures';
@@ -64,7 +63,6 @@ describe('@crowi/collab hook smoke', () => {
     const onLoad = createOnLoadDocument({
       persistence,
       docEpochRevisions: docEpochs,
-      invalidatedPages: createInvalidatedPagesStore(),
     });
     const onChange = createOnChange({ persistence, compactor, docEpochs, contributorsTracker: createContributorsTracker() });
     const onStore = createOnStoreDocument({ persistence, compactor, docEpochs });

@@ -35,6 +35,9 @@ export type SaveCheckpointOutcome = 'accepted' | 'base-moved' | 'failed';
 export interface Compactor {
   /** Checkpoint a live document: its bytes now, at the epoch it was materialised under. Null when nothing was written now. */
   compactDocument(pageId: string, document: Y.Doc, epoch: number): Promise<CompactPageResult | null>;
+  /** An update was applied to a live document, by whoever: until its bytes are next taken here, it has unstored changes. */
+  noteChange(document: Y.Doc): void;
+  hasUnstoredChanges(document: Y.Doc): boolean;
   /** The checkpoint a user save must land before its pointer moves: the save's fixed bytes, merged, never pruning. */
   saveCheckpoint(pageId: string, attempt: CollabSaveAttempt, bytes: Uint8Array, epoch: number): Promise<SaveCheckpointOutcome>;
   /** Stop accepting new jobs, run every pending job once more, then stop its timers. */
@@ -88,6 +91,7 @@ export function createCompactor(deps: CreateCompactorDeps): Compactor {
   const schedule = deps.schedule ?? defaultSchedule;
   const inflight = new Set<string>();
   const jobs = new Map<string, Job>();
+  const unstored = new WeakSet<Y.Doc>();
   let accepting = true;
 
   const jobKey = (pageId: string, epoch: number): string => `${pageId}\u0000${epoch}`;
@@ -282,6 +286,7 @@ export function createCompactor(deps: CreateCompactorDeps): Compactor {
   async function compactDocument(pageId: string, document: Y.Doc, epoch: number): Promise<CompactPageResult | null> {
     // Captured synchronously, before the first await: later typing goes to the next checkpoint, never this one.
     const live = Y.encodeStateAsUpdate(document);
+    unstored.delete(document);
     const key = jobKey(pageId, epoch);
     if (inflight.has(key) || jobs.has(key)) {
       enqueue(pageId, epoch, live, null, false);
@@ -335,6 +340,8 @@ export function createCompactor(deps: CreateCompactorDeps): Compactor {
 
   return {
     compactDocument,
+    noteChange: (document) => void unstored.add(document),
+    hasUnstoredChanges: (document) => unstored.has(document),
     saveCheckpoint,
     flush,
     pendingJobs: () => [...jobs.values()].map((job) => ({ pageId: job.pageId, epoch: job.epoch })),

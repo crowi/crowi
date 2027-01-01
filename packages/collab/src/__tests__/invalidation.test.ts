@@ -1,5 +1,5 @@
 import { Types } from 'mongoose';
-import { createInvalidatedPagesStore, createPageInvalidator } from '../invalidation';
+import { createPageInvalidator } from '../invalidation';
 import { CONTENT_FIELD } from '../yjs-doc';
 import { type CollabFixtures, createSaveHarness, makeFixtures } from './fixtures';
 import { registerTestModels, type SmokeMongo, startInMemoryMongo, type TestModels } from './setup';
@@ -125,7 +125,7 @@ describe('external-edit invalidation (G1)', () => {
 
   test('broadcasts crowi:force-reload AND a reconnect re-materialises the NEW revision body', async () => {
     const h = createSaveHarness(models);
-    const { invalidatedPages, flow } = h;
+    const { flow } = h;
     const { pageId } = await fixtures.seedPage();
     const user = await fixtures.seedUser();
 
@@ -152,7 +152,6 @@ describe('external-edit invalidation (G1)', () => {
     const drains: Array<() => void> = [];
     const invalidator = createPageInvalidator({
       instance,
-      invalidatedPages,
       graceMs: 50,
       schedule: (fn) => drains.push(fn),
     });
@@ -172,7 +171,6 @@ describe('external-edit invalidation (G1)', () => {
     // fresh `instance.documents.get(pageId)` lookup — is the whole point.
     drains.forEach((fn) => fn());
     expect(liveFake.connections.every((c) => c.closed)).toBe(true);
-    expect(invalidatedPages.isInvalidating(pageId)).toBe(false);
 
     // (c) the reconnect re-materialises from the NEW revision body, not the
     // stale (now-null) yjsState.
@@ -182,7 +180,7 @@ describe('external-edit invalidation (G1)', () => {
 
   test('during the drain the document loaded from the new body saves, and the old one does not; nor after a further write', async () => {
     const h = createSaveHarness(models);
-    const { invalidatedPages, flow } = h;
+    const { flow } = h;
     const { pageId } = await fixtures.seedPage();
     const user = await fixtures.seedUser();
     const userId = user._id.toHexString();
@@ -196,7 +194,7 @@ describe('external-edit invalidation (G1)', () => {
     instance.documents.set(pageId, makeFakeDoc(pageId));
     const externalRevId = await externalEdit(pageId, 'external body', user._id);
     // The drain is held for the whole test.
-    const invalidator = createPageInvalidator({ instance, invalidatedPages, graceMs: 60_000, schedule: () => undefined });
+    const invalidator = createPageInvalidator({ instance, graceMs: 60_000, schedule: () => undefined });
     await invalidator.invalidatePages([pageId], 'page-body-replaced');
 
     const { document: fresh, access: freshAccess } = await h.open(pageId, userId);
@@ -217,15 +215,14 @@ describe('external-edit invalidation (G1)', () => {
     expect(String((await current()).currentRevision)).toBe(racedId);
   });
 
-  test('invalidating a page with NO active doc is a no-op (clears the mark immediately)', async () => {
-    const invalidatedPages = createInvalidatedPagesStore();
+  test('invalidating a page with NO active doc is a no-op', async () => {
     const { pageId } = await fixtures.seedPage();
 
     const instance = makeFakeInstance(); // no documents registered
-    const invalidator = createPageInvalidator({ instance, invalidatedPages, graceMs: 50 });
+    const schedule = jest.fn();
+    const invalidator = createPageInvalidator({ instance, graceMs: 50, schedule });
     await invalidator.invalidatePages([pageId], 'page-body-replaced');
-
-    expect(invalidatedPages.isInvalidating(pageId)).toBe(false);
+    expect(schedule).not.toHaveBeenCalled();
   });
 
   // AC-34/AC-35 — the invalidator drain must reach a connection that never
@@ -236,7 +233,6 @@ describe('external-edit invalidation (G1)', () => {
   // comment) — `instance.closeConnections(pageId)` re-looks-up the
   // registry by name and finds nothing there.
   test('a connection that never voluntarily disconnects is still force-closed after the grace period (detach does not strand it)', async () => {
-    const invalidatedPages = createInvalidatedPagesStore();
     const { pageId } = await fixtures.seedPage();
 
     const instance = makeFakeInstance();
@@ -248,7 +244,6 @@ describe('external-edit invalidation (G1)', () => {
     const drains: Array<() => void> = [];
     const invalidator = createPageInvalidator({
       instance,
-      invalidatedPages,
       graceMs: 50,
       schedule: (fn) => drains.push(fn),
     });
@@ -260,13 +255,10 @@ describe('external-edit invalidation (G1)', () => {
     expect(instance.documents.has(pageId)).toBe(false);
     expect(staleDoc.connections.some((c) => c.closed)).toBe(false);
 
-    expect(invalidatedPages.isInvalidating(pageId)).toBe(true);
-
     // Run the drain — BOTH lingering connections must be closed, reached
     // only through the captured `staleDoc` reference (not a fresh registry
     // lookup, which would find nothing).
     drains.forEach((fn) => fn());
     expect(staleDoc.connections.every((c) => c.closed)).toBe(true);
-    expect(invalidatedPages.isInvalidating(pageId)).toBe(false);
   });
 });

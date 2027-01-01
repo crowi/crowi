@@ -2,7 +2,6 @@ import { Types } from 'mongoose';
 import * as Y from 'yjs';
 import { createDocEpochStore } from '../doc-epoch';
 import { createOnLoadDocument } from '../hooks/on-load-document';
-import { createInvalidatedPagesStore } from '../invalidation';
 import { CONTENT_FIELD } from '../yjs-doc';
 import { createTestPersistence, encodeYjsDelta, makeBroadcastDoc, makeFixtures } from './fixtures';
 import { registerTestModels, type SmokeMongo, startInMemoryMongo, type TestModels } from './setup';
@@ -27,19 +26,17 @@ describe('createOnLoadDocument', () => {
   const setup = () => {
     const persistence = createTestPersistence(models);
     const docEpochRevisions = createDocEpochStore();
-    const invalidatedPages = createInvalidatedPagesStore();
     const compactDocument = jest.fn(async () => null);
     const onLoad = createOnLoadDocument({
       persistence: persistence.port,
       compactor: { compactDocument },
       docEpochRevisions,
-      invalidatedPages,
     });
     const load = async (pageId: string, doc = makeBroadcastDoc()) => {
       await onLoad({ documentName: pageId, document: doc, instance: { documents: new Map([[pageId, doc]]) } } as never);
       return doc;
     };
-    return { persistence, compactDocument, docEpochRevisions, invalidatedPages, load };
+    return { persistence, compactDocument, docEpochRevisions, load };
   };
 
   const appendRow = (pageId: string, text: string, epoch: number | null, createdAt = new Date()) =>
@@ -173,7 +170,7 @@ describe('createOnLoadDocument', () => {
     const fixtures = makeFixtures(models);
     const { pageId } = await fixtures.seedPage({ collabLifecycleVersion: 2 });
     await fixtures.seedRevision(pageId, 'body');
-    const { load, compactDocument, invalidatedPages } = setup();
+    const { load, compactDocument } = setup();
     await load(pageId);
     expect(compactDocument).not.toHaveBeenCalled();
 
@@ -181,10 +178,6 @@ describe('createOnLoadDocument', () => {
     const doc = await load(pageId);
     expect(compactDocument).toHaveBeenCalledTimes(1);
     expect(compactDocument).toHaveBeenCalledWith(pageId, doc, 2);
-
-    invalidatedPages.mark(pageId, 60_000);
-    await load(pageId);
-    expect(compactDocument).toHaveBeenCalledTimes(1);
   });
 
   test('no checkpoint is taken while a superseded row could not be swept: the candidate would fold it', async () => {

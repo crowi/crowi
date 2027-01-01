@@ -1,4 +1,4 @@
-import type { Extension, Hocuspocus } from '@hocuspocus/server';
+import type { Document, Extension, Hocuspocus } from '@hocuspocus/server';
 import Debug from 'debug';
 import { type CollabTransport, CollabNotAuthorizedError, createCollabAuthorizationRechecker, type RecheckTarget } from './authorization';
 import { AuthorizedHocuspocus } from './authorized-hocuspocus';
@@ -13,7 +13,7 @@ import { createOnLoadDocument } from './hooks/on-load-document';
 import { createOnStateless } from './hooks/on-stateless';
 import { createOnStoreDocument } from './hooks/on-store-document';
 import { guardInboundFrame, keepAliveFrame } from './inbound-frame';
-import { createInvalidatedPagesStore, createPageInvalidator, type PageInvalidator } from './invalidation';
+import { createPageInvalidator, type PageInvalidator } from './invalidation';
 import type { CollabAuthorizationPort, CollabContentSequenceAllocator, CollabDraftPublisher, CollabPersistencePort } from './models';
 import { noopPresenceHooks, type PresenceHooks } from './presence';
 import { markEditingOnConnected, wrapOnDisconnectWithPresence } from './presence-wiring';
@@ -113,7 +113,6 @@ export function createCollabServer(opts: CreateCollabServerOptions): CollabEngin
   const contributorsTracker = opts.contributorsTracker ?? createContributorsTracker();
   const editorCapCounter = opts.editorCapCounter ?? noopEditorCapCounter;
   const docEpochRevisions = opts.docEpochs ?? createDocEpochStore();
-  const invalidatedPages = createInvalidatedPagesStore();
   const presence = opts.presence ?? noopPresenceHooks;
 
   const rechecker = createCollabAuthorizationRechecker({
@@ -141,10 +140,20 @@ export function createCollabServer(opts: CreateCollabServerOptions): CollabEngin
   const beforeSync = createBeforeSync({ authorization, rechecker, docEpochs: docEpochRevisions });
   const onDisconnect = wrapOnDisconnectWithPresence(createOnDisconnect({ rechecker }), presence);
   const connected = markEditingOnConnected(presence);
-  const onLoadDocument = createOnLoadDocument({ persistence, compactor, docEpochRevisions, invalidatedPages });
-  const onStoreDocument = createOnStoreDocument({ persistence, compactor, docEpochs: docEpochRevisions, invalidatedPages });
+  const onLoadDocument = createOnLoadDocument({ persistence, compactor, docEpochRevisions });
+  const onStoreDocument = createOnStoreDocument({ persistence, compactor, docEpochs: docEpochRevisions });
   const onChange = createOnChange({ persistence, compactor, docEpochs: docEpochRevisions, contributorsTracker });
   const onStateless = createOnStateless({ saveFlow, rechecker });
+
+  const storeLeftovers = (document: Document): Promise<void> | null => {
+    const epoch = docEpochRevisions.documentEpoch(document);
+    if (epoch === undefined || !compactor.hasUnstoredChanges(document)) return null;
+    return compactor.compactDocument(document.name, document, epoch).then(
+      () => undefined,
+      (err: unknown) =>
+        console.warn(`[crowi:collab] the last checkpoint of page ${document.name} failed (${err instanceof Error ? err.name : 'unknown error'})`),
+    );
+  };
 
   const hocuspocus: AuthorizedHocuspocus = new AuthorizedHocuspocus(
     {
@@ -184,6 +193,7 @@ export function createCollabServer(opts: CreateCollabServerOptions): CollabEngin
         await onLoadDocument(payload);
       },
       async onChange(payload) {
+        compactor.noteChange(payload.document);
         await onChange(payload);
       },
       async onStoreDocument(payload) {
@@ -200,12 +210,11 @@ export function createCollabServer(opts: CreateCollabServerOptions): CollabEngin
         hocuspocus.releaseDetached(payload.document);
       },
     },
-    { authorization, rechecker, docEpochs: docEpochRevisions },
+    { authorization, rechecker, docEpochs: docEpochRevisions, storeLeftovers },
   );
 
   const invalidator = createPageInvalidator({
     instance: hocuspocus,
-    invalidatedPages,
     graceMs: opts.invalidateGraceMs,
     schedule: opts.invalidateSchedule,
   });

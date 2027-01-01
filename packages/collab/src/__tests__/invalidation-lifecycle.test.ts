@@ -6,7 +6,7 @@ import { createContributorsTracker } from '../contributors';
 import { createOnChange } from '../hooks/on-change';
 import { createOnLoadDocument } from '../hooks/on-load-document';
 import { createOnStoreDocument } from '../hooks/on-store-document';
-import { createInvalidatedPagesStore, createPageInvalidator, type InvalidatedPagesStore, type PageInvalidator } from '../invalidation';
+import { createPageInvalidator, type PageInvalidator } from '../invalidation';
 import type { CollabContext } from '../types';
 import { CONTENT_FIELD } from '../yjs-doc';
 import { payloadToUint8Array } from '../yjs-payload';
@@ -93,7 +93,6 @@ class HocuspocusLifecycleHarness {
   // tracked so teardown can wait for it instead of closing Mongo under it.
   private readonly pendingStores = new Set<Promise<void>>();
   readonly invalidator: PageInvalidator;
-  readonly invalidatedPages: InvalidatedPagesStore;
 
   private readonly onLoadDocument: ReturnType<typeof createOnLoadDocument>;
   private readonly onChange: ReturnType<typeof createOnChange>;
@@ -104,7 +103,6 @@ class HocuspocusLifecycleHarness {
 
   constructor(models: TestModels, opts: { schedule?: (fn: () => void, ms: number) => void } = {}) {
     harnesses.add(this);
-    this.invalidatedPages = createInvalidatedPagesStore();
     this.docEpochs = createDocEpochStore();
     this.persistence = createTestPersistence(models);
     const persistence = this.persistence.port;
@@ -112,20 +110,15 @@ class HocuspocusLifecycleHarness {
     this.onLoadDocument = createOnLoadDocument({
       persistence,
       docEpochRevisions: this.docEpochs,
-      invalidatedPages: this.invalidatedPages,
     });
     this.onChange = createOnChange({ persistence, compactor, docEpochs: this.docEpochs, contributorsTracker: createContributorsTracker() });
-    // The drain mark is wired exactly as in `server.ts`: a forced close during a drain must
-    // skip the checkpoint instead of persisting the stale live document over the external edit.
     this.onStoreDocument = createOnStoreDocument({
       persistence,
       compactor,
       docEpochs: this.docEpochs,
-      invalidatedPages: this.invalidatedPages,
     });
     this.invalidator = createPageInvalidator({
       instance: this,
-      invalidatedPages: this.invalidatedPages,
       graceMs: 50,
       schedule: opts.schedule,
     });

@@ -7,7 +7,6 @@ import { createCompactor } from '../compaction';
 import { createContributorsTracker } from '../contributors';
 import { createDocEpochStore, type DocEpochStore } from '../doc-epoch';
 import { createOnLoadDocument } from '../hooks/on-load-document';
-import { createInvalidatedPagesStore } from '../invalidation';
 import { createSaveFlow } from '../save-flow';
 import type {
   CollabAdmissionFacts,
@@ -576,8 +575,7 @@ export function createSaveHarness(
     },
     draftPublisher: options.draftPublisher ?? (async () => ({ status: 'skipped' })),
   });
-  const invalidatedPages = createInvalidatedPagesStore();
-  const onLoad = createOnLoadDocument({ persistence: persistence.port, docEpochRevisions: docEpochs, invalidatedPages });
+  const onLoad = createOnLoadDocument({ persistence: persistence.port, docEpochRevisions: docEpochs });
   /** Materialise a server document the way the engine does and bind an editable connection to it. */
   const open = async (pageId: string, userId: string, opts: { readonly?: boolean } = {}) => {
     const document = makeBroadcastDoc();
@@ -586,5 +584,5 @@ export function createSaveHarness(
     const access = bindTestAccess(rechecker, { pageId, userId, epoch, document, readonly: opts.readonly });
     return { document, access };
   };
-  return { persistence, authorization, docEpochs, invalidatedPages, rechecker, compactor, tracker, events, allocations, flow, open };
+  return { persistence, authorization, docEpochs, rechecker, compactor, tracker, events, allocations, flow, open };
 }

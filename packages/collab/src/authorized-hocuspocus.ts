@@ -11,6 +11,8 @@ export interface AuthorizedHocuspocusDeps {
   authorization: Pick<CollabAuthorizationPort, 'probe'>;
   rechecker: CollabAuthorizationRechecker;
   docEpochs: Pick<DocEpochStore, 'documentEpoch'>;
+  /** Checkpoint what a document holds that was never handed to a checkpoint, or null when there is nothing. Never rejects. */
+  storeLeftovers: (document: Document) => Promise<void> | null;
 }
 
 /**
@@ -22,6 +24,7 @@ export interface AuthorizedHocuspocusDeps {
  */
 export class AuthorizedHocuspocus extends Hocuspocus<CollabContext> {
   private readonly authorizationDeps: AuthorizedHocuspocusDeps;
+  private readonly leftovers = new Set<Promise<void>>();
 
   constructor(configuration: ConstructorParameters<typeof Hocuspocus<CollabContext>>[0], deps: AuthorizedHocuspocusDeps) {
     super(configuration);
@@ -81,11 +84,14 @@ export class AuthorizedHocuspocus extends Hocuspocus<CollabContext> {
         const debounceId = `onStoreDocument-${document.name}`;
         const running = this.debouncer.isCurrentlyExecuting(debounceId) || document.saveMutex.isLocked();
         const due = this.debouncer.isDebounced(debounceId);
-        if (!running && !due) continue;
+        if (!running && !due) {
+          void this.storeLeftovers(document);
+          continue;
+        }
         settled = false;
         if (!running) void this.debouncer.executeNow(debounceId);
       }
-      if (settled) return;
+      if (settled && this.leftovers.size === 0) return;
       await new Promise((resolve) => setTimeout(resolve, SETTLE_POLL_MS));
     }
   }
@@ -108,10 +114,24 @@ export class AuthorizedHocuspocus extends Hocuspocus<CollabContext> {
    * running, nothing can reach it again, so destroy it here without touching the registry.
    */
   public override async unloadDocument(document: Document): Promise<void> {
+    if (this.shouldUnloadDocument(document)) await this.storeLeftovers(document);
     await super.unloadDocument(document);
     if (document.isDestroyed || this.documents.get(document.name) === document) return;
     if (document.getConnectionsCount() > 0 || document.saveMutex.isLocked()) return;
     document.destroy();
+  }
+
+  /**
+   * Upstream makes a store due only for a change that came in over a connection of its own. One that came over Redis is
+   * the other replica's to store, but that one may be gone before it did, and the journal keeps a row for an hour only.
+   * So whatever this process never stored is stored before its document is let go.
+   */
+  private async storeLeftovers(document: Document): Promise<void> {
+    const stored = this.authorizationDeps.storeLeftovers(document);
+    if (!stored) return;
+    this.leftovers.add(stored);
+    await stored;
+    this.leftovers.delete(stored);
   }
 
   /**

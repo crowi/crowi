@@ -4,7 +4,6 @@ import Debug from 'debug';
 import * as Y from 'yjs';
 import type { Compactor } from '../compaction';
 import type { DocEpochStore } from '../doc-epoch';
-import type { InvalidatedPagesStore } from '../invalidation';
 import type { CollabJournalRow, CollabPageSnapshot, CollabPersistencePort } from '../models';
 import { DELETED_STATUS } from '../page-status';
 import { CONTENT_FIELD } from '../yjs-doc';
@@ -19,8 +18,6 @@ export interface OnLoadDocumentDeps {
   compactor?: Pick<Compactor, 'compactDocument'>;
   /** The epoch anchor: recorded per document object (and by name) on every load. */
   docEpochRevisions: DocEpochStore;
-  /** A document loaded while the page drains is not checkpointed here. */
-  invalidatedPages?: Pick<InvalidatedPagesStore, 'isInvalidating'>;
 }
 
 /**
@@ -74,7 +71,7 @@ function seedClientId(page: CollabPageSnapshot, body: string, abandoned: Uint8Ar
  * The document's epoch is fixed on the document object itself.
  */
 export function createOnLoadDocument(deps: OnLoadDocumentDeps) {
-  const { persistence, compactor, docEpochRevisions, invalidatedPages } = deps;
+  const { persistence, compactor, docEpochRevisions } = deps;
 
   /** Whether none of the rows is left. */
   async function sweep(pageId: string, ids: readonly string[], what: string): Promise<boolean> {
@@ -230,7 +227,7 @@ export function createOnLoadDocument(deps: OnLoadDocumentDeps) {
       docEpochRevisions.set(name, page.epoch);
       if (built.forceReload) broadcastForceReload(instance as Hocuspocus | undefined, name, built.forceReload);
       const swept = await sweep(name, built.sweepIds, 'stale-epoch, superseded or corrupt');
-      if (applied > 0 && swept && !invalidatedPages?.isInvalidating(name)) {
+      if (applied > 0 && swept) {
         // Only a new change makes the engine store a document. Without this the replayed edits would stay in the journal
         // and expire with it an hour after they were typed. Only once the rows refused above are gone: the candidate folds
         // every row of the epoch.

@@ -18,9 +18,7 @@
 
 export { createCollabServer, type CreateCollabServerOptions, type CollabEngine } from './server';
 export {
-  createInvalidatedPagesStore,
   createPageInvalidator,
-  type InvalidatedPagesStore,
   type PageInvalidator,
   type InvalidateReason,
   type InvalidatorInstance,
