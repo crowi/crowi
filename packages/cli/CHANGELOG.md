@@ -1,5 +1,11 @@
 # @crowi/cli
 
+## 2.0.14
+
+### Patch Changes
+
+- @crowi/api-contract@2.0.14
+
 ## 2.0.13
 
 ### Patch Changes
