@@ -26,6 +26,7 @@ import {
   noopEditorCapCounter,
   noopPageEventPublisher,
 } from './types';
+import { containedHooks, containRejections } from './unawaited-hooks';
 
 const debug = Debug('crowi:collab:server');
 
@@ -155,61 +156,66 @@ export function createCollabServer(opts: CreateCollabServerOptions): CollabEngin
     );
   };
 
-  const hocuspocus: AuthorizedHocuspocus = new AuthorizedHocuspocus(
-    {
-      name: 'crowi-collab',
-      debounce: debounce ?? 2000,
-      maxDebounce: maxDebounce ?? 10000,
-      // Every idle Y.Doc is released as soon as its last client disconnects.
-      unloadImmediately: true,
-      extensions: opts.extensions ?? [],
-      async onAuthenticate(payload) {
-        return onAuthenticate(payload);
-      },
-      async onTokenSync(payload) {
-        await onTokenSync(payload as unknown as { token: string; context: CollabContext });
-      },
-      async beforeHandleMessage(payload) {
-        // The first message of a connection binds it: Hocuspocus replays the queued initial messages before
-        // `connected` fires, so binding cannot wait for that hook.
-        const access = rechecker.bindConnection(payload.connection, payload.context);
-        if (!access.current().open) throw new CollabNotAuthorizedError();
-        const verdict = guardInboundFrame(payload.update, payload.connection.readOnly);
-        if (verdict === 'refuse') {
-          // A throw only detaches the document; the socket has to be closed here.
-          rechecker.closeAccess(access.connectionId, 'forbidden-message');
-          throw new CollabNotAuthorizedError();
-        }
-        if (verdict === 'neutralized') payload.connection.send(keepAliveFrame(payload.connection.messageAddress));
-      },
-      async beforeSync(payload) {
-        await beforeSync(payload as unknown as Parameters<typeof beforeSync>[0]);
-      },
-      async connected(payload) {
-        rechecker.bindConnection(payload.connection, payload.context);
-        await connected(payload);
-      },
-      async onLoadDocument(payload) {
-        await onLoadDocument(payload);
-      },
-      async onChange(payload) {
-        compactor.noteChange(payload.document);
-        await onChange(payload);
-      },
-      async onStoreDocument(payload) {
-        await onStoreDocument(payload);
-      },
-      async afterStoreDocument({ document }) {
-        hocuspocus.releaseDetached(document);
-      },
-      async onStateless(payload) {
-        await onStateless(payload);
-      },
-      async onDisconnect(payload) {
-        await onDisconnect(payload);
-        hocuspocus.releaseDetached(payload.document);
-      },
+  const configuration: ConstructorParameters<typeof AuthorizedHocuspocus>[0] = {
+    name: 'crowi-collab',
+    debounce: debounce ?? 2000,
+    maxDebounce: maxDebounce ?? 10000,
+    // Every idle Y.Doc is released as soon as its last client disconnects.
+    unloadImmediately: true,
+    extensions: (opts.extensions ?? []).map(containRejections),
+    async onAuthenticate(payload) {
+      return onAuthenticate(payload);
     },
+    async onTokenSync(payload) {
+      await onTokenSync(payload as unknown as { token: string; context: CollabContext });
+    },
+    async beforeHandleMessage(payload) {
+      // The first message of a connection binds it: Hocuspocus replays the queued initial messages before
+      // `connected` fires, so binding cannot wait for that hook.
+      const access = rechecker.bindConnection(payload.connection, payload.context);
+      if (!access.current().open) throw new CollabNotAuthorizedError();
+      const verdict = guardInboundFrame(payload.update, payload.connection.readOnly);
+      if (verdict === 'refuse') {
+        // A throw only detaches the document; the socket has to be closed here.
+        rechecker.closeAccess(access.connectionId, 'forbidden-message');
+        throw new CollabNotAuthorizedError();
+      }
+      if (verdict === 'neutralized') payload.connection.send(keepAliveFrame(payload.connection.messageAddress));
+    },
+    async beforeSync(payload) {
+      await beforeSync(payload as unknown as Parameters<typeof beforeSync>[0]);
+    },
+    async connected(payload) {
+      rechecker.bindConnection(payload.connection, payload.context);
+      await connected(payload);
+    },
+    async onLoadDocument(payload) {
+      await onLoadDocument(payload);
+    },
+    async onChange(payload) {
+      compactor.noteChange(payload.document);
+      await onChange(payload);
+    },
+    async onStoreDocument(payload) {
+      await onStoreDocument(payload);
+    },
+    async afterStoreDocument({ document }) {
+      hocuspocus.releaseDetached(document);
+    },
+    async onStateless(payload) {
+      await onStateless(payload);
+    },
+    async onDisconnect(payload) {
+      try {
+        await onDisconnect(payload);
+      } finally {
+        hocuspocus.releaseDetached(payload.document);
+      }
+    },
+  };
+
+  const hocuspocus: AuthorizedHocuspocus = new AuthorizedHocuspocus(
+    { ...configuration, ...containedHooks(configuration) },
     { authorization, rechecker, docEpochs: docEpochRevisions, storeLeftovers },
   );
 

@@ -47,6 +47,32 @@ const stubAuthorization: CollabAuthorizationPort = {
 };
 
 describe('D-7: required dependency、inline fallback無し、publish失敗後の次save retry', () => {
+  test('createCollabServer contains the failures of hooks the engine does not await: its own and an injected extension’s', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const engine = createCollabServer({
+        persistence: stubPersistence,
+        authorization: stubAuthorization,
+        wsTokenUtil: stubWsTokenUtil,
+        draftPublisher: jest.fn(),
+        extensions: [{ onChange: () => Promise.reject(new TypeError('x')) }],
+      });
+      const configured = engine.hocuspocus as unknown as {
+        extensions: Array<{ onChange: (payload: unknown) => Promise<void> }>;
+        onChange: (payload: unknown) => Promise<void>;
+        beforeSync: (payload: unknown) => Promise<void>;
+      };
+      await expect(configured.extensions[0].onChange({})).resolves.toBeUndefined();
+      // No document in the payload: whatever a hook of the engine trips over stays inside as well.
+      await expect(configured.onChange({})).resolves.toBeUndefined();
+      await expect(configured.beforeSync({})).rejects.toThrow();
+      expect(warn).toHaveBeenCalledTimes(2);
+      await engine.shutdown();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   describe('createCollabServer requires and forwards the draft publisher', () => {
     beforeEach(() => {
       lastCreateSaveFlowOpts = null;
