@@ -1,5 +1,14 @@
 # @crowi/web
 
+## 2.0.14
+
+### Patch Changes
+
+- ea10acb: Fixed: closing a dialog with the keyboard now returns the focus to the button or menu that opened it, instead of the top of the page.
+- e0af07a: Pages load a little less JavaScript: the move and portal dialogs are fetched when they are first opened.
+- 7ad5082: Fixed: choosing a page's visibility with the Enter key closed the confirmation at once, so the change could not be made from the keyboard.
+- @crowi/api-contract@2.0.14
+
 ## 2.0.13
 
 ### Patch Changes

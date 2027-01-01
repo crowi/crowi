@@ -1,5 +1,15 @@
 # @crowi/collab
 
+## 0.1.2
+
+### Patch Changes
+
+- 2bb6fb1: Fixed a page's text appearing twice in the editor. It happened on a page that had not been edited in the editor since it was created or last changed elsewhere, when the connection was re-established or two people opened it on different servers. Edits made shortly before a server restart on such a page are also no longer left out. An editor that is open during the upgrade can still show it once, so ask people to close the editor before you upgrade.
+- bfb2e57: Fixed the server stopping when the database failed to record an edit while someone was typing. Editing now continues, and the edit is stored with the next automatic save.
+- 8a3b986: Fixed edits recovered after the server was killed disappearing again an hour later unless someone typed on the page.
+- 80e01e3: Fixed edits that could be missing from the stored draft after a restart. The server now waits a few seconds for open pages to be stored before it stops.
+- @crowi/api-contract@2.0.14
+
 ## 0.1.1
 
 ### Patch Changes
