@@ -17,8 +17,7 @@ import { useForceCloseable } from '@/lib/use-force-closeable';
 import { useToggleLike } from '@/lib/use-like';
 import { useToggleWatch } from '@/lib/use-watch';
 import { DeletePageDialog } from './delete-page-dialog';
-import { PortalizeDialog } from './portalize-dialog';
-import { RenameDialog } from './rename-dialog';
+import { PortalizeDialog, RenameDialog } from './lazy-move-dialogs';
 import { ShareDialog } from './share-dialog';
 
 /**
@@ -169,7 +168,14 @@ export function PageActionsMenu({
 
   return (
     <>
-      <DropdownMenu open={isMenuOpen} onOpenChange={setIsMenuOpen}>
+      <DropdownMenu
+        open={isMenuOpen}
+        onOpenChange={(open) => {
+          setIsMenuOpen(open);
+          if (open && canRename) RenameDialog.preload();
+          if (open && canPortalize) PortalizeDialog.preload();
+        }}
+      >
         <DropdownMenuTrigger asChild>
           <Button variant="ghost" size="icon-sm" aria-label={m['page.action_more']()} className="text-muted-foreground hover:text-foreground">
             <MoreHorizontal className="h-4 w-4" />

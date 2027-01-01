@@ -474,7 +474,7 @@ describe('PageActionsMenu — opening the rename dialog', () => {
   ])('%s once the menu has finished closing', async (_label, selectAll, expectedStart) => {
     openCompactMenu(makePage());
     fireEvent.click(screen.getByRole('menuitem', { name: m['page.action_rename']() }));
-    const input = screen.getByLabelText(m['page.rename.new_path']()) as HTMLInputElement;
+    const input = (await screen.findByLabelText(m['page.rename.new_path']())) as HTMLInputElement;
     if (selectAll) input.select();
     // Radix returns focus to the menu's trigger in a timer after the menu unmounts.
     await new Promise((resolve) => setTimeout(resolve, 50));

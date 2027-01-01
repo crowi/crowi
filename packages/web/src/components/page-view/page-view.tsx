@@ -52,7 +52,7 @@ import { PageMovedNotice, PageMoveProgress } from './page-move-progress';
 import { PageReadForbidden } from './page-read-forbidden';
 import { useTocScrollSpy } from './page-toc';
 import { PageTocColumns } from './page-toc-columns';
-import { PortalizeBanner } from './portalize-dialog';
+import { PortalizeBanner } from './portalize-banner';
 import { RestrictedShareBanner, shouldShowRestrictedShareBanner } from './restricted-share-banner';
 import { StaleRevisionBanner } from './stale-revision-banner';
 
