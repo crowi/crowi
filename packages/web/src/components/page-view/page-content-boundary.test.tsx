@@ -164,7 +164,7 @@ describe('content overlays close when an application layer opens (B-3 / B-4)', (
     const content = screen.getByRole('dialog');
     expect(content.className).toContain('z-[45]');
     expect(content.className).not.toMatch(/(^|\s)z-50(\s|$)/);
-    const close = screen.getByRole('button', { name: 'Close' });
+    const close = screen.getByRole('button', { name: m['common.close']() });
     expect(close.closest('[data-crowi-content-boundary]')).toBeNull();
     const overlay = document.querySelector('[data-slot="dialog-overlay"]') as HTMLElement;
     expect(overlay.className).toContain('z-[44]');

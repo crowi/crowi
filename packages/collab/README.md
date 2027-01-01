@@ -23,7 +23,7 @@ the `@crowi/api` process that attaches it:
 | --------------- | ------------------------------------------------------------------------ |
 | `MONGO_URI`     | MongoDB connection — shared with the api's own Mongoose connection.      |
 | `SECRET_TOKEN`  | The api's mandatory unified signing secret (`WS_TOKEN_SECRET` is a legacy alias) — collab's wsTokens are signed/verified with the same value as every other Crowi JWT/HMAC channel. **Must** be identical across every api replica in a multi-instance deployment, otherwise a wsToken minted on one replica cannot be verified by another. Boot aborts if it is unset, empty, whitespace-only, or a known placeholder — see the root `.env.example` and `docs/operations/realtime-collab` for the full contract. |
-| `REDIS_URL`     | When set, `@hocuspocus/extension-redis` is attached automatically so multi-instance deployments fan out Y.Doc updates/awareness via Redis pub/sub. |
+| `REDIS_URL`     | When set, the api attaches its relay (`packages/api/src/collab/redis-relay.ts`) so multi-instance deployments fan out Y.Doc updates/awareness via Redis pub/sub. |
 
 ## Architecture
 

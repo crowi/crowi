@@ -125,7 +125,7 @@ describe('save reliability', () => {
       expect(h.allocations).toHaveLength(1);
     });
 
-    test('a pointer loser whose body differs from the winner is a CONFLICT', async () => {
+    test('a pointer loser whose body differs from the winner saves on top of it', async () => {
       const { pageId, h, document, a, b } = await setup();
       document.getText(CONTENT_FIELD).insert(4, ' one');
       let pointerCalls = 0;
@@ -154,16 +154,20 @@ describe('save reliability', () => {
       const [rb] = await Promise.allSettled([saveB]);
       releaseFirst();
       const [ra] = await Promise.allSettled([saveA]);
-      expect(ra).toMatchObject({ status: 'rejected', reason: { code: 'CONFLICT' } });
+      // B's Revision already holds all of A's: it answers both.
       expect(rb.status).toBe('fulfilled');
+      expect(ra).toEqual(rb);
       expect(String((await page(pageId))?.currentRevision)).toBe((rb as PromiseFulfilledResult<{ revisionId: string }>).value.revisionId);
       expect(h.events).toHaveLength(1);
     });
 
-    test('an out-of-band (HTTP or another replica) update is never coalesced, even with the same body', async () => {
+    test('an external update is never coalesced nor saved over, even with the same body', async () => {
       const { fixtures, pageId, h, document, a } = await setup();
       const external = await fixtures.seedRevision(pageId, 'base');
-      await models.Page.collection.updateOne({ _id: new Types.ObjectId(pageId) }, { $set: { currentRevision: new Types.ObjectId(external) } });
+      await models.Page.collection.updateOne(
+        { _id: new Types.ObjectId(pageId) },
+        { $set: { currentRevision: new Types.ObjectId(external), collabLifecycleVersion: 1 } },
+      );
       await expect(h.flow.executeSave({ pageId, userId: a.id, access: a.access, document })).rejects.toMatchObject({ code: 'CONFLICT' });
       expect(String((await page(pageId))?.currentRevision)).toBe(external);
     });

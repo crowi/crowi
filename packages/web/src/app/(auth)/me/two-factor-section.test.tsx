@@ -188,7 +188,7 @@ describe('enabling', () => {
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     fireEvent.pointerDown(document.body);
     expect(screen.getByText('CODE-0')).toBeTruthy();
-    expect(queryButton('Close')).toBeNull();
+    expect(screen.queryByText(m['common.close'](), { selector: 'button > .sr-only' })).toBeNull();
     expect(button(m['me.two_factor.codes_close']()).tabIndex).toBe(0);
 
     fireEvent.click(button(m['me.two_factor.codes_acknowledge']()));
@@ -233,7 +233,7 @@ describe('enabling', () => {
     });
     type(m['me.two_factor.setup_code_label'](), '123456');
     fireEvent.click(button(m['me.two_factor.setup_confirm']()));
-    fireEvent.click(button('Close'));
+    fireEvent.click(button(m['common.close']()));
 
     expect(signal?.aborted).toBe(true);
     expect(screen.queryByTestId('qr')).toBeNull();

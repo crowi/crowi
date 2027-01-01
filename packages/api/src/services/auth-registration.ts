@@ -55,7 +55,7 @@ async function readHomeRow(crowi: Crowi, path: string): Promise<Record<string, u
 }
 
 /** A real Page at the home path: live, not a stub, seeded. */
-const isLiveSeededHome = (row: Record<string, unknown>): boolean =>
+export const isLiveSeededHome = (row: Record<string, unknown>): boolean =>
   (row.redirectTo === undefined || row.redirectTo === null) &&
   (row.status === undefined || row.status === null || row.status === 'published') &&
   row.revision !== undefined &&
@@ -109,8 +109,8 @@ export async function ensureUserPage(
   const hierarchy = await import('src/service/page-access/hierarchy-creation');
   let existing = await readHomeRow(crowi, userPagePath);
   if (existing) {
-    // This activation's own creation lost the path to that Page and has nobody else to finish or withdraw it: left as
-    // it is, it stays in the recovery listing for good. A later attempt that finds the path free starts a new one.
+    // This activation's own creation lost the path to that Page and can never publish. One that cannot be withdrawn
+    // here is left to the next user page pass. A later attempt that finds the path free starts a new one.
     if (activation.creationPageId && !createdHere(existing._id) && isLiveSeededHome(existing)) {
       await hierarchy.cancelHierarchyCreation(crowi, { pageId: activation.creationPageId, requester: { kind: 'internal' } }).catch(() => undefined);
     }

@@ -212,9 +212,9 @@ describe('AdminAccessPage', () => {
     expect(putBody(2)).toMatchObject({ confirmDestructive: true, confirmationDigest: 'd'.repeat(64), confirmationReason: 'root-everyone-lowered' });
     expect(new Set([putKey(0), putKey(1), putKey(2)]).size).toBe(3);
 
-    // Recovery: each row names the owner of its repair; there is no repair button.
+    // Recovery: a row never shows the internal name the api gives its repair; there is no repair button.
     const recovery = await screen.findByRole('region', { name: m['admin.access.category_manager_less']() });
-    expect(recovery).toHaveTextContent(m['admin.access.repair_owner']({ owner: OWNER }));
+    expect(recovery).not.toHaveTextContent(OWNER);
     expect(screen.getByRole('region', { name: m['admin.access.health_issues']() })).toHaveTextContent('null-head');
     expect(screen.queryByRole('button', { name: /修復|repair/i })).not.toBeInTheDocument();
 

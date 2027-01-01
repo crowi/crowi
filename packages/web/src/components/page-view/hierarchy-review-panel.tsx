@@ -162,7 +162,7 @@ export function HierarchyReviewPanel({
                     checked={strategy === entry.strategy}
                     disabled={disabled || !entry.allowed}
                     onChange={() => onStrategyChange(entry.strategy)}
-                    className="mt-1 h-4 w-4"
+                    className="-mt-px h-4 w-4 shrink-0"
                   />
                   <Label htmlFor={id} className="flex flex-col items-start gap-0.5 font-normal">
                     <span>{STRATEGY_LABELS[entry.strategy]()}</span>
@@ -183,7 +183,7 @@ export function HierarchyReviewPanel({
               checked={destructiveAcknowledged}
               disabled={disabled}
               onChange={(event) => onDestructiveAcknowledgedChange(event.target.checked)}
-              className="mt-1 h-4 w-4"
+              className="-mt-px h-4 w-4 shrink-0"
             />
             <Label htmlFor={destructiveId} className="font-normal">
               {m['page.hierarchy.destructive_label']()}
