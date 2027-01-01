@@ -141,6 +141,9 @@ export function recheckTargetOf(target: unknown): RecheckTarget | null {
   return canonical ? recheckOf(canonical) : null;
 }
 
+/** How long `shutdown` waits for Redis. The live documents are stored after it, inside the same shutdown grace. */
+const REDIS_RELEASE_LIMIT_MS = 500;
+
 const withTimeout = <T>(promise: Promise<T>, ms: number): Promise<T> =>
   new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => reject(new AuthorizationInvalidationUnavailableError()), ms);
@@ -330,16 +333,16 @@ export function createAuthorizationInvalidationRuntime(
       const client = subscriber;
       subscriber = null;
       if (client) {
-        try {
-          if (subscribed) await client.unsubscribe(AUTHORIZATION_INVALIDATION_CHANNEL);
-        } catch {
-          // The connection is going away anyway.
-        }
-        try {
+        const release = async () => {
+          try {
+            if (subscribed) await client.unsubscribe(AUTHORIZATION_INVALIDATION_CHANNEL);
+          } catch {
+            // The connection is going away anyway.
+          }
           await (client.quit?.() ?? client.disconnect?.());
-        } catch {
-          // Nothing more to release.
-        }
+        };
+        // While Redis is away the client queues these for its return and never settles.
+        await withTimeout(release(), REDIS_RELEASE_LIMIT_MS).catch(() => undefined);
       }
       queue.length = 0;
     },

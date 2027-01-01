@@ -30,12 +30,19 @@ describe('createOnLoadDocument', () => {
     const docBaseRevisions = createDocBaseRevisionStore();
     const docEpochRevisions = createDocEpochStore();
     const invalidatedPages = createInvalidatedPagesStore();
-    const onLoad = createOnLoadDocument({ persistence: persistence.port, docBaseRevisions, docEpochRevisions, invalidatedPages });
+    const compactDocument = jest.fn(async () => null);
+    const onLoad = createOnLoadDocument({
+      persistence: persistence.port,
+      compactor: { compactDocument },
+      docBaseRevisions,
+      docEpochRevisions,
+      invalidatedPages,
+    });
     const load = async (pageId: string, doc = makeBroadcastDoc()) => {
       await onLoad({ documentName: pageId, document: doc, instance: { documents: new Map([[pageId, doc]]) } } as never);
       return doc;
     };
-    return { persistence, docBaseRevisions, docEpochRevisions, invalidatedPages, load };
+    return { persistence, compactDocument, docBaseRevisions, docEpochRevisions, invalidatedPages, load };
   };
 
   const appendRow = (pageId: string, text: string, epoch: number | null, createdAt = new Date()) =>
@@ -132,6 +139,85 @@ describe('createOnLoadDocument', () => {
     expect(text).toContain('fresh');
     expect(text).not.toContain('superseded');
     expect(await fixtures.countPending(pageId)).toBe(1);
+  });
+
+  const update = (doc: Y.Doc, since?: Y.Doc) => Y.encodeStateAsUpdate(doc, since && Y.encodeStateVector(since));
+  const textOf = (doc: Y.Doc) => doc.getText(CONTENT_FIELD).toString();
+
+  test('two loads of a page without a checkpoint are the same document: merging them does not repeat the body', async () => {
+    const fixtures = makeFixtures(models);
+    const { pageId } = await fixtures.seedPage();
+    await fixtures.seedRevision(pageId, '# title\r\nbody');
+    const first = await setup().load(pageId);
+    const second = await setup().load(pageId);
+    Y.applyUpdate(first, update(second));
+    Y.applyUpdate(second, update(first));
+    expect([textOf(first), textOf(second)]).toEqual(['# title\nbody', '# title\nbody']);
+  });
+
+  test('an edit journalled before the first checkpoint is there when the page is loaded again', async () => {
+    const fixtures = makeFixtures(models);
+    const { pageId } = await fixtures.seedPage();
+    await fixtures.seedRevision(pageId, 'body');
+    const { load } = setup();
+    const server = await load(pageId);
+    const client = new Y.Doc();
+    Y.applyUpdate(client, update(server));
+    client.getText(CONTENT_FIELD).insert(4, ' typed');
+    await models.PageYjsUpdate.collection.insertOne({
+      pageId: new Types.ObjectId(pageId),
+      payload: Buffer.from(update(client, server)),
+      createdAt: new Date(Date.now() + 1000),
+      collabLifecycleVersion: 0,
+    });
+    expect(textOf(await load(pageId))).toBe('body typed');
+  });
+
+  test('edits replayed from the journal are checkpointed at once, and a load that replays nothing writes nothing', async () => {
+    const fixtures = makeFixtures(models);
+    const { pageId } = await fixtures.seedPage({ collabLifecycleVersion: 2 });
+    await fixtures.seedRevision(pageId, 'body');
+    const { load, compactDocument, invalidatedPages } = setup();
+    await load(pageId);
+    expect(compactDocument).not.toHaveBeenCalled();
+
+    await appendRow(pageId, 'typed', 2, new Date(Date.now() + 1000));
+    const doc = await load(pageId);
+    expect(compactDocument).toHaveBeenCalledTimes(1);
+    expect(compactDocument).toHaveBeenCalledWith(pageId, doc, 2);
+
+    invalidatedPages.mark(pageId, 60_000);
+    await load(pageId);
+    expect(compactDocument).toHaveBeenCalledTimes(1);
+  });
+
+  test('no checkpoint is taken while a superseded row could not be swept: the candidate would fold it', async () => {
+    const fixtures = makeFixtures(models);
+    const { pageId } = await fixtures.seedPage();
+    await appendRow(pageId, 'superseded', 0, new Date(Date.now() - 60_000));
+    await fixtures.seedRevision(pageId, 'body');
+    await appendRow(pageId, 'typed', 0, new Date(Date.now() + 1000));
+    const { persistence, load, compactDocument } = setup();
+    persistence.port.pruneJournal = async () => {
+      throw new Error('primary stepped down');
+    };
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await load(pageId);
+    warn.mockRestore();
+    expect(compactDocument).not.toHaveBeenCalled();
+  });
+
+  test('a checkpoint whose text was all deleted still gets the body back, the same one on every load', async () => {
+    const fixtures = makeFixtures(models);
+    const { pageId } = await fixtures.seedPage();
+    await fixtures.seedRevision(pageId, 'body');
+    const emptied = await setup().load(pageId);
+    emptied.getText(CONTENT_FIELD).delete(0, 4);
+    await models.Page.collection.updateOne({ _id: new Types.ObjectId(pageId) }, { $set: { yjsState: Buffer.from(update(emptied)) } });
+    const first = await setup().load(pageId);
+    const second = await setup().load(pageId);
+    Y.applyUpdate(first, update(second));
+    expect([textOf(first), textOf(second)]).toEqual(['body', 'body']);
   });
 
   test('a deleted, missing or artifact Page is refused before anything is materialised', async () => {

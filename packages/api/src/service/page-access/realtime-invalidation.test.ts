@@ -42,7 +42,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 function fakeRedisBus() {
   const listeners = new Set<(message: string) => void>();
   const published: string[] = [];
-  const make = (behaviour: { subscribe?: 'ok' | 'reject' | 'hang'; publish?: 'ok' | 'reject' | 'hang' } = {}) => {
+  const make = (behaviour: { subscribe?: 'ok' | 'reject' | 'hang'; publish?: 'ok' | 'reject' | 'hang'; unsubscribe?: 'hang' } = {}) => {
     const handlers: Record<string, Array<(...args: unknown[]) => void>> = {};
     let own: ((message: string) => void) | null = null;
     const client = {
@@ -63,6 +63,7 @@ function fakeRedisBus() {
         listeners.add(listener);
       },
       unsubscribe: async () => {
+        if (behaviour.unsubscribe === 'hang') return new Promise(() => undefined);
         if (own) listeners.delete(own);
       },
       quit: async () => undefined,
@@ -229,6 +230,15 @@ describe('realtime invalidation runtime (D-4)', () => {
       await runtime.shutdown();
       expect(runtime.ready).toBe(false);
       await expect(runtime.publish({ kind: 'page', pageId: hex() })).rejects.toBeInstanceOf(AuthorizationInvalidationUnavailableError);
+    });
+
+    it('shuts down while Redis is away: the unsubscribe queued for its return is not waited for', async () => {
+      const runtime = createAuthorizationInvalidationRuntime({ redis: fakeRedisBus().make({ unsubscribe: 'hang' }), redisUrl: 'redis://configured' });
+      runtime.register(recording().attachments);
+      await runtime.start();
+      expect(runtime.ready).toBe(true);
+      await runtime.shutdown();
+      expect(runtime.ready).toBe(false);
     });
 
     it('stays unready when Redis is configured but the client is missing, the subscription fails or times out — never a local success', async () => {
