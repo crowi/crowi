@@ -72,6 +72,15 @@
 - Updated dependencies [29ec2ba]
   - @crowi/api-contract@2.1.0-rc.0
 
+## 2.0.13
+
+### Patch Changes
+
+- 4a7cbea: On narrow screens, a folder's header now shows the folder name in a smaller size without overlapping the buttons, and the page count above a page list no longer breaks into two lines.
+- ea8c7c5: A move or rename that takes more than a couple of seconds no longer shows as failed: the dialog shows how many pages are done, the move continues if you close it or reload, and a move, trash, restore or permanent delete that the server stopped part-way is resumed automatically within about 90 seconds.
+- Updated dependencies [ea8c7c5]
+  - @crowi/api-contract@2.0.13
+
 ## 2.0.12
 
 ### Patch Changes

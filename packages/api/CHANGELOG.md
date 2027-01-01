@@ -82,6 +82,16 @@
   - @crowi/plugin-api@2.1.0-rc.0
   - @crowi/runner@0.1.1-rc.0
 
+## 2.0.13
+
+### Patch Changes
+
+- ea8c7c5: A move or rename that takes more than a couple of seconds no longer shows as failed: the dialog shows how many pages are done, the move continues if you close it or reload, and a move, trash, restore or permanent delete that the server stopped part-way is resumed automatically within about 90 seconds.
+- 5cfaed6: Fixed: when the server was killed while a page move or a permission change was updating the search index, some pages could stay unreadable, and neither the recovery listing nor `crowi-admin rebuild search-work --repair` found them. Both now do, so the change can be finished.
+- Updated dependencies [ea8c7c5]
+  - @crowi/api-contract@2.0.13
+  - @crowi/plugin-api@2.0.13
+
 ## 2.0.12
 
 ### Patch Changes
