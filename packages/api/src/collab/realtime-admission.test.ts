@@ -498,6 +498,18 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
     }, 30000);
   });
 
+  it('an edit the journal refused is checkpointed without any further input, even when the first checkpoint fails too', async () => {
+    const pageId = await seedPage('');
+    const client = await connect(harness, pageId);
+    await client.synced();
+    await harness.call('fault', { point: 'persistence.appendJournal', fail: 1000 });
+    await harness.call('fault', { point: 'persistence.commitCheckpoint', fail: 1 });
+    client.text.insert(0, 'not journalled');
+    await until(async () => decodeCheckpoint(await page(pageId)) === 'not journalled', 5000, 'checkpointed by the retry');
+    expect(await rows(pageId)).toHaveLength(0);
+    expect(client.closes).toEqual([]);
+  });
+
   describe('engine shutdown', () => {
     it('returns only once a running store and the one queued behind it are in the checkpoint, and gives up on a store that never ends', async () => {
       const quiet = { debounce: 600_000, maxDebounce: 600_000 };
@@ -723,6 +735,26 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
         await reopened.synced();
         expect(reopened.text.toString()).toBe('hello from B');
       }, 60000);
+    });
+
+    it('an edit neither replica could journal is in the checkpoint once everyone closed', async () => {
+      const pageId = await seedPage('');
+      const onA = await connect(a, pageId);
+      const onB = await connect(b, pageId);
+      await Promise.all([onA.synced(), onB.synced()]);
+      for (const replica of [a, b]) await replica.call('fault', { point: 'persistence.appendJournal', fail: 1000, reset: true });
+      onA.text.insert(0, 'not journalled');
+      await until(() => onB.text.toString() === 'not journalled', 10000, 'relayed to B');
+      for (const replica of [a, b]) {
+        await until(async () => (await replica.call<number>('entered', { point: 'persistence.appendJournal' })) === 1, 5000, 'append refused');
+      }
+      // B has no store due for an edit that came over Redis. A, where it was typed, has one.
+      onB.destroy();
+      onA.destroy();
+      await until(async () => decodeCheckpoint(await page(pageId)) === 'not journalled', 10000, 'checkpointed at the last close');
+      expect(await rows(pageId)).toHaveLength(0);
+      // Both processes still answer.
+      await Promise.all([serverText(a, pageId), serverText(b, pageId)]);
     });
 
     it('edits made while Redis is down are journalled at once, the process survives, and the replicas converge when Redis returns', async () => {
