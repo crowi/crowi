@@ -17,10 +17,12 @@ const debug = Debug('crowi:collab:compact');
  * is merged into the next candidate instead of being overwritten.
  *
  * Only an accepted write prunes, and only the rows it folded. A miss is retried from a fresh read up to three times;
- * an attempt that cannot finish now (a transition holds the Page, three misses, anti-shrink, a read failure) becomes
+ * an attempt that cannot finish now (a transition holds the Page, three misses, a read failure) becomes
  * a retry job that owns a copy of the captured bytes and re-tries on a 5 s .. 60 s backoff, so a quiet document is
  * still checkpointed without waiting for new input. A job that sees its Page change path or epoch, or disappear,
- * ends: old bytes never move to a new generation.
+ * ends: old bytes never move to a new generation. A candidate the anti-shrink guard refuses ends it too. That candidate
+ * is empty, so there is no text to lose, and the same bytes would be refused for as long as the process runs; text typed
+ * later makes a checkpoint of its own. The rows it folded stay in the journal.
  */
 
 export interface CompactPageResult {
@@ -60,7 +62,13 @@ const MAX_CAS_ATTEMPTS = 3;
 const DEFAULT_RETRY_BASE_MS = 5_000;
 const DEFAULT_RETRY_MAX_MS = 60_000;
 
-type RunOutcome = { kind: 'accepted'; result: CompactPageResult } | { kind: 'gone' } | { kind: 'base-moved' } | { kind: 'retry' } | { kind: 'nothing' };
+type RunOutcome =
+  | { kind: 'accepted'; result: CompactPageResult }
+  | { kind: 'gone' }
+  | { kind: 'base-moved' }
+  | { kind: 'retry' }
+  | { kind: 'refused' }
+  | { kind: 'nothing' };
 
 interface Job {
   readonly pageId: string;
@@ -198,7 +206,7 @@ export function createCompactor(deps: CreateCompactorDeps): Compactor {
           return { kind: 'retry', path };
         }
         if (!persisted.ok && persisted.reason === 'cas-miss') continue;
-        if (!persisted.ok) return { kind: 'retry', path };
+        if (!persisted.ok) return { kind: 'refused', path };
         if (!input.save && folded.length > 0) {
           try {
             await port.pruneJournal(input.pageId, folded);
@@ -254,7 +262,7 @@ export function createCompactor(deps: CreateCompactorDeps): Compactor {
       job.timer?.cancel();
       return;
     }
-    if (outcome.kind === 'accepted' || outcome.kind === 'nothing') {
+    if (outcome.kind === 'accepted' || outcome.kind === 'refused' || outcome.kind === 'nothing') {
       if (job.dirty) {
         job.delay = retryBaseMs;
         if (accepting) armJob(job, 0);

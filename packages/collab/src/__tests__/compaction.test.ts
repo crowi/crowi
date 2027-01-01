@@ -176,7 +176,71 @@ describe('createCompactor', () => {
       expect(result).toBeNull();
       expect((await pageRow(pageId))?.yjsState ?? null).toBeNull();
       expect(await fixtures.countPending(pageId)).toBe(1);
-      expect(compactor.pendingJobs()).toEqual([{ pageId, epoch: 0 }]);
+      // Trying again would be refused again, until the process ends.
+      expect(compactor.pendingJobs()).toEqual([]);
+      expect(schedule.pending).toEqual([]);
+    });
+
+    test('a page emptied without a save: the refused checkpoint ends the job that carried it, and later text is stored', async () => {
+      const fixtures = makeFixtures(models);
+      const { pageId } = await fixtures.seedPage();
+      await fixtures.seedRevision(pageId, 'real body');
+      const persistence = createTestPersistence(models);
+      const schedule = manualSchedule();
+      const compactor = createCompactor({ persistence: persistence.port, schedule: schedule.schedule });
+      const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      try {
+        const document = docOf('real body');
+        const text = document.getText(CONTENT_FIELD);
+        // A checkpoint that failed for another reason is waiting to be tried again when the text goes.
+        persistence.controls.checkpointCommitFailures = 1;
+        await compactor.compactDocument(pageId, document, 0);
+        text.delete(0, text.length);
+        await appendRow(pageId, Buffer.from(Y.encodeStateAsUpdate(document)), 0);
+        await compactor.compactDocument(pageId, document, 0);
+        await schedule.runAll(compactor);
+        expect(compactor.pendingJobs()).toEqual([]);
+        expect((await pageRow(pageId))?.yjsState ?? null).toBeNull();
+        // The deletion is where it was: in the journal, for whoever opens the page within the hour.
+        expect(await fixtures.countPending(pageId)).toBe(1);
+
+        text.insert(0, 'written anew');
+        expect(await compactor.compactDocument(pageId, document, 0)).not.toBeNull();
+        expect(textOf(payloadToUint8Array((await pageRow(pageId))?.yjsState))).toBe('written anew');
+      } finally {
+        warnSpy.mockRestore();
+      }
+    });
+
+    test('text that arrives while a refused checkpoint runs is not dropped with the job', async () => {
+      const fixtures = makeFixtures(models);
+      const { pageId } = await fixtures.seedPage();
+      await fixtures.seedRevision(pageId, 'real body');
+      const persistence = createTestPersistence(models);
+      const schedule = manualSchedule();
+      const compactor = createCompactor({ persistence: persistence.port, schedule: schedule.schedule });
+      const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      try {
+        const document = new Y.Doc();
+        // Becomes a job without having been refused yet.
+        const begin = persistence.port.beginCheckpoint;
+        persistence.port.beginCheckpoint = async () => ({ kind: 'held' });
+        await compactor.compactDocument(pageId, document, 0);
+        persistence.port.beginCheckpoint = begin;
+        const readCanonical = persistence.port.readCanonicalRevision;
+        persistence.port.readCanonicalRevision = async (snapshot) => {
+          persistence.port.readCanonicalRevision = readCanonical;
+          document.getText(CONTENT_FIELD).insert(0, 'typed meanwhile');
+          await compactor.compactDocument(pageId, document, 0);
+          return readCanonical(snapshot);
+        };
+        await schedule.runAll(compactor);
+        await schedule.runAll(compactor);
+        expect(textOf(payloadToUint8Array((await pageRow(pageId))?.yjsState))).toBe('typed meanwhile');
+        expect(compactor.pendingJobs()).toEqual([]);
+      } finally {
+        warnSpy.mockRestore();
+      }
     });
   });
 
