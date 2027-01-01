@@ -44,7 +44,20 @@ function SelectTrigger({
   );
 }
 
-function SelectContent({ className, children, position = 'item-aligned', align = 'center', ...props }: React.ComponentProps<typeof SelectPrimitive.Content>) {
+function SelectContent({
+  className,
+  children,
+  position = 'item-aligned',
+  align = 'center',
+  onKeyDown,
+  ...props
+}: React.ComponentProps<typeof SelectPrimitive.Content>) {
+  // Radix prevents the browser's action for Space only. After Enter it would click what has the focus by then, such as
+  // the cancel button of a confirmation that the choice opens.
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    onKeyDown?.(event);
+    if (event.key === 'Enter') event.preventDefault();
+  };
   return (
     <SelectPrimitive.Portal>
       <SelectPrimitive.Content
@@ -57,6 +70,7 @@ function SelectContent({ className, children, position = 'item-aligned', align =
         )}
         position={position}
         align={align}
+        onKeyDown={handleKeyDown}
         {...props}
       >
         <SelectScrollUpButton />
