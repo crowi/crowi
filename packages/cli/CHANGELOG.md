@@ -1,5 +1,12 @@
 # @crowi/cli
 
+## 2.0.13
+
+### Patch Changes
+
+- Updated dependencies [ea8c7c5]
+  - @crowi/api-contract@2.0.13
+
 ## 2.0.12
 
 ### Patch Changes
