@@ -36,6 +36,8 @@ jest.mock('ioredis', () => {
     ioredisConstructorCalls.push(opts);
     this.options = opts;
     this.disconnect = jest.fn();
+    this.on = jest.fn();
+    this.publish = jest.fn(() => Promise.reject(new Error('connect ECONNREFUSED redis.internal:6379')));
     return this;
   }
   return {
@@ -185,6 +187,30 @@ describe('buildCollabRedisExtension', () => {
     buildCollabRedisExtension(fakeCrowi({ connected: true }, 'redis://redis.example:6379/1'));
     lastExtensionConfig?.createClient?.();
     expect(ioredisConstructorCalls[0]).toMatchObject({ db: 1 });
+  });
+});
+
+describe('a client of the extension while Redis is unavailable', () => {
+  it('publish resolves, and the failure is reported once until the connection is ready again, without connection details', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      buildCollabRedisExtension(fakeCrowi({ connected: true }, 'redis://default:s3cret@redis.internal:6379'));
+      const client = lastExtensionConfig?.createClient?.() as { publish(channel: string, message: string): Promise<number>; on: jest.Mock };
+      const emit = (event: string, arg?: unknown) => client.on.mock.calls.filter(([name]) => name === event).forEach(([, listener]) => listener(arg));
+
+      await expect(client.publish('channel', 'body')).resolves.toBe(0);
+      await client.publish('channel', 'body');
+      emit('error', new Error('connect ECONNREFUSED redis.internal:6379'));
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0])).not.toMatch(/redis\.internal|s3cret|channel|body/);
+
+      emit('ready');
+      emit('error', new Error('again'));
+      expect(warn).toHaveBeenCalledTimes(2);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 

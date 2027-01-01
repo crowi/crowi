@@ -23,6 +23,8 @@ export interface RealtimeHarness {
 export interface SpawnRealtimeHarnessOptions {
   label?: string;
   redisUrl?: string;
+  /** Reconnects after which a Redis command issued during an outage fails (ioredis `maxRetriesPerRequest`). */
+  redisMaxRetries?: number;
   tickMs?: number;
   deadlineMs?: number;
   graceMs?: number;
@@ -44,6 +46,7 @@ export function spawnRealtimeHarness(options: SpawnRealtimeHarnessOptions = {}):
         CROWI_RT_MONGO_URI: TEST_MONGO_URI,
         CROWI_RT_LABEL: label,
         ...(options.redisUrl ? { CROWI_RT_REDIS_URL: options.redisUrl } : {}),
+        ...(options.redisMaxRetries !== undefined ? { CROWI_RT_REDIS_MAX_RETRIES: String(options.redisMaxRetries) } : {}),
         ...(options.tickMs !== undefined ? { CROWI_RT_TICK_MS: String(options.tickMs) } : {}),
         ...(options.deadlineMs !== undefined ? { CROWI_RT_DEADLINE_MS: String(options.deadlineMs) } : {}),
         ...(options.graceMs !== undefined ? { CROWI_RT_GRACE_MS: String(options.graceMs) } : {}),

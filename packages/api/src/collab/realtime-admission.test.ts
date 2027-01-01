@@ -1,3 +1,4 @@
+import net from 'node:net';
 import { Types } from 'mongoose';
 import { collectionOf, makeUser, newId } from 'src/test/authorization-fixtures';
 import { openClient, type RealtimeHarness, spawnRealtimeHarness, type TestClient, until } from 'src/test/realtime-harness-client';
@@ -38,6 +39,52 @@ const syncFrame = (documentName: string, syncType: 0 | 1 | 2, payload: Uint8Arra
   const name = new TextEncoder().encode(documentName);
   const MESSAGE_TYPE_SYNC = 0;
   return new Uint8Array([...varUint(name.length), ...name, MESSAGE_TYPE_SYNC, syncType, ...varUint(payload.length), ...payload]);
+};
+
+/** A TCP relay in front of the test Redis, so a test can take Redis away from one engine and give it back. */
+const startRedisRelay = async (target: string) => {
+  const { hostname, port } = new URL(target);
+  const sockets = new Set<net.Socket>();
+  let down = false;
+  let refused = 0;
+  const server = net.createServer((inbound) => {
+    inbound.on('error', () => undefined);
+    if (down) {
+      refused += 1;
+      inbound.destroy();
+      return;
+    }
+    const outbound = net.connect(Number(port), hostname);
+    outbound.on('error', () => undefined);
+    for (const socket of [inbound, outbound]) {
+      sockets.add(socket);
+      socket.on('close', () => {
+        sockets.delete(socket);
+        inbound.destroy();
+        outbound.destroy();
+      });
+    }
+    inbound.pipe(outbound).pipe(inbound);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const drop = () => {
+    for (const socket of sockets) socket.destroy();
+  };
+  return {
+    url: `redis://127.0.0.1:${(server.address() as net.AddressInfo).port}`,
+    refused: () => refused,
+    cut() {
+      down = true;
+      drop();
+    },
+    restore() {
+      down = false;
+    },
+    async close() {
+      drop();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
 };
 
 describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)', () => {
@@ -641,5 +688,39 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
         expect(reopened.text.toString()).toBe('hello from B');
       }, 60000);
     });
+
+    it('edits made while Redis is down are journalled at once, the process survives, and the replicas converge when Redis returns', async () => {
+      const relay = await startRedisRelay(redisUrl);
+      const cut = await spawnRealtimeHarness({ label: 'replica-cut', redisUrl: relay.url, redisMaxRetries: 1, debounce: 600_000, maxDebounce: 600_000 });
+      try {
+        const pageId = await seedPage('');
+        const onCut = await connect(cut, pageId);
+        const onB = await connect(b, pageId);
+        await Promise.all([onCut.synced(), onB.synced()]);
+        onCut.text.insert(0, 'hello');
+        await until(() => onB.text.toString() === 'hello', 10000, 'relayed to B');
+        await until(async () => (await rows(pageId)).length === 2, 5000, 'journalled on both');
+
+        relay.cut();
+        onCut.text.insert(5, ' offline');
+        await until(async () => (await rows(pageId)).length === 3, 5000, 'journalled without Redis');
+        // Opening another page cannot subscribe: that one connection is refused, nothing else.
+        const late = await connect(cut, await seedPage(''));
+        await until(() => late.denied.length > 0, 10000, 'refused without a subscription');
+        // Every command queued on either client has been given up at least once by now.
+        await until(() => relay.refused() >= 8, 10000, 'retries exhausted');
+        expect(await serverText(cut, pageId)).toBe('hello offline');
+        onB.text.insert(0, 'B ');
+        await until(async () => (await serverText(b, pageId)) === 'B hello', 5000, 'edit on B');
+
+        // Nobody types again: what was lost in the outage has to be exchanged by the reconnect itself.
+        relay.restore();
+        await until(() => onB.text.toString() === 'B hello offline' && onCut.text.toString() === 'B hello offline', 10000, 'converged');
+      } finally {
+        for (const client of clients.splice(0)) client.destroy();
+        await cut.stop();
+        await relay.close();
+      }
+    }, 60000);
   });
 });
