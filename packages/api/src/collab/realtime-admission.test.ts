@@ -708,6 +708,20 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
         await until(async () => decodeCheckpoint(await page(pageId)) === '>hello', 10000, 'B store-only checkpoint keeps A’s insertion and deletion');
       }, 60000);
 
+      it('a page nobody edited yet shows its body once on both replicas, and an edit on each reaches the other', async () => {
+        const pageId = await seedPage('body');
+        const [onA, onB] = await Promise.all([connect(a, pageId), connect(b, pageId)]);
+        await Promise.all([onA.synced(), onB.synced()]);
+        onA.text.insert(0, 'A ');
+        onB.text.insert(onB.text.length, ' B');
+        await until(
+          () => onA.text.toString() === onB.text.toString() && onA.text.toString().includes('A ') && onA.text.toString().includes(' B'),
+          10000,
+          'exchanged',
+        );
+        expect(onA.text.toString()).toBe('A body B');
+      });
+
       it('an edit made and closed on B while A is storing reaches the checkpoint, so it outlives the journal', async () => {
         const pageId = await seedPage('');
         const onA = await connect(a, pageId);

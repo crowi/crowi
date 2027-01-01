@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Hocuspocus, onLoadDocumentPayload } from '@hocuspocus/server';
 import Debug from 'debug';
 import * as Y from 'yjs';
@@ -37,6 +38,22 @@ const isSnapshotConflict = (err: unknown): boolean =>
 class LoadSnapshotConflict extends Error {}
 
 /**
+ * The Yjs client id a body seed is written under. Until the first checkpoint every load builds the document from the
+ * body again: on another replica, after a restart, after everyone left. Yjs tells content apart by who wrote it, so
+ * under a random id the same body is new text each time. Merged with a browser or a replica holding an earlier seed it
+ * would stand twice, and the journalled edits made on that seed would not apply. The id therefore comes from what is
+ * seeded.
+ *
+ * `abandoned` is the checkpoint the seed replaces. Its text may have been this very seed, deleted since; under the same
+ * id the body would arrive as already deleted.
+ */
+function seedClientId(page: CollabPageSnapshot, body: string, abandoned: Uint8Array | null): number {
+  const hash = createHash('sha256').update(`${page.pageId}:${page.canonicalRevisionId}:${page.epoch}:${body}`);
+  if (abandoned) hash.update(abandoned);
+  return hash.digest().readUInt32BE(0);
+}
+
+/**
  * Build the Hocuspocus `onLoadDocument` hook.
  *
  * The Page is read once through the persistence port, and everything the document is seeded from comes from that
@@ -47,7 +64,8 @@ class LoadSnapshotConflict extends Error {}
  * Restore order:
  *   1. A non-empty checkpoint is applied. One that decodes to an empty text over a non-empty body, or that fails to
  *      decode, abandons that lineage: the body seeds instead and `crowi:force-reload` is broadcast.
- *   2. Without a usable checkpoint the canonical revision body seeds the document (CRLF normalized to LF).
+ *   2. Without a usable checkpoint the canonical revision body seeds the document (CRLF normalized to LF), the same
+ *      document on every load (`seedClientId`).
  *   3. Journal rows of exactly this epoch replay on top (Yjs updates are idempotent); rows of other epochs and
  *      corrupt rows are swept by id. After an abandoned lineage with a non-empty body seed the rows are dropped
  *      instead: they descend from the discarded lineage. With no checkpoint and a non-empty body seed, rows older
@@ -122,6 +140,7 @@ export function createOnLoadDocument(deps: OnLoadDocumentDeps) {
         // An abandoned lineage may already have put a (decoded-empty) state into the scratch doc; the body seeds a
         // fresh doc instead so nothing of the abandoned lineage survives.
         seedText = new Y.Doc();
+        seedText.clientID = seedClientId(page, body, bodySeedFallback ? page.yjsState : null);
         seedText.getText(CONTENT_FIELD).insert(0, body);
         bodySeedChars = body.length;
       }
