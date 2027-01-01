@@ -577,9 +577,7 @@ function RecoverySection() {
                   <ul className="space-y-2 text-xs">
                     {group.items.map((row, index) => (
                       <li key={`${label}-${index}`} className="space-y-1">
-                        <p className="font-mono break-all">
-                          {describeRow(row)} — {m['admin.access.repair_owner']({ owner: row.repairOwner })}
-                        </p>
+                        <p className="font-mono break-all">{describeRow(row)}</p>
                         <RowActions actions={row.repairActions ?? []} pageId={typeof row.pageId === 'string' ? row.pageId : undefined} />
                       </li>
                     ))}

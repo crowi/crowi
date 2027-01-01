@@ -1,4 +1,4 @@
-import type { MovePagePreviewRequest, MovePreview, PageWithRevision } from '@crowi/api-contract';
+import { MOVE_TOO_MANY_PAGES_MESSAGE, type MovePagePreviewRequest, type MovePreview, type PageWithRevision } from '@crowi/api-contract';
 import * as m from '@paraglide/messages.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render as renderBare, screen, waitFor } from '@testing-library/react';
@@ -185,6 +185,31 @@ describe('RenameDialog', () => {
     await screen.findByText(m['page.rename.conflict_tree_description']());
     expect(screen.queryByText(m['page.rename.conflict_tree_scope_differs']())).toBeNull();
     expect(mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['is for the page limit', MOVE_TOO_MANY_PAGES_MESSAGE, [], 'page.rename.conflict_tree_limit'],
+    ['names no path for another reason', 'Failed to move the subtree.', [], 'page.rename.conflict_tree_partial'],
+    [
+      'names a page the user may not move',
+      'Some pages cannot be moved by you.',
+      [{ path: '/docs/original/child', reasons: ['PAGE_NOT_GRANTED'] }],
+      'page.rename.conflict_tree_not_granted',
+    ],
+  ] as const)('does not blame the destination when the refusal %s', async (_case, refusal, conflicts, message) => {
+    previewAsync.mockRejectedValueOnce(
+      new RenameTreeConflictError(
+        refusal,
+        conflicts.map((conflict) => ({ path: conflict.path, reasons: [...conflict.reasons] })),
+        false,
+      ),
+    );
+    render(<RenameDialog page={page} open onOpenChange={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText(m['page.rename.new_path']()), { target: { value: '/docs/renamed' } });
+    fireEvent.click(screen.getByRole('button', { name: m['page.rename.submit']() }));
+
+    await screen.findByText(m[message]());
+    expect(screen.queryByText(m['page.rename.conflict_tree_description']())).toBeNull();
   });
 
   it('a pending answer with nothing to follow is reported without closing or navigating', async () => {
