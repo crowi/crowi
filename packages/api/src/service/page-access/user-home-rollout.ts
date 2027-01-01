@@ -258,7 +258,8 @@ export async function runUserHomeRolloutPass(crowi: Crowi, options: { stopped?: 
   report.openOperations = (await readOpenOperations(crowi)).length;
   report.retry = interrupted || report.pending > 0 || searchFailed.size > 0 || report.openOperations > 0;
   // Operators read the "finished" line as completion, so a pass cut short must not log it.
-  logger().info(interrupted ? 'user page access pass stopped' : 'user page access pass finished', {
+  // Pages whose search update failed stay hidden until it succeeds, so that is a warning.
+  logger()[searchFailed.size > 0 ? 'warn' : 'info'](interrupted ? 'user page access pass stopped' : 'user page access pass finished', {
     done: report.done,
     skipped: report.skipped,
     pending: report.pending,

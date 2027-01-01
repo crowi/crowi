@@ -546,6 +546,15 @@ describe('existing user pages are brought up to "the owner always manages"', () 
       expect(await pages().countDocuments({ path: /^\/user\// })).toBe(2);
     });
 
+    it('warns when a pass leaves pages hidden because search could not be updated', async () => {
+      await legacyHome(await user());
+      const warn = jest.fn();
+      const spy = jest.spyOn(loggerModule, 'createLogger').mockReturnValue({ debug: jest.fn(), info: jest.fn(), warn, error: jest.fn() });
+      await withSearch(() => runUserHomeRolloutPass(crowi), true);
+      spy.mockRestore();
+      expect(warn).toHaveBeenCalledWith('user page access pass finished', expect.objectContaining({ codes: expect.objectContaining({ 'search-failed': 1 }) }));
+    });
+
     it('leaves a user who is not active and a page an administrator has to free', async () => {
       const waiting = await user(1);
       const blocked = await user();
