@@ -94,7 +94,7 @@ public struct RenderedAstView: View {
             // cells, blockquotes — inherits the same leading, and the ONE place
             // that opts out (`RenderedAstCodeBlockView`) says so explicitly.
             .lineSpacing(CrowiBodyMetrics().lineSpacing)
-            .environment(\.openURL, OpenURLAction { url in handleLink(url) })
+            .environment(\.openURL, linkHandler.action)
             // Same viewer presentation split as `WorkspacePageMarkdownView`:
             // CrowiKit also builds for macOS (where `swift test` runs).
             #if os(iOS)
@@ -136,64 +136,17 @@ public struct RenderedAstView: View {
         }
     }
 
-    private func handleLink(_ url: URL) -> OpenURLAction.Result {
-        switch WikiLinkMentionPreprocessor.classify(url) {
-        case .wikiLinkTarget(let target):
-            onNavigateToWikiLink(target)
-            return .handled
-        case .mentionUsername(let username):
-            onNavigateToMention(username)
-            return .handled
-        case .external(let externalURL):
-            if let onOpenAttachment, let id = WorkspaceLinkRouter.attachmentId(in: externalURL.absoluteString) {
-                onOpenAttachment(id)
-                return .handled
-            }
-            guard SchemeAllowlist.isAllowed(externalURL) else {
-                // §6.2 — javascript:/data:/mailto:/custom schemes: inert.
-                return .discarded
-            }
-            guard externalURL.scheme != nil else {
-                let raw = externalURL.relativeString
-                if raw.hasPrefix("#") {
-                    let encoded = String(raw.dropFirst())
-                    let fragment = encoded.removingPercentEncoding ?? encoded
-                    if let onNavigateToFragment {
-                        onNavigateToFragment(fragment)
-                        return .handled
-                    }
-                    return .discarded
-                }
-                // A relative URL is handed on undecoded: it has to be cut at
-                // its query and fragment before decoding (WikiPathResolver).
-                guard raw.hasPrefix("/") else {
-                    onNavigateToRelativePath(raw)
-                    return .handled
-                }
-                let path = raw.removingPercentEncoding ?? raw
-                if case .pageId(let id, _) = WorkspaceLinkRouter.internalLink(forPath: path), let onNavigateToPageId {
-                    onNavigateToPageId(id, nil)
-                    return .handled
-                }
-                onNavigateToRelativePath(path)
-                return .handled
-            }
-            switch WorkspaceLinkRouter.internalLink(for: externalURL, workspaceOrigin: workspaceOrigin) {
-            case .pagePath(let path):
-                onNavigateToRelativePath(path)
-                return .handled
-            case .pageId(let id, let accessKey):
-                guard let onNavigateToPageId else { return .systemAction }
-                onNavigateToPageId(id, accessKey)
-                return .handled
-            case nil:
-                if let onOpenExternalURL {
-                onOpenExternalURL(externalURL)
-                return .handled
-            }
-            return .systemAction
-            }
-        }
+    private var linkHandler: WorkspaceLinkHandler {
+        WorkspaceLinkHandler(
+            workspaceOrigin: workspaceOrigin,
+            onNavigateToWikiLink: onNavigateToWikiLink,
+            onNavigateToMention: onNavigateToMention,
+            onNavigateToRelativePath: onNavigateToRelativePath,
+            onNavigateToPageId: onNavigateToPageId,
+            onNavigateToFragment: onNavigateToFragment,
+            onOpenExternalURL: onOpenExternalURL,
+            onOpenAttachment: onOpenAttachment
+        )
     }
 }
 

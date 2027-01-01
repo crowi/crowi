@@ -126,6 +126,18 @@ public struct WorkspacePageMarkdownView: View {
         self.imageViewer = imageViewer
     }
 
+    private var linkHandler: WorkspaceLinkHandler {
+        WorkspaceLinkHandler(
+            workspaceOrigin: workspaceOrigin,
+            onNavigateToWikiLink: onNavigateToWikiLink,
+            onNavigateToMention: onNavigateToMention,
+            onNavigateToRelativePath: onNavigateToRelativePath,
+            onNavigateToPageId: onNavigateToPageId,
+            onOpenExternalURL: onOpenExternalURL,
+            onOpenAttachment: onOpenAttachment
+        )
+    }
+
     public var body: some View {
         markdownContent
             // `fullScreenCover` is iOS-only; CrowiKit also builds for macOS
@@ -204,61 +216,7 @@ public struct WorkspacePageMarkdownView: View {
                         }
                 }
             )
-            .environment(
-                \.openURL,
-                OpenURLAction { url in
-                    switch WikiLinkMentionPreprocessor.classify(url) {
-                    case .wikiLinkTarget(let target):
-                        onNavigateToWikiLink(target)
-                        return .handled
-                    case .mentionUsername(let username):
-                        onNavigateToMention(username)
-                        return .handled
-                    case .external(let externalURL):
-                        if let onOpenAttachment, let id = WorkspaceLinkRouter.attachmentId(in: externalURL.absoluteString) {
-                            onOpenAttachment(id)
-                            return .handled
-                        }
-                        guard SchemeAllowlist.isAllowed(externalURL) else {
-                            // §6.2 — javascript:/data:/crowi-ios:///any other
-                            // custom scheme: inert, never handed to the
-                            // system.
-                            return .discarded
-                        }
-                        guard externalURL.scheme != nil else {
-                            // A workspace-relative real Markdown link — also
-                            // in-app navigation, not a system open.
-                            let raw = externalURL.relativeString
-                            guard raw.hasPrefix("/") else {
-                                onNavigateToRelativePath(raw)
-                                return .handled
-                            }
-                            let path = raw.removingPercentEncoding ?? raw
-                            if case .pageId(let id, _) = WorkspaceLinkRouter.internalLink(forPath: path), let onNavigateToPageId {
-                                onNavigateToPageId(id, nil)
-                                return .handled
-                            }
-                            onNavigateToRelativePath(path)
-                            return .handled
-                        }
-                        switch WorkspaceLinkRouter.internalLink(for: externalURL, workspaceOrigin: workspaceOrigin) {
-                        case .pagePath(let path):
-                            onNavigateToRelativePath(path)
-                            return .handled
-                        case .pageId(let id, let accessKey):
-                            guard let onNavigateToPageId else { return .systemAction }
-                            onNavigateToPageId(id, accessKey)
-                            return .handled
-                        case nil:
-                            if let onOpenExternalURL {
-                            onOpenExternalURL(externalURL)
-                            return .handled
-                        }
-                        return .systemAction
-                        }
-                    }
-                }
-            )
+            .environment(\.openURL, linkHandler.action)
     }
 
     /// MarkdownUI's `.basic` theme with ONE thing changed: the leading and the

@@ -21,8 +21,8 @@ public enum WorkspaceLinkRouter {
     /// `nil` when the URL belongs to some other site.
     public static func internalLink(for url: URL, workspaceOrigin: URL) -> WorkspaceInternalLink? {
         guard isSameOrigin(url, as: workspaceOrigin) else { return nil }
-        let path = url.path
-        guard path.hasPrefix("/") else { return nil }
+        // `https://wiki.example.com` names the top page, as it does in a browser.
+        let path = url.path.isEmpty ? "/" : url.path
         let accessKey = URLComponents(url: url, resolvingAgainstBaseURL: false)?
             .queryItems?.first(where: { $0.name == "access" })?.value
         return internalLink(forPath: path, accessKey: accessKey)

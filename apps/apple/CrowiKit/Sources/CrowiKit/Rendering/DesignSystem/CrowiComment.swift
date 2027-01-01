@@ -48,7 +48,7 @@ public struct CrowiCommentRow: View {
             )
             VStack(alignment: .leading, spacing: CrowiMetrics.commentBylineSpacing) {
                 byline
-                Text(text)
+                Text(CommentText.attributed(text))
                     .font(CrowiTypography.commentBody)
                     .foregroundStyle(CrowiTheme.foreground)
                     .lineSpacing(CrowiTypography.resolvedBodyPointSize * CrowiTypography.commentLineSpacingRatio)

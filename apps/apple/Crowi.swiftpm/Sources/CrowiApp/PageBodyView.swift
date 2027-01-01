@@ -95,13 +95,7 @@ struct PageBodyView: View {
                 )
             }
         }
-        .sheet(item: $attachment) { attachment in
-            AttachmentPreviewView(session: session, attachmentId: attachment.id)
-        }
-        .sheet(item: $externalLink) { link in
-            SafariView(url: link.url)
-                .ignoresSafeArea()
-        }
+        .linkSheets(session: session, externalLink: $externalLink, attachment: $attachment)
     }
 
     /// A wikilink target is a page path; an explicit relative one

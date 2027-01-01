@@ -1,3 +1,4 @@
+import CrowiKit
 import SafariServices
 import SwiftUI
 
@@ -30,4 +31,22 @@ struct PreviewedAttachment: Identifiable {
 struct ExternalLink: Identifiable {
     let url: URL
     var id: String { url.absoluteString }
+}
+
+extension View {
+    /// Presents what a tapped link in wiki text opened, for page bodies and
+    /// comments alike.
+    func linkSheets(
+        session: WorkspaceSession,
+        externalLink: Binding<ExternalLink?>,
+        attachment: Binding<PreviewedAttachment?>
+    ) -> some View {
+        sheet(item: attachment) { attachment in
+            AttachmentPreviewView(session: session, attachmentId: attachment.id)
+        }
+        .sheet(item: externalLink) { link in
+            SafariView(url: link.url)
+                .ignoresSafeArea()
+        }
+    }
 }

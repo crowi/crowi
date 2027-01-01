@@ -518,6 +518,7 @@ struct PageReaderView: View {
                 }
             }
         }
+        .opensCommentLinks(session: session, onSelectDestination: onSelectDestination)
         // The pill's comment button scrolls here.
         .id(Self.commentsAnchor)
     }
