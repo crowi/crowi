@@ -6,6 +6,7 @@ import { Dialog as DialogPrimitive } from 'radix-ui';
 
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
+import { useReturnFocus } from '@/components/ui/use-return-focus';
 import { useClosePageContentOverlays } from '@/components/page-view/page-content-boundary';
 
 /**
@@ -64,12 +65,14 @@ function DialogContent({
   showCloseButton = true,
   layer = 'application',
   onOpenAutoFocus,
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean;
   layer?: DialogLayer;
 }) {
   const closeContentOverlays = useClosePageContentOverlays();
+  const { probe, handleCloseAutoFocus } = useReturnFocus(onCloseAutoFocus);
   const handleOpenAutoFocus = React.useCallback(
     (event: Event) => {
       // An application dialog opening replaces any enlarged body content;
@@ -90,8 +93,10 @@ function DialogContent({
           CONTENT_LAYER_CLASS[layer],
         )}
         onOpenAutoFocus={handleOpenAutoFocus}
+        onCloseAutoFocus={handleCloseAutoFocus}
         {...props}
       >
+        {probe}
         {children}
         {showCloseButton && (
           <DialogPrimitive.Close

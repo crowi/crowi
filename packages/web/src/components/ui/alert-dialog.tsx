@@ -4,6 +4,7 @@ import * as React from 'react';
 import { AlertDialog as AlertDialogPrimitive } from 'radix-ui';
 
 import { buttonVariants } from '@/components/ui/button';
+import { useReturnFocus } from '@/components/ui/use-return-focus';
 import { cn } from '@/lib/utils';
 import { useClosePageContentOverlays } from '@/components/page-view/page-content-boundary';
 
@@ -40,8 +41,9 @@ function AlertDialogOverlay({ className, ...props }: React.ComponentProps<typeof
   );
 }
 
-function AlertDialogContent({ className, onOpenAutoFocus, ...props }: React.ComponentProps<typeof AlertDialogPrimitive.Content>) {
+function AlertDialogContent({ className, children, onOpenAutoFocus, onCloseAutoFocus, ...props }: React.ComponentProps<typeof AlertDialogPrimitive.Content>) {
   const closeContentOverlays = useClosePageContentOverlays();
+  const { probe, handleCloseAutoFocus } = useReturnFocus(onCloseAutoFocus);
   const handleOpenAutoFocus = React.useCallback(
     (event: Event) => {
       closeContentOverlays('application-open');
@@ -59,8 +61,12 @@ function AlertDialogContent({ className, onOpenAutoFocus, ...props }: React.Comp
           className,
         )}
         onOpenAutoFocus={handleOpenAutoFocus}
+        onCloseAutoFocus={handleCloseAutoFocus}
         {...props}
-      />
+      >
+        {probe}
+        {children}
+      </AlertDialogPrimitive.Content>
     </AlertDialogPortal>
   );
 }
