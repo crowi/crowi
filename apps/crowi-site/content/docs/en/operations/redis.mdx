@@ -52,7 +52,7 @@ Page content never lives in Redis, so a cold start loses no pages. What is lost 
 
 A restricted ACL user has to be allowed every command Crowi uses; without them, features such as account linking start failing with permission errors rather than degrading cleanly. The keys, the channels and the commands each one needs are listed in [Redis keys and ACL](../reference/redis-keys).
 
-- Grant against the `<slug>` that actually resolves.
+- Grant against the `<slug>` that actually resolves. The channel that carries permission changes, `crowi:authorization:invalidate:v1`, has no `<slug>` in it, so allow it separately; without it, permission changes stay pending.
 - **Features that use `EVAL` need the commands inside the script too.** Redis applies ACL checks to commands called from a Lua script, so an ACL that allows only `EVAL` makes every account link and external sign-in handoff fail.
 - ACLs are scoped to a **user**, not to a listener, so "restrict only the TLS port" is not a workable design: disable or password-protect the `default` user on every listener and make Crowi use scoped credentials.
 
