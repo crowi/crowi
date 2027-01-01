@@ -158,9 +158,11 @@ export class AuthorizedHocuspocus extends Hocuspocus<CollabContext> {
    * with its timer and its Redis subscription.
    */
   public releaseDetached(document: Document): void {
-    if (this.documents.get(document.name) === document) return;
-    // After the hook that calls this: a store's lock is still held inside it.
-    setTimeout(() => this.unloadUnawaited(document), 0);
+    // After the hook that calls this: a store's lock is still held inside it. Whether the document is detached is asked
+    // only then, because it can become so in between, when nothing else would ask for it again.
+    setTimeout(() => {
+      if (this.documents.get(document.name) !== document) this.unloadUnawaited(document);
+    }, 0);
   }
 
   /** Nobody awaits the unload, and an unhandled rejection would end the api process. */

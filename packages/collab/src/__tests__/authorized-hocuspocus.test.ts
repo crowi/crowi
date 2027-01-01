@@ -37,6 +37,17 @@ describe('AuthorizedHocuspocus.releaseDetached', () => {
     expect(destroyed).toHaveBeenCalledTimes(1);
   });
 
+  it('destroys a document that is detached right after the call, when nothing else asks for it again', async () => {
+    const engine = new AuthorizedHocuspocus({}, {} as never);
+    const destroyed = jest.fn();
+    const document = documentThat(destroyed);
+    engine.documents.set('page', document);
+    engine.releaseDetached(document);
+    engine.documents.delete('page');
+    await settle();
+    expect(destroyed).toHaveBeenCalledTimes(1);
+  });
+
   it('a failure is reported by its kind only, and never becomes an unhandled rejection', async () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     const unhandled = jest.fn();
