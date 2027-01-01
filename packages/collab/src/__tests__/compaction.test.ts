@@ -346,6 +346,32 @@ describe('createCompactor', () => {
       expect(schedule.pending.every((entry) => entry.cancelled)).toBe(true);
     });
 
+    test('shutdown waits for a job that is already running and runs it again for the input it received meanwhile', async () => {
+      const { pageId, persistence, schedule, compactor } = await setupMissing(0);
+      persistence.controls.checkpointCommitFailures = 1;
+      await compactor.compactDocument(pageId, docOf('first '), 0);
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const entered = new Promise<void>((resolve) => {
+        persistence.controls.beforeCheckpointCommit = async () => {
+          resolve();
+          await held;
+        };
+      });
+      schedule.pending.splice(0).forEach((entry) => entry.fn());
+      await entered;
+      await compactor.compactDocument(pageId, docOf('second'), 0);
+      const flushed = compactor.flush();
+      release();
+      await flushed;
+      const text = textOf(payloadToUint8Array((await pageRow(pageId))?.yjsState));
+      expect(text).toContain('first');
+      expect(text).toContain('second');
+      expect(compactor.pendingJobs()).toEqual([]);
+    });
+
     test('an outcome nobody could judge cleans up nothing', async () => {
       const { fixtures, pageId, persistence, compactor } = await setupMissing(0);
       await appendRow(pageId, 'row', 0);

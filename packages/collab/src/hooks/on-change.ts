@@ -15,6 +15,9 @@ const COMPACT_AT = 100;
 /** Re-query the real journal count only every Nth append per page: `onChange` fires on every Yjs update. */
 const COUNT_QUERY_INTERVAL = 10;
 
+/** While the journal is failing every keystroke ends up in the same warning. */
+const WARN_INTERVAL_MS = 60_000;
+
 export interface OnChangeDeps {
   persistence: Pick<CollabPersistencePort, 'appendJournal' | 'countJournal'>;
   compactor: Pick<Compactor, 'compactDocument'>;
@@ -35,6 +38,12 @@ export interface OnChangeDeps {
  * generation is current. Both the append and the trigger are asynchronous as before; a journal row is not a
  * durability acknowledgement for the client.
  *
+ * A journal the database refuses must not reject this hook: the engine does not await it, and the unhandled rejection
+ * would end the api process. Going on is safe: the update is in the live document, and the replica it was
+ * typed on has a store due for it, whose checkpoint takes the document's own bytes and is retried until it lands; an
+ * update from Redis is that replica's to store. Only the two database calls are covered. Refusing a change (a moved
+ * epoch, lost access) is `beforeSync`'s, before it is applied, and its throws still close the connection.
+ *
  * A contributor is the authenticated user of a connection whose update was applied (a readonly connection's never is).
  * Updates from Redis or the server itself record nobody: the replica the editor is on records its own. The record is
  * taken before the first await, but the hook itself is not awaited by the engine, so a save may still drain first and
@@ -42,6 +51,14 @@ export interface OnChangeDeps {
  */
 export function createOnChange(deps: OnChangeDeps) {
   const counters = new Map<string, number>();
+  let warnedAt = Number.NEGATIVE_INFINITY;
+  const journalUnavailable = (err: unknown): void => {
+    if (Date.now() - warnedAt < WARN_INTERVAL_MS) return;
+    warnedAt = Date.now();
+    console.warn(
+      `[crowi:collab] the edit journal is unavailable (${err instanceof Error ? err.name : 'unknown error'}); new edits are only in memory until the next checkpoint`,
+    );
+  };
 
   return async (data: onChangePayload): Promise<void> => {
     const { documentName, update } = data;
@@ -55,13 +72,24 @@ export function createOnChange(deps: OnChangeDeps) {
       deps.contributorsTracker.record(documentName, epoch, (data.context as CollabContext).userId);
     }
 
-    await deps.persistence.appendJournal({ pageId: documentName, payload: new Uint8Array(update), createdAt: new Date(), collabLifecycleVersion: epoch });
+    try {
+      await deps.persistence.appendJournal({ pageId: documentName, payload: new Uint8Array(update), createdAt: new Date(), collabLifecycleVersion: epoch });
+    } catch (err) {
+      journalUnavailable(err);
+      return;
+    }
 
     const next = (counters.get(documentName) ?? 0) + 1;
     counters.set(documentName, next);
     if (next % COUNT_QUERY_INTERVAL !== 0) return;
 
-    const actualCount = await deps.persistence.countJournal(documentName);
+    let actualCount: number;
+    try {
+      actualCount = await deps.persistence.countJournal(documentName);
+    } catch (err) {
+      journalUnavailable(err);
+      return;
+    }
     debug('onChange counter probe for page %s: in-memory=%d, db=%d', documentName, next, actualCount);
     if (actualCount < COMPACT_AT) return;
     counters.set(documentName, 0);

@@ -1,5 +1,5 @@
 import Debug from 'debug';
-import type { Extension } from '@hocuspocus/server';
+import type { afterLoadDocumentPayload, Extension } from '@hocuspocus/server';
 import type Crowi from 'src/crowi';
 import { parseRedisDatabaseOrThrow } from 'src/util/redis-database';
 import { resolveRedisKeyspace } from 'src/util/redis-keyspace';
@@ -19,6 +19,41 @@ const debug = Debug('crowi:collab:extension-redis');
  */
 function collabRedisPrefix(crowi: Crowi): string {
   return resolveRedisKeyspace(crowi).prefix('collab');
+}
+
+/** The part of an ioredis client used here (its types are deliberately not a dependency of this module). */
+interface RedisClient {
+  publish(channel: unknown, message: unknown): Promise<number>;
+  on(event: 'error', listener: (err: unknown) => void): unknown;
+  on(event: 'ready', listener: () => void): unknown;
+}
+
+/**
+ * Hocuspocus starts the extension's hooks and never awaits them, so a publish that rejects ends the api process as an
+ * unhandled rejection; and one that is waited for holds back the journal append that follows it in the same hook chain
+ * for as long as Redis is away. A publish therefore never fails and never makes its caller wait. ioredis queues the
+ * commands in call order, so the order on the wire does not change.
+ */
+function surviveOutages(client: RedisClient, onReady: () => void): void {
+  let warned = false;
+  // One line until the connection is ready again: every edit and every reconnect attempt ends up here.
+  const failed = (err: unknown): void => {
+    if (warned) return;
+    warned = true;
+    console.warn(
+      `[crowi:collab] Redis is unavailable (${err instanceof Error ? err.name : 'unknown error'}); edits are not relayed between servers until it returns`,
+    );
+  };
+  client.on('error', failed);
+  client.on('ready', () => {
+    warned = false;
+    onReady();
+  });
+  const publish = client.publish.bind(client);
+  client.publish = (channel, message) => {
+    publish(channel, message).catch(failed);
+    return Promise.resolve(0);
+  };
 }
 
 /**
@@ -108,28 +143,30 @@ export function buildCollabRedisExtension(crowi: Crowi): Extension | null {
     // Cast on return because we intentionally don't drag ioredis
     // types into api's surface; `RedisInstance` (the extension's own
     // type) is structurally compatible.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    createClient: () => new IORedisCtor({ ...ioredisOptions, lazyConnect: true, connectTimeout: 10_000 }) as any,
+    //
+    // `autoResubscribe: false`: ioredis does not handle a failure of its own resubscription, which would be an unhandled
+    // rejection when Redis goes away again. `resync` subscribes instead.
+    createClient: () => {
+      const client = new IORedisCtor({ ...ioredisOptions, lazyConnect: true, connectTimeout: 10_000, autoResubscribe: false });
+      surviveOutages(client as RedisClient, resync);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      return client as any;
+    },
   });
-  guardStatelessPublish(extension);
-  return extension;
-}
-
-/**
- * The engine starts the publish of a stateless message without awaiting it (`Document#broadcastStateless`), so a
- * rejected publish would be an unhandled rejection. Stateless messages are notices; one lost on the way to the other
- * replicas is logged and dropped.
- */
-export function guardStatelessPublish(extension: Pick<Extension, 'beforeBroadcastStateless'>): void {
-  const publish = extension.beforeBroadcastStateless?.bind(extension);
-  if (!publish) return;
-  extension.beforeBroadcastStateless = async (data) => {
-    try {
-      await publish(data);
-    } catch (err) {
-      console.warn(`[crowi:collab] publishing a stateless message to the other replicas failed: ${err instanceof Error ? err.message : String(err)}`);
+  // Messages sent during an outage are lost, and nothing sends them again until someone types. Subscribing again and
+  // asking the other replicas for their state, as a document load does, exchanges what either side missed.
+  function resync(): void {
+    for (const document of extension.instance?.documents.values() ?? []) {
+      // A rejection means the connection dropped again; the next `ready` comes back here.
+      extension.afterLoadDocument({ documentName: document.name, document } as afterLoadDocumentPayload).catch(() => undefined);
     }
-  };
+  }
+  // Upstream takes a per-document Redis lock here and drops the store when it cannot: nothing runs it again, and the
+  // replica holding the lock may have captured its state before this edit, or there may be no such replica (any Redis
+  // error reads as "locked"). The edit then lives only in the journal, which expires after an hour. Replicas do not
+  // need to take turns: a checkpoint merges the stored one and commits by compare-and-set (`createCompactor`).
+  extension.onStoreDocument = async () => undefined;
+  return extension;
 }
 
 /**
