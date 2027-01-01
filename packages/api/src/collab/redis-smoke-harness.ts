@@ -13,11 +13,8 @@
  * `@hocuspocus/extension-redis`'s own `onChange` / `onAwarenessUpdate` hooks
  * relaying through Redis — a bare `Hocuspocus` instance (no custom
  * `onLoadDocument`, so each side starts from an empty Y.Doc) exercises that
- * exact mechanism. The upstream extension's Redlock-based store-lock
- * acquire/release is deliberately NOT exercised here (see the spec's "やら
- * ないこと" — CI verification of that would need a full TLS+ACL edit→save
- * cycle through the save flow, which round 2-3 of the design repeatedly
- * broke).
+ * exact mechanism. Storing is not exercised here: it does not go through
+ * Redis (`buildCollabRedisExtension` turns the upstream store lock off).
  *
  * Run OUTSIDE Jest's CJS process, via `tsx` (ESM-capable) — see the spec's
  * "共同編集 smoke テスト" section for why: `@hocuspocus/server`'s CJS build

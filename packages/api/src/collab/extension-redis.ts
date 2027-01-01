@@ -89,7 +89,7 @@ export function buildCollabRedisExtension(crowi: Crowi): Extension | null {
 
   debug('attaching extension-redis (identifier=%s, prefix=%s)', identifier, prefix);
 
-  return new RedisExtension({
+  const extension = new RedisExtension({
     identifier,
     prefix,
     // The extension wants two long-lived ioredis connections (one for
@@ -111,6 +111,12 @@ export function buildCollabRedisExtension(crowi: Crowi): Extension | null {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     createClient: () => new IORedisCtor({ ...ioredisOptions, lazyConnect: true, connectTimeout: 10_000 }) as any,
   });
+  // Upstream takes a per-document Redis lock here and drops the store when it cannot: nothing runs it again, and the
+  // replica holding the lock may have captured its state before this edit, or there may be no such replica (any Redis
+  // error reads as "locked"). The edit then lives only in the journal, which expires after an hour. Replicas do not
+  // need to take turns: a checkpoint merges the stored one and commits by compare-and-set (`createCompactor`).
+  extension.onStoreDocument = async () => undefined;
+  return extension;
 }
 
 /**

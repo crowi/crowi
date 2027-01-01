@@ -10,7 +10,7 @@ Crowi が作るキーとチャンネルはすべてインスタンス単位の�
 | 用途 | 必要なコマンド | キー / チャンネル |
 | --- | --- | --- |
 | 共同編集の伝搬 | `SUBSCRIBE`, `UNSUBSCRIBE`, `PUBLISH` | `crowi:<slug>:collab:<documentName>` — ドキュメントごとに 1 チャンネル |
-| 共同編集の保存ロック | `EVAL`, `EVALSHA` (+ スクリプト内部の `SELECT`, `EXISTS`, `SET`, `GET`, `DEL`) | `crowi:<slug>:collab:<documentName>:lock` |
+| 共同編集者の記録 | `SADD`, `EXPIRE`, `MULTI`, `SMEMBERS`, `DEL`, `EXEC` | `crowi:<slug>:collab:contributors:<pageId>:<epoch>` |
 | 編集者上限カウンタ | `SADD`, `SCARD`, `SREM`, `EXPIRE` | `crowi:<slug>:collab:editors:<pageId>` |
 | プレゼンス | `HSET`, `HGET`, `HGETALL`, `HDEL`, `EXPIRE`, `PUBLISH`, `SUBSCRIBE` | `crowi:<slug>:presence:viewers:<pageId>`, `crowi:<slug>:presence:editing:<pageId>`, `crowi:<slug>:presence:feed` |
 | 通知 | `PUBLISH`, `SUBSCRIBE`, `UNSUBSCRIBE` | `crowi:<slug>:notifications:user:<userId>` |
@@ -19,7 +19,7 @@ Crowi が作るキーとチャンネルはすべてインスタンス単位の�
 | 最近見たページ | `ZREMRANGEBYRANK`, `ZADD`, `ZRANGE`, `MULTI`, `EXEC` | `crowi:<slug>:lru:<namespace>` |
 | アカウント連携 (確認コード) | `GET`, `SET`, `EVAL`, `TIME` | `crowi:<slug>:link-completion-state:<hash>`, `crowi:<slug>:link-completion-record:<hash>`, `crowi:<slug>:link-completion-consumed:<hash>` |
 | 外部サインインの受け渡し | `GET`, `SET`, `EVAL` | `crowi:<slug>:federated-handoff:<hash>`, `crowi:<slug>:federated-handoff-consumed:<hash>` |
-| 接続の確立 | `CLIENT SETINFO`, `INFO` | なし — クライアントライブラリが接続ごとに送る |
+| 接続の確立 | `CLIENT SETINFO`, `INFO`, `SELECT` (`REDIS_URL` にデータベース番号があるとき) | なし — クライアントライブラリが接続ごとに送る |
 
 `<hash>` はハッシュ値で、確認コードや state の平文は Redis に現れません。
 

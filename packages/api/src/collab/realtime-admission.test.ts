@@ -86,6 +86,7 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
       'authorization.readCollabAdmissionFacts',
       'persistence.appendJournal',
       'persistence.commitCheckpoint',
+      'persistence.commitCheckpoint:after',
       'persistence.beginCheckpoint',
       'persistence.prepareRevision',
       'persistence.commitPointer',
@@ -562,23 +563,21 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
           onB.text.insert(0, '>');
           await until(async () => (await serverText(b, pageId))?.startsWith('>') === true, 5000, 'edit on B');
           if (bFirst) {
-            // A store holds the extension's per-document Redis lock for its whole run, so B's begun-but-unfinished
-            // checkpoint is taken on the retry job, which runs outside that lock: B's store fails once, the job begins,
-            // and is held before its write while A's checkpoint lands.
-            await b.call('fault', { point: 'persistence.commitCheckpoint', fail: 1, reset: true });
+            // B's checkpoint has begun from the stored bytes and is held before its write while A's checkpoint lands.
+            await b.call('fault', { point: 'persistence.commitCheckpoint', hold: true, reset: true });
             await b.call('flushStores');
-            await until(async () => (await b.call<number>('entered', { point: 'persistence.commitCheckpoint' })) === 1, 5000, 'B store failed');
-            await b.call('fault', { point: 'persistence.commitCheckpoint', hold: true });
-            await until(async () => (await b.call<number>('entered', { point: 'persistence.commitCheckpoint' })) === 2, 5000, 'B retry begun and held');
-          } else {
-            await b.call('flushStores');
+            await until(async () => (await b.call<number>('entered', { point: 'persistence.commitCheckpoint' })) === 1, 5000, 'B begun and held');
           }
           await a.call('flushStores');
           await until(async () => decodeCheckpoint(await page(pageId)).includes('hello'), 5000, 'A checkpointed');
-          if (bFirst) {
+          if (!bFirst) {
+            await b.call('fault', { point: 'persistence.commitCheckpoint', reset: true });
+            await b.call('flushStores');
+            await until(async () => (await b.call<number>('entered', { point: 'persistence.commitCheckpoint' })) === 1, 5000, 'B stored after A');
+          } else {
             await b.call('fault', { point: 'persistence.commitCheckpoint', hold: false });
             // B's write was pinned to the bytes it began from, which A has since replaced: it misses and begins again.
-            await until(async () => (await b.call<number>('entered', { point: 'persistence.commitCheckpoint' })) >= 3, 10000, 'B missed and re-began');
+            await until(async () => (await b.call<number>('entered', { point: 'persistence.commitCheckpoint' })) >= 2, 10000, 'B missed and re-began');
           }
           await new Promise((resolve) => setTimeout(resolve, 500));
           onB.text.insert(onB.text.length, '!');
@@ -612,6 +611,34 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
         await until(async () => (await serverText(b, pageId)) === '>hello', 5000, 'edit on B');
         await b.call('flushStores');
         await until(async () => decodeCheckpoint(await page(pageId)) === '>hello', 10000, 'B store-only checkpoint keeps A’s insertion and deletion');
+      }, 60000);
+
+      it('an edit made and closed on B while A is storing reaches the checkpoint, so it outlives the journal', async () => {
+        const pageId = await seedPage('');
+        const onA = await connect(a, pageId);
+        const onB = await connect(b, pageId);
+        await Promise.all([onA.synced(), onB.synced()]);
+        onA.text.insert(0, 'hello');
+        await until(() => onB.text.toString() === 'hello', 10000, 'relayed to B');
+        // A's store has written its checkpoint and not returned yet, so what it captured cannot include B's edit.
+        await a.call('fault', { point: 'persistence.commitCheckpoint:after', hold: true, reset: true });
+        await a.call('flushStores');
+        await until(async () => (await a.call<number>('entered', { point: 'persistence.commitCheckpoint:after' })) === 1, 5000, 'A store held');
+        await b.call('fault', { point: 'persistence.commitCheckpoint', reset: true });
+        onB.text.insert(5, ' from B');
+        await until(async () => (await serverText(b, pageId)) === 'hello from B', 5000, 'edit on B');
+        onB.destroy();
+        await until(async () => (await b.call<number>('entered', { point: 'persistence.commitCheckpoint' })) === 1, 5000, 'B stored while A is still storing');
+        const isLoaded = async (on: RealtimeHarness) => (await on.call<{ loaded: boolean }>('document', { pageId })).loaded;
+        await until(async () => !(await isLoaded(b)), 10000, 'B unloaded');
+        await a.call('fault', { point: 'persistence.commitCheckpoint:after', hold: false });
+        onA.destroy();
+        await until(async () => !(await isLoaded(a)), 10000, 'A unloaded');
+        // The journal's one-hour TTL.
+        await journal().deleteMany({ pageId: new Types.ObjectId(pageId) });
+        const reopened = await connect(a, pageId);
+        await reopened.synced();
+        expect(reopened.text.toString()).toBe('hello from B');
       }, 60000);
     });
   });

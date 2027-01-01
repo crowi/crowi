@@ -150,6 +150,8 @@ async function main(): Promise<void> {
     } as unknown as Crowi;
     const extension = buildCollabRedisExtension(fakeCrowi);
     if (!extension) throw new Error('realtime-test-harness: the Redis extension was not built');
+    // Upstream's store lock expires after a second. Were it ever taken again, it must fail a test, not time out first.
+    (extension as unknown as { configuration: { lockTimeout: number } }).configuration.lockTimeout = 600_000;
     extensions.push(extension);
   }
   // Every document instance the engine loads, per page in load order. The registry answers by name, so after an
