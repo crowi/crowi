@@ -1,6 +1,8 @@
+import { createHash } from 'node:crypto';
 import type { Hocuspocus, onLoadDocumentPayload } from '@hocuspocus/server';
 import Debug from 'debug';
 import * as Y from 'yjs';
+import type { Compactor } from '../compaction';
 import type { DocBaseRevisionStore } from '../doc-base-revision';
 import type { DocEpochStore } from '../doc-epoch';
 import type { InvalidatedPagesStore } from '../invalidation';
@@ -14,6 +16,8 @@ const MAX_SNAPSHOT_ATTEMPTS = 3;
 
 export interface OnLoadDocumentDeps {
   persistence: Pick<CollabPersistencePort, 'readPage' | 'readCanonicalRevision' | 'readJournal' | 'pruneJournal'>;
+  /** Checkpoints a document that got edits back from the journal. */
+  compactor?: Pick<Compactor, 'compactDocument'>;
   /** The server-doc save lock anchor: the revision each materialised document was seeded from. */
   docBaseRevisions?: DocBaseRevisionStore;
   /** The epoch anchor: recorded per document object (and by name) on every load. */
@@ -34,6 +38,22 @@ export type ForceReloadReason = 'page-body-replaced' | 'yjs-state-corruption';
 class LoadSnapshotConflict extends Error {}
 
 /**
+ * The Yjs client id a body seed is written under. Until the first checkpoint every load builds the document from the
+ * body again: on another replica, after a restart, after everyone left. Yjs tells content apart by who wrote it, so
+ * under a random id the same body is new text each time. Merged with a browser or a replica holding an earlier seed it
+ * would stand twice, and the journalled edits made on that seed would not apply. The id therefore comes from what is
+ * seeded.
+ *
+ * `abandoned` is the checkpoint the seed replaces. Its text may have been this very seed, deleted since; under the same
+ * id the body would arrive as already deleted.
+ */
+function seedClientId(page: CollabPageSnapshot, body: string, abandoned: Uint8Array | null): number {
+  const hash = createHash('sha256').update(`${page.pageId}:${page.canonicalRevisionId}:${page.epoch}:${body}`);
+  if (abandoned) hash.update(abandoned);
+  return hash.digest().readUInt32BE(0);
+}
+
+/**
  * Build the Hocuspocus `onLoadDocument` hook.
  *
  * The Page is read once through the persistence port, and everything the document is seeded from comes from that
@@ -44,7 +64,8 @@ class LoadSnapshotConflict extends Error {}
  * Restore order:
  *   1. A non-empty checkpoint is applied. One that decodes to an empty text over a non-empty body, or that fails to
  *      decode, abandons that lineage: the body seeds instead and `crowi:force-reload` is broadcast.
- *   2. Without a usable checkpoint the canonical revision body seeds the document (CRLF normalized to LF).
+ *   2. Without a usable checkpoint the canonical revision body seeds the document (CRLF normalized to LF), the same
+ *      document on every load (`seedClientId`).
  *   3. Journal rows of exactly this epoch replay on top (Yjs updates are idempotent); rows of other epochs and
  *      corrupt rows are swept by id. After an abandoned lineage with a non-empty body seed the rows are dropped
  *      instead: they descend from the discarded lineage. With no checkpoint and a non-empty body seed, rows older
@@ -54,14 +75,17 @@ class LoadSnapshotConflict extends Error {}
  * external-edit drain holds the sentinel, handed to the drain to record when it ends.
  */
 export function createOnLoadDocument(deps: OnLoadDocumentDeps) {
-  const { persistence, docBaseRevisions, docEpochRevisions, invalidatedPages } = deps;
+  const { persistence, compactor, docBaseRevisions, docEpochRevisions, invalidatedPages } = deps;
 
-  async function sweep(pageId: string, ids: readonly string[], what: string): Promise<void> {
-    if (ids.length === 0) return;
+  /** Whether none of the rows is left. */
+  async function sweep(pageId: string, ids: readonly string[], what: string): Promise<boolean> {
+    if (ids.length === 0) return true;
     try {
       await persistence.pruneJournal(pageId, ids);
+      return true;
     } catch (err) {
       console.warn(`[crowi:collab] onLoadDocument: failed to clean up ${ids.length} ${what} rows for page ${pageId}:`, (err as Error).message);
+      return false;
     }
   }
 
@@ -119,6 +143,7 @@ export function createOnLoadDocument(deps: OnLoadDocumentDeps) {
         // An abandoned lineage may already have put a (decoded-empty) state into the scratch doc; the body seeds a
         // fresh doc instead so nothing of the abandoned lineage survives.
         seedText = new Y.Doc();
+        seedText.clientID = seedClientId(page, body, bodySeedFallback ? page.yjsState : null);
         seedText.getText(CONTENT_FIELD).insert(0, body);
         bodySeedChars = body.length;
       }
@@ -211,7 +236,15 @@ export function createOnLoadDocument(deps: OnLoadDocumentDeps) {
         debug('page %s is mid-invalidation drain — the sentinel doc base stays until the drain ends', name);
       }
       if (built.forceReload) broadcastForceReload(instance as Hocuspocus | undefined, name, built.forceReload);
-      await sweep(name, built.sweepIds, 'stale-epoch, superseded or corrupt');
+      const swept = await sweep(name, built.sweepIds, 'stale-epoch, superseded or corrupt');
+      if (applied > 0 && swept && !invalidatedPages?.isInvalidating(name)) {
+        // Only a new change makes the engine store a document. Without this the replayed edits would stay in the journal
+        // and expire with it an hour after they were typed. Only once the rows refused above are gone: the candidate folds
+        // every row of the epoch.
+        void compactor?.compactDocument(name, document, page.epoch).catch((err: unknown) => {
+          console.warn(`[crowi:collab] onLoadDocument: checkpoint of the replayed journal failed for page ${name}:`, (err as Error)?.name);
+        });
+      }
       debug('loaded page %s at epoch %d (replayed %d journal rows)', name, page.epoch, applied);
       return;
     }

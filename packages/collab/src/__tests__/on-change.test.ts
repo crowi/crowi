@@ -96,6 +96,36 @@ describe('createOnChange — document-fixed epoch journal', () => {
     expect(compactDocument).toHaveBeenCalledWith('page-1', doc, 5);
   });
 
+  test('a journal that cannot be written or counted never rejects the hook, warns once a minute, and logs no content', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    try {
+      const docEpochs = createDocEpochStore();
+      const persistence = makePersistence();
+      const append = persistence.appendJournal;
+      const down = async () => {
+        throw new Error('connect ECONNREFUSED mongo.internal:27017');
+      };
+      persistence.appendJournal = down;
+      const onChange = createOnChange({ persistence, compactor: { compactDocument: jest.fn() }, docEpochs, contributorsTracker });
+      const doc = new Y.Doc();
+      docEpochs.bindDocument(doc, 0);
+      for (let i = 0; i < 3; i++) await expect(onChange(payload(doc))).resolves.toBeUndefined();
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0])).not.toContain('mongo.internal');
+
+      now.mockReturnValue(1_060_000);
+      persistence.appendJournal = append;
+      persistence.countJournal = down;
+      for (let i = 0; i < 10; i++) await expect(onChange(payload(doc))).resolves.toBeUndefined();
+      expect(persistence.rows).toHaveLength(10);
+      expect(warn).toHaveBeenCalledTimes(2);
+    } finally {
+      now.mockRestore();
+      warn.mockRestore();
+    }
+  });
+
   test('records the connection user before the first await, never redis or local', async () => {
     const docEpochs = createDocEpochStore();
     const persistence = makePersistence();
