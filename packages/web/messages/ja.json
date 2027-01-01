@@ -891,6 +891,7 @@
   "common.cancel": "キャンセル",
   "common.copy_failed": "コピーできませんでした",
   "common.copy_unavailable": "安全な接続 (HTTPS) が必要です",
+  "common.dialog_load_failed": "画面を開けませんでした。通信を確認し、ページを再読み込みしてからもう一度お試しください。",
   "common.error": "エラー",
   "common.go_back": "戻る",
   "common.go_home": "ホームへ",

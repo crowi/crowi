@@ -36,7 +36,7 @@ vi.mock('next/link', () => nextLinkMockModule());
 // The banner is a stub rather than `null` because whether page-list renders
 // it at all is what the portalize-banner tests below look at.
 vi.mock('@/components/page-view/page-content', () => ({ PageContent: () => null }));
-vi.mock('@/components/page-view/portalize-dialog', () => ({ PortalizeBanner: () => <div data-testid="portalize-banner-stub" /> }));
+vi.mock('@/components/page-view/portalize-banner', () => ({ PortalizeBanner: () => <div data-testid="portalize-banner-stub" /> }));
 vi.mock('@/components/create-page/create-page-dialog', () => ({ CreatePageCtaButton: () => null, CreatePageListButton: () => null }));
 vi.mock('./portal-meta-bar', async () => {
   const { CommentForm } = await vi.importActual<typeof import('@/components/page-comments/comment-form')>('@/components/page-comments/comment-form');

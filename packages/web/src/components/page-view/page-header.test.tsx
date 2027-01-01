@@ -890,13 +890,13 @@ describe('PageHeader — compact-transition forceClose + focus handoff', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('force-closes PageActionsMenu-owned dialogs (e.g. rename) when the header compacts, not just the dotmenu itself', () => {
+  it('force-closes PageActionsMenu-owned dialogs (e.g. rename) when the header compacts, not just the dotmenu itself', async () => {
     useStickyHeader.mockReturnValue({ compact: false });
     const { rerender } = renderHeader(<PageHeader page={makePage()} sticky showActions />);
     const triggers = screen.getAllByLabelText('その他のアクション');
     openDropdown(triggers[0]);
     fireEvent.click(screen.getByText('リネーム'));
-    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(await screen.findByRole('dialog')).toBeTruthy();
 
     useStickyHeader.mockReturnValue({ compact: true });
     rerender(<PageHeader page={makePage()} sticky showActions />);
