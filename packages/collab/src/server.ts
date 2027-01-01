@@ -142,7 +142,7 @@ export function createCollabServer(opts: CreateCollabServerOptions): CollabEngin
   const beforeSync = createBeforeSync({ authorization, rechecker, docEpochs: docEpochRevisions });
   const onDisconnect = wrapOnDisconnectWithPresence(createOnDisconnect({ rechecker }), presence);
   const connected = markEditingOnConnected(presence);
-  const onLoadDocument = createOnLoadDocument({ persistence, docBaseRevisions, docEpochRevisions, invalidatedPages });
+  const onLoadDocument = createOnLoadDocument({ persistence, compactor, docBaseRevisions, docEpochRevisions, invalidatedPages });
   const onStoreDocument = createOnStoreDocument({ persistence, compactor, docEpochs: docEpochRevisions, docBaseRevisions, invalidatedPages });
   const onChange = createOnChange({ persistence, compactor, docEpochs: docEpochRevisions, contributorsTracker });
   const onStateless = createOnStateless({ saveFlow, rechecker });

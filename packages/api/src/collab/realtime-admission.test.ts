@@ -498,6 +498,27 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
     }, 30000);
   });
 
+  it('an edit that only the journal kept is checkpointed by opening the page, without further input', async () => {
+    const pageId = await seedPage('body');
+    const typing = await connect(harness, pageId);
+    await typing.synced();
+    await harness.call('fault', { point: 'persistence.commitCheckpoint', hold: true, reset: true });
+    typing.text.insert(4, ' typed');
+    await until(async () => (await rows(pageId)).length === 1, 5000, 'journalled');
+    const [row] = await rows(pageId);
+    await harness.call('fault', { point: 'persistence.commitCheckpoint', hold: false });
+    typing.destroy();
+    await until(async () => !(await harness.call<{ loaded: boolean }>('document', { pageId })).loaded, 10000, 'unloaded');
+    // What a killed process leaves: the row, and no checkpoint.
+    await pages().updateOne({ _id: new Types.ObjectId(pageId) }, { $set: { yjsState: null, yjsCheckpointAt: null } });
+    await journal().deleteMany({ pageId: new Types.ObjectId(pageId) });
+    await journal().insertOne(row);
+    const reading = await connect(harness, pageId);
+    await reading.synced();
+    expect(reading.text.toString()).toBe('body typed');
+    await until(async () => decodeCheckpoint(await page(pageId)) === 'body typed', 5000, 'checkpointed by the load');
+  });
+
   it('an edit the journal refused is checkpointed without any further input, even when the first checkpoint fails too', async () => {
     const pageId = await seedPage('');
     const client = await connect(harness, pageId);
