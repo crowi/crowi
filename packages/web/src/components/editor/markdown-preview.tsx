@@ -2,6 +2,7 @@
 
 import { usePathname } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
+import { BODY_LINK_CLASSNAME } from '@/lib/body-link-classname';
 import { usePreview } from '@/lib/use-preview';
 import { useHtmlSanitizationPolicy } from '@/lib/use-html-sanitization-policy';
 import { canonicalizeLegacyAttachmentUrl } from '@/lib/attachment-url';
@@ -259,10 +260,7 @@ export const previewComponents = {
     return (
       <a
         href={href}
-        className={mergeListClassName(
-          'text-primary decoration-primary/30 hover:decoration-primary/70 underline underline-offset-[3px] transition-colors',
-          className,
-        )}
+        className={mergeListClassName(BODY_LINK_CLASSNAME, className)}
         target={external ? '_blank' : undefined}
         rel={external ? 'noopener noreferrer' : undefined}
         {...props}
