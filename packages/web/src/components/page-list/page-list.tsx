@@ -14,8 +14,8 @@ import { PageContent } from '@/components/page-view/page-content';
 import { PageMovedNotice, PageMoveProgress } from '@/components/page-view/page-move-progress';
 import { useTocScrollSpy } from '@/components/page-view/page-toc';
 import { PageTocColumns } from '@/components/page-view/page-toc-columns';
-import { PortalizeBanner } from '@/components/page-view/portalize-dialog';
-import { RenameDialog } from '@/components/page-view/rename-dialog';
+import { PortalizeBanner } from '@/components/page-view/portalize-banner';
+import { RenameDialog } from '@/components/page-view/lazy-move-dialogs';
 import { StaleRevisionBanner } from '@/components/page-view/stale-revision-banner';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -523,7 +523,7 @@ function FolderActionsMenu({ path }: { path: string }) {
   const folderPath = path.endsWith('/') ? path : `${path}/`;
   return (
     <>
-      <DropdownMenu>
+      <DropdownMenu onOpenChange={(open) => open && RenameDialog.preload()}>
         <DropdownMenuTrigger asChild>
           <Button variant="ghost" size="icon" aria-label={m['page.action_more']()} className="text-muted-foreground hover:text-foreground">
             <MoreHorizontal className="h-4 w-4" />

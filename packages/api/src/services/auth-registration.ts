@@ -105,8 +105,14 @@ export async function ensureUserPage(
     return withAccess(created._id as Types.ObjectId);
   }
 
+  const hierarchy = await import('src/service/page-access/hierarchy-creation');
   let existing = await readHomeRow(crowi, userPagePath);
   if (existing) {
+    // This activation's own creation lost the path to that Page and has nobody else to finish or withdraw it: left as
+    // it is, it stays in the recovery listing for good. A later attempt that finds the path free starts a new one.
+    if (activation.creationPageId && !createdHere(existing._id) && isLiveSeededHome(existing)) {
+      await hierarchy.cancelHierarchyCreation(crowi, { pageId: activation.creationPageId, requester: { kind: 'internal' } }).catch(() => undefined);
+    }
     // The user's own page from before may be unreadable only because the owner's access is not applied yet. A
     // creation's marker is left to the creation; any other transition ends as `pending` inside the access step.
     const marker = (existing.accessPolicyTransition ?? null) as { kind?: unknown } | null;
@@ -119,7 +125,6 @@ export async function ensureUserPage(
     return existing && (await isUsableHome(crowi, existing, user)) ? { state: 'done' } : { state: 'blocked', code: HOME_PATH_OCCUPIED, creationPageId: null };
   }
 
-  const hierarchy = await import('src/service/page-access/hierarchy-creation');
   if (activation.creationPageId) {
     // The creation this activation started earlier: re-entered by its id, never matched by content.
     const resumed = await hierarchy.finishHierarchyCreation(crowi, { pageId: activation.creationPageId, requester: { kind: 'internal' } });
@@ -139,6 +144,9 @@ export async function ensureUserPage(
   } catch (err) {
     if (err instanceof hierarchy.CreationNotPublishedError) {
       if (err.kind === 'pending') return { state: 'pending', code: err.code, creationPageId: err.pageId };
+      const winner = await readHomeRow(crowi, userPagePath);
+      // Another process created the home meanwhile: taken from there, as a retry of this activation would.
+      if (winner && isLiveSeededHome(winner)) return ensureUserPage(crowi, user, { ...activation, creationPageId: err.pageId });
       return { state: 'blocked', code: err.kind === 'path-conflict' ? HOME_PATH_OCCUPIED : err.code, creationPageId: err.pageId };
     }
     throw err;
