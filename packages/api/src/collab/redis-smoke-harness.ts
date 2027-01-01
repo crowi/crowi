@@ -20,11 +20,8 @@
  * `require()`s `crossws/adapters/node`, whose `./adapters/node` export is
  * ESM-only, which Jest's `ts-jest` CJS transform cannot parse (the same
  * constraint `collab/attach.test.ts` documents for why it mocks
- * `@crowi/collab` wholesale). Two of these run as independent OS processes
- * (`redis-smoke-harness.test... ` spawns them via `child_process`) so
- * `process.pid` differs naturally between them — `buildCollabRedisExtension`'s
- * `identifier` derivation is untouched (per the spec's "やらないこと":
- * no identifier/seam changes to production code).
+ * `@crowi/collab` wholesale).
+ * Two of these run as independent OS processes, as two replicas do.
  *
  * Also reused, single-instance, by the boot/TLS smoke (consumer #8,
  * `crowi/index.smoke.test.ts`) to verify the collab-side ioredis client

@@ -22,7 +22,7 @@ export interface RedisRelayOptions {
   pub: RelayRedisClient;
   sub: RelayRedisClient;
   prefix: string;
-  /** Names this process, so it can tell its own messages from the other replicas'. */
+  /** Names this start of this process, so it can tell its own messages from the other replicas'. Never shared by two. */
   identifier: string;
   /** The generation (`collabLifecycleVersion`) a document was loaded at; a document without one is not relayed. */
   documentEpoch: (document: Document) => number | undefined;

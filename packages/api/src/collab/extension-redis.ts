@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import Debug from 'debug';
 import type Crowi from 'src/crowi';
 import { parseRedisDatabaseOrThrow } from 'src/util/redis-database';
@@ -30,13 +31,8 @@ export function buildCollabRedisExtension(crowi: Crowi, documentEpoch: RedisRela
     return null;
   }
 
-  // Always include `pid` so two api processes on the same host (= same
-  // `HOSTNAME`, common in systemd / bare-metal multi-worker setups)
-  // don't dedupe their relayed messages under the same
-  // identifier. In docker / k8s the `HOSTNAME` part is the container
-  // / pod id and pid is typically `1`, but the suffix keeps the shape
-  // consistent across runtimes.
-  const identifier = `${process.env.HOSTNAME ?? 'crowi'}-${process.pid}`;
+  // The relay drops what carries its own identifier, so a shared one would part two replicas without a word.
+  const identifier = randomUUID();
   const ioredisOptions = parseRedisUrlForIoredis(crowi.redisUrl);
   const prefix = resolveRedisKeyspace(crowi).prefix('collab');
 

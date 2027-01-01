@@ -80,17 +80,12 @@ describe('buildCollabRedisExtension', () => {
     expect(lastRelayOptions).toBeNull();
   });
 
-  it('builds the extension with the instance-scoped prefix (feature-redis-key-prefix §1/§2) and identifier derived from HOSTNAME or pid', () => {
+  it('builds the extension with the instance-scoped prefix (feature-redis-key-prefix §1/§2)', () => {
     const fakeClient = { connected: true };
     const ext = buildCollabRedisExtension(fakeCrowi(fakeClient, 'redis://localhost:6379'), documentEpoch);
     expect(ext).not.toBeNull();
     expect(lastRelayOptions?.documentEpoch).toBe(documentEpoch);
     expect(lastRelayOptions?.prefix).toBe('crowi:wiki.example.com:collab');
-    // identifier must be present and non-empty regardless of HOSTNAME
-    // being set — pid fallback keeps single-host multi-process dev
-    // working too.
-    expect(typeof lastRelayOptions?.identifier).toBe('string');
-    expect((lastRelayOptions?.identifier ?? '').length).toBeGreaterThan(0);
   });
 
   it('an explicit REDIS_KEY_PREFIX overrides the CLIENT_URL-derived slug in the prefix', () => {
@@ -110,22 +105,12 @@ describe('buildCollabRedisExtension', () => {
     expect(lastRelayOptions?.prefix).toBe('crowi:wiki.krswd.family:collab');
   });
 
-  it('includes HOSTNAME and pid in identifier so bare-metal multi-process setups dedupe correctly', () => {
-    const original = process.env.HOSTNAME;
-    process.env.HOSTNAME = 'crowi-pod-test-123';
-    try {
-      buildCollabRedisExtension(fakeCrowi({ connected: true }, 'redis://localhost:6379'), documentEpoch);
-      // Shape `<hostname>-<pid>` — `HOSTNAME` is the docker / k8s
-      // container identifier; pid guards against the same host
-      // running multiple api workers under systemd / pm2 etc.
-      expect(lastRelayOptions?.identifier).toBe(`crowi-pod-test-123-${process.pid}`);
-    } finally {
-      if (original === undefined) {
-        delete process.env.HOSTNAME;
-      } else {
-        process.env.HOSTNAME = original;
-      }
-    }
+  it('gives every start its own identifier: two containers may share a HOSTNAME, and their pid is usually 1', () => {
+    buildCollabRedisExtension(fakeCrowi({ connected: true }, 'redis://localhost:6379'), documentEpoch);
+    const first = lastRelayOptions?.identifier;
+    buildCollabRedisExtension(fakeCrowi({ connected: true }, 'redis://localhost:6379'), documentEpoch);
+    expect(lastRelayOptions?.identifier).toMatch(/^[0-9a-f-]{36}$/);
+    expect(lastRelayOptions?.identifier).not.toBe(first);
   });
 
   it('builds an ioredis client from the redis URL with host/port', () => {
