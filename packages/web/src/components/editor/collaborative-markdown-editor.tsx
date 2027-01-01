@@ -12,7 +12,7 @@ import { useLinkCardEnabled } from '@/lib/use-app-info';
 import { useAuth } from '@/lib/use-auth';
 import type { BeforeDocumentDispose, CollabAwareness, CollabStopReason, StatelessListener } from '@/lib/use-collab-document';
 import { type CollabStatus, useCollabDocument } from '@/lib/use-collab-document';
-import { useYjsToken } from '@/lib/use-yjs-token';
+import { PageUnavailableError, useYjsToken } from '@/lib/use-yjs-token';
 import { collabCompositionHold } from './composition-hold';
 import { MarkdownEditor, type MarkdownEditorHandle } from './markdown-editor';
 
@@ -190,6 +190,7 @@ export function useCollabSession(pageId: string | null | undefined, options: Use
     initialReadonly: tokenReadonly,
     onBeforeDispose: options.onBeforeDispose,
     holdExchange: options.holdExchange,
+    pageUnavailable: tokenQuery.error instanceof PageUnavailableError,
   });
   useEffect(() => {
     connectionStatusRef.current = status;
