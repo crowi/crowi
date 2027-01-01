@@ -60,6 +60,7 @@ final class CommentTextTests: XCTestCase {
             ("https://... http:///a", []),
             ("xhttps://example.com", []),
             ("https://example.com:99999/a", []),
+            ("https://example.com:99999/?next=https://example.org https://example.com/a", ["https://example.com/a"]),
             ("", []),
         ]
         for (input, expected) in cases {
@@ -72,6 +73,13 @@ final class CommentTextTests: XCTestCase {
         let input = String(repeating: "https://a.b)", count: 20_000)
         let startedAt = Date()
         XCTAssertEqual(CommentText.links(in: input).count, 20_000)
+        XCTAssertLessThan(Date().timeIntervalSince(startedAt), 5)
+    }
+
+    func testLongRunOfUnusableURLsStaysFast() {
+        let input = String(repeating: "https://a:99999/", count: 20_000)
+        let startedAt = Date()
+        XCTAssertEqual(CommentText.links(in: input).count, 0)
         XCTAssertLessThan(Date().timeIntervalSince(startedAt), 5)
     }
 }

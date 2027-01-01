@@ -37,12 +37,14 @@ public enum CommentText {
                   isAlphanumeric(scalars[hostStart]) || scalars[hostStart] == "["
             else { continue }
             let end = urlEnd(in: scalars, from: hostStart)
+            // Past the whole run even when it turns out not to be a URL:
+            // looking inside it again makes a long one quadratic.
+            searchStart = end
             guard let url = URL(string: String(scalars[start..<end])),
                   url.host?.isEmpty == false,
                   (url.port ?? 0) <= Int(UInt16.max)
             else { continue }
             found.append((start..<end, url))
-            searchStart = end
         }
         return found
     }
