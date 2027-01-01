@@ -18,6 +18,9 @@ export interface RealtimeHarness {
   readonly label: string;
   call<T = unknown>(op: string, args?: Record<string, unknown>): Promise<T>;
   stop(): Promise<void>;
+  /** The exit code or the signal, once the process is gone. */
+  readonly exited: Promise<number | string | null>;
+  stderr(): string;
 }
 
 export interface SpawnRealtimeHarnessOptions {
@@ -64,9 +67,12 @@ export function spawnRealtimeHarness(options: SpawnRealtimeHarnessOptions = {}):
     proc.stderr?.on('data', (chunk: Buffer) => {
       stderr += chunk.toString('utf8');
     });
+    // Writing to a process that just died; its exit is what fails the calls.
+    proc.stdin.on('error', () => undefined);
     const pending = new Map<number, { resolve: (value: unknown) => void; reject: (err: Error) => void }>();
     let nextId = 1;
     let ready = false;
+    const exited = new Promise<number | string | null>((done) => proc.once('exit', (code, signal) => done(code ?? signal)));
     const rl = readline.createInterface({ input: proc.stdout });
     rl.on('line', (line) => {
       let parsed: Record<string, unknown>;
@@ -81,6 +87,8 @@ export function spawnRealtimeHarness(options: SpawnRealtimeHarnessOptions = {}):
         resolve({
           port: parsed.port as number,
           label,
+          exited,
+          stderr: () => stderr,
           call<T>(op: string, args: Record<string, unknown> = {}) {
             const id = nextId++;
             return new Promise<T>((res, rej) => {
@@ -143,7 +151,8 @@ export function openSocket(port: number): HocuspocusProviderWebsocket {
     connected = true;
     return connect();
   };
-  void socket.connect();
+  // A refused connection rejects here as well as closing the socket, which is what the tests look at.
+  socket.connect().catch(() => undefined);
   return socket;
 }
 
