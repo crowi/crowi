@@ -29,6 +29,7 @@ import * as loggerModule from 'src/util/logger';
 import { nestedAnchors, scanRegion, segmentRegex } from './anchor-resolver';
 import * as operationsModule from './authorization-operations';
 import * as transitionModule from './page-transition';
+import * as stagingModule from './revision-staging';
 import { validatePageAccessBindings } from './policy-bindings';
 import { ensureUserHomeAccess } from './user-home-access';
 import { drainPendingActivations, nextRolloutDelayMs, runUserHomeRolloutPass, startUserHomeRollout } from './user-home-rollout';
@@ -418,10 +419,59 @@ describe('existing user pages are brought up to "the owner always manages"', () 
     await lapseLeases();
     await pass();
     expect(await homeRowsOf(alice.username)).toBe(1);
-    expect(await pages().countDocuments({ 'creationReceipt.requestedPath': `/user/${alice.username}` })).toBe(1);
+    expect(await creationsOf(alice)).not.toContain('prepared');
     expect(await UserActivation.findOne({ userId: alice._id })).toMatchObject({ status: 'done' });
     await pass();
     expect(await homeRowsOf(alice.username)).toBe(1);
+  });
+
+  /** The states of every creation asked for at the user's page, the ones that lost the path included. */
+  const creationsOf = async (owner: User) =>
+    (
+      await pages()
+        .find({ 'creationReceipt.requestedPath': `/user/${owner.username}` })
+        .toArray()
+    )
+      .map((row) => row.creationReceipt.state)
+      .sort();
+
+  /** Lets `winner` run to its end after the next creation found the path free and before it writes its own row. */
+  const overtakeNextCreation = (winner: () => Promise<unknown>) => {
+    const stage = stagingModule.stageProtectedRevision;
+    jest.spyOn(stagingModule, 'stageProtectedRevision').mockImplementationOnce(async (...args) => {
+      await winner();
+      return stage(...args);
+    });
+  };
+
+  it('withdraws its own creation when another pass created the page first', async () => {
+    const alice = await user();
+    await pageUnder(await rootHead(), { path: `/user/${alice.username}/notes`, creator: alice._id, revision: newId() });
+    const UserActivation = crowi.model('UserActivation');
+    await UserActivation.ensurePendingMarker(alice._id);
+    await UserActivation.claimActivationLease(alice._id);
+    await UserActivation.markActivationDone(alice._id);
+
+    overtakeNextCreation(pass);
+    await pass();
+    expect(await homeRowsOf(alice.username)).toBe(1);
+    expect(await creationsOf(alice)).toEqual(['cancelled', 'published']);
+  });
+
+  it('withdraws the creation an activation left waiting once the page exists', async () => {
+    const alice = await user();
+    const { home } = await legacyHome(alice);
+    await pages().updateOne({ _id: home }, { $set: { path: `/user/${alice.username}-away` } });
+    const UserActivation = crowi.model('UserActivation');
+    await UserActivation.ensurePendingMarker(alice._id);
+    overtakeNextCreation(() => pages().insertOne({ _id: newId(), path: `/user/${alice.username}`, status: 'deleted' } as never));
+    expect(await drainUserActivation(crowi, alice._id, { followUp: false })).toMatchObject({ state: 'blocked' });
+    expect(await creationsOf(alice)).toEqual(['prepared']);
+
+    await pages().deleteOne({ path: `/user/${alice.username}` });
+    await pages().updateOne({ _id: home }, { $set: { path: `/user/${alice.username}` } });
+    expect(await drainUserActivation(crowi, alice._id, { followUp: false })).toEqual({ state: 'done' });
+    expect(await creationsOf(alice)).toEqual(['cancelled']);
   });
 
   describe('activations whose user page could not be finished', () => {

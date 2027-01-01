@@ -983,6 +983,7 @@
   "common.cancel": "Cancel",
   "common.copy_failed": "Couldn't copy",
   "common.copy_unavailable": "A secure connection (HTTPS) is required",
+  "common.dialog_load_failed": "Could not open the dialog. Check your connection, reload the page, and try again.",
   "common.error": "Error",
   "common.go_back": "Go Back",
   "common.go_home": "Go Home",
