@@ -3,10 +3,16 @@
 import type { Comment } from '@crowi/api-contract';
 import * as m from '@paraglide/messages.js';
 import { Loader2, Trash2 } from 'lucide-react';
+import Link from 'next/link';
+import { Fragment } from 'react';
 import { Button } from '@/components/ui/button';
 import { UserAvatar } from '@/components/user-avatar';
+import { canonicalizeLegacyAttachmentUrl } from '@/lib/attachment-url';
+import { BODY_LINK_CLASSNAME } from '@/lib/body-link-classname';
 import { formatDistanceToNow } from '@/lib/date-utils';
+import { toInternalHref } from '@/lib/internal-href';
 import { displayUserName } from '@/lib/page-display-user';
+import { splitUrls } from '@/lib/split-urls';
 
 interface CommentItemProps {
   comment: Comment;
@@ -24,8 +30,8 @@ interface CommentItemProps {
 
 /**
  * Renders a single comment with creator avatar, name, time and body.
- * Body is rendered as plain text with newlines preserved (Markdown rendering
- * is intentionally deferred — see openQuestions in the migration task).
+ * Body is rendered as plain text with newlines preserved and `http(s)` URLs
+ * linked; Markdown is intentionally not rendered.
  */
 export function CommentItem({ comment, canDelete, isDeleting, onDelete, isNew }: CommentItemProps) {
   const creator = typeof comment.creator === 'object' && comment.creator ? comment.creator : null;
@@ -54,8 +60,36 @@ export function CommentItem({ comment, canDelete, isDeleting, onDelete, isNew }:
             </Button>
           )}
         </div>
-        <div className="mt-1 text-sm whitespace-pre-wrap break-words">{comment.comment}</div>
+        <div className="mt-1 text-sm whitespace-pre-wrap break-words">
+          <CommentBody text={comment.comment} />
+        </div>
       </div>
     </div>
   );
+}
+
+/** Files the api serves, which the page router cannot open. */
+const FILE_PATH = /^\/(?:api|files)\//;
+
+/** Opens links the way a page body does: this wiki's pages in the same tab, anything else in a new one. */
+function CommentBody({ text }: { text: string }) {
+  let offset = 0;
+  return splitUrls(text).map((segment) => {
+    const key = offset;
+    offset += segment.text.length;
+    if (!segment.isUrl) return <Fragment key={key}>{segment.text}</Fragment>;
+    const internalHref = toInternalHref(segment.text);
+    if (internalHref && !FILE_PATH.test(internalHref)) {
+      return (
+        <Link key={key} href={internalHref} className={BODY_LINK_CLASSNAME}>
+          {segment.text}
+        </Link>
+      );
+    }
+    return (
+      <a key={key} href={canonicalizeLegacyAttachmentUrl(segment.text)} target="_blank" rel="noopener noreferrer" className={BODY_LINK_CLASSNAME}>
+        {segment.text}
+      </a>
+    );
+  });
 }

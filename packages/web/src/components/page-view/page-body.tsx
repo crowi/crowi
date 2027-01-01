@@ -26,6 +26,8 @@ import { findPageContentElementById, PageContentBoundary } from '@/components/pa
 import { isDiagramPresentationReady, pickRendererPresentationAttrs, RendererPresentation } from '@/components/page-view/renderer-presentation';
 import { Button } from '@/components/ui/button';
 import { canonicalizeLegacyAttachmentUrl } from '@/lib/attachment-url';
+import { BODY_LINK_CLASSNAME } from '@/lib/body-link-classname';
+import { toInternalHref } from '@/lib/internal-href';
 import { isScrollTargetKey, scrollToSectionWhenReady } from '@/lib/scroll-to-section';
 import { copyFailureMessage, useCopyFeedback } from '@/lib/use-copy-feedback';
 import { useHtmlSanitizationPolicy } from '@/lib/use-html-sanitization-policy';
@@ -276,29 +278,6 @@ function toRelativeTarget(href: string, page: Pick<BodyLinkContextValue, 'path' 
   return { kind: 'route', href: resolved.href };
 }
 
-/**
- * Resolve a link href to an internal app path, or `null` when it points
- * elsewhere. A bare `/path` is internal as-is; an absolute `http(s)` URL
- * is internal when its origin matches the running app's — covers links
- * written as full URLs (e.g. copied from the address bar). Internal
- * links route through the Next.js router instead of a full document
- * load. Runs client-side only: the page body never appears in SSR
- * output (the show page renders a loading spinner until the react-query
- * fetch resolves), so `window.location.origin` is always available.
- */
-function toInternalHref(href: string | undefined): string | null {
-  if (!href) return null;
-  if (href.startsWith('/') && !href.startsWith('//')) return href;
-  if (typeof window === 'undefined' || !/^https?:\/\//i.test(href)) return null;
-  try {
-    const url = new URL(href);
-    if (url.origin !== window.location.origin) return null;
-    return url.pathname + url.search + url.hash;
-  } catch {
-    return null;
-  }
-}
-
 function Paragraph({ children, className, ...props }: ChildrenProps) {
   return (
     <p className={mergeListClassName('my-4 leading-[1.7] text-foreground/90', className)} {...props}>
@@ -368,7 +347,7 @@ const PAGE_BODY_COMPONENTS = {
       ? 'text-muted-foreground/80 decoration-dotted decoration-muted-foreground/40 underline underline-offset-[3px] cursor-help'
       : isMention
         ? 'text-primary font-medium decoration-primary/40 hover:decoration-primary/70 underline underline-offset-[3px] transition-colors'
-        : 'text-primary decoration-primary/30 hover:decoration-primary/70 underline underline-offset-[3px] transition-colors';
+        : BODY_LINK_CLASSNAME;
     // Generated links carry their marker class alone; only an ordinary link
     // can have an author class, which follows the fixed styling.
     const composedClassName = isBrokenWikiLink || isMention ? baseClassName : mergeListClassName(baseClassName, className);
