@@ -65,7 +65,7 @@ interface Job {
   path: string | null;
   bytes: Uint8Array;
   dirty: boolean;
-  running: boolean;
+  running: Promise<void> | null;
   delay: number;
   timer: { cancel(): void } | null;
 }
@@ -221,44 +221,46 @@ export function createCompactor(deps: CreateCompactorDeps): Compactor {
     }, ms);
   }
 
-  async function runJob(job: Job): Promise<void> {
-    const key = jobKey(job.pageId, job.epoch);
+  function runJob(job: Job): Promise<void> {
     if (job.running) {
       job.dirty = true;
+      return job.running;
+    }
+    job.running = attemptJob(job).finally(() => {
+      job.running = null;
+    });
+    return job.running;
+  }
+
+  async function attemptJob(job: Job): Promise<void> {
+    const key = jobKey(job.pageId, job.epoch);
+    job.dirty = false;
+    const outcome = await run({
+      pageId: job.pageId,
+      epoch: job.epoch,
+      live: job.bytes,
+      expectedPath: job.path,
+      begin: () => port.beginCheckpoint(job.pageId, job.epoch),
+      save: false,
+      origin: 'retry',
+    });
+    if (outcome.path) job.path = outcome.path;
+    if (outcome.kind === 'gone' || outcome.kind === 'base-moved') {
+      jobs.delete(key);
+      job.timer?.cancel();
       return;
     }
-    job.running = true;
-    job.dirty = false;
-    try {
-      const outcome = await run({
-        pageId: job.pageId,
-        epoch: job.epoch,
-        live: job.bytes,
-        expectedPath: job.path,
-        begin: () => port.beginCheckpoint(job.pageId, job.epoch),
-        save: false,
-        origin: 'retry',
-      });
-      if (outcome.path) job.path = outcome.path;
-      if (outcome.kind === 'gone' || outcome.kind === 'base-moved') {
-        jobs.delete(key);
-        job.timer?.cancel();
+    if (outcome.kind === 'accepted' || outcome.kind === 'nothing') {
+      if (job.dirty) {
+        job.delay = retryBaseMs;
+        if (accepting) armJob(job, 0);
         return;
       }
-      if (outcome.kind === 'accepted' || outcome.kind === 'nothing') {
-        if (job.dirty) {
-          job.delay = retryBaseMs;
-          if (accepting) armJob(job, 0);
-          return;
-        }
-        jobs.delete(key);
-        return;
-      }
-      job.delay = Math.min(job.delay * 2, retryMaxMs);
-      if (accepting) armJob(job, job.delay);
-    } finally {
-      job.running = false;
+      jobs.delete(key);
+      return;
     }
+    job.delay = Math.min(job.delay * 2, retryMaxMs);
+    if (accepting) armJob(job, job.delay);
   }
 
   /** Hand captured bytes to the page/epoch job, creating it or marking it dirty: input is never dropped. */
@@ -272,7 +274,7 @@ export function createCompactor(deps: CreateCompactorDeps): Compactor {
       return;
     }
     if (!accepting) return;
-    const job: Job = { pageId, epoch, path, bytes: new Uint8Array(bytes), dirty: false, running: false, delay: retryBaseMs, timer: null };
+    const job: Job = { pageId, epoch, path, bytes: new Uint8Array(bytes), dirty: false, running: null, delay: retryBaseMs, timer: null };
     jobs.set(key, job);
     armJob(job, immediate ? 0 : job.delay);
   }
@@ -318,7 +320,13 @@ export function createCompactor(deps: CreateCompactorDeps): Compactor {
       job.timer?.cancel();
       job.timer = null;
     }
-    await Promise.all(pending.map((job) => runJob(job)));
+    await Promise.all(
+      pending.map(async (job) => {
+        // A run that already started took the bytes the job had then; what was merged into it since needs another one.
+        await job.running;
+        if (jobs.get(jobKey(job.pageId, job.epoch)) === job) await runJob(job);
+      }),
+    );
     for (const job of jobs.values()) {
       job.timer?.cancel();
       job.timer = null;

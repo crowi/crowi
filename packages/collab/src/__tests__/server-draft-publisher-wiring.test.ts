@@ -9,7 +9,7 @@
 
 jest.mock('@hocuspocus/server', () => ({
   Hocuspocus: jest.fn().mockImplementation(function stubHocuspocus(this: Record<string, unknown>, opts: Record<string, unknown>) {
-    Object.assign(this, opts);
+    Object.assign(this, opts, { documents: new Map() });
   }),
 }));
 

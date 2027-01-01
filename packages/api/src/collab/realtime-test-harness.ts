@@ -198,6 +198,7 @@ async function main(): Promise<void> {
       setTimeout(() => void pass('engine.invalidateDrain').then(fn), Number(process.env.CROWI_RT_DRAIN_DELAY_MS ?? ms));
     },
     checkpointRetryBaseMs: Number(process.env.CROWI_RT_RETRY_MS ?? 5000),
+    shutdownPersistLimitMs: process.env.CROWI_RT_PERSIST_LIMIT_MS ? Number(process.env.CROWI_RT_PERSIST_LIMIT_MS) : undefined,
   });
   const { hocuspocus } = engine;
   // Count each instance's settled unloads: an unload that removes nothing leaves no other trace to wait on.

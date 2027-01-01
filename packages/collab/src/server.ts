@@ -61,6 +61,29 @@ export interface CreateCollabServerOptions {
   recheckDeadlineMs?: number;
   /** First checkpoint retry delay (ms); defaults to 5 s. */
   checkpointRetryBaseMs?: number;
+  /** How long `shutdown` waits for stores and checkpoint jobs (ms); defaults to 4.5 s. */
+  shutdownPersistLimitMs?: number;
+}
+
+/**
+ * The api process gives its whole shutdown 8 s (`SERVER_DRAIN_GRACE_MS`) to stay inside the 10 s Docker waits before it
+ * kills. Up to 2 s of that goes to releasing the permission channel and to the collab, presence and notification sockets
+ * (0.5 s each). These two take up to 5 s, which leaves 1 s for the HTTP requests and side effects that come after.
+ */
+const DEFAULT_SHUTDOWN_PERSIST_LIMIT_MS = 4_500;
+const SHUTDOWN_RELEASE_LIMIT_MS = 500;
+
+/** Whether `work` settled within `ms`. It is not cancelled when it did not. */
+async function settledWithin(work: Promise<unknown>, ms: number): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  const limit = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), ms);
+  });
+  try {
+    return await Promise.race([work.then(() => true as const), limit]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
@@ -74,7 +97,7 @@ export interface CollabEngine {
   /** Map an upgrade request to its real socket, before `handleConnection`. Call the result on the socket's close, before `handleClose`. */
   registerTransport(request: object, transport: CollabTransport): () => void;
   recheckConnections(target: RecheckTarget): Promise<void>;
-  /** After the sockets drained: flush the checkpoint jobs, then stop the registry and its timer. */
+  /** After the sockets drained: finish the stores and the checkpoint jobs, then stop the registry and its timer, each within a limit. */
   shutdown(): Promise<void>;
 }
 
@@ -192,8 +215,16 @@ export function createCollabServer(opts: CreateCollabServerOptions): CollabEngin
     registerTransport: (request, transport) => rechecker.registerTransport(request, transport),
     recheckConnections: (target) => rechecker.recheckConnections(target),
     async shutdown() {
-      await compactor.flush();
-      await rechecker.stop();
+      let expired = false;
+      // Stores first: one that cannot finish leaves its bytes to a checkpoint job, and the flush stops accepting those.
+      const persisted = hocuspocus.settleStores(() => expired).then(() => compactor.flush());
+      try {
+        expired = !(await settledWithin(persisted, opts.shutdownPersistLimitMs ?? DEFAULT_SHUTDOWN_PERSIST_LIMIT_MS));
+        if (expired) console.warn('[crowi:collab] shutdown: some checkpoints did not finish in time; their edits are only in the journal');
+      } finally {
+        // The registry releases its editor slots in Redis, which does not answer while it is away.
+        await settledWithin(rechecker.stop(), SHUTDOWN_RELEASE_LIMIT_MS);
+      }
     },
   };
 }

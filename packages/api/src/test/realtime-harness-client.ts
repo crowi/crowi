@@ -33,6 +33,8 @@ export interface SpawnRealtimeHarnessOptions {
   debounce?: number;
   maxDebounce?: number;
   retryMs?: number;
+  /** How long the engine's shutdown waits for running stores. */
+  persistLimitMs?: number;
 }
 
 export function spawnRealtimeHarness(options: SpawnRealtimeHarnessOptions = {}): Promise<RealtimeHarness> {
@@ -53,6 +55,7 @@ export function spawnRealtimeHarness(options: SpawnRealtimeHarnessOptions = {}):
         ...(options.drainDelayMs !== undefined ? { CROWI_RT_DRAIN_DELAY_MS: String(options.drainDelayMs) } : {}),
         ...(options.debounce !== undefined ? { CROWI_RT_DEBOUNCE: String(options.debounce) } : {}),
         ...(options.maxDebounce !== undefined ? { CROWI_RT_MAX_DEBOUNCE: String(options.maxDebounce) } : {}),
+        ...(options.persistLimitMs !== undefined ? { CROWI_RT_PERSIST_LIMIT_MS: String(options.persistLimitMs) } : {}),
         ...(options.retryMs !== undefined ? { CROWI_RT_RETRY_MS: String(options.retryMs) } : {}),
       },
       stdio: ['pipe', 'pipe', process.env.CROWI_RT_DEBUG_STDERR ? 'inherit' : 'pipe'],

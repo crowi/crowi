@@ -498,6 +498,42 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
     }, 30000);
   });
 
+  describe('engine shutdown', () => {
+    it('returns only once a running store and the one queued behind it are in the checkpoint, and gives up on a store that never ends', async () => {
+      const quiet = { debounce: 600_000, maxDebounce: 600_000 };
+      const [slow, stuck] = await Promise.all([
+        spawnRealtimeHarness({ label: 'shutdown-slow', ...quiet }),
+        spawnRealtimeHarness({ label: 'shutdown-stuck', ...quiet, persistLimitMs: 300 }),
+      ]);
+      try {
+        const startStore = async (on: RealtimeHarness, fault: Record<string, unknown>) => {
+          const pageId = await seedPage('');
+          const client = await connect(on, pageId);
+          await client.synced();
+          await on.call('fault', { point: 'persistence.commitCheckpoint', reset: true, ...fault });
+          client.text.insert(0, 'one');
+          await until(async () => (await serverText(on, pageId)) === 'one', 5000, 'first edit');
+          await on.call('flushStores');
+          await until(async () => (await on.call<number>('entered', { point: 'persistence.commitCheckpoint' })) === 1, 5000, 'store running');
+          return { pageId, client };
+        };
+
+        const { pageId, client } = await startStore(slow, { delayMs: 200 });
+        client.text.insert(3, ' two');
+        await until(async () => (await serverText(slow, pageId)) === 'one two', 5000, 'edit during the store');
+        await slow.call('engineShutdown');
+        expect(decodeCheckpoint(await page(pageId))).toBe('one two');
+
+        const held = await startStore(stuck, { hold: true });
+        await stuck.call('engineShutdown');
+        expect(decodeCheckpoint(await page(held.pageId))).toBe('');
+      } finally {
+        for (const client of clients.splice(0)) client.destroy();
+        await Promise.all([slow.stop(), stuck.stop()]);
+      }
+    }, 60000);
+  });
+
   describe('two replicas over a real Redis', () => {
     const redisUrl = REDIS_SMOKE_URLS.config;
     let a: RealtimeHarness;
