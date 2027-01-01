@@ -29,7 +29,6 @@ import { Types } from 'mongoose';
 import * as Y from 'yjs';
 import { createCompactor } from '../compaction';
 import { createContributorsTracker } from '../contributors';
-import { createDocBaseRevisionStore } from '../doc-base-revision';
 import { createDocEpochStore } from '../doc-epoch';
 import type { CollabAuthorizationPort, CollabDraftPublisher, CollabPersistencePort } from '../models';
 import { type CreateSaveFlowOptions, createSaveFlow } from '../save-flow';
@@ -82,7 +81,6 @@ describe('D-7: required dependency、inline fallback無し、publish失敗後の
           compactor: { saveCheckpoint: jest.fn() },
           contributorsTracker: createContributorsTracker(),
           pageEventPublisher: { publish: jest.fn() },
-          docBaseRevisions: createDocBaseRevisionStore(),
           docEpochRevisions: createDocEpochStore(),
           draftPublisher: undefined as unknown as CollabDraftPublisher,
         }),
@@ -110,7 +108,6 @@ describe('D-7: required dependency、inline fallback無し、publish失敗後の
       const persistence = createTestPersistence(models);
       const authorization = createTestAuthorization(models);
       const docEpochs = createDocEpochStore();
-      const docBases = createDocBaseRevisionStore();
       const rechecker = createTestRechecker(authorization.port, docEpochs);
       const calls: string[] = [];
       let failNext = true;
@@ -128,14 +125,12 @@ describe('D-7: required dependency、inline fallback無し、publish失敗後の
         compactor: createCompactor({ persistence: persistence.port }),
         contributorsTracker: createContributorsTracker(),
         pageEventPublisher: { publish: jest.fn() },
-        docBaseRevisions: docBases,
         docEpochRevisions: docEpochs,
         draftPublisher,
       });
 
       const doc = new Y.Doc();
       docEpochs.bindDocument(doc, 0);
-      docBases.set(pageId, null);
       const access = bindTestAccess(rechecker, { pageId, userId: user._id.toHexString(), epoch: 0, document: doc });
 
       doc.getText(CONTENT_FIELD).insert(0, 'first');

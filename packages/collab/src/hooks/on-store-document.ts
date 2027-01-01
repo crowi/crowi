@@ -2,10 +2,8 @@ import type { onStoreDocumentPayload } from '@hocuspocus/server';
 import Debug from 'debug';
 import type * as Y from 'yjs';
 import type { Compactor } from '../compaction';
-import type { DocBaseRevisionStore } from '../doc-base-revision';
 import type { DocEpochStore } from '../doc-epoch';
 import type { InvalidatedPagesStore } from '../invalidation';
-import { INVALIDATED_DOC_BASE } from '../invalidation';
 import type { CollabPersistencePort } from '../models';
 
 const debug = Debug('crowi:collab:store');
@@ -17,8 +15,7 @@ export interface OnStoreDocumentDeps {
   persistence: Pick<CollabPersistencePort, 'readPage'>;
   compactor: Pick<Compactor, 'compactDocument'>;
   docEpochs: Pick<DocEpochStore, 'documentEpoch'>;
-  /** The invalidator's sentinel base: a document being drained after an external edit is never checkpointed. */
-  docBaseRevisions?: Pick<DocBaseRevisionStore, 'get'>;
+  /** A document being drained after an external edit is never checkpointed. */
   invalidatedPages?: Pick<InvalidatedPagesStore, 'isInvalidating'>;
 }
 
@@ -34,7 +31,7 @@ export function createOnStoreDocument(deps: OnStoreDocumentDeps) {
   return async (data: onStoreDocumentPayload): Promise<void> => {
     const name = String(data.documentName);
     const document = data.document as unknown as Y.Doc;
-    if (deps.docBaseRevisions?.get(name) === INVALIDATED_DOC_BASE || deps.invalidatedPages?.isInvalidating(name)) {
+    if (deps.invalidatedPages?.isInvalidating(name)) {
       debug('onStoreDocument SKIPPED for page %s — page is mid external-edit invalidation', name);
       return;
     }

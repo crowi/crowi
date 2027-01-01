@@ -1,85 +1,49 @@
 import Debug from 'debug';
-import type { DocBaseRevisionStore } from './doc-base-revision';
 
 const debug = Debug('crowi:collab:invalidate');
 
 /**
- * feature-editor-preview-reliability G1 — in-process external-edit
- * invalidation of a live collab document (single-instance).
+ * What an external write (`Page.updatePage`, a rename, a trash) does to the live documents of this process.
  *
- * The problem: an external write (`Page.updatePage` via REST / MCP /
- * in-process callers) nulls `yjsState` + bumps `currentRevision`, but under
- * `unloadImmediately: true` the live Hocuspocus Y.Doc survives until its
- * LAST client disconnects. A force-reload broadcast ALONE is insufficient:
- * a client that reloads first re-attaches to the still-stale live doc (held
- * by another still-connected client) and the CONFLICT loop persists. The
- * broadcast must be paired with invalidation / drain.
+ * It is a matter of speed, not of correctness. The write has already moved the page's epoch, so nothing of the old
+ * document can be saved, checkpointed or admitted any more, on any replica. But under `unloadImmediately` the document
+ * lives on until its last client leaves, and whoever connects in the meantime would be handed it. So for each page:
  *
- * `invalidatePages` performs ONE atomic operation per page:
+ *   a. `crowi:force-reload` is broadcast to the connected clients (the relay carries it to the other replicas);
+ *   b. the document is taken out of the registry at once, so the next connection loads the new body;
+ *   c. after a short grace, the connections left on it are closed.
  *
- *   a. broadcast `crowi:force-reload` (reason) to the active connections;
- *   b. TOMBSTONE the page's doc base so any in-flight old-base save
- *      CONFLICTs (the save flow's compare-and-set early read sees the
- *      tombstone diverge from the live `currentRevision`); and gate NEW
- *      connections (`onLoadDocument`) on the tombstone epoch so a reconnect
- *      during the drain window re-materialises from the NEW
- *      `currentRevision` body instead of the stale live doc;
- *   c. after a short grace, close the document's connections so a client
- *      that ignored the broadcast is forced to reconnect (and then
- *      re-materialises clean).
- *
- * Out of scope (multi-instance / out-of-process — RFC-0003 §5b): a live doc
- * on a DIFFERENT replica, or an admin-CLI DB-direct `Page.updatePage`, is
- * NOT reachable by this in-process handle. That needs Redis pub/sub
- * (`collab:invalidate-page`) to every replica. Documented as a known
- * limitation in `apps/crowi-site/.../operations/realtime-collab.mdx`.
+ * A replica that had no document open is not told, and neither are its peers: clients there are closed at their next
+ * edit or by the periodic re-check, which both compare the epoch.
  */
 
 /** Reason codes for an external-edit invalidation broadcast. */
 export type InvalidateReason = 'page-body-replaced' | 'page-renamed' | 'page-deleted';
 
 /**
- * Process-local tombstone store for pages whose live doc was invalidated by
- * an external edit. An entry exists only during the brief drain window
- * (`graceMs`) so a reconnect that races the drain re-materialises from the
- * new revision body rather than the stale live doc; the entry is then
- * cleared and the page returns to normal collab behaviour.
- *
- * Backed by `Map<documentName, expiry-epoch-ms>`: `isInvalidating` is a
- * simple time check, so a forgotten clear (e.g. the close throws) self-heals
- * after `graceMs` instead of permanently gating new connections.
+ * The pages whose document this process has just detached. An entry expires by the clock after the grace, so one whose
+ * drain never ran does not stay.
  */
 export interface InvalidatedPagesStore {
   /** Mark a page as invalidating until `now + graceMs`. */
   mark(documentName: string, graceMs: number): void;
   /** True while the page is within its drain window. */
   isInvalidating(documentName: string): boolean;
-  /** Explicitly clear the tombstone (drain finished). */
+  /** Clear the mark (drain finished). */
   clear(documentName: string): void;
-  /**
-   * Remember the revision a document materialised during the drain was seeded from: it keeps the sentinel base
-   * while the drain runs and receives this one when the drain ends. A new `mark` forgets it, since a later
-   * external write superseded that load.
-   */
-  deferDocBase(documentName: string, revisionId: string | null): void;
-  /** Take (and forget) the base deferred by `deferDocBase`. Unlike the tombstone it does not expire by the clock. */
-  takeDeferredDocBase(documentName: string): { revisionId: string | null } | undefined;
 }
 
 export function createInvalidatedPagesStore(): InvalidatedPagesStore {
   const expiries = new Map<string, number>();
-  const deferredBases = new Map<string, string | null>();
   return {
     mark(documentName, graceMs) {
       expiries.set(documentName, Date.now() + graceMs);
-      deferredBases.delete(documentName);
       debug('mark invalidating: %s (grace=%dms)', documentName, graceMs);
     },
     isInvalidating(documentName) {
       const expiry = expiries.get(documentName);
       if (expiry === undefined) return false;
       if (Date.now() >= expiry) {
-        // Self-heal a stale entry whose explicit clear never ran.
         expiries.delete(documentName);
         return false;
       }
@@ -88,28 +52,8 @@ export function createInvalidatedPagesStore(): InvalidatedPagesStore {
     clear(documentName) {
       expiries.delete(documentName);
     },
-    deferDocBase(documentName, revisionId) {
-      deferredBases.set(documentName, revisionId);
-    },
-    takeDeferredDocBase(documentName) {
-      if (!deferredBases.has(documentName)) return undefined;
-      const revisionId = deferredBases.get(documentName) ?? null;
-      deferredBases.delete(documentName);
-      return { revisionId };
-    },
   };
 }
-
-/**
- * Sentinel doc-base value written on invalidation. No real Mongo ObjectId
- * string can equal it, so the save flow's early divergence check
- * (`docBase !== liveRevisionStr`) and its compare-and-set pointer write both
- * reject an in-flight save on the stale doc — exactly the CONFLICT we want
- * (§G1 step 2c). A doc re-materialised from the new revision after the drain
- * records its real base on load; one re-materialised during the drain gets it
- * when the drain ends (`deferDocBase`).
- */
-export const INVALIDATED_DOC_BASE = '__crowi_invalidated__';
 
 /**
  * Default drain grace (ms) between the force-reload broadcast and forcing
@@ -194,9 +138,7 @@ const RESET_CONNECTION_CLOSE_EVENT = { code: 4205, reason: 'Reset Connection' };
 export interface CreatePageInvalidatorOptions {
   /** The live Hocuspocus engine whose documents we broadcast to / close. */
   instance: InvalidatorInstance;
-  /** Shared doc-base store — tombstoned so in-flight stale saves CONFLICT. */
-  docBaseRevisions: DocBaseRevisionStore;
-  /** Shared tombstone store gating new connections during the drain. */
+  /** Marked while a page drains. */
   invalidatedPages: InvalidatedPagesStore;
   /** Drain grace (ms). Defaults to {@link DEFAULT_INVALIDATE_GRACE_MS}. */
   graceMs?: number;
@@ -209,7 +151,7 @@ export interface CreatePageInvalidatorOptions {
 }
 
 export function createPageInvalidator(opts: CreatePageInvalidatorOptions): PageInvalidator {
-  const { instance, docBaseRevisions, invalidatedPages } = opts;
+  const { instance, invalidatedPages } = opts;
   const graceMs = opts.graceMs ?? DEFAULT_INVALIDATE_GRACE_MS;
   const schedule =
     opts.schedule ??
@@ -225,11 +167,6 @@ export function createPageInvalidator(opts: CreatePageInvalidatorOptions): PageI
     async invalidatePages(pageIds, reason) {
       for (const pageId of pageIds) {
         try {
-          // Step 2c + 2d — tombstone FIRST so any save that arrives between
-          // here and the close CONFLICTs, and any NEW connection's
-          // onLoadDocument gate re-materialises from the new revision body
-          // rather than the stale live doc.
-          docBaseRevisions.set(pageId, INVALIDATED_DOC_BASE);
           invalidatedPages.mark(pageId, graceMs);
 
           // Step 2a — broadcast force-reload to whoever is connected now.
@@ -242,27 +179,9 @@ export function createPageInvalidator(opts: CreatePageInvalidatorOptions): PageI
               console.warn(`[crowi:collab] invalidatePages: broadcastStateless failed for page ${pageId}:`, (err as Error).message);
             }
 
-            // Blocker 1 — SYNCHRONOUSLY detach the stale doc from the engine
-            // registry, immediately after the broadcast and BEFORE the grace
-            // fires. Hocuspocus's existing-doc fast path returns
-            // `documents.get(documentName)` WITHOUT calling `onLoadDocument`,
-            // so a reconnect that races the drain would otherwise re-attach to
-            // the stale live Y.Doc (held alive by another still-connected
-            // client under `unloadImmediately`). Removing it from the registry
-            // forces the next connection through `onLoadDocument`, which
-            // re-materialises from the NEW `currentRevision` body (the external
-            // write already nulled `yjsState`). The `invalidatedPages`
-            // tombstone STAYS in place until the scheduled close/unload
-            // completes (cleared in the drain's `finally` below, NOT here) so
-            // a still-attached client's in-flight save keeps CONFLICTing
-            // against the sentinel doc base, and so the re-materialising
-            // connection defers recording its real base until the drain ends
-            // (see `onLoadDocument`).
-            // The captured `doc` reference above keeps the broadcast working;
-            // the detach only governs NEW connections. The stale doc's own
-            // later unload must not remove a doc re-registered under the same
-            // name meanwhile: `AuthorizedHocuspocus.shouldUnloadDocument`
-            // checks identity for that.
+            // Before the grace, and in this tick: Hocuspocus hands a registered document to the next connection without
+            // loading it again. The old document's own later unload must not remove the one registered after it;
+            // `AuthorizedHocuspocus.shouldUnloadDocument` checks identity for that.
             try {
               instance.documents.delete(pageId);
               debug('invalidatePages: detached stale doc for page %s from the registry (reconnect re-materialises clean)', pageId);
@@ -270,9 +189,7 @@ export function createPageInvalidator(opts: CreatePageInvalidatorOptions): PageI
               console.warn(`[crowi:collab] invalidatePages: documents.delete failed for page ${pageId}:`, (err as Error).message);
             }
           } else {
-            // No active doc — the external edit already nulled yjsState, so
-            // the next connection rebuilds from the new body cleanly. Clear
-            // the tombstone immediately; there is nothing to drain.
+            // Nothing to drain: the next connection loads the new body.
             debug('invalidatePages: no active doc for page %s — nothing to drain', pageId);
             invalidatedPages.clear(pageId);
             continue;
@@ -303,11 +220,6 @@ export function createPageInvalidator(opts: CreatePageInvalidatorOptions): PageI
               console.warn(`[crowi:collab] invalidatePages: closing stale connections failed for page ${pageId}:`, (err as Error).message);
             } finally {
               invalidatedPages.clear(pageId);
-              // Nothing else would record the base of a doc materialised during the drain: Hocuspocus hands every
-              // later connection that registered doc without loading it again, so each save would CONFLICT for as
-              // long as it stays loaded. A base recorded since (a load after the tombstone expired) wins.
-              const deferred = invalidatedPages.takeDeferredDocBase(pageId);
-              if (deferred && docBaseRevisions.get(pageId) === INVALIDATED_DOC_BASE) docBaseRevisions.set(pageId, deferred.revisionId);
             }
           }, graceMs);
         } catch (err) {

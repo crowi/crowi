@@ -4,37 +4,14 @@ import type * as Y from 'yjs';
 const debug = Debug('crowi:collab:doc-epoch');
 
 /**
- * RFC-0017 Phase 1 §4.1.1/§4.2 — the collab lifecycle epoch anchor.
+ * The generation (`Page.collabLifecycleVersion`) each live document was loaded at.
  *
- * `Page.collabLifecycleVersion` is a monotonic integer, `$inc`'d atomically
- * (same `updateOne`) by every lifecycle transition that durably changes
- * what a live collab editor is attached to (rename / soft delete / revert /
- * external body replace). This store records the epoch a server doc was
- * materialised from — `onLoadDocument`'s "expected epoch" — so
- * `executeSave`'s atomic CAS and `onChange`'s best-effort stamp/refuse can
- * read it without a per-call DB round trip.
+ * Every write that replaces a page's body from outside the editor, moves the page or trashes it advances the number in
+ * the same update. A document keeps the one it was loaded under, and whatever it does afterwards (an admitted edit, a
+ * journal row, a checkpoint, a save, a message to another replica) is checked against or marked with it. This is what
+ * keeps an older document from writing over a newer body, on any replica.
  *
- * **Critical (unconditional recording)**: unlike `DocBaseRevisionStore`,
- * which SKIPS its `.set(...)` while a page is mid external-edit-invalidation
- * drain (so the sentinel base stays in place and an in-flight stale save
- * still CONFLICTs — see `doc-base-revision.ts` and `hooks/on-load-document.ts`),
- * the epoch MUST be recorded on every load, drain or not. Skipping it during
- * a drain would leave `expectedEpoch` undefined for the fresh-materialising
- * doc, degrading `executeSave`'s epoch predicate to the fail-safe fallback
- * (§4.1) — which is safe, but pointlessly weaker than just recording the
- * real (already-current, since the transition already landed) epoch. There
- * is no epoch-equivalent of the doc-base sentinel: epoch advance ITSELF is
- * the correctness signal (RFC-0017 §0.1's "path/status CAS is insufficient"
- * argument doesn't apply to epoch, which — unlike path — always actually
- * changes on every lifecycle transition).
- *
- * Lifecycle: same overwrite-on-load safety as `DocBaseRevisionStore` — no
- * eager eviction on unload (a stale entry is harmless; a save can only
- * arrive on a live, materialised doc whose epoch was just recorded, and the
- * next `onLoadDocument` for the same documentName always overwrites it).
- * Bounded by the number of distinct pages loaded in this process's
- * lifetime, same bound as `DocBaseRevisionStore` and Hocuspocus's own
- * document registry while docs are live.
+ * The per-name entries are not evicted on unload: the next load overwrites them, and there is at most one per page.
  */
 export interface DocEpochStore {
   /** Record the `collabLifecycleVersion` a freshly-materialised server doc was seeded from. */

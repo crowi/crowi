@@ -3,7 +3,6 @@ import type { Hocuspocus, onLoadDocumentPayload } from '@hocuspocus/server';
 import Debug from 'debug';
 import * as Y from 'yjs';
 import type { Compactor } from '../compaction';
-import type { DocBaseRevisionStore } from '../doc-base-revision';
 import type { DocEpochStore } from '../doc-epoch';
 import type { InvalidatedPagesStore } from '../invalidation';
 import type { CollabJournalRow, CollabPageSnapshot, CollabPersistencePort } from '../models';
@@ -18,12 +17,10 @@ export interface OnLoadDocumentDeps {
   persistence: Pick<CollabPersistencePort, 'readPage' | 'readCanonicalRevision' | 'readJournal' | 'pruneJournal'>;
   /** Checkpoints a document that got edits back from the journal. */
   compactor?: Pick<Compactor, 'compactDocument'>;
-  /** The server-doc save lock anchor: the revision each materialised document was seeded from. */
-  docBaseRevisions?: DocBaseRevisionStore;
   /** The epoch anchor: recorded per document object (and by name) on every load. */
   docEpochRevisions: DocEpochStore;
-  /** A document materialised during an external-edit drain keeps the sentinel base until the drain ends. */
-  invalidatedPages?: InvalidatedPagesStore;
+  /** A document loaded while the page drains is not checkpointed here. */
+  invalidatedPages?: Pick<InvalidatedPagesStore, 'isInvalidating'>;
 }
 
 /**
@@ -62,7 +59,7 @@ function seedClientId(page: CollabPageSnapshot, body: string, abandoned: Uint8Ar
  * The Page is read once through the persistence port, and everything the document is seeded from comes from that
  * one snapshot: its checkpoint, the body of its own canonical revision (never another pointer's) and its epoch. When
  * the primary moved under the snapshot the whole load starts again from a fresh read, so a document is never seeded
- * from one pointer's body while its save base names another.
+ * from one pointer's body under another's epoch.
  *
  * Restore order:
  *   1. A non-empty checkpoint is applied. One that decodes to an empty text over a non-empty body, or that fails to
@@ -74,11 +71,10 @@ function seedClientId(page: CollabPageSnapshot, body: string, abandoned: Uint8Ar
  *      instead: they descend from the discarded lineage. With no checkpoint and a non-empty body seed, rows older
  *      than the seeded revision descend from a superseded lineage and are swept; newer ones replay.
  *
- * The document's epoch is fixed on the document object itself, and the doc base is recorded — or, while an
- * external-edit drain holds the sentinel, handed to the drain to record when it ends.
+ * The document's epoch is fixed on the document object itself.
  */
 export function createOnLoadDocument(deps: OnLoadDocumentDeps) {
-  const { persistence, compactor, docBaseRevisions, docEpochRevisions, invalidatedPages } = deps;
+  const { persistence, compactor, docEpochRevisions, invalidatedPages } = deps;
 
   /** Whether none of the rows is left. */
   async function sweep(pageId: string, ids: readonly string[], what: string): Promise<boolean> {
@@ -232,12 +228,6 @@ export function createOnLoadDocument(deps: OnLoadDocumentDeps) {
 
       docEpochRevisions.bindDocument(document, page.epoch);
       docEpochRevisions.set(name, page.epoch);
-      if (!invalidatedPages?.isInvalidating(name)) {
-        docBaseRevisions?.set(name, page.canonicalRevisionId);
-      } else {
-        invalidatedPages.deferDocBase(name, page.canonicalRevisionId);
-        debug('page %s is mid-invalidation drain — the sentinel doc base stays until the drain ends', name);
-      }
       if (built.forceReload) broadcastForceReload(instance as Hocuspocus | undefined, name, built.forceReload);
       const swept = await sweep(name, built.sweepIds, 'stale-epoch, superseded or corrupt');
       if (applied > 0 && swept && !invalidatedPages?.isInvalidating(name)) {

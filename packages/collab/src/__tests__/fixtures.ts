@@ -5,7 +5,6 @@ import * as Y from 'yjs';
 import { type CollabAuthorizationRechecker, type CollabConnectionAccess, createCollabAuthorizationRechecker } from '../authorization';
 import { createCompactor } from '../compaction';
 import { createContributorsTracker } from '../contributors';
-import { createDocBaseRevisionStore } from '../doc-base-revision';
 import { createDocEpochStore, type DocEpochStore } from '../doc-epoch';
 import { createOnLoadDocument } from '../hooks/on-load-document';
 import { createInvalidatedPagesStore } from '../invalidation';
@@ -557,7 +556,6 @@ export function createSaveHarness(
   const persistence = createTestPersistence(models);
   const authorization = createTestAuthorization(models);
   const docEpochs = createDocEpochStore();
-  const docBases = createDocBaseRevisionStore();
   const rechecker = createTestRechecker(authorization.port, docEpochs);
   const compactor = createCompactor({ persistence: persistence.port });
   const tracker = createContributorsTracker();
@@ -572,7 +570,6 @@ export function createSaveHarness(
         events.push(committed);
       },
     },
-    docBaseRevisions: docBases,
     docEpochRevisions: docEpochs,
     contentSequenceAllocator: async (_pageId, revisionId) => {
       allocations.push(String(revisionId));
@@ -580,7 +577,7 @@ export function createSaveHarness(
     draftPublisher: options.draftPublisher ?? (async () => ({ status: 'skipped' })),
   });
   const invalidatedPages = createInvalidatedPagesStore();
-  const onLoad = createOnLoadDocument({ persistence: persistence.port, docBaseRevisions: docBases, docEpochRevisions: docEpochs, invalidatedPages });
+  const onLoad = createOnLoadDocument({ persistence: persistence.port, docEpochRevisions: docEpochs, invalidatedPages });
   /** Materialise a server document the way the engine does and bind an editable connection to it. */
   const open = async (pageId: string, userId: string, opts: { readonly?: boolean } = {}) => {
     const document = makeBroadcastDoc();
@@ -589,5 +586,5 @@ export function createSaveHarness(
     const access = bindTestAccess(rechecker, { pageId, userId, epoch, document, readonly: opts.readonly });
     return { document, access };
   };
-  return { persistence, authorization, docEpochs, docBases, invalidatedPages, rechecker, compactor, tracker, events, allocations, flow, open };
+  return { persistence, authorization, docEpochs, invalidatedPages, rechecker, compactor, tracker, events, allocations, flow, open };
 }

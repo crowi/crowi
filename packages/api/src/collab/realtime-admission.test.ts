@@ -128,7 +128,7 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
       .toArray();
   const page = (pageId: string) => pages().findOne({ _id: new Types.ObjectId(pageId) });
   /** What `Page.updatePage` writes: a new Revision as the pointer, the Yjs lineage dropped, the epoch advanced. */
-  const writeExternally = async (pageId: string, body: string, opts: { advanceEpoch: boolean }) => {
+  const writeExternally = async (pageId: string, body: string) => {
     const row = await page(pageId);
     const revisionId = newId();
     await revisions().insertOne({
@@ -142,10 +142,23 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
     });
     await pages().updateOne(
       { _id: new Types.ObjectId(pageId) },
-      opts.advanceEpoch
-        ? { $set: { revision: revisionId, currentRevision: revisionId, yjsState: null, yjsCheckpointAt: null }, $inc: { collabLifecycleVersion: 1 } }
-        : { $set: { revision: revisionId, currentRevision: revisionId } },
+      { $set: { revision: revisionId, currentRevision: revisionId, yjsState: null, yjsCheckpointAt: null }, $inc: { collabLifecycleVersion: 1 } },
     );
+  };
+
+  const save = (client: TestClient) => client.provider.sendStateless(JSON.stringify({ kind: 'crowi:save' }));
+  const saveResult = async (client: TestClient, from: number) => {
+    await until(() => client.stateless.slice(from).some((payload) => payload.includes('crowi:save')), 10000, 'save answer');
+    return JSON.parse(client.stateless.slice(from).find((payload) => payload.includes('crowi:save')) as string) as {
+      kind: string;
+      revisionId?: string;
+      code?: string;
+    };
+  };
+  const saveNow = async (client: TestClient) => {
+    const from = client.stateless.length;
+    save(client);
+    return saveResult(client, from);
   };
 
   const resetFaults = async (on: RealtimeHarness) => {
@@ -156,6 +169,7 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
       'persistence.commitCheckpoint',
       'persistence.commitCheckpoint:after',
       'persistence.beginCheckpoint',
+      'persistence.beginSave:after',
       'persistence.prepareRevision',
       'persistence.commitPointer',
       'persistence.pruneJournal',
@@ -345,16 +359,6 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
   });
 
   describe('D-6/7: A checkpoint→B明示save→後続checkpointを止めjournalをTTL相当削除→engine再起動でB。保存中のC入力はRevision Bへ混ざらず、先行checkpoint Cも巻き戻さない。checkpoint障害/応答喪失ではpointer不変・save-ok無し、空本文saveはDB_ERRORでpointer不変', () => {
-    const save = (client: TestClient) => client.provider.sendStateless(JSON.stringify({ kind: 'crowi:save' }));
-    const saveResult = async (client: TestClient, from: number) => {
-      await until(() => client.stateless.slice(from).some((payload) => payload.includes('crowi:save')), 10000, 'save answer');
-      return JSON.parse(client.stateless.slice(from).find((payload) => payload.includes('crowi:save')) as string) as {
-        kind: string;
-        revisionId?: string;
-        code?: string;
-      };
-    };
-
     it('input typed during the save stays out of the Revision; an earlier checkpoint is merged, not rolled back; the body survives the journal TTL and a restart', async () => {
       const pageId = await seedPage('');
       const client = await connect(harness, pageId);
@@ -431,28 +435,13 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
   });
 
   describe('an external write to an open Page', () => {
-    const save = (client: TestClient) => client.provider.sendStateless(JSON.stringify({ kind: 'crowi:save' }));
-    const saveResult = async (client: TestClient, from: number) => {
-      await until(() => client.stateless.slice(from).some((payload) => payload.includes('crowi:save')), 10000, 'save answer');
-      return JSON.parse(client.stateless.slice(from).find((payload) => payload.includes('crowi:save')) as string) as {
-        kind: string;
-        revisionId?: string;
-        code?: string;
-      };
-    };
-    const saveNow = async (client: TestClient) => {
-      const from = client.stateless.length;
-      save(client);
-      return saveResult(client, from);
-    };
-
-    it('a client that reconnects inside the invalidation drain saves normally once it ends; saves that race a write still CONFLICT', async () => {
+    it('a client that reconnects inside the invalidation drain saves at once and after it, the old document never; a later write still CONFLICTs', async () => {
       const pageId = await seedPage('before');
       const old = await connect(harness, pageId);
       await old.synced();
       old.text.insert(0, 'unsaved ');
       await until(async () => (await serverText(harness, pageId)) === 'unsaved before', 5000, 'unsaved edit on the old document');
-      await writeExternally(pageId, 'external', { advanceEpoch: true });
+      await writeExternally(pageId, 'external');
       await harness.call('fault', { point: 'engine.invalidateDrain', hold: true, reset: true });
       await harness.call('invalidate', { pageIds: [pageId], reason: 'page-body-replaced' });
       await until(() => old.stateless.some((payload) => payload.includes('crowi:force-reload')), 5000, 'force-reload');
@@ -461,9 +450,9 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
       const fresh = await connect(harness, pageId);
       await fresh.synced();
       expect(fresh.text.toString()).toBe('external');
-      // Inside the drain neither document can save: the old one is stale, the new one waits for the drain to end.
+      // The old document has left the page's generation. The new one is of the current one, drain or not.
       expect(await saveNow(old)).toMatchObject({ kind: 'crowi:save-error', code: 'CONFLICT' });
-      expect(await saveNow(fresh)).toMatchObject({ kind: 'crowi:save-error', code: 'CONFLICT' });
+      expect(await saveNow(fresh)).toMatchObject({ kind: 'crowi:save-ok' });
 
       await harness.call('fault', { point: 'engine.invalidateDrain', hold: false });
       await until(
@@ -491,10 +480,10 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
       expect((await revisions().findOne({ _id: new Types.ObjectId(saved.revisionId) }))?.body).toBe('after the drain external');
       expect(decodeCheckpoint(await page(pageId))).not.toContain('unsaved');
 
-      // Another writer moves the pointer under the document: its next save is refused.
-      await writeExternally(pageId, 'raced', { advanceEpoch: false });
+      // Another writer replaces the body under the document: its next save is refused.
       fresh.text.insert(0, '!');
       await until(async () => (await serverText(harness, pageId))?.startsWith('!') === true, 5000, 'second edit applied');
+      await writeExternally(pageId, 'raced');
       expect(await saveNow(fresh)).toMatchObject({ kind: 'crowi:save-error', code: 'CONFLICT' });
     }, 30000);
   });
@@ -836,7 +825,7 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
         const idle = await connect(b, pageId, { readonly: true });
         await idle.synced();
 
-        await writeExternally(pageId, 'new body', { advanceEpoch: true });
+        await writeExternally(pageId, 'new body');
         await a.call('invalidate', { pageIds: [pageId], reason: 'page-body-replaced' });
         // The reload notice still reaches the readers on the other replica: it belongs to the old document.
         for (const client of [onA, onB]) {
@@ -875,7 +864,7 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
       it('several writes in a row leave both replicas relaying the last body only, subscribed to nothing else', async () => {
         const { pageId } = await openOnBoth('body 0');
         for (const n of [1, 2, 3]) {
-          await writeExternally(pageId, `body ${n}`, { advanceEpoch: true });
+          await writeExternally(pageId, `body ${n}`);
           await Promise.all([a, b].map((on) => on.call('invalidate', { pageIds: [pageId], reason: 'page-body-replaced' })));
           const reopened = await Promise.all([connect(a, pageId), connect(b, pageId)]);
           await Promise.all(reopened.map((client) => client.synced()));
@@ -926,6 +915,57 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
       await Promise.all([serverText(a, pageId), serverText(b, pageId)]);
     });
 
+    describe('saves from both replicas', () => {
+      const bodyOf = async (id: string | undefined) => (await revisions().findOne({ _id: new Types.ObjectId(id) }))?.body as string;
+      const openOnBoth = async (body: string, fields: Record<string, unknown> = {}) => {
+        const pageId = await seedPage(body, fields);
+        const [onA, onB] = await Promise.all([connect(a, pageId), connect(b, pageId)]);
+        await Promise.all([onA.synced(), onB.synced()]);
+        return { pageId, onA, onB };
+      };
+
+      it('each can save after the other, over and over, and every Revision carries what the other one saved', async () => {
+        const { pageId, onA, onB } = await openOnBoth('body');
+        const steps: Array<[TestClient, RealtimeHarness, string]> = [
+          [onA, a, 'A1 '],
+          [onB, b, 'B1 '],
+          [onA, a, 'A2 '],
+          [onB, b, 'B2 '],
+        ];
+        let expected = 'body';
+        for (const [client, on, text] of steps) {
+          client.text.insert(0, text);
+          expected = text + expected;
+          await until(async () => (await serverText(on, pageId)) === expected, 5000, `${text}on the server`);
+          const saved = await saveNow(client);
+          expect(saved.kind).toBe('crowi:save-ok');
+          expect(await bodyOf(saved.revisionId)).toBe(expected);
+          expect(String((await page(pageId))?.currentRevision)).toBe(saved.revisionId);
+          await until(() => onA.text.toString() === expected && onB.text.toString() === expected, 5000, 'seen by both');
+        }
+        // A write from outside the editor still stops both.
+        await writeExternally(pageId, 'external');
+        for (const client of [onA, onB]) expect(await saveNow(client)).toMatchObject({ kind: 'crowi:save-error', code: 'CONFLICT' });
+      }, 60000);
+
+      it('two saves at the same moment both succeed, on a draft as well, and the last Revision has both texts', async () => {
+        const { pageId, onA, onB } = await openOnBoth('body', { status: 'draft' });
+        // Neither has the other's edit when its save begins: both are held before the checkpoint that precedes the pointer.
+        for (const on of [a, b]) await on.call('fault', { point: 'persistence.beginSave:after', hold: true, reset: true });
+        onA.text.insert(0, 'A ');
+        onB.text.insert(4, ' B');
+        const from = [onA.stateless.length, onB.stateless.length];
+        save(onA);
+        save(onB);
+        for (const on of [a, b])
+          await until(async () => (await on.call<number>('entered', { point: 'persistence.beginSave:after' })) === 1, 5000, 'save begun');
+        for (const on of [a, b]) await on.call('fault', { point: 'persistence.beginSave:after', hold: false });
+        const results = await Promise.all([saveResult(onA, from[0]), saveResult(onB, from[1])]);
+        expect(results.map((result) => result.kind)).toEqual(['crowi:save-ok', 'crowi:save-ok']);
+        expect(await bodyOf(String((await page(pageId))?.currentRevision))).toBe('A body B');
+      }, 60000);
+    });
+
     it('edits made while Redis is down are journalled at once, the process survives, and the replicas converge when Redis returns', async () => {
       const relay = await startRedisRelay(redisUrl);
       const cut = await spawnRealtimeHarness({ label: 'replica-cut', redisUrl: relay.url, redisMaxRetries: 1, debounce: 600_000, maxDebounce: 600_000 });
@@ -948,6 +988,10 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
         readers[0].destroy();
         for (const client of readers.slice(1)) await until(() => people(client).join() === 'C', 3000, 'gone from the other two');
 
+        const savedPage = await seedPage('body');
+        const [saverB, saverCut] = await Promise.all([connect(b, savedPage), connect(cut, savedPage)]);
+        await Promise.all([saverB.synced(), saverCut.synced()]);
+
         relay.cut();
         onCut.text.insert(5, ' offline');
         await until(async () => (await rows(pageId)).length === 3, 5000, 'journalled without Redis');
@@ -961,6 +1005,28 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
         expect(await serverText(cut, pageId)).toBe('hello offlinebody');
         onB.text.insert(0, 'B ');
         await until(async () => (await serverText(b, pageId)) === 'B hellobody', 5000, 'edit on B');
+
+        // Saves keep each other's text although the replicas cannot hear each other: it comes from the stored checkpoint,
+        // and reaches the saver's own document, so that the save after this one has it too.
+        let text = 'body';
+        for (const [client, on, typed] of [
+          [saverB, b, 'B1 '],
+          [saverCut, cut, 'C1 '],
+          [saverB, b, 'B2 '],
+          [saverCut, cut, 'C2 '],
+          [saverCut, cut, 'C3 '],
+        ] as Array<[TestClient, RealtimeHarness, string]>) {
+          client.text.insert(client.text.length, typed);
+          await until(async () => (await serverText(on, savedPage))?.endsWith(typed) === true, 5000, 'typed');
+          const saved = await saveNow(client);
+          expect(saved.kind).toBe('crowi:save-ok');
+          const body = (await revisions().findOne({ _id: new Types.ObjectId(saved.revisionId) }))?.body as string;
+          // Two edits at the same spot may land in either order; nothing may be missing or doubled.
+          const parts = (value: string) => value.replace('body', '').trim().split(' ').filter(Boolean).sort();
+          expect(parts(body)).toEqual([...parts(text), typed.trim()].sort());
+          text = body;
+          await until(() => client.text.toString() === body, 5000, 'the saver sees what it saved');
+        }
 
         // Nobody types again: what was lost in the outage has to be exchanged by the reconnect itself.
         relay.restore();

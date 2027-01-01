@@ -107,7 +107,10 @@ export type CollabCheckpointBegin =
 
 export type CollabCheckpointCommit = Readonly<{ kind: 'accepted' }> | Readonly<{ kind: 'skipped'; reason: 'cas-miss' }>;
 
-/** The body, bytes, server-doc base and document epoch of one save request, taken in one synchronous span. */
+/**
+ * What one save writes: the body and bytes to save, the document's epoch, and in `docBase` the canonical Revision of the
+ * page read whose checkpoint was merged into them. The save is accepted only while that Revision is still canonical.
+ */
 export type CollabSaveSnapshot = Readonly<{ body: string; bytes: Uint8Array; docBase: string | null; epoch: number }>;
 
 export type CollabSaveErrorCode = 'RENDERER_FAILED' | 'DB_ERROR' | 'PAGE_NOT_FOUND' | 'USER_NOT_FOUND' | 'READONLY' | 'CONFLICT';
@@ -119,7 +122,7 @@ export type CollabPrepareResult = Readonly<{ kind: 'ok'; prepared: PreparedColla
 
 /**
  * The pointer write's outcome, in the vocabulary of the staging boundaries. `not-applied` names why nothing was
- * written; only a `base-moved` or a `lost` write may be coalesced into a same-process winner.
+ * written; only a `base-moved` or a `lost` write may be tried again or coalesced.
  */
 export type CollabCommitOutcome =
   | Readonly<{ kind: 'accepted'; committed: CollabCommittedSnapshot }>
@@ -146,7 +149,7 @@ export interface CollabPersistencePort {
   beginSave(input: Readonly<{ pageId: string; userId: string; snapshot: CollabSaveSnapshot }>): Promise<CollabSaveBegin>;
   prepareRevision(attempt: CollabSaveAttempt, input: Readonly<{ message?: string; contributors: readonly string[] }>): Promise<CollabPrepareResult>;
   commitPointer(attempt: CollabSaveAttempt, candidate: PreparedCollabRevision): Promise<CollabCommitOutcome>;
-  /** The same-process winner a pointer-only loser may be coalesced into, or null. A loser candidate is never published. */
+  /** The save at `observedDocBase`, when it is still canonical and has this attempt's very body, or null. A loser candidate is never published. */
   tryCoalesce(attempt: CollabSaveAttempt, observedDocBase: string | null): Promise<CollabCommittedSnapshot | null>;
   committedSnapshot(attempt: CollabSaveAttempt, candidate: PreparedCollabRevision): CollabCommittedSnapshot;
 }

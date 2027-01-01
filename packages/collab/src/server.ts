@@ -4,7 +4,6 @@ import { type CollabTransport, CollabNotAuthorizedError, createCollabAuthorizati
 import { AuthorizedHocuspocus } from './authorized-hocuspocus';
 import { createCompactor } from './compaction';
 import { type ContributorsTracker, createContributorsTracker } from './contributors';
-import { createDocBaseRevisionStore } from './doc-base-revision';
 import { createDocEpochStore, type DocEpochStore } from './doc-epoch';
 import { createBeforeSync } from './hooks/before-sync';
 import { createOnAuthenticate, createOnTokenSync, type OnAuthenticateDeps } from './hooks/on-authenticate';
@@ -113,7 +112,6 @@ export function createCollabServer(opts: CreateCollabServerOptions): CollabEngin
   const pageEventPublisher = opts.pageEventPublisher ?? noopPageEventPublisher;
   const contributorsTracker = opts.contributorsTracker ?? createContributorsTracker();
   const editorCapCounter = opts.editorCapCounter ?? noopEditorCapCounter;
-  const docBaseRevisions = createDocBaseRevisionStore();
   const docEpochRevisions = opts.docEpochs ?? createDocEpochStore();
   const invalidatedPages = createInvalidatedPagesStore();
   const presence = opts.presence ?? noopPresenceHooks;
@@ -133,7 +131,6 @@ export function createCollabServer(opts: CreateCollabServerOptions): CollabEngin
       compactor,
       contributorsTracker,
       pageEventPublisher,
-      docBaseRevisions,
       docEpochRevisions,
       contentSequenceAllocator: opts.contentSequenceAllocator,
       draftPublisher: opts.draftPublisher,
@@ -144,8 +141,8 @@ export function createCollabServer(opts: CreateCollabServerOptions): CollabEngin
   const beforeSync = createBeforeSync({ authorization, rechecker, docEpochs: docEpochRevisions });
   const onDisconnect = wrapOnDisconnectWithPresence(createOnDisconnect({ rechecker }), presence);
   const connected = markEditingOnConnected(presence);
-  const onLoadDocument = createOnLoadDocument({ persistence, compactor, docBaseRevisions, docEpochRevisions, invalidatedPages });
-  const onStoreDocument = createOnStoreDocument({ persistence, compactor, docEpochs: docEpochRevisions, docBaseRevisions, invalidatedPages });
+  const onLoadDocument = createOnLoadDocument({ persistence, compactor, docEpochRevisions, invalidatedPages });
+  const onStoreDocument = createOnStoreDocument({ persistence, compactor, docEpochs: docEpochRevisions, invalidatedPages });
   const onChange = createOnChange({ persistence, compactor, docEpochs: docEpochRevisions, contributorsTracker });
   const onStateless = createOnStateless({ saveFlow, rechecker });
 
@@ -208,7 +205,6 @@ export function createCollabServer(opts: CreateCollabServerOptions): CollabEngin
 
   const invalidator = createPageInvalidator({
     instance: hocuspocus,
-    docBaseRevisions,
     invalidatedPages,
     graceMs: opts.invalidateGraceMs,
     schedule: opts.invalidateSchedule,

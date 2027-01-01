@@ -1,7 +1,6 @@
 import { Types } from 'mongoose';
 import * as Y from 'yjs';
 import { type Compactor, createCompactor } from '../compaction';
-import { createDocBaseRevisionStore } from '../doc-base-revision';
 import { createDocEpochStore } from '../doc-epoch';
 import { createOnLoadDocument } from '../hooks/on-load-document';
 import { createOnStoreDocument } from '../hooks/on-store-document';
@@ -216,7 +215,6 @@ describe('createCompactor', () => {
       const docEpochs = createDocEpochStore();
       const onLoad = createOnLoadDocument({
         persistence: persistence.port,
-        docBaseRevisions: createDocBaseRevisionStore(),
         docEpochRevisions: docEpochs,
         invalidatedPages: createInvalidatedPagesStore(),
       });

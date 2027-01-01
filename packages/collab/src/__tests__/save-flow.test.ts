@@ -86,7 +86,6 @@ describe('createSaveFlow.executeSave', () => {
       expect(saved?.contributors.map(String)).toEqual([contributor]);
       expect(textOfRow(row)).toBe('# Hello');
       expect(await fixtures.countPending(pageId)).toBe(1);
-      expect(h.docBases.get(pageId)).toBe(result.revisionId);
       expect(h.events.map((event) => event.revisionId)).toEqual([result.revisionId]);
       expect(h.allocations).toEqual([result.revisionId]);
     });
@@ -212,5 +211,161 @@ describe('createSaveFlow.executeSave', () => {
     expect(String(after?.revision)).toBe(String(before?.revision));
     expect(after?.yjsState ?? null).toEqual(before?.yjsState ?? null);
     expect(h.events).toEqual([]);
+  });
+
+  describe('a save that another replica got ahead of', () => {
+    /** One page, and two harnesses on the same database: each has its own document, base and epoch store. */
+    const twoReplicas = async (body = 'body') => {
+      const fixtures = makeFixtures(models);
+      const { pageId } = await fixtures.seedPage();
+      const here = createSaveHarness(models);
+      const there = createSaveHarness(models);
+      const open = async (h: typeof here) => {
+        const userId = (await fixtures.seedUser())._id.toHexString();
+        const { document, access } = await h.open(pageId, userId);
+        const text = document.getText(CONTENT_FIELD);
+        return { h, userId, document, text, save: (message?: string) => h.flow.executeSave({ pageId, userId, access, document, message }) };
+      };
+      const first = await open(there);
+      first.text.insert(0, body);
+      await first.save();
+      const a = await open(here);
+      return { fixtures, pageId, a, b: first };
+    };
+    const bodyOf = async (saved: { revisionId: string }) => (await revision(saved.revisionId))?.body;
+    const textIn = (document: Y.Doc) => document.getText(CONTENT_FIELD).toString();
+
+    test('goes on from the other Revision and brings its text into the live document, as an update from another replica', async () => {
+      const { a, b } = await twoReplicas();
+      b.text.insert(0, 'B ');
+      const theirs = await b.save();
+      a.text.insert(4, ' A');
+      const origins: unknown[] = [];
+      a.document.on('update', (_update: Uint8Array, origin: unknown) => origins.push(origin));
+      const ours = await a.save('mine');
+      expect(await bodyOf(ours)).toBe('B body A');
+      expect(await revision(ours.revisionId)).toMatchObject({ message: 'mine', parentRevisionId: new Types.ObjectId(theirs.revisionId) });
+      expect(textIn(a.document)).toBe('B body A');
+      expect(origins).toEqual([{ source: 'redis' }]);
+      // The next save begins from that Revision, and still has the other's text.
+      a.text.insert(0, '!');
+      expect(await bodyOf(await a.save())).toBe('!B body A');
+      expect(await bodyOf(await b.save())).toBe('!B body A');
+    });
+
+    test('typing after the request stays out of the Revision, however often the save is taken up again', async () => {
+      const { a, b } = await twoReplicas();
+      b.text.insert(0, 'B ');
+      await b.save();
+      a.text.insert(4, ' A');
+      const { release, started } = holdMethod(a.h.persistence.port, 'readPage');
+      const saving = a.save();
+      await started;
+      a.text.insert(a.text.length, ' later');
+      release();
+      expect(await bodyOf(await saving)).toBe('B body A');
+      expect(textIn(a.document)).toBe('B body A later');
+    });
+
+    /** Lets the other replica save right before this one writes its pointer, the first `times` times. */
+    const overtake = (a: { h: ReturnType<typeof createSaveHarness> }, save: () => Promise<unknown>, times: number) => {
+      let left = times;
+      a.h.persistence.controls.beforePointerCommit = async () => {
+        if (left === 0) return;
+        left -= 1;
+        await save();
+      };
+    };
+
+    test('a pointer lost to a save that took this one’s text along is answered with that Revision; the contributors are kept', async () => {
+      const { a, b, pageId, fixtures } = await twoReplicas();
+      const contributor = (await fixtures.seedUser())._id.toHexString();
+      a.h.tracker.record(pageId, 0, contributor);
+      a.text.insert(4, ' A');
+      b.text.insert(0, 'B ');
+      let theirs: unknown;
+      overtake(a, async () => (theirs = await b.save()), 1);
+      const ours = await a.save();
+      expect(ours).toEqual(theirs);
+      expect(await bodyOf(ours)).toBe('B body A');
+      expect((await revision((await a.save()).revisionId))?.contributors).toEqual([new Types.ObjectId(contributor)]);
+    });
+
+    test('a save with a message makes its own Revision however it is overtaken, with the contributors drained before', async () => {
+      const { a, b, pageId, fixtures } = await twoReplicas();
+      const contributor = (await fixtures.seedUser())._id.toHexString();
+      a.h.tracker.record(pageId, 0, contributor);
+      a.text.insert(4, ' A');
+      overtake(a, () => b.save(), 3);
+      const saved = await revision((await a.save('a note')).revisionId);
+      expect(saved).toMatchObject({ body: 'body A', message: 'a note', contributors: [new Types.ObjectId(contributor)] });
+    });
+
+    test('gives up with a CONFLICT after the third retry', async () => {
+      const { a, b } = await twoReplicas();
+      overtake(a, () => b.save(), Number.POSITIVE_INFINITY);
+      await expect(a.save('a note')).rejects.toMatchObject({ code: 'CONFLICT' });
+      expect(a.h.persistence.controls.pointerCommits).toBe(4);
+    });
+
+    test('a page both would leave empty is still refused', async () => {
+      const { a, b } = await twoReplicas();
+      b.text.insert(0, 'B');
+      await b.save();
+      a.text.delete(0, 4);
+      expect(await bodyOf(await a.save())).toBe('B');
+      a.text.delete(0, a.text.length);
+      await expect(a.save()).rejects.toMatchObject({ code: 'DB_ERROR' });
+    });
+
+    test.each<[string, Record<string, unknown>]>([
+      ['another generation', { collabLifecycleVersion: 1, yjsState: null }],
+      ['an artifact', { contentType: 'artifact' }],
+    ])('%s is a CONFLICT and writes nothing', async (_label, fields) => {
+      const { a, b, pageId } = await twoReplicas();
+      b.text.insert(0, 'B ');
+      await b.save();
+      await models.Page.collection.updateOne({ _id: new Types.ObjectId(pageId) }, { $set: fields });
+      const before = await page(pageId);
+      a.text.insert(4, ' A');
+      await expect(a.save()).rejects.toMatchObject({ code: 'CONFLICT' });
+      expect(await page(pageId)).toEqual(before);
+      expect(a.h.persistence.controls.pointerCommits).toBe(0);
+    });
+
+    test('the checkpoint of another generation never reaches the live document', async () => {
+      const { a, b, pageId } = await twoReplicas();
+      await b.save();
+      const other = new Y.Doc();
+      other.getText(CONTENT_FIELD).insert(0, 'new body');
+      await models.Page.collection.updateOne(
+        { _id: new Types.ObjectId(pageId) },
+        { $set: { collabLifecycleVersion: 1, yjsState: Buffer.from(Y.encodeStateAsUpdate(other)) } },
+      );
+      await expect(a.save()).rejects.toMatchObject({ code: 'CONFLICT' });
+      expect(textIn(a.document)).toBe('body');
+    });
+
+    test('a checkpoint that cannot be read back does not stop the save', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      try {
+        const { a, pageId } = await twoReplicas();
+        await models.Page.collection.updateOne({ _id: new Types.ObjectId(pageId) }, { $set: { yjsState: Buffer.from([1, 2, 3]) } });
+        a.text.insert(4, ' A');
+        expect(await bodyOf(await a.save())).toBe('body A');
+        expect(textIn(a.document)).toBe('body A');
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    test('a lost permission is READONLY, not taken up again', async () => {
+      const { a, b } = await twoReplicas();
+      b.text.insert(0, 'B ');
+      await b.save();
+      a.h.persistence.controls.saveDecision = () => 'deny-forbidden';
+      await expect(a.save()).rejects.toMatchObject({ code: 'READONLY' });
+      expect(a.h.persistence.controls.pointerCommits).toBe(0);
+    });
   });
 });

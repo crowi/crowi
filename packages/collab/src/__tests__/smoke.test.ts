@@ -6,7 +6,6 @@ import type { SerializedAccessVectorV1, WsCredentialRef } from '@crowi/api-contr
 import { Types } from 'mongoose';
 import * as Y from 'yjs';
 import { createCompactor } from '../compaction';
-import { createDocBaseRevisionStore } from '../doc-base-revision';
 import { createDocEpochStore } from '../doc-epoch';
 import { createOnAuthenticate } from '../hooks/on-authenticate';
 import { createContributorsTracker } from '../contributors';
@@ -64,7 +63,6 @@ describe('@crowi/collab hook smoke', () => {
     const onAuthenticate = createOnAuthenticate({ wsTokenUtil: util, authorization, rechecker });
     const onLoad = createOnLoadDocument({
       persistence,
-      docBaseRevisions: createDocBaseRevisionStore(),
       docEpochRevisions: docEpochs,
       invalidatedPages: createInvalidatedPagesStore(),
     });

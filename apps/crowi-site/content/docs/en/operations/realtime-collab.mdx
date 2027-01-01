@@ -42,7 +42,7 @@ services:
 ## Several replicas
 
 <Callout type="warn">
-  **Running several replicas carries a known, rare risk of losing edits.** A replica that loaded an older state can write it back over a newer state written by another replica. Crowi mitigates this by checking the revision it advances from and by refusing to overwrite content with an empty document, but it cannot rule it out. **Unless you need to spread collaborative load, run a single replica.**
+  **Run a single replica unless you need to spread the load of concurrent editing.** While Redis is down, edits do not reach the screens of people connected to another replica; they are merged once Redis is back. Saving keeps working in the meantime, and what was saved on another replica is kept.
 </Callout>
 
 Four extra requirements apply.

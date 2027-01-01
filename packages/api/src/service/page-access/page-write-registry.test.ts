@@ -20,7 +20,9 @@ import { ACTIVATION_REQUIRED_CLOSURES } from './model-authority-readiness';
 import { evaluateMutationWriteClosure, evaluateUserPinnedWritersInterlocked } from './mutation-write-readiness';
 import {
   markerProducerInterlockSites,
+  PAGE_CONTENT_COMMAND_PROFILES,
   PAGE_CREATION_PUBLICATION_PROFILE,
+  PAGE_CREATION_SEED_PROFILE,
   PAGE_WRITE_COMMANDS,
   PAGE_WRITE_DELEGATES,
   deriveLiveCommandStatics,
@@ -1291,6 +1293,19 @@ describe('D-9: 全単射、旧3terminal/raw handout/fallback不在、D-9表の�
         expected: 'expected-present',
       });
     }
+  });
+
+  // A collab save that finds the pointer moved and the epoch unchanged takes it for another replica's collab save, whose
+  // text is in the checkpoint, and saves on top of it. A writer that breaks this would have its body overwritten.
+  it('is the only writer that moves currentRevision and leaves the epoch', () => {
+    const sites = Object.entries(PAGE_WRITE_SITE_PROFILES).map(([key, profile]) => {
+      const operators = profile as { $set?: readonly string[]; $inc?: readonly string[] };
+      return { key, fields: [...(operators.$set ?? []), ...(operators.$inc ?? [])] };
+    });
+    const commands = Object.entries(PAGE_CONTENT_COMMAND_PROFILES).map(([key, profile]) => ({ key, fields: [...profile.always] as string[] }));
+    const without = [...sites, ...commands].filter(({ fields }) => fields.includes('currentRevision') && !fields.includes('collabLifecycleVersion'));
+    expect(without.map(({ key }) => key)).toEqual(['collab/persistence.ts#commitCollabPointer']);
+    expect(PAGE_CREATION_SEED_PROFILE).not.toContain('currentRevision');
   });
 
   it('retires all nine registered readers and registers the R-B / R-D successors in the adapter only', () => {

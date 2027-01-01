@@ -762,12 +762,9 @@ export default (crowi: Crowi) => {
    * `'page-renamed'` / `'page-deleted'` so the client's force-reload dialog
    * can eventually show a reason-specific copy (Phase 3, out of scope here).
    *
-   * Multi-instance / out-of-process is out of scope (RFC-0003 §5b): the
-   * handle only reaches docs live in THIS api process. A live doc on another
-   * replica needs future Redis pub/sub — documented in the realtime-collab
-   * operations doc. This is prompt-transport ONLY: correctness against a
-   * stale editor is the `collabLifecycleVersion` epoch (RFC-0017 §4),
-   * enforced independently of whether this call ever reaches a live doc.
+   * It reaches the documents of THIS process only, and is about speed alone: what stops a stale editor, on every
+   * replica, is the `collabLifecycleVersion` the write has already advanced. Another replica's clients are closed at
+   * their next edit or by the periodic re-check.
    */
   function invalidateLiveCollabDoc(pageId: Types.ObjectId | string, reason: InvalidateReason = 'page-body-replaced'): void {
     const attachment = crowi.collabAttachment;

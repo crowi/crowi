@@ -25,7 +25,6 @@ export {
   type InvalidateReason,
   type InvalidatorInstance,
   type CreatePageInvalidatorOptions,
-  INVALIDATED_DOC_BASE,
   DEFAULT_INVALIDATE_GRACE_MS,
 } from './invalidation';
 export {
@@ -39,7 +38,6 @@ export {
 } from './save-flow';
 export { createCompactor, type Compactor, type CreateCompactorDeps, type CompactPageResult, type SaveCheckpointOutcome } from './compaction';
 export { createContributorsTracker, type ContributorsTracker } from './contributors';
-export { createDocBaseRevisionStore, type DocBaseRevisionStore } from './doc-base-revision';
 export { type PresenceHooks, noopPresenceHooks } from './presence';
 export { CONTENT_FIELD } from './yjs-doc';
 export { payloadToUint8Array } from './yjs-payload';
