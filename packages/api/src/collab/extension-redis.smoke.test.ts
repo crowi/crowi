@@ -13,9 +13,7 @@
  *     (bidirectional).
  *
  * Deliberately uses real `ws.WebSocket` connections end to end (never
- * `openDirectConnection()`) — `document.connections` must be populated for
- * the extension's own `onAwarenessUpdate` hook to publish at all (see
- * `redis-smoke-harness.ts`'s doc comment).
+ * `openDirectConnection()`), as in production.
  */
 import { HocuspocusProvider } from '@hocuspocus/provider';
 import { markRedisSmokeRan, REDIS_SMOKE_URLS, redisSmokeReachable, uniqueRedisSmokeId } from 'src/test/redis-smoke';

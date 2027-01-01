@@ -905,6 +905,26 @@ describe('N-1 single-document readiness and M-2 authorization mapping', () => {
     expect(client.indices.putMapping).toHaveBeenCalledTimes(2);
     expect(client.index).toHaveBeenCalledTimes(1);
 
+    // Writes that start together share one mapping request. Its failure reaches each of them, is logged once with its
+    // status and without the cluster's text, and is not remembered.
+    const log = makeLog();
+    const together = makeDriver({ log });
+    const sharing = installFakes(together.driver.client);
+    sharing.indices.putMapping.mockRejectedValueOnce(
+      Object.assign(new Error('http://user:pw@search:9200 timed out'), { name: 'ResponseError', statusCode: 503 }),
+    );
+    const docs = ['a', 'b', 'c'].map((id) => ({ id, path: `/${id}`, body: 'b' }));
+    const failed = await Promise.allSettled(docs.map((doc) => together.driver.index(doc)));
+    expect(failed.map((result) => result.status)).toEqual(['rejected', 'rejected', 'rejected']);
+    expect(sharing.indices.putMapping).toHaveBeenCalledTimes(1);
+    expect(log.warn.mock.calls).toEqual([
+      [expect.any(String), expect.objectContaining({ code: 'SEARCH_INDEX_MAP_FAILED', errorName: 'ResponseError', status: 503 })],
+    ]);
+    expect(JSON.stringify(log.warn.mock.calls)).not.toContain('search:9200');
+    await Promise.all(docs.map((doc) => together.driver.index(doc)));
+    expect(sharing.indices.putMapping).toHaveBeenCalledTimes(2);
+    expect(sharing.index).toHaveBeenCalledTimes(3);
+
     // Mapping not-found and the re-check says not ready: a normal no-op, not remembered.
     reconfigure({ ...CONFIG, url: 'http://search:9200/gone', indexName: 'gone' });
     client = installFakes(driver.client);

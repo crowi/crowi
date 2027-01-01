@@ -18,14 +18,11 @@
 
 export { createCollabServer, type CreateCollabServerOptions, type CollabEngine } from './server';
 export {
-  createInvalidatedPagesStore,
   createPageInvalidator,
-  type InvalidatedPagesStore,
   type PageInvalidator,
   type InvalidateReason,
   type InvalidatorInstance,
   type CreatePageInvalidatorOptions,
-  INVALIDATED_DOC_BASE,
   DEFAULT_INVALIDATE_GRACE_MS,
 } from './invalidation';
 export {
@@ -42,7 +39,6 @@ export { createLiveReadNotifier, type LiveReadNotifyInput } from './live-read';
 export { mergeThreeWay, dropsAbsorbedInput } from './live-merge';
 export { createCompactor, type Compactor, type CreateCompactorDeps, type CompactPageResult, type SaveCheckpointOutcome } from './compaction';
 export { createContributorsTracker, type ContributorsTracker } from './contributors';
-export { createDocBaseRevisionStore, type DocBaseRevisionStore } from './doc-base-revision';
 export { type PresenceHooks, noopPresenceHooks } from './presence';
 export { CONTENT_FIELD, normalizeBodyNewlines } from './yjs-doc';
 export { payloadToUint8Array } from './yjs-payload';

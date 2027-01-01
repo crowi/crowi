@@ -554,6 +554,9 @@ export const RenamePageResponseSchema = z.object({
 });
 export type RenamePageResponse = z.infer<typeof RenamePageResponseSchema>;
 
+/** The message of a `PAGE_RENAME_TREE_FAILED` refusal for a move of more pages than one move takes; it names no path. */
+export const MOVE_TOO_MANY_PAGES_MESSAGE = 'Too many pages to move at once.';
+
 // Structured 400 returned when a subtree rename (include_descendants:true)
 // cannot proceed because one or more destination paths collide or are not a
 // creatable name. `conflicts` tells the client which path failed and why

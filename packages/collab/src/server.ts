@@ -1,11 +1,10 @@
-import type { Extension, Hocuspocus } from '@hocuspocus/server';
+import type { Document, Extension, Hocuspocus } from '@hocuspocus/server';
 import Debug from 'debug';
 import { type CollabTransport, CollabNotAuthorizedError, createCollabAuthorizationRechecker, type RecheckTarget } from './authorization';
 import { AuthorizedHocuspocus } from './authorized-hocuspocus';
 import { createCompactor } from './compaction';
 import { type ContributorsTracker, createContributorsTracker } from './contributors';
-import { createDocBaseRevisionStore } from './doc-base-revision';
-import { createDocEpochStore } from './doc-epoch';
+import { createDocEpochStore, type DocEpochStore } from './doc-epoch';
 import { createBeforeSync } from './hooks/before-sync';
 import { createOnAuthenticate, createOnTokenSync, type OnAuthenticateDeps } from './hooks/on-authenticate';
 import { createOnChange } from './hooks/on-change';
@@ -14,13 +13,13 @@ import { createOnLoadDocument } from './hooks/on-load-document';
 import { createOnStateless } from './hooks/on-stateless';
 import { createOnStoreDocument } from './hooks/on-store-document';
 import { guardInboundFrame, keepAliveFrame } from './inbound-frame';
-import { createInvalidatedPagesStore, createPageInvalidator, type PageInvalidator } from './invalidation';
+import { createPageInvalidator, type PageInvalidator } from './invalidation';
 import { createLiveReadNotifier, type LiveReadNotifyInput } from './live-read';
 import { createLiveWriter, type LiveWriteInput, type LiveWriteResult } from './live-write';
 import type { CollabAuthorizationPort, CollabContentSequenceAllocator, CollabDraftPublisher, CollabPersistencePort } from './models';
 import { noopPresenceHooks, type PresenceHooks } from './presence';
 import { markEditingOnConnected, wrapOnDisconnectWithPresence } from './presence-wiring';
-import { createSaveFlow, type SaveFlow } from './save-flow';
+import { CHECKPOINT_ORIGIN, createSaveFlow, type SaveFlow } from './save-flow';
 import {
   type CollabContext,
   type CollabPageEventPublisher,
@@ -29,6 +28,7 @@ import {
   noopEditorCapCounter,
   noopPageEventPublisher,
 } from './types';
+import { containedHooks, containRejections } from './unawaited-hooks';
 
 const debug = Debug('crowi:collab:server');
 
@@ -51,8 +51,10 @@ export interface CreateCollabServerOptions {
   /** Pre-built save flow (tests). */
   saveFlow?: SaveFlow;
   editorCapCounter?: EditorCapCounter;
-  /** Host-injected Hocuspocus extensions (the Redis extension when `crowi.redis` is configured). */
+  /** Host-injected Hocuspocus extensions (the Redis relay when `crowi.redis` is configured). */
   extensions?: Array<Extension>;
+  /** Share the store with an injected extension that has to tell a document's generation. */
+  docEpochs?: DocEpochStore;
   presence?: PresenceHooks;
   invalidateGraceMs?: number;
   invalidateSchedule?: (fn: () => void, ms: number) => void;
@@ -117,9 +119,7 @@ export function createCollabServer(opts: CreateCollabServerOptions): CollabEngin
   const pageEventPublisher = opts.pageEventPublisher ?? noopPageEventPublisher;
   const contributorsTracker = opts.contributorsTracker ?? createContributorsTracker();
   const editorCapCounter = opts.editorCapCounter ?? noopEditorCapCounter;
-  const docBaseRevisions = createDocBaseRevisionStore();
-  const docEpochRevisions = createDocEpochStore();
-  const invalidatedPages = createInvalidatedPagesStore();
+  const docEpochRevisions = opts.docEpochs ?? createDocEpochStore();
   const presence = opts.presence ?? noopPresenceHooks;
 
   const rechecker = createCollabAuthorizationRechecker({
@@ -137,7 +137,6 @@ export function createCollabServer(opts: CreateCollabServerOptions): CollabEngin
       compactor,
       contributorsTracker,
       pageEventPublisher,
-      docBaseRevisions,
       docEpochRevisions,
       contentSequenceAllocator: opts.contentSequenceAllocator,
       draftPublisher: opts.draftPublisher,
@@ -148,68 +147,91 @@ export function createCollabServer(opts: CreateCollabServerOptions): CollabEngin
   const beforeSync = createBeforeSync({ authorization, rechecker, docEpochs: docEpochRevisions });
   const onDisconnect = wrapOnDisconnectWithPresence(createOnDisconnect({ rechecker }), presence);
   const connected = markEditingOnConnected(presence);
-  const onLoadDocument = createOnLoadDocument({ persistence, compactor, docBaseRevisions, docEpochRevisions, invalidatedPages });
-  const onStoreDocument = createOnStoreDocument({ persistence, compactor, docEpochs: docEpochRevisions, docBaseRevisions, invalidatedPages });
+  const onLoadDocument = createOnLoadDocument({ persistence, compactor, docEpochRevisions });
+  const onStoreDocument = createOnStoreDocument({ persistence, compactor, docEpochs: docEpochRevisions });
   const onChange = createOnChange({ persistence, compactor, docEpochs: docEpochRevisions, contributorsTracker });
   const onStateless = createOnStateless({ saveFlow, rechecker });
 
-  const hocuspocus = new AuthorizedHocuspocus(
-    {
-      name: 'crowi-collab',
-      debounce: debounce ?? 2000,
-      maxDebounce: maxDebounce ?? 10000,
-      // Every idle Y.Doc is released as soon as its last client disconnects.
-      unloadImmediately: true,
-      extensions: opts.extensions ?? [],
-      async onAuthenticate(payload) {
-        return onAuthenticate(payload);
-      },
-      async onTokenSync(payload) {
-        await onTokenSync(payload as unknown as { token: string; context: CollabContext });
-      },
-      async beforeHandleMessage(payload) {
-        // The first message of a connection binds it: Hocuspocus replays the queued initial messages before
-        // `connected` fires, so binding cannot wait for that hook.
-        const access = rechecker.bindConnection(payload.connection, payload.context);
-        if (!access.current().open) throw new CollabNotAuthorizedError();
-        const verdict = guardInboundFrame(payload.update, payload.connection.readOnly);
-        if (verdict === 'refuse') {
-          // A throw only detaches the document; the socket has to be closed here.
-          rechecker.closeAccess(access.connectionId, 'forbidden-message');
-          throw new CollabNotAuthorizedError();
-        }
-        if (verdict === 'neutralized') payload.connection.send(keepAliveFrame(payload.connection.messageAddress));
-      },
-      async beforeSync(payload) {
-        await beforeSync(payload as unknown as Parameters<typeof beforeSync>[0]);
-      },
-      async connected(payload) {
-        rechecker.bindConnection(payload.connection, payload.context);
-        await connected(payload);
-      },
-      async onLoadDocument(payload) {
-        await onLoadDocument(payload);
-      },
-      async onChange(payload) {
-        await onChange(payload);
-      },
-      async onStoreDocument(payload) {
-        await onStoreDocument(payload);
-      },
-      async onStateless(payload) {
-        await onStateless(payload);
-      },
-      async onDisconnect(payload) {
-        await onDisconnect(payload);
-      },
+  const storeLeftovers = (document: Document): Promise<void> | null => {
+    const epoch = docEpochRevisions.documentEpoch(document);
+    if (epoch === undefined || !compactor.hasUnstoredChanges(document)) return null;
+    return compactor.compactDocument(document.name, document, epoch).then(
+      () => undefined,
+      (err: unknown) =>
+        console.warn(`[crowi:collab] the last checkpoint of page ${document.name} failed (${err instanceof Error ? err.name : 'unknown error'})`),
+    );
+  };
+
+  const configuration: ConstructorParameters<typeof AuthorizedHocuspocus>[0] = {
+    name: 'crowi-collab',
+    debounce: debounce ?? 2000,
+    maxDebounce: maxDebounce ?? 10000,
+    // Every idle Y.Doc is released as soon as its last client disconnects.
+    unloadImmediately: true,
+    extensions: (opts.extensions ?? []).map(containRejections),
+    async onAuthenticate(payload) {
+      return onAuthenticate(payload);
     },
-    { authorization, rechecker, docEpochs: docEpochRevisions },
+    async onTokenSync(payload) {
+      await onTokenSync(payload as unknown as { token: string; context: CollabContext });
+    },
+    async beforeHandleMessage(payload) {
+      // The first message of a connection binds it: Hocuspocus replays the queued initial messages before
+      // `connected` fires, so binding cannot wait for that hook.
+      const access = rechecker.bindConnection(payload.connection, payload.context);
+      if (!access.current().open) throw new CollabNotAuthorizedError();
+      const verdict = guardInboundFrame(payload.update, payload.connection.readOnly);
+      if (verdict === 'refuse') {
+        // A throw only detaches the document; the socket has to be closed here.
+        rechecker.closeAccess(access.connectionId, 'forbidden-message');
+        throw new CollabNotAuthorizedError();
+      }
+      if (verdict === 'neutralized') payload.connection.send(keepAliveFrame(payload.connection.messageAddress));
+    },
+    async beforeSync(payload) {
+      await beforeSync(payload as unknown as Parameters<typeof beforeSync>[0]);
+    },
+    async connected(payload) {
+      rechecker.bindConnection(payload.connection, payload.context);
+      await connected(payload);
+    },
+    async onLoadDocument(payload) {
+      await onLoadDocument(payload);
+    },
+    async onChange(payload) {
+      if (payload.transactionOrigin === CHECKPOINT_ORIGIN) return;
+      compactor.noteChange(payload.document);
+      await onChange(payload);
+    },
+    async onStoreDocument(payload) {
+      await onStoreDocument(payload);
+    },
+    async afterStoreDocument({ document }) {
+      hocuspocus.releaseDetached(document);
+    },
+    async beforeUnloadDocument({ document }) {
+      // The relay's own part of this hook, which runs first, waits a second for the other replicas' last edits.
+      await hocuspocus.storeLeftovers(document);
+    },
+    async onStateless(payload) {
+      await onStateless(payload);
+    },
+    async onDisconnect(payload) {
+      try {
+        await onDisconnect(payload);
+      } finally {
+        hocuspocus.releaseDetached(payload.document);
+      }
+    },
+  };
+
+  const hocuspocus: AuthorizedHocuspocus = new AuthorizedHocuspocus(
+    { ...configuration, ...containedHooks(configuration) },
+    { authorization, rechecker, docEpochs: docEpochRevisions, storeLeftovers },
   );
 
   const invalidator = createPageInvalidator({
     instance: hocuspocus,
-    docBaseRevisions,
-    invalidatedPages,
     graceMs: opts.invalidateGraceMs,
     schedule: opts.invalidateSchedule,
   });
@@ -219,9 +241,7 @@ export function createCollabServer(opts: CreateCollabServerOptions): CollabEngin
     persistence,
     authorization,
     saveFlow,
-    docBaseRevisions,
     docEpochRevisions,
-    invalidatedPages,
   });
 
   const liveReadNotifier = createLiveReadNotifier({

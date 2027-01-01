@@ -80,6 +80,7 @@ import {
   listAttachmentsRoute,
   PAGE_OPERATION_REQUIREMENTS,
   removeAttachmentRoute,
+  canonicalUploadMime,
   UPLOAD_ALLOWED_MIME,
   type UploadAttachmentErrorCode,
   type UserPublic,
@@ -248,7 +249,8 @@ export const UPLOAD_EXT_TO_MIME: Record<string, string> = {
 
 /**
  * Resolve the effective upload MIME for `file`: the client's declared
- * `file.type` when it is anything other than `DEFAULT_UPLOAD_MIME`, otherwise
+ * `file.type` (under its canonical name, see `UPLOAD_MIME_ALIASES`) when it
+ * is anything other than `DEFAULT_UPLOAD_MIME`, otherwise
  * a best-effort guess from `file.name`'s last extension. An unknown/absent
  * extension — or a filename ending in a bare dot — still resolves to
  * `DEFAULT_UPLOAD_MIME`, exactly as before this helper existed: this only
@@ -268,7 +270,7 @@ export const resolveEffectiveUploadMime = (file: File): string => resolveEffecti
  */
 export const resolveEffectiveUploadMimeFor = (name: string, declaredType: string): string => {
   const declared = declaredType || DEFAULT_UPLOAD_MIME;
-  if (declared !== DEFAULT_UPLOAD_MIME) return declared;
+  if (declared !== DEFAULT_UPLOAD_MIME) return canonicalUploadMime(declared);
 
   const dot = name.lastIndexOf('.');
   if (dot < 1 || dot === name.length - 1) return DEFAULT_UPLOAD_MIME;

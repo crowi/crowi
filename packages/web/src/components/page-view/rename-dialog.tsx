@@ -1,6 +1,13 @@
 'use client';
 
-import type { MovePagePreviewRequest, MovePreview, MoveStrategy, PageAccessOperationProgress, PageWithRevision } from '@crowi/api-contract';
+import {
+  MOVE_TOO_MANY_PAGES_MESSAGE,
+  type MovePagePreviewRequest,
+  type MovePreview,
+  type MoveStrategy,
+  type PageAccessOperationProgress,
+  type PageWithRevision,
+} from '@crowi/api-contract';
 import * as m from '@paraglide/messages.js';
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, ArrowRight, ExternalLink, Loader2 } from 'lucide-react';
@@ -65,9 +72,13 @@ export const RESEND_DELAY_MS = 3000;
 /** Resends without an answer after which the progress alone is taken as the end. */
 const RESEND_LIMIT = 3;
 
-function treeConflictDescription({ partial, conflicts }: Extract<Feedback, { kind: 'tree_conflict' }>): string {
+function treeConflictDescription({ message, partial, conflicts }: Extract<Feedback, { kind: 'tree_conflict' }>): string {
   if (partial) return m['page.rename.conflict_tree_partial']();
   if (conflicts.some((conflict) => conflict.reasons.includes('DESTINATION_SCOPE_DIFFERS'))) return m['page.rename.conflict_tree_scope_differs']();
+  if (conflicts.some((conflict) => conflict.reasons.includes('PAGE_NOT_GRANTED'))) return m['page.rename.conflict_tree_not_granted']();
+  if (message === MOVE_TOO_MANY_PAGES_MESSAGE) return m['page.rename.conflict_tree_limit']();
+  // Nothing says what went wrong, or how far the move got.
+  if (conflicts.length === 0) return m['page.rename.conflict_tree_partial']();
   return m['page.rename.conflict_tree_description']();
 }
 

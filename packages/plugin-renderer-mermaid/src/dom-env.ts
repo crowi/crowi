@@ -76,12 +76,16 @@ interface Box {
 function installGetBBoxPolyfill(window: JSDOM['window']): void {
   const svgProto = window.SVGElement.prototype as unknown as {
     getBBox: (this: Element) => Box;
+    getBoundingClientRect: (this: Element) => Box;
     getComputedTextLength?: (this: Element) => number;
   };
 
   svgProto.getBBox = function getBBox(this: Element): Box {
     return computeBBox(this, 0);
   };
+  // jsdom answers 0 for everything. Mermaid reads only sizes from this one (pie and journey legends, titles), so the
+  // missing offset of the parent elements does not matter.
+  svgProto.getBoundingClientRect = svgProto.getBBox;
   svgProto.getComputedTextLength ??= function getComputedTextLength(this: Element): number {
     return textWidth(this.textContent ?? '', fontSizePx(this));
   };

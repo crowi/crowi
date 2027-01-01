@@ -28,6 +28,7 @@
 // so this works in both modes — same convention Phase 0's
 // `__fixtures__/spike-worker.ts` uses for the same reason.
 import { installMermaidDomEnv } from './dom-env.ts';
+import { finishSvg } from './finish-svg.ts';
 import { MERMAID_INIT_CONFIG } from './mermaid-config.ts';
 import { installDenyByDefaultNetworkBoundary } from './network-boundary.ts';
 import type { RenderRequestMessage, RenderResponseMessage } from './worker-protocol.ts';
@@ -60,7 +61,7 @@ async function main(): Promise<void> {
     let response: RenderResponseMessage;
     try {
       const { svg } = await mermaid.render(`crowi-mermaid-${msg.id}`, msg.source);
-      response = { type: 'render-result', id: msg.id, ok: true, svg };
+      response = { type: 'render-result', id: msg.id, ok: true, svg: finishSvg(svg) };
     } catch (err) {
       response = { type: 'render-result', id: msg.id, ok: false, error: err instanceof Error ? err.message : String(err) };
     }

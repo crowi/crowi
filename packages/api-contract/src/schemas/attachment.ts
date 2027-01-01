@@ -277,6 +277,26 @@ export const UPLOAD_ALLOWED_MIME = [
 ] as const;
 
 /**
+ * Other names a browser or an OS gives a type of {@link UPLOAD_ALLOWED_MIME}: Firefox and Safari declare a WAV as
+ * `audio/x-wav`, Windows a zip as `application/x-zip-compressed`. An upload is checked and stored under the listed name.
+ */
+export const UPLOAD_MIME_ALIASES: ReadonlyMap<string, (typeof UPLOAD_ALLOWED_MIME)[number]> = new Map([
+  ['audio/x-wav', 'audio/wav'],
+  ['audio/wave', 'audio/wav'],
+  ['audio/vnd.wave', 'audio/wav'],
+  ['audio/mp3', 'audio/mpeg'],
+  ['application/x-zip-compressed', 'application/zip'],
+  ['application/x-gzip', 'application/gzip'],
+  ['text/xml', 'application/xml'],
+  ['text/x-markdown', 'text/markdown'],
+  ['image/vnd.microsoft.icon', 'image/x-icon'],
+  ['image/x-ms-bmp', 'image/bmp'],
+]);
+
+/** The name an upload declared as `mimeType` is checked and stored under. */
+export const canonicalUploadMime = (mimeType: string): string => UPLOAD_MIME_ALIASES.get(mimeType) ?? mimeType;
+
+/**
  * Response for `GET /attachments/upload-policy`.
  *
  * Publishes the server's actual upload policy so a client (CLI / curl / MCP)

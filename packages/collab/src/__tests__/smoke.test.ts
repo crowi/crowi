@@ -6,14 +6,12 @@ import type { SerializedAccessVectorV1, WsCredentialRef } from '@crowi/api-contr
 import { Types } from 'mongoose';
 import * as Y from 'yjs';
 import { createCompactor } from '../compaction';
-import { createDocBaseRevisionStore } from '../doc-base-revision';
 import { createDocEpochStore } from '../doc-epoch';
 import { createOnAuthenticate } from '../hooks/on-authenticate';
 import { createContributorsTracker } from '../contributors';
 import { createOnChange } from '../hooks/on-change';
 import { createOnLoadDocument } from '../hooks/on-load-document';
 import { createOnStoreDocument } from '../hooks/on-store-document';
-import { createInvalidatedPagesStore } from '../invalidation';
 import type { CollabWsTokenUtil } from '../types';
 import { CONTENT_FIELD } from '../yjs-doc';
 import { createTestAuthorization, createTestPersistence, createTestRechecker, makeBroadcastDoc, makeFixtures, testVector, testCredential } from './fixtures';
@@ -64,9 +62,7 @@ describe('@crowi/collab hook smoke', () => {
     const onAuthenticate = createOnAuthenticate({ wsTokenUtil: util, authorization, rechecker });
     const onLoad = createOnLoadDocument({
       persistence,
-      docBaseRevisions: createDocBaseRevisionStore(),
       docEpochRevisions: docEpochs,
-      invalidatedPages: createInvalidatedPagesStore(),
     });
     const onChange = createOnChange({ persistence, compactor, docEpochs, contributorsTracker: createContributorsTracker() });
     const onStore = createOnStoreDocument({ persistence, compactor, docEpochs });

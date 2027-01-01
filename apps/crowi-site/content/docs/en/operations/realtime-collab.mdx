@@ -42,7 +42,7 @@ services:
 ## Several replicas
 
 <Callout type="warn">
-  **Running several replicas carries a known, rare risk of losing edits.** A replica that loaded an older state can write it back over a newer state written by another replica. Crowi mitigates this by checking the revision it advances from and by refusing to overwrite content with an empty document, but it cannot rule it out. **Unless you need to spread collaborative load, run a single replica.**
+  **Run a single replica unless you need to spread the load of concurrent editing.** While Redis is down, edits do not reach the screens of people connected to another replica; they are merged once Redis is back. Saving keeps working in the meantime, and what was saved on another replica is kept.
 </Callout>
 
 Four extra requirements apply.
@@ -70,10 +70,11 @@ services:
 ## Failure modes
 
 - **Redis goes down after boot.** Clients keep reconnecting. Editing still flows between people on the same replica, but not across replicas, and the editor cap fails open. Saving still works, but edits made during the outage may not be recorded among a revision's contributors. Fan-out resumes by itself once Redis is back.
+- **Redis is up, but edits from people on another replica do not appear.** When something in the network drops a connection silently, the api still takes it for open and does not reconnect. Saving works, and what was saved on another replica is kept. **Restart the api.**
 - **Redis is unreachable at boot.** The api retries for a few seconds and then starts in a degraded, Redis-less mode. In that case cross-replica fan-out does **not** resume when Redis recovers — **restart the api**.
 - **Clients are disconnected right after connecting** and the editor stays on "could not connect". `SECRET_TOKEN` usually differs between replicas, so a token minted on one fails verification on another — check the `SECRET_TOKEN` row in [Environment variables](../reference/env) and replace the replicas with the same value everywhere (drain-first, so old and new replicas are never live with different values at once).
 - **The proxy strips `Upgrade`.** Connections to `/collab` fail with 400 or 426 — check the proxy configuration in [Deployment topologies](./deployment).
-- **A page being edited collaboratively is updated through another route** (the API, an AI tool, the CLI). If the api process that handles the update holds the document being edited, nobody is reloaded: only the change that was sent is applied to the document, unsaved input stays, and the whole text at that moment becomes one revision. If the change overlaps unsaved edits, the write fails instead. When that process does not hold the document, or for an HTML page, an empty body, or a change too large to merge into a document with no unsaved edits, clients editing the page are prompted to reload and continue from the saved content (unsaved local edits can be recovered from a local buffer). Either way, only clients connected to the api process that handled the update are sure to see it. **With several replicas, an editor on another replica can keep editing stale content until someone reloads by hand.**
+- **A page being edited collaboratively is updated through another route** (the API, an AI tool, the CLI). If the api process that handles the update holds the document being edited, nobody is reloaded: only the change that was sent is applied to the document, unsaved input stays, and the whole text at that moment becomes one revision. Editors on other replicas see it too while Redis is reachable. If the change overlaps unsaved edits, the write fails instead. When that process does not hold the document, or for an HTML page, an empty body, or a change too large to merge into a document with no unsaved edits, clients editing the page are prompted to reload and continue from the saved content; unsaved local edits can be recovered from a local buffer. With several replicas, if nobody had the page open on the replica that handled the update, editors connected to another replica do not get the prompt right away. Their connection is closed the next time they type, or at the next recheck (up to about 20 seconds later), and the same prompt appears then. The old content and the new body are never mixed.
 - **A page being edited collaboratively is renamed, deleted or restored.** Saves from a session that started before the change are always rejected, whichever replica performed it — write safety holds across replicas. Editors on the replica that performed it are prompted to reload at once. Editors on other replicas have their connection closed at the next re-check (within about 20 seconds), after which their edits are no longer accepted. Input typed just before the close can be recovered as "text before the connection changed" (see below).
 - **The api process dies.** Every client retries. Where a health check fails traffic over to another replica, clients reconnect automatically and the content is restored from MongoDB.
 
@@ -128,7 +129,7 @@ Tokens issued by the old version are refused by the new api. Open editors fetch 
 
 - The synced state the editor shows means the server received and applied the edit, not that it is written to the database. If the server dies right after, the last few seconds of edits can be lost. Saving with the Save button writes to the database before it reports success.
 - Edits travel between replicas as a relay through Redis, not as delivery of deltas already written to the database. A replica may receive an edit before the replica that accepted it has written it.
-- Body updates through another route (the API, an AI tool, the CLI) do not reach editors outside the replica that handled them right away, as described under Failure modes above.
+- When a body update through another route (the API, an AI tool, the CLI) is handled by a replica where nobody has the page open, editors on other replicas are not told right away, as described under Failure modes above.
 
 ## Recovering text from before the connection changed
 

@@ -304,6 +304,27 @@ describe('collab persistence adapter', () => {
         expect(await port.commitPointer(second, secondCandidate)).toEqual({ kind: 'not-applied', reason: 'base-moved' });
       });
 
+      it('arm off: a losing candidate leaves no Revision behind, whatever it lost to', async () => {
+        const moved = await seedPage();
+        const port = adapter();
+        const loser = await begin(port, moved.hex, 'loser', moved.revisionId);
+        const winner = await begin(port, moved.hex, 'winner', moved.revisionId);
+        await checkpoint(port, loser, 'loser');
+        await checkpoint(port, winner, 'winner');
+        expect((await port.commitPointer(winner, await prepared(port, winner))).kind).toBe('accepted');
+        expect(await port.commitPointer(loser, await prepared(port, loser))).toEqual({ kind: 'not-applied', reason: 'base-moved' });
+        expect(await revisions().countDocuments({ page: moved.pageId, body: 'loser' })).toBe(0);
+        expect(await revisions().countDocuments({ page: moved.pageId, body: 'winner' })).toBe(1);
+
+        const vector = await seedPage();
+        const attempt = await begin(port, vector.hex, 'x', vector.revisionId);
+        await checkpoint(port, attempt, 'x');
+        const candidate = await prepared(port, attempt);
+        await pages().updateOne({ _id: vector.pageId }, { $set: { grantedUsers: [newId()] } });
+        expect(await port.commitPointer(attempt, candidate)).toEqual({ kind: 'not-applied', reason: 'vector-changed' });
+        expect(await revisions().countDocuments({ page: vector.pageId, body: 'x' })).toBe(0);
+      });
+
       it('arm on: a losing candidate stays staged and is visible to no reader', async () => {
         await enableArmsForTest('revision-staging');
         const { hex, pageId, revisionId } = await seedPage();
