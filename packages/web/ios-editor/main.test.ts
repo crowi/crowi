@@ -5,6 +5,8 @@ import { tags } from '@lezer/highlight';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Awareness } from 'y-protocols/awareness';
 import * as Y from 'yjs';
+// Loaded here so that a slow machine spends no test's time limit on it; `vi.resetModules` keeps the transformed files.
+import '../src/components/editor/build-extensions';
 import type { SessionCallbacks } from './session';
 
 // jsdom has no layout, which CodeMirror measures after a change.
