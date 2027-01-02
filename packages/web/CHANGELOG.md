@@ -1,5 +1,13 @@
 # @crowi/web
 
+## 2.0.16
+
+### Patch Changes
+
+- 079e5f8: Losing access to a page while editing it no longer hides what you typed: the dialog now offers the unsaved text to copy or download, also when access was lost while you were offline. The dialog and the read-only banner say what happened in plain words instead of an internal reason code.
+- 079e5f8: Notifications on the edit screen appear above the bottom bar, so they no longer cover the Save and settings buttons.
+- @crowi/api-contract@2.0.16
+
 ## 2.0.15
 
 ### Patch Changes

@@ -1,5 +1,9 @@
 # @crowi/plugin-api
 
+## 2.0.16
+
+No changes in this release.
+
 ## 2.0.15
 
 ### Patch Changes
