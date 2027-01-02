@@ -1,6 +1,6 @@
 'use client';
 
-import { createElement, useState } from 'react';
+import { createElement } from 'react';
 import { Download, Loader2, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -9,7 +9,8 @@ import { formatAbsoluteDateTime } from '@/lib/date-utils';
 import { getFileTypeIcon } from '@/lib/file-type-icon';
 import { displayUserName, isDeletedDisplayUser } from '@/lib/page-display-user';
 import { formatBytes, isImageFormat } from './attachment-list';
-import type { Attachment } from '@crowi/api-contract';
+import { AttachmentMediaPlayer } from './attachment-media-player';
+import { type Attachment, attachmentMediaKind } from '@crowi/api-contract';
 import * as m from '@paraglide/messages.js';
 
 interface AttachmentDetailModalProps {
@@ -45,35 +46,6 @@ function FileTypeIconView({ mime, fileName, className }: { mime: string; fileNam
   return createElement(getFileTypeIcon(mime, fileName), { className, 'aria-hidden': 'true' });
 }
 
-/** The formats the detail view plays with native controls; mirrors the types delivered inline by the attachment route. */
-const MEDIA_ELEMENT_BY_FORMAT: Record<string, 'video' | 'audio'> = {
-  'video/mp4': 'video',
-  'video/webm': 'video',
-  'audio/mpeg': 'audio',
-  'audio/wav': 'audio',
-};
-
-function mediaElementFor(fileFormat: string): 'video' | 'audio' | null {
-  return MEDIA_ELEMENT_BY_FORMAT[fileFormat.split(';')[0].trim().toLowerCase()] ?? null;
-}
-
-/** Native video / audio player for an attachment; falls back to the file-type icon when the browser cannot play it. Keyed by the caller so a different attachment starts fresh. */
-function AttachmentMediaPreview({ kind, src, name, fileFormat }: { kind: 'video' | 'audio'; src: string; name: string; fileFormat: string }) {
-  const [failed, setFailed] = useState(false);
-  if (failed) {
-    return (
-      <div className="flex flex-col items-center gap-3 py-12 text-muted-foreground">
-        <FileTypeIconView mime={fileFormat} fileName={name} className="h-20 w-20" />
-        <p className="text-sm">{m['page.attachment_detail_preview_unavailable']()}</p>
-      </div>
-    );
-  }
-  if (kind === 'video') {
-    return <video src={src} controls preload="metadata" playsInline aria-label={name} onError={() => setFailed(true)} className="max-h-full max-w-full" />;
-  }
-  return <audio src={src} controls preload="metadata" aria-label={name} onError={() => setFailed(true)} className="w-full max-w-xl" />;
-}
-
 /**
  * Near-full-screen attachment detail modal opened from `AttachmentList`.
  *
@@ -101,8 +73,14 @@ export function AttachmentDetailModal({ attachment, open, onOpenChange, canDelet
   const name = attachment.originalName || attachment.fileName;
   const isImage = isImageFormat(attachment.fileFormat);
   const isPdf = attachment.fileFormat === 'application/pdf';
-  const mediaKind = mediaElementFor(attachment.fileFormat);
+  const mediaKind = attachmentMediaKind(attachment.fileFormat);
   const creator = attachment.creator;
+  const unavailablePreview = (
+    <div className="flex flex-col items-center gap-3 py-12 text-muted-foreground">
+      <FileTypeIconView mime={attachment.fileFormat} fileName={name} className="h-20 w-20" />
+      <p className="text-sm">{m['page.attachment_detail_preview_unavailable']()}</p>
+    </div>
+  );
 
   const handleDelete = async () => {
     if (!confirm(m['page.attachments_remove_confirm']())) return;
@@ -131,18 +109,16 @@ export function AttachmentDetailModal({ attachment, open, onOpenChange, canDelet
               </a>
             </iframe>
           ) : mediaKind ? (
-            <AttachmentMediaPreview
+            <AttachmentMediaPlayer
               key={`${attachment._id}:${attachment.originalUrl}`}
               kind={mediaKind}
               src={attachment.originalUrl}
               name={name}
-              fileFormat={attachment.fileFormat}
+              className={mediaKind === 'video' ? 'max-h-full max-w-full' : 'w-full max-w-xl'}
+              fallback={unavailablePreview}
             />
           ) : (
-            <div className="flex flex-col items-center gap-3 py-12 text-muted-foreground">
-              <FileTypeIconView mime={attachment.fileFormat} fileName={name} className="h-20 w-20" />
-              <p className="text-sm">{m['page.attachment_detail_preview_unavailable']()}</p>
-            </div>
+            unavailablePreview
           )}
         </div>
 

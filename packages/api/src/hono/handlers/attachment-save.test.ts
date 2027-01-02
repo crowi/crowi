@@ -97,6 +97,19 @@ describe('buildAttachmentMarkdown', () => {
   });
 
   it.each([
+    ['audio/mpeg', 'audio'],
+    ['audio/wav', 'audio'],
+    ['video/mp4', 'video'],
+    ['video/webm', 'video'],
+  ])('embeds %s as @[%s]', (fileFormat, kind) => {
+    expect(buildAttachmentMarkdown({ originalName: 'clip', url, fileFormat })).toBe(`@[${kind}](${url})`);
+  });
+
+  it.each(['video/quicktime', 'audio/ogg'])('keeps %s as a link', (fileFormat) => {
+    expect(buildAttachmentMarkdown({ originalName: 'clip', url, fileFormat })).toBe(`[clip](${url})`);
+  });
+
+  it.each([
     ['\\', 'a\\b.txt', 'a\\\\b.txt'],
     ['[', 'a[b.txt', 'a\\[b.txt'],
     [']', 'a]b.txt', 'a\\]b.txt'],

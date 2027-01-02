@@ -4,7 +4,7 @@ import { useRef } from 'react';
 import { Loader2, Paperclip } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useAddAttachment } from '@/lib/use-attachments';
-import type { Attachment } from '@crowi/api-contract';
+import { type Attachment, attachmentMediaKind, buildAttachmentMediaMarkdown } from '@crowi/api-contract';
 import * as m from '@paraglide/messages.js';
 
 interface AttachmentInsertButtonProps {
@@ -19,8 +19,6 @@ interface AttachmentInsertButtonProps {
   /** Called when an upload fails so the parent can surface the message. */
   onError: (message: string) => void;
 }
-
-const MAX_FILE_BYTES = 5 * 1024 * 1024;
 
 /**
  * Minimal file-attach affordance for the page editor: a button that
@@ -43,11 +41,6 @@ export function AttachmentInsertButton({ pageId, onInsert, onError }: Attachment
     // Reset the input so picking the same file twice still fires onChange.
     event.target.value = '';
     if (!file || !pageId) return;
-
-    if (file.size > MAX_FILE_BYTES) {
-      onError(m['edit.attach_too_large']({ limit: '5 MB' }));
-      return;
-    }
 
     try {
       const attachment: Attachment = await upload.mutateAsync(file);
@@ -78,10 +71,13 @@ export function AttachmentInsertButton({ pageId, onInsert, onError }: Attachment
 }
 
 /**
- * Markdown snippet inserted at the cursor. Images get the `![]()`
- * form so they render inline; other types get a plain `[](url)` link.
+ * Markdown snippet inserted at the cursor. Images get the `![]()` form so they
+ * render inline, playable audio and video the `@[audio]` / `@[video]` embed,
+ * other types a plain `[](url)` link.
  */
 function buildSnippet(attachment: Attachment): string {
+  const mediaKind = attachmentMediaKind(attachment.fileFormat);
+  if (mediaKind) return buildAttachmentMediaMarkdown(mediaKind, attachment.url);
   const isImage = typeof attachment.fileFormat === 'string' && attachment.fileFormat.startsWith('image/');
   const label = attachment.originalName || 'file';
   const url = attachment.url;

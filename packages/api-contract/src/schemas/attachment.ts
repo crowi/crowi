@@ -426,7 +426,7 @@ export const PutAttachmentUploadResponseSchema = z.object({
     createdAt: z.string(),
   }),
   url: z.string(),
-  /** Ready to paste into the page body (image embed for `image/*`, link otherwise). */
+  /** Ready to paste into the page body (image embed for `image/*`, `@[audio]` / `@[video]` embed for playable media, link otherwise). */
   markdown: z.string(),
 });
 export type PutAttachmentUploadResponse = z.infer<typeof PutAttachmentUploadResponseSchema>;

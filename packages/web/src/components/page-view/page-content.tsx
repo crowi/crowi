@@ -16,9 +16,11 @@ import {
   stripImageDisplayTransportProps,
 } from '@/components/editor/image-display';
 import { authorFigureClassTokens, classNameTokens, LI_CLASSNAME, mergeListClassName, OL_CLASSNAME, UL_CLASSNAME } from '@/components/editor/list-classnames';
+import { ATTACHMENT_MEDIA_ELEMENT } from '@/components/editor/attachment-media-tag';
 import { EMBEDDED_ARTIFACT_PARAGRAPH } from '@/components/editor/embedded-artifact-paragraph';
 import { type RenderMdastResult, renderMdastToReactResult } from '@/components/editor/render-mdast';
 import { Button } from '@/components/ui/button';
+import { AttachmentMediaEmbed } from '@/components/page-view/attachment-media-embed';
 import { findPageContentElementById, PageContentBoundary } from '@/components/page-view/page-content-boundary';
 import { EmbeddedArtifactProvider, useEmbeddedArtifactParagraph } from '@/components/page-view/embedded-artifact-frame';
 import { extractAttachmentId, InlineAttachmentLink, InlineAttachmentProvider } from '@/components/page-view/inline-attachment-link';
@@ -272,6 +274,11 @@ function Paragraph({ children, className, ...props }: ChildrenProps) {
 function ArtifactParagraph({ attachmentId, children, ...props }: ChildrenProps & { attachmentId: string }) {
   const embedded = useEmbeddedArtifactParagraph(attachmentId, children);
   return embedded ?? <Paragraph {...props}>{children}</Paragraph>;
+}
+
+function AttachmentMedia(props: React.ComponentProps<typeof AttachmentMediaEmbed>) {
+  // Keyed because the body's own keys are positional: a body naming a different attachment must not keep this one's state.
+  return <AttachmentMediaEmbed key={props.attachmentId} {...props} />;
 }
 
 const components = {
@@ -608,6 +615,7 @@ const components = {
   hr: ({ className, ...props }: { className?: unknown }) => <hr className={mergeListClassName('my-10 border-foreground/10', className)} {...props} />,
   p: Paragraph,
   [EMBEDDED_ARTIFACT_PARAGRAPH]: ArtifactParagraph,
+  [ATTACHMENT_MEDIA_ELEMENT]: AttachmentMedia,
   strong: ({ children, className, ...props }: ChildrenProps) => (
     <strong className={mergeListClassName('font-semibold text-foreground', className)} {...props}>
       {children}
