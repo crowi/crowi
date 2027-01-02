@@ -77,11 +77,6 @@ class Run {
   private readonly savesAccepted: number[] = [];
   /** What the tool sent last, and the Revision it was told its write made. */
   private sentByTool: { revisionId: string; body: string } | null = null;
-  /**
-   * What was sent from outside the editor and refused because a save got in first. The Revision made for it stays in the
-   * history: `Page.updatePage` does not take it back, as a save from the editor does.
-   */
-  private readonly refusedBodies = new Set<string>();
   private readonly personTurn: Array<Promise<void>> = Array.from({ length: PEOPLE }, () => Promise.resolve());
 
   constructor(
@@ -370,7 +365,6 @@ class Run {
       const after = await this.storedPage();
       if (response.status !== 200) {
         this.note(`  ${method} ${path}: ${response.status} ${response.body.slice(0, 200)}`);
-        if (makes !== undefined && response.body.includes(OVERTAKEN)) this.refusedBodies.add(makes);
         // Another write got in first: the caller is told, and nothing may have changed. On its own it has to work.
         if (after.epoch !== before.epoch || this.schedule.mode === 'serial') {
           this.report(new Violation('write-failed', `${method} ${path} answered ${response.status} ${response.body.slice(0, 300)}`));
@@ -442,7 +436,6 @@ class Run {
 
     if (response.status !== 200) {
       const overtaken = response.body.includes(OVERTAKEN);
-      if (overtaken) this.refusedBodies.add(makes);
       const conflict = response.body.includes('PAGE_LIVE_EDIT_CONFLICT');
       if (response === first && (conflict || overtaken)) {
         old.refused(
@@ -984,11 +977,10 @@ class Run {
     const interrupted = this.schedule.steps.some((step) => step.op === 'kill' || step.op === 'term' || step.op === 'fail');
     const known = new Set([...this.generations.values()].flatMap((one) => [...one.revisions]));
     const stray = interrupted || this.unheard ? [] : await this.context.store.strayRevisions(this.pageId, known);
-    const left = await Promise.all(stray.map((id) => this.context.store.revision(id)));
-    const unexplained = left.filter((one) => one && !this.refusedBodies.has(one.sent ?? one.body)).map((one) => quote(one?.body ?? ''));
-    if (unexplained.length > 0) {
-      const found = unexplained.join(' | ');
-      this.report(new Violation('extra-history', `${unexplained.length} Revisions that no save was answered with are in the history: ${found}`));
+    if (stray.length > 0) {
+      const bodies = await Promise.all(stray.map(async (id) => quote((await this.context.store.revision(id))?.body ?? '')));
+      const found = bodies.join(' | ');
+      this.report(new Violation('extra-history', `${stray.length} Revisions that no save was answered with are in the history: ${found}`));
     }
     const stale = (await this.context.store.journalRows(this.pageId)).filter((row) => row.epoch !== this.epoch);
     if (stale.length > 0)
