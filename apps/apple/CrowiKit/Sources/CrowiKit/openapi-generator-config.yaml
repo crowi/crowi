@@ -1,0 +1,12 @@
+generate:
+  - types
+  - client
+accessModifier: public
+# Only the paths the code refers to (`GeneratedClientSmoke`). Everything
+# else is requested and decoded by hand, and the whole contract generates
+# 340,000 lines that take half an hour and 32 GB to optimize in Release.
+filter:
+  paths:
+    - /app/info
+    - /pages
+    - /oauth/token

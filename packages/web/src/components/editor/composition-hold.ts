@@ -8,7 +8,7 @@ const RELEASE_DELAY_MS = 80;
 const IDLE_COMPOSITION_MS = 15_000;
 
 /** Commits the marked text. Blurring and refocusing the same element leaves the input method composing. */
-function commitComposition(content: HTMLElement): void {
+export function commitComposition(content: HTMLElement): void {
   const sink = content.ownerDocument.createElement('input');
   sink.tabIndex = -1;
   sink.setAttribute('aria-hidden', 'true');

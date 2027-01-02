@@ -60,3 +60,14 @@ export function postLoginDestination(rawContinue: string | null, username: strin
   if (pathname === '/login' || pathname.startsWith('/login/')) return defaultLandingPath(username);
   return destination;
 }
+
+/**
+ * Whether the iOS app opened this sign-in: it starts at the OAuth authorize
+ * page, which a signed-out visitor leaves for `/login` with itself as the
+ * `continue`.
+ */
+export function isIosAppSignIn(rawContinue: string | string[] | undefined): boolean {
+  if (typeof rawContinue !== 'string') return false;
+  const [pathname, query] = rawContinue.split('?', 2);
+  return pathname === '/oauth/authorize' && new URLSearchParams(query).get('client_id') === 'crowi-ios';
+}

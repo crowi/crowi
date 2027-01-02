@@ -7,7 +7,7 @@ import { tags as t } from '@lezer/highlight';
  * Dark editor theme for the Crowi `MarkdownEditor` (dark-mode feature,
  * Phase 2).
  *
- * The editor's baseline (`build-extensions.ts`) wires
+ * The editor's baseline (`base-extensions.ts`) wires
  * `syntaxHighlighting(defaultHighlightStyle)`, which targets light
  * backgrounds. CodeMirror has no built-in dark theme and we don't carry
  * `@codemirror/theme-one-dark` as a dependency, so we define a minimal

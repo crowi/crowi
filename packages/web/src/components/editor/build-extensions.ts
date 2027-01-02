@@ -1,13 +1,11 @@
-import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
-import { markdown } from '@codemirror/lang-markdown';
-import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language';
+import { history } from '@codemirror/commands';
 import { EditorState, type Extension } from '@codemirror/state';
-import { EditorView, keymap } from '@codemirror/view';
+import { EditorView } from '@codemirror/view';
 import { autocompleteExtension } from './autocomplete-extension';
+import { editingKeymap, markdownBaseExtensions } from './base-extensions';
 import { dropHandler } from './drop-handler';
 import { imageAffordanceExtension } from './image-affordance-extension';
 import { linkCardAffordanceExtension } from './link-card-affordance-extension';
-import { listKeymap } from './list-keymap';
 import { pasteHandler } from './paste-handler';
 import { rawSpaceLinkExtension } from './raw-space-link-extension';
 
@@ -85,21 +83,11 @@ export interface BuildExtensionsProps {
  *     view itself, just verify the produced array.
  *
  * Order rationale:
- *  - `markdown({ addKeymap: false })` first so syntax-highlighting +
- *    langauge-aware indent decisions see the language definition.
- *    `addKeymap: false` opts out of the upstream `markdownKeymap`
- *    (Backspace's markup-aware delete + a `Prec.high` Enter that would
- *    otherwise shadow `listKeymap`'s Enter below) — see the inline
- *    comment at the `markdown(...)` call.
- *  - `syntaxHighlighting(defaultHighlightStyle)` second so the tag tree
- *    set up by `markdown()` is themed.
- *  - `history()` + `keymap.of([listKeymap, defaultKeymap, historyKeymap])`
- *    next so the editor has the cross-platform defaults Cmd/Ctrl-Z, etc.
- *    `listKeymap` (RFC-0005) is listed first so its Enter / Tab bindings
- *    win over `defaultKeymap`'s — `keymap` tries higher-precedence
- *    bindings first and falls through on a `false` return, so the Tab
- *    bindings only intercept Tab when the cursor is inside a markdown
- *    list (otherwise the editor's default focus-move Tab is preserved).
+ *  - `markdownBaseExtensions()` first (markdown language, syntax
+ *    highlighting, soft wrap) so language-aware decisions see the language
+ *    definition.
+ *  - `history()` + `editingKeymap(...)` next so the editor has the
+ *    cross-platform defaults Cmd/Ctrl-Z, etc.
  *  - `readonly` toggle as `EditorState.readOnly.of(true)` when on, so a
  *    no-op (empty array) when off — extensions can be `[]` and unified
  *    flattens them.
@@ -136,23 +124,7 @@ export interface BuildExtensionsProps {
 export function buildExtensions(props: BuildExtensionsProps): Extension[] {
   const { readonly = false, extraExtensions, onChange, disableHistory = false, autocomplete = true, paste, dnd, linkCardEnabled = true } = props;
   return [
-    // `addKeymap: false` opts out of the upstream `markdownKeymap`
-    // (Backspace → `deleteMarkupBackward`, `Prec.high` Enter →
-    // `insertNewlineContinueMarkup`) — Crowi owns its own Enter / Tab /
-    // Shift-Tab bindings below (`listKeymap`), and letting the upstream
-    // `Prec.high` Enter through was shadowing `continueListMarkup`'s
-    // tight continuation. Backspace now falls through to
-    // `defaultKeymap`'s `deleteCharBackward` (plain one-character
-    // delete, readonly-guarded) instead of the markup-aware upstream
-    // command, which no longer strips a list marker or a blockquote's
-    // `> ` when pressed right after it.
-    markdown({ addKeymap: false }),
-    syntaxHighlighting(defaultHighlightStyle),
-    // Soft-wrap long lines instead of scrolling horizontally. A wiki
-    // editor is prose-first, so a textarea-like wrap reads far better
-    // than an off-screen overflow — especially on mobile, where a
-    // horizontal scroll to reach the end of a paragraph is painful.
-    EditorView.lineWrapping,
+    ...markdownBaseExtensions(),
     autocomplete ? autocompleteExtension() : [],
     // RFC-0004 Phase 6 — paste handler (URL smart-link + image upload).
     // Placed before `extraExtensions` so a caller-supplied paste handler
@@ -181,11 +153,7 @@ export function buildExtensions(props: BuildExtensionsProps): Extension[] {
     // `defaultKeymap` is kept (it carries cursor / selection / line
     // editing bindings that are doc-shape agnostic and harmless).
     disableHistory ? [] : history(),
-    // RFC-0005: `listKeymap` first so its Enter (tight list continuation,
-    // fixing the loose-list blank-line bug) and Tab / Shift-Tab (list
-    // indent / dedent) bindings take precedence; each falls through to
-    // `defaultKeymap` when it returns `false` (cursor not in a list).
-    keymap.of([...listKeymap, ...defaultKeymap, ...(disableHistory ? [] : historyKeymap)]),
+    editingKeymap({ disableHistory }),
     readonly ? EditorState.readOnly.of(true) : [],
     onChange
       ? EditorView.updateListener.of((update) => {
