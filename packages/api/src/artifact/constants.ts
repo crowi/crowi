@@ -17,6 +17,13 @@ export const ARTIFACT_HARD_MAX_BYTES = 10 * 1024 * 1024;
 /** Floor on the operator-configurable `maxBytes`. */
 export const ARTIFACT_MIN_MAX_BYTES = 64 * 1024;
 
+/** Ceiling on one embedded artifact: a page can run several, and each is read into memory to be served. */
+export const EMBEDDED_ARTIFACT_MAX_BYTES = 256 * 1024;
+
+export function embeddedArtifactMaxBytes(configuredMaxBytes: number): number {
+  return Math.min(configuredMaxBytes, EMBEDDED_ARTIFACT_MAX_BYTES);
+}
+
 /**
  * Reserved `<meta name="…">` markers the normalizer places at the end of
  * `<head>`. The exact byte format they serialize to

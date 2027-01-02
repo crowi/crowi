@@ -107,8 +107,12 @@ profile: <alias>`, see [Errors & exit codes](#errors--exit-codes)).
 ## Commands
 
 Auth / lifecycle: `login`, `logout`, `whoami`, `profiles`. Read: `search`,
-`get` (alias `cat`), `diff`, `ls`, `recent`. Write: `create`, `edit`, `update`, `mv`, `rm`.
+`get` (alias `cat`), `toc`, `section`, `diff`, `ls`, `recent`, `guidelines`. Write: `create`, `edit`, `update`, `mv`, `rm`.
 Phase 2 (need extra scopes): `comment`, `attach`, `bookmark`, `watch`, `open`.
+
+### The wiki's page-organization guidelines (`guidelines`)
+
+`crowi guidelines [--json]` prints the page-organization policy the wiki's administrators set (where and under what names pages are created), as the Markdown text itself. `--json` emits `{ guidelines, source }`, where `source` is `default` while the administrators have not edited it and `custom` once they have. Requires `pages:read`. A server too old to have the endpoint answers `404`, which exits `4`.
 
 ### Comparing a page with a file (`diff`)
 
@@ -138,6 +142,18 @@ crowi recent --template '{{path}}\t{{updatedAt}}\t{{lastUpdateUser.username}}\t{
 
 A rejected artifact write exits `6` (see below) and prints the server's fixed message with the rule identifier / reason, a `[diagnostic: CODE]` for link and resource problems, and (when the rule names one) `target`, all on stderr even with `--json` or `--quiet`. `target` is an element or attribute name, not a unique position, and the output never contains the rejected value. If restoring an artifact revision is rejected, retrieve that revision's body (`crowi get <path> --revision <id>` or MCP `crowi_get_revision`), fix the reported HTML issues, retrieve the current revision ID (`revisionId` from `crowi get <path> --json`, or MCP `crowi_get_page`), and save the corrected body with `update` / `crowi_update_page` passing that current revision ID; the past revision's ID returns 409.
 
+### Embedding HTML in a page (`attach add --artifact`)
+
+`attach add --artifact` uploads an HTML file as an artifact that can be shown inside a page's Markdown. The file can be a fragment or a complete document, and is checked with the same rules as an artifact page (no external references, among others), with a limit of 256 KiB or the server's artifact size limit when that is smaller.
+
+```console
+$ crowi attach add /team/design button.html --artifact
+Uploaded button.html to /team/design.
+[button.html](/api/attachments/65f0c0ffee0000000000abcd#crowi-artifact)
+```
+
+Paste the printed line into the page body as its own paragraph (for example with `crowi edit` or `crowi update`). The link text becomes the title of the frame. A file that breaks a rule is rejected with exit code `6`, naming the rule id, the reason and the offending target.
+
 ## Output formats & scripting
 
 `search`, `ls` and `recent` accept `--format` and `--template` so their output can be
@@ -165,6 +181,13 @@ feed straight into a fetch:
 
 ```bash
 crowi search onboarding --template '{{path}}' | head -1 | crowi get - > onboarding.md
+```
+
+`toc` and `section` read a long markdown page piece by piece. `crowi toc <path-or-id>` prints one line per heading, `<anchorId><TAB>#… <text>` (`cut -f1` gives the anchorId; the number of `#` is the depth), and `crowi section <path-or-id> <anchorId>` prints just that section: the heading and everything under it up to the next heading of the same or a higher level. Both take `--revision <id>`, accept `-` to read the page reference from stdin, and need `pages:read`. `--json` adds the page and revision ids. They refuse an artifact (HTML) page with exit `6`, and `section` exits `4` for an anchor the page does not have. The MCP tools `crowi_get_toc` and `crowi_get_section` do the same.
+
+```bash
+crowi toc /specs/big-spec
+crowi section /specs/big-spec rollout-plan
 ```
 
 ## Shell completion

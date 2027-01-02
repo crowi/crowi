@@ -1,5 +1,5 @@
 import * as Y from 'yjs';
-import { CONTENT_FIELD } from './yjs-doc';
+import { CONTENT_FIELD, normalizeBodyNewlines } from './yjs-doc';
 import { payloadToUint8Array } from './yjs-payload';
 
 /**
@@ -85,7 +85,7 @@ export function evaluateAntiShrink(input: AntiShrinkInput): AntiShrinkVerdict {
   const candidateChars = candidateTextLength(input.candidate);
   // Mirror the on-load CRLF→LF normalization so a v1-era CRLF body
   // isn't counted as artificially longer than the LF-only Y.Text.
-  const baselineChars = (input.baselineBody ?? '').replace(/\r\n?/g, '\n').length;
+  const baselineChars = normalizeBodyNewlines(input.baselineBody ?? '').length;
 
   // No baseline to protect (new page, or last body was empty): persisting
   // an empty doc is a no-op-equivalent, not a loss.

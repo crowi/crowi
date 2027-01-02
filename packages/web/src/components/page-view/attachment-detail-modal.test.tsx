@@ -62,6 +62,62 @@ describe('AttachmentDetailModal', () => {
     expect(fallbackLink?.getAttribute('href')).toBe('/api/attachments/att-2/original');
   });
 
+  it.each([
+    ['clip.mp4', 'video/mp4', 'VIDEO'],
+    ['clip.webm', 'video/webm', 'VIDEO'],
+    ['song.mp3', 'audio/mpeg', 'AUDIO'],
+    ['sound.wav', 'audio/wav', 'AUDIO'],
+  ])('plays %s with native controls sourced from originalUrl and keeps the download link', (fileName, fileFormat, tag) => {
+    const media = makeAttachment({
+      _id: 'att-m',
+      fileName,
+      originalName: fileName,
+      fileFormat,
+      url: '/api/attachments/att-m',
+      originalUrl: '/api/attachments/att-m/original',
+    });
+    render(<AttachmentDetailModal attachment={media} open onOpenChange={() => {}} canDelete onDelete={noopDelete} isDeleting={false} />);
+    const player = document.body.querySelector(tag.toLowerCase());
+    expect(player?.getAttribute('src')).toBe('/api/attachments/att-m/original');
+    expect(player?.hasAttribute('controls')).toBe(true);
+    expect(player?.getAttribute('preload')).toBe('metadata');
+    expect(player?.hasAttribute('autoplay')).toBe(false);
+    expect(player?.getAttribute('aria-label')).toBe(fileName);
+    expect(screen.getByRole('link', { name: downloadLabel }).getAttribute('href')).toBe('/api/attachments/att-m/original');
+  });
+
+  it('falls back to the unavailable notice when playback fails, and starts fresh for another attachment', () => {
+    const first = makeAttachment({
+      _id: 'att-a',
+      fileName: 'a.mp4',
+      originalName: 'a.mp4',
+      fileFormat: 'video/mp4',
+      originalUrl: '/api/attachments/att-a/original',
+    });
+    const second = makeAttachment({
+      _id: 'att-b',
+      fileName: 'b.mp4',
+      originalName: 'b.mp4',
+      fileFormat: 'video/mp4',
+      originalUrl: '/api/attachments/att-b/original',
+    });
+    const { rerender } = render(<AttachmentDetailModal attachment={first} open onOpenChange={() => {}} canDelete onDelete={noopDelete} isDeleting={false} />);
+    fireEvent.error(document.body.querySelector('video') as HTMLVideoElement);
+    expect(document.body.querySelector('video')).toBeNull();
+    expect(screen.getByText(m['page.attachment_detail_preview_unavailable']())).toBeTruthy();
+    expect(screen.getByRole('link', { name: downloadLabel })).toBeTruthy();
+
+    rerender(<AttachmentDetailModal attachment={second} open onOpenChange={() => {}} canDelete onDelete={noopDelete} isDeleting={false} />);
+    expect(document.body.querySelector('video')?.getAttribute('src')).toBe('/api/attachments/att-b/original');
+  });
+
+  it.each(['video/quicktime', 'audio/ogg'])('does not preview %s', (fileFormat) => {
+    const other = makeAttachment({ fileName: 'x.bin', originalName: 'x.bin', fileFormat });
+    render(<AttachmentDetailModal attachment={other} open onOpenChange={() => {}} canDelete onDelete={noopDelete} isDeleting={false} />);
+    expect(document.body.querySelector('video, audio')).toBeNull();
+    expect(screen.getByText(m['page.attachment_detail_preview_unavailable']())).toBeTruthy();
+  });
+
   it('shows a deleted uploader as the shared label with no @username', () => {
     const deletedUploader = makeAttachment({
       creator: { _id: 'u9', username: '', name: '', email: '', image: null, createdAt: '2026-01-01T00:00:00.000Z', deleted: true },

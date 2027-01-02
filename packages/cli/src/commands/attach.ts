@@ -30,6 +30,7 @@ interface ListAttachmentsResponse {
 interface AddAttachmentResponse {
   attachment?: AttachmentView;
   url?: string;
+  markdown?: string;
 }
 
 /**
@@ -71,8 +72,11 @@ async function runList(pathOrId: string, command: Command): Promise<void> {
  * (`POST /api/pages/{pageId}/attachments`, multipart, needs
  * `attachments:write`). Builds a `FormData` from the Node 18+ globals; the
  * boundary `Content-Type` is set by `fetch`, so we never set it ourselves.
+ *
+ * `--artifact` uploads an HTML file as an artifact: the server checks it with
+ * the artifact page rules and answers with the Markdown line that embeds it.
  */
-async function runAdd(pathOrId: string, file: string, command: Command): Promise<void> {
+async function runAdd(pathOrId: string, file: string, options: { artifact?: boolean }, command: Command): Promise<void> {
   const { profile, globals } = requireProfile(command);
   // No capability pre-flight (see runList) — the genuine gate is the
   // `attachments:write` scope, surfaced via rethrowScopeHint below.
@@ -96,6 +100,9 @@ async function runAdd(pathOrId: string, file: string, command: Command): Promise
   // paying for the round trip.
   const policy = await fetchUploadPolicy(profile);
   const declaredType = resolveDeclaredMediaType(name, policy);
+  if (options.artifact && declaredType !== 'text/html') {
+    throw new CliError(`upload rejected: --artifact takes an HTML file, but ${file} has type ${declaredType}`, { exitCode: EXIT.INVALID });
+  }
   if (policy) {
     if (!policy.allowedMimeTypes.includes(declaredType)) {
       throw new CliError(`upload rejected: ${file} has type ${declaredType}, which this server does not accept for attachments`, {
@@ -121,6 +128,7 @@ async function runAdd(pathOrId: string, file: string, command: Command): Promise
   // name.
   const blob = new Blob([bytes], { type: declaredType });
   form.append('file', blob, name);
+  if (options.artifact) form.append('artifact', 'true');
 
   let body: AddAttachmentResponse;
   try {
@@ -158,8 +166,8 @@ async function runAdd(pathOrId: string, file: string, command: Command): Promise
     rethrowScopeHint(err, 'attachments:write');
   }
 
-  const url = body.url ?? body.attachment?.url ?? '';
-  render(body, () => `Uploaded ${basename(file)} to ${current.path ?? pathOrId}.${url ? `\n${url}` : ''}`, globals);
+  const reference = (options.artifact ? body.markdown : undefined) ?? body.url ?? body.attachment?.url ?? '';
+  render(body, () => `Uploaded ${basename(file)} to ${current.path ?? pathOrId}.${reference ? `\n${reference}` : ''}`, globals);
 }
 
 /** A 24-hex MongoDB ObjectId — what the download route's path pattern accepts. */
@@ -297,8 +305,12 @@ export function registerAttach(program: Command): void {
   attach
     .command('add <path-or-id> <file>')
     .description('Upload a local file as an attachment on a page')
-    .action(async (pathOrId: string, file: string, _options: unknown, command: Command) => {
-      await runAdd(pathOrId, file, command);
+    .option(
+      '--artifact',
+      'upload an HTML file (fragment or complete document) as an artifact, checked with the same rules as an artifact page; paste the printed Markdown into the page body as its own paragraph to embed it',
+    )
+    .action(async (pathOrId: string, file: string, options: { artifact?: boolean }, command: Command) => {
+      await runAdd(pathOrId, file, options, command);
     });
 
   attach

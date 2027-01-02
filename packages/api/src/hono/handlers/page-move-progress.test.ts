@@ -34,7 +34,8 @@ let alice: Actor;
 const appWithBudget = (responseBudgetMs: number) => {
   const app = createHonoApp();
   app.use('/pages/*', createJwtAuth(crowi));
-  registerPageRoutes(app, crowi, { responseBudgetMs });
+  // A move uses none of the read and relation services.
+  registerPageRoutes(app, crowi, {} as never, {} as never, { responseBudgetMs });
   return app;
 };
 

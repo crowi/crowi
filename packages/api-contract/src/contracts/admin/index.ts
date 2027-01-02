@@ -12,6 +12,7 @@
  * test in `admin/index.test.ts` (RFC open question 4).
  */
 export * from './access';
+export * from './ai-integrations';
 export * from './app';
 export * from './artifact';
 export * from './auth';
@@ -23,3 +24,4 @@ export * from './search';
 export * from './security';
 export * from './storage';
 export * from './users';
+export * from './wiki-guidelines';

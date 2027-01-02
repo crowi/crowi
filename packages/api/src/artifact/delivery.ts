@@ -118,6 +118,29 @@ function isArtifactTokenPayload(value: unknown): value is ArtifactTokenPayload {
 const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 /**
+ * The checks every artifact token shares, whatever its payload: wire shape,
+ * then MAC, then a fatal UTF-8 JSON decode. `null` on any failure; the
+ * payload's own shape is the caller's to verify.
+ */
+export function verifyArtifactTokenEnvelope(key: Buffer, token: string): unknown | null {
+  // shape
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payloadPart, mac] = parts;
+  if (!BASE64URL_PATTERN.test(payloadPart) || !BASE64URL_PATTERN.test(mac)) return null;
+
+  // mac
+  const expectedMac = crypto.createHmac('sha256', key).update(payloadPart).digest('base64url');
+  if (!timingSafeEqualStrings(mac, expectedMac)) return null;
+
+  try {
+    return JSON.parse(FATAL_UTF8_DECODER.decode(Buffer.from(payloadPart, 'base64url')));
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Verifies in this exact order: shape, then MAC, then expiry, then revision
  * id, then page id. Shape and MAC must both hold before any field is
  * trusted, since a forged or malformed token could otherwise smuggle a
@@ -131,22 +154,7 @@ export function verifyArtifactToken(
   expected: Readonly<{ pageId: string; revisionId: string }>,
   nowMs: number,
 ): ArtifactTokenPayload | null {
-  // shape
-  const parts = token.split('.');
-  if (parts.length !== 2) return null;
-  const [payloadPart, mac] = parts;
-  if (!BASE64URL_PATTERN.test(payloadPart) || !BASE64URL_PATTERN.test(mac)) return null;
-
-  // mac
-  const expectedMac = crypto.createHmac('sha256', key).update(payloadPart).digest('base64url');
-  if (!timingSafeEqualStrings(mac, expectedMac)) return null;
-
-  let decoded: unknown;
-  try {
-    decoded = JSON.parse(FATAL_UTF8_DECODER.decode(Buffer.from(payloadPart, 'base64url')));
-  } catch {
-    return null;
-  }
+  const decoded = verifyArtifactTokenEnvelope(key, token);
   if (!isArtifactTokenPayload(decoded)) return null;
 
   // expiry

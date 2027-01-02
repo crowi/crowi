@@ -17,10 +17,12 @@ import 'src/test/setup';
  * Each seed was picked for the defects it finds when their fix is undone. Pick them again when the generator changes. A
  * page served without Redis, three servers, and overlapping steps are the command's alone.
  */
-const SEEDS: ReadonlyArray<readonly [seed: number, replicas: number, restarts: number, finds: string]> = [
-  [6, 2, 1, 'a body seeded twice, an edit left in the journal after a SIGKILL, a store that is retried for ever'],
-  [14, 2, 1, 'two generations mixed, a store not waited for on SIGTERM'],
-  [36, 2, 1, 'an edit that came over Redis and was never stored, two generations mixed'],
+const SEEDS: ReadonlyArray<readonly [seed: number, replicas: number, restarts: number, edits: 'no edits' | 'edits', finds: string]> = [
+  [6, 2, 1, 'no edits', 'a body seeded twice, an edit left in the journal after a SIGKILL, a store that is retried for ever'],
+  [14, 2, 1, 'no edits', 'two generations mixed, a store not waited for on SIGTERM'],
+  [36, 2, 1, 'no edits', 'an edit that came over Redis and was never stored, two generations mixed'],
+  [13, 2, 1, 'edits', 'a tool writing into a page without what another server had stored of it'],
+  [6, 2, 1, 'edits', 'a tool writing over what someone is typing, or taking out what was merged into its last write'],
 ];
 
 describe('random editing sessions', () => {
@@ -28,21 +30,30 @@ describe('random editing sessions', () => {
   const fleet = new Fleet(redisUrl, false);
   let store: Store;
   let userId: string;
+  let toolUserId: string;
 
   beforeAll(async () => {
     if (!redisSmokeReachable.config) throw new Error(`the test Redis at ${redisUrl} is not reachable: start it with docker compose up -d`);
     store = new Store(mongoose.connection.getClient().db(mongoose.connection.name));
     userId = await store.makeUser();
+    toolUserId = await store.makeUser();
     await fleet.take(2, true);
   }, 120_000);
 
   afterAll(() => fleet.stop(), 60_000);
 
   it.each(SEEDS)(
-    'seed %i on %i server(s), %i restart(s)',
-    async (seed, replicas, maxRestarts) => {
-      const schedule = generate(seed, { mode: 'serial', steps: [30, 30], replicas, maxReplicas: replicas, maxRestarts });
-      const result = await runScheduleSoundly(schedule, { fleet, store, redisUrl, userId });
+    'seed %i on %i server(s), %i restart(s), %s',
+    async (seed, replicas, maxRestarts, edits) => {
+      const schedule = generate(seed, {
+        mode: 'serial',
+        steps: [30, 30],
+        replicas,
+        maxReplicas: replicas,
+        maxRestarts,
+        without: new Set(edits === 'edits' ? [] : ['edit']),
+      });
+      const result = await runScheduleSoundly(schedule, { fleet, store, redisUrl, userId, toolUserId });
       if (!result.violation) return;
       const report = writeReport(path.join(__dirname, '../../../../.reviews/collab-fuzz'), schedule, result);
       throw new Error(

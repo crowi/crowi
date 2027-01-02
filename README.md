@@ -47,7 +47,7 @@ Next steps:
 
 ## Development
 
-You need Node.js 24, pnpm and Docker.
+You need Node.js 24.11 or later, pnpm and Docker.
 
 ```bash
 pnpm install

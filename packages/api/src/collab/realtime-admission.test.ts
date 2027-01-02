@@ -722,6 +722,30 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
       }, 60000);
     });
 
+    describe('notices of a write and a read from outside the editor', () => {
+      it('a write reaches the editor on the other replica once; a read reaches nobody there', async () => {
+        // Nobody edited the page yet, so each replica seeds its document from the revision body.
+        const pageId = await seedPage('alpha\n\nbeta\n');
+        const [onA, onB] = await Promise.all([connect(a, pageId), connect(b, pageId)]);
+        await Promise.all([onA.synced(), onB.synced()]);
+        const actor = { user: { id: user._id.toHexString(), username: 'reader', name: 'Reader', image: null }, toolName: 'Claude Code', via: 'pat' };
+        const edits = (client: TestClient) => client.stateless.filter((payload) => payload.includes('crowi:live-edit'));
+        const write = (body: string) =>
+          a.call<{ kind: string }>('writeLive', { pageId, userId: user._id.toHexString(), body, expectedRevisionId: null, editVia: 'pat', actor });
+
+        expect((await write('ALPHA\n\nbeta\n')).kind).toBe('saved');
+        await until(() => edits(onB).length === 1 && onB.text.toString() === 'ALPHA\n\nbeta\n', 10000, 'notice relayed to B');
+        await a.call('notifyLiveRead', { pageId, actor });
+        await until(() => onA.stateless.some((payload) => payload.includes('crowi:live-read')), 10000, 'read notice on A');
+        // A second write travels the same channel after the read notice would have.
+        expect((await write('ALPHA\n\nBETA\n')).kind).toBe('saved');
+        await until(() => edits(onB).length === 2, 10000, 'second notice relayed to B');
+
+        expect(edits(onA)).toHaveLength(2);
+        expect(onB.stateless.some((payload) => payload.includes('crowi:live-read'))).toBe(false);
+      }, 60000);
+    });
+
     /** The names of the people whose cursor `client` shows, its own included. */
     const people = (client: TestClient) =>
       [...(client.provider.awareness?.getStates().values() ?? [])]
@@ -981,6 +1005,73 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
         expect(await bodyOf(String((await page(pageId))?.currentRevision))).toBe('A body B');
         // The one that lost the pointer left nothing in the history: the first Revision and at most one per save.
         expect(await revisions().countDocuments({ page: new Types.ObjectId(pageId) })).toBeLessThanOrEqual(3);
+      }, 60000);
+
+      /** A body sent from outside the editor (an AI tool, the CLI) to the process `on`, on top of the current Revision. */
+      const writeFrom = async (on: RealtimeHarness, pageId: string, change: (body: string) => string) => {
+        const expectedRevisionId = String((await page(pageId))?.currentRevision);
+        const body = change(await bodyOf(expectedRevisionId));
+        const written = await on.call<{ kind: string; revisionId?: string }>('writeLive', { pageId, userId: user._id.toHexString(), body, expectedRevisionId });
+        expect(written.kind).toBe('saved');
+        return bodyOf(written.revisionId);
+      };
+
+      it('writes from outside and saves from both editors take turns, nothing is lost or doubled, and nobody reloads', async () => {
+        const { pageId, onA, onB } = await openOnBoth('one\n\ntwo\n\nthree\n');
+        const seenByBoth = (text: string) => until(() => onA.text.toString() === text && onB.text.toString() === text, 10000, JSON.stringify(text));
+
+        // Unsaved typing on B stays, and is in the Revision the write through A makes.
+        onB.text.insert(onB.text.length, 'typed on B\n');
+        await until(async () => (await serverText(a, pageId)).endsWith('typed on B\n'), 10000, 'relayed to A');
+        expect(await writeFrom(a, pageId, (body) => body.replace('one', 'ONE'))).toBe('ONE\n\ntwo\n\nthree\ntyped on B\n');
+        await seenByBoth('ONE\n\ntwo\n\nthree\ntyped on B\n');
+
+        const saved = await saveNow(onB);
+        expect(saved).toMatchObject({ kind: 'crowi:save-ok' });
+        expect(await bodyOf(saved.revisionId)).toBe('ONE\n\ntwo\n\nthree\ntyped on B\n');
+
+        expect(await writeFrom(b, pageId, (body) => body.replace('three', 'THREE'))).toBe('ONE\n\ntwo\n\nTHREE\ntyped on B\n');
+        await seenByBoth('ONE\n\ntwo\n\nTHREE\ntyped on B\n');
+        expect(await saveNow(onA)).toMatchObject({ kind: 'crowi:save-ok' });
+
+        for (const client of [onA, onB]) {
+          expect(client.stateless.some((payload) => payload.includes('crowi:force-reload'))).toBe(false);
+          expect(client.closes).toEqual([]);
+        }
+        for (const client of clients.splice(0)) client.destroy();
+        for (const on of [a, b]) await until(async () => !(await on.call<{ loaded: boolean }>('document', { pageId })).loaded, 10000, 'unloaded');
+        const back = await connect(a, pageId);
+        await back.synced();
+        expect(back.text.toString()).toBe('ONE\n\ntwo\n\nTHREE\ntyped on B\n');
+      }, 60000);
+
+      it('while Redis is down, a write through one replica keeps what was saved on the other, and both show it once Redis returns', async () => {
+        const relay = await startRedisRelay(redisUrl);
+        const apart = await spawnRealtimeHarness({ label: 'replica-apart', redisUrl: relay.url, redisMaxRetries: 1, debounce: 600_000, maxDebounce: 600_000 });
+        try {
+          const pageId = await seedPage('one\n\ntwo\n');
+          const [onApart, onB] = await Promise.all([connect(apart, pageId), connect(b, pageId)]);
+          await Promise.all([onApart.synced(), onB.synced()]);
+          relay.cut();
+
+          onB.text.insert(onB.text.length, 'saved on B\n');
+          await until(async () => (await serverText(b, pageId)).endsWith('saved on B\n'), 5000, 'typed on B');
+          expect(await saveNow(onB)).toMatchObject({ kind: 'crowi:save-ok' });
+          expect(onApart.text.toString()).toBe('one\n\ntwo\n');
+
+          const text = 'ONE\n\ntwo\nsaved on B\n';
+          expect(await writeFrom(apart, pageId, (body) => body.replace('one', 'ONE'))).toBe(text);
+          await until(() => onApart.text.toString() === text, 5000, 'the editor beside the write sees both');
+
+          relay.restore();
+          await until(() => onB.text.toString() === text && onApart.text.toString() === text, 10000, 'converged');
+          expect(await saveNow(onB)).toMatchObject({ kind: 'crowi:save-ok' });
+          expect(await bodyOf(String((await page(pageId))?.currentRevision))).toBe(text);
+        } finally {
+          for (const client of clients.splice(0)) client.destroy();
+          await apart.stop();
+          await relay.close();
+        }
       }, 60000);
 
       it('a page emptied on one replica and saved by someone on the other opens with the saved text’s lineage, unsaved edits included', async () => {

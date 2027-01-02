@@ -1,4 +1,4 @@
-import { Generation, gapsOf, Violation, wordsOf, wordText } from './model';
+import { Generation, gapsOf, removableFrom, Violation, wordsOf, wordText } from './model';
 import { generate, type Schedule, shorten } from './schedule';
 
 const kindOf = (run: () => void): string => {
@@ -126,6 +126,20 @@ describe('the model of a page', () => {
     });
   });
 
+  it('a write that was turned down may leave nothing of itself behind, and takes nothing away', () => {
+    const generation = startedWith('{b0}{b1}');
+    generation.typed('a1');
+    generation.deleted('b0');
+    generation.refused(['a1'], ['b0']);
+    expect(kindOf(() => generation.checkComplete('{b0}{b1}', ''))).toBe('none');
+    expect(kindOf(() => generation.checkComplete('{a1}{b0}{b1}', ''))).toBe('foreign');
+    expect(kindOf(() => generation.checkComplete('{b1}', ''))).toBe('lost');
+  });
+
+  it('only offers to take out words that do not stand side by side', () => {
+    expect(removableFrom('{1.0}{1.1} {1.2}\n{1.3}').map(({ id }) => id)).toEqual(['1.2', '1.3']);
+  });
+
   it('a deletion of everything may be undone until a text is stored again, and not after', () => {
     const generation = startedWith('{b0}');
     generation.deleted('b0');
@@ -145,6 +159,16 @@ describe('a sequence', () => {
   it('is the same for the same seed', () => {
     expect(generate(7, options)).toEqual(generate(7, options));
     expect(generate(7, options)).not.toEqual(generate(8, options));
+  });
+
+  it('has the same other steps with edits and without', () => {
+    const edited = (seed: number): Schedule => generate(seed, options);
+    const plain = (seed: number): Schedule => generate(seed, { ...options, without: new Set(['edit'] as const) });
+    for (let seed = 0; seed < 50; seed += 1) {
+      const { steps } = plain(seed);
+      expect(edited(seed).steps.filter((step) => step.n <= steps.length)).toEqual(steps);
+    }
+    expect(edited(7).steps.some((step) => step.op === 'edit')).toBe(true);
   });
 
   it('keeps to the number of servers and of restarts it is given', () => {

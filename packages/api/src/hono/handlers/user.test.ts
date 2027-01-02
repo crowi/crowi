@@ -1,11 +1,20 @@
 import { Types } from 'mongoose';
 import type { UserDocument } from 'src/models/user';
 import { seedStoredArtifactPage } from 'src/test/artifact-fixtures';
+import * as evaluator from 'src/service/page-authorization-evaluator';
+import * as readAdapter from 'src/service/page-authorization-read';
+import { binding, captureQueries, collectionOf, publishPolicy, resetNonRootPolicies } from 'src/test/authorization-fixtures';
+import * as cutover from 'src/test/cutover-fixtures';
+import * as hierarchy from 'src/test/hierarchy-fixtures';
+import * as pageWriteHelpers from 'src/test/page-write-helpers';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
+import { memberListFixture, memberListLegacyFixture, memberListUnicodeFixture, MEMBER_LIST_ORDER } from 'src/test/member-list-repository-contract';
+import { seedMemberListFixture } from 'src/test/member-list-seed';
 import { app, crowi, Fixture } from 'src/test/setup';
 import { createTestUser } from 'src/test/test-helpers';
 import { createJwtUtil } from 'src/util/jwt';
 import { creationFor } from 'src/test/page-write-helpers';
+import * as bookmarkListResponse from 'src/util/bookmark-list-response';
 import request from 'supertest';
 
 /**
@@ -439,6 +448,174 @@ describe('Routes /api/user (Hono)', () => {
     });
   });
 
+  describe('GET /user/:username/bookmarks — window, authority and failure boundaries', () => {
+    const ROOT = `/user/${TARGET_USERNAME}/bl-`;
+    let n = 0;
+    const get = (query: Record<string, unknown> = { limit: 50, offset: 0 }, username = TARGET_USERNAME, token = viewerToken) =>
+      request(app).get(`/api/user/${username}/bookmarks`).query(query).set('Authorization', `Bearer ${token}`);
+    const seed = async (fields: Record<string, unknown> = {}) => {
+      n += 1;
+      const _id = new Types.ObjectId();
+      await collectionOf('pages').insertOne({
+        _id,
+        path: `${ROOT}${n}`,
+        status: 'published',
+        grant: 1,
+        creator: targetUser._id,
+        redirectTo: null,
+        ...fields,
+      });
+      await collectionOf('bookmarks').insertOne({ page: _id, user: targetUser._id, createdAt: new Date(Date.UTC(2033, 0, 1) + n * 1000) });
+      return { _id, path: `${ROOT}${n}` };
+    };
+    const paths = (body: { bookmarks: { page: { path: string } }[] }) => body.bookmarks.map((b) => b.page.path);
+
+    afterEach(async () => {
+      jest.restoreAllMocks();
+      await collectionOf('pages').deleteMany({ path: { $regex: `^${ROOT}` } });
+      await collectionOf('bookmarks').deleteMany({
+        user: targetUser._id,
+        page: { $nin: [(await Page().findOne({ path: `/user/${TARGET_USERNAME}/notes` }))?._id] },
+      });
+    });
+
+    it('lists the owner’s bookmarks for the viewer with the stored total, and keeps the stored window arithmetic', async () => {
+      const first = await seed();
+      const second = await seed();
+      await seed({ grant: 4 });
+      const all = await get();
+      expect(paths(all.body).slice(0, 2)).toEqual([second.path, first.path]);
+      const before = all.body.total;
+      // The newest stored row is private, so the first window of 1 is empty yet has a next window.
+      const short = await get({ limit: 1, offset: 0 });
+      expect(short.body.bookmarks).toEqual([]);
+      expect(short.body.total).toBe(before);
+      expect(short.body.pager).toEqual({ prev: null, next: 1, offset: 0 });
+      const past = await get({ limit: 5, offset: before + 10 });
+      expect(past.body.bookmarks).toEqual([]);
+      expect((await get({ limit: 'x' })).status).toBe(400);
+    });
+
+    it('answers 404 before reading anything for an unknown or non-viewable owner', async () => {
+      const find = jest.spyOn(Bookmark(), 'find');
+      expect((await get({}, 'no-such-user')).status).toBe(404);
+      expect(find).not.toHaveBeenCalled();
+    });
+
+    it('drops a row with an unusable stored user or id when its Page is not readable, and still lists the rest', async () => {
+      const ok = await seed();
+      const priv = await seed({ grant: 4 });
+      await collectionOf('bookmarks').deleteOne({ page: priv._id });
+      await collectionOf('bookmarks').insertOne({ page: priv._id, user: [targetUser._id, new Types.ObjectId()], createdAt: new Date(Date.UTC(2034, 0, 1)) });
+      const draft = new Types.ObjectId();
+      await collectionOf('pages').insertOne({ _id: draft, path: `${ROOT}draft`, status: 'draft', grant: 1, creator: new Types.ObjectId(), redirectTo: null });
+      await collectionOf('bookmarks').insertOne({
+        _id: 'not-an-object-id' as never,
+        page: draft,
+        user: targetUser._id,
+        createdAt: new Date(Date.UTC(2034, 0, 2)),
+      });
+      const res = await get();
+      expect(res.status).toBe(200);
+      expect(paths(res.body)).toContain(ok.path);
+      expect(paths(res.body)).not.toContain(priv.path);
+    });
+
+    it('is the same fixed 500 whichever read fails, without the failure text', async () => {
+      await seed();
+      const failures: Array<[string, () => jest.SpyInstance]> = [
+        ['the authorization', () => jest.spyOn(readAdapter, 'authorizeCandidatePagesRead').mockRejectedValueOnce(new Error('secret failure'))],
+        ['the relation counts', () => jest.spyOn(crowi.model('Like'), 'getCountsByPageIds').mockRejectedValueOnce(new Error('secret failure'))],
+        [
+          'the row mapper',
+          () =>
+            jest.spyOn(bookmarkListResponse, 'toBookmarkListRowResponse').mockImplementationOnce(() => {
+              throw new Error('secret failure');
+            }),
+        ],
+        [
+          'the window read',
+          () =>
+            jest.spyOn(Bookmark(), 'find').mockImplementationOnce(() => {
+              throw new Error('secret failure');
+            }),
+        ],
+      ];
+      for (const [name, inject] of failures) {
+        const spy = inject();
+        try {
+          const res = await get();
+          expect({ name, status: res.status }).toEqual({ name, status: 500 });
+          expect(res.body).toEqual({ error: { code: 'INTERNAL_ERROR', message: expect.any(String) } });
+          expect(JSON.stringify(res.body)).not.toContain('secret');
+        } finally {
+          spy.mockRestore();
+        }
+      }
+    });
+
+    it('answers 500 for the bookmark list and the profile when the model authority is unstable for the bookmarked Pages, and an empty list when denied', async () => {
+      await seed();
+      const realResolve = evaluator.resolveModelAccessContext;
+      const resolveWith = (answer: unknown) =>
+        jest
+          .spyOn(evaluator, 'resolveModelAccessContext')
+          .mockImplementation(async (...args) => (args[2].kind === 'page' ? (answer as never) : realResolve(...args)));
+      await pageWriteHelpers.enableArmsForTest('model-authority');
+      evaluator.setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+      try {
+        await cutover.withCutoverSnapshot(crowi, { mode: 'model' }, async () => {
+          const unstable = resolveWith({ kind: 'unstable' });
+          for (const res of [await get(), await request(app).get(`/api/user/${TARGET_USERNAME}`).set('Authorization', `Bearer ${viewerToken}`)]) {
+            expect(res.status).toBe(500);
+            expect(res.body).toEqual({ error: { code: 'INTERNAL_ERROR', message: expect.any(String) } });
+          }
+          unstable.mockRestore();
+          const denied = resolveWith({ kind: 'denied' });
+          const empty = await get();
+          expect(empty.status).toBe(200);
+          expect(empty.body.bookmarks).toEqual([]);
+          expect(empty.body.total).toBeGreaterThanOrEqual(1);
+          denied.mockRestore();
+        });
+      } finally {
+        evaluator.setRequestAuthorityForTests(crowi, null);
+        await cutover.resetCutover(crowi);
+        await pageWriteHelpers.resetArmsForTest();
+        await resetNonRootPolicies();
+      }
+    });
+
+    it('lists the healthy Pages and drops only the one whose policy cannot be resolved, under model authority', async () => {
+      // The Pages are written before the model authority is armed: a protected write is refused once it is.
+      const everyone = (await collectionOf('roles').findOne({ normalizedName: 'everyone' }))?._id as Types.ObjectId;
+      const healthy = await publishPolicy(crowi, [binding('role', everyone, 'read'), binding('user', targetUser._id, 'manage')]);
+      const broken = await publishPolicy(crowi, [binding('role', everyone, 'read'), binding('user', targetUser._id, 'manage')]);
+      await collectionOf('pageaccessgrants').updateOne({ policyId: broken._id, principalType: 'user' }, { $set: { level: 'read' } });
+      const good = await hierarchy.readyPage(`${ROOT}good`, targetUser, { head: healthy });
+      const bad = await hierarchy.readyPage(`${ROOT}bad`, targetUser, { head: broken });
+      await collectionOf('bookmarks').insertOne({ page: good._id, user: targetUser._id, createdAt: new Date(Date.UTC(2035, 0, 1)) });
+
+      await pageWriteHelpers.enableArmsForTest('model-authority');
+      evaluator.setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+      try {
+        await cutover.withCutoverSnapshot(crowi, { mode: 'model' }, async () => {
+          expect(paths((await get()).body)).toContain(`${ROOT}good`);
+          await collectionOf('bookmarks').insertOne({ page: bad._id, user: targetUser._id, createdAt: new Date(Date.UTC(2035, 0, 2)) });
+          const res = await get();
+          expect(res.status).toBe(200);
+          expect(paths(res.body)).toContain(`${ROOT}good`);
+          expect(paths(res.body)).not.toContain(`${ROOT}bad`);
+        });
+      } finally {
+        evaluator.setRequestAuthorityForTests(crowi, null);
+        await cutover.resetCutover(crowi);
+        await pageWriteHelpers.resetArmsForTest();
+        await resetNonRootPolicies();
+      }
+    });
+  });
+
   describe('GET /user/:username/pages', () => {
     it('returns paginated pages with pager + total', async () => {
       const res = await request(app).get(`/api/user/${TARGET_USERNAME}/pages`).query({ limit: 10, offset: 0 }).set('Authorization', `Bearer ${viewerToken}`);
@@ -466,6 +643,165 @@ describe('Routes /api/user (Hono)', () => {
       } finally {
         await Page().deleteOne({ _id: artifactPage._id });
       }
+    });
+  });
+
+  describe('GET /user/:username/pages and /subpages — shared failure, status and scope behavior', () => {
+    const routes = ['pages', 'subpages'] as const;
+    const get = (route: (typeof routes)[number], username: string, token = viewerToken, query: Record<string, unknown> = {}) =>
+      request(app).get(`/api/user/${username}/${route}`).query(query).set('Authorization', `Bearer ${token}`);
+
+    it.each(routes)('answers 404 USER_NOT_FOUND on %s for an unknown, a registered and an invited user, and lists a suspended one', async (route) => {
+      expect((await get(route, 'no-such-user')).body.error).toEqual({ code: 'USER_NOT_FOUND', message: 'User not found' });
+      const original = targetUser.status;
+      try {
+        targetUser.status = User().STATUS_REGISTERED;
+        await targetUser.save();
+        expect((await get(route, TARGET_USERNAME)).status).toBe(404);
+        targetUser.status = User().STATUS_INVITED;
+        await targetUser.save();
+        expect((await get(route, TARGET_USERNAME)).status).toBe(404);
+        targetUser.status = User().STATUS_SUSPENDED;
+        await targetUser.save();
+        expect((await get(route, TARGET_USERNAME)).status).toBe(200);
+      } finally {
+        targetUser.status = original;
+        await targetUser.save();
+      }
+    });
+
+    it.each([
+      ['pages', 'findListByCreator'],
+      ['subpages', 'findSubpagesByUserNamespace'],
+    ] as const)('answers 500 INTERNAL_ERROR on %s when the list read fails', async (route, method) => {
+      const spy = jest.spyOn(Page(), method).mockRejectedValueOnce(new Error('boom'));
+      try {
+        const res = await get(route, TARGET_USERNAME);
+        expect(res.status).toBe(500);
+        expect(res.body.error.code).toBe('INTERNAL_ERROR');
+        expect(JSON.stringify(res.body)).not.toContain('boom');
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it.each(routes)('answers 500 INTERNAL_ERROR on %s when the relation counts fail, without a partial body', async (route) => {
+      const spy = jest.spyOn(crowi.model('Like'), 'getCountsByPageIds').mockRejectedValueOnce(new Error('boom'));
+      try {
+        await Page().createPage(`/user/${TARGET_USERNAME}/relations-failure-${route}`, 'x', targetUser, { creation: creationFor(targetUser) });
+        const res = await get(route, TARGET_USERNAME);
+        expect(res.status).toBe(500);
+        expect(res.body).toEqual({ error: { code: 'INTERNAL_ERROR', message: expect.any(String) } });
+      } finally {
+        spy.mockRestore();
+        await Page().deleteMany({ path: `/user/${TARGET_USERNAME}/relations-failure-${route}` });
+      }
+    });
+
+    it.each(routes)('requires both profile:read and pages:read on %s', async (route) => {
+      const sign = (scopes: string[]) => createJwtUtil(crowi).signOauthAccessToken({ user: targetUser, scopes, clientId: 'crowi-cli' });
+      expect((await get(route, TARGET_USERNAME, sign(['profile:read']))).status).toBe(403);
+      expect((await get(route, TARGET_USERNAME, sign(['pages:read']))).status).toBe(403);
+      expect((await get(route, TARGET_USERNAME, sign(['profile:read', 'pages:read']))).status).toBe(200);
+    });
+
+    it('applies the default window of each list and answers an offset past the end with an empty 200', async () => {
+      const pages = await get('pages', TARGET_USERNAME);
+      expect(pages.status).toBe(200);
+      expect(pages.body.pager.offset).toBe(0);
+      const subpages = await get('subpages', TARGET_USERNAME, viewerToken, { limit: 5, offset: 1000 });
+      expect(subpages.body).toMatchObject({ pages: [], pager: { prev: 995, next: null, offset: 1000 } });
+    });
+
+    it("carries the viewer's own like and the relation counts on a listed row", async () => {
+      const page = await Page().findOne({ path: `/user/${TARGET_USERNAME}/notes` });
+      const viewer = await User().findOne({ username: VIEWER_USERNAME });
+      await crowi.model('Like').collection.insertOne({ page: page?._id, user: viewer?._id, createdAt: new Date() } as never);
+      try {
+        for (const route of routes) {
+          const res = await get(route, TARGET_USERNAME, viewerToken, { limit: 50 });
+          const row = res.body.pages.find((candidate: { _id: string }) => candidate._id === String(page?._id));
+          expect(row).toMatchObject({ isLiked: true, likerCount: 1, seenUsersCount: 0 });
+          expect(Object.hasOwn(row, 'access')).toBe(false);
+        }
+      } finally {
+        await crowi.model('Like').collection.deleteMany({ page: page?._id } as never);
+      }
+    });
+  });
+
+  describe('GET /user/:username — reach, failures and the bookmark window', () => {
+    const getProfile = (username: string, token = viewerToken) => request(app).get(`/api/user/${username}`).set('Authorization', `Bearer ${token}`);
+
+    it('answers 404 USER_NOT_FOUND for an unknown, a registered, an invited and a deleted user, and shows a suspended one', async () => {
+      expect((await getProfile('no-such-user')).body.error).toEqual({ code: 'USER_NOT_FOUND', message: 'User not found' });
+      const original = targetUser.status;
+      try {
+        for (const [status, expected] of [
+          [User().STATUS_REGISTERED, 404],
+          [User().STATUS_INVITED, 404],
+          [User().STATUS_DELETED, 404],
+          [User().STATUS_SUSPENDED, 200],
+        ] as const) {
+          targetUser.status = status;
+          await targetUser.save();
+          expect({ status, answered: (await getProfile(TARGET_USERNAME)).status }).toEqual({ status, answered: expected });
+        }
+      } finally {
+        targetUser.status = original;
+        await targetUser.save();
+      }
+    });
+
+    it('counts every stored bookmark but lists only the newest ten readable ones, once each', async () => {
+      const ids = Array.from({ length: 11 }, () => new Types.ObjectId());
+      await crowi
+        .model('Bookmark')
+        .collection.insertMany(ids.map((page, i) => ({ page, user: targetUser._id, createdAt: new Date(Date.now() + 60_000 + i) })) as never);
+      try {
+        const res = await getProfile(TARGET_USERNAME);
+        expect(res.status).toBe(200);
+        expect(res.body.bookmarksCount).toBeGreaterThanOrEqual(12);
+        // The ten newest stored rows name pages that do not exist, so nothing is listed and nothing fills the gap.
+        expect(res.body.recentBookmarks).toEqual([]);
+      } finally {
+        await crowi.model('Bookmark').collection.deleteMany({ page: { $in: ids } } as never);
+      }
+    });
+
+    it.each([
+      ['a count', () => jest.spyOn(crowi.model('Comment'), 'countDocuments')],
+      ['the like total', () => jest.spyOn(crowi.model('Like'), 'countByUserId')],
+      [
+        'the recent bookmarks',
+        () =>
+          jest.spyOn(Bookmark(), 'find').mockImplementationOnce(() => {
+            throw new Error('secret failure');
+          }),
+      ],
+      ['the relation counts', () => jest.spyOn(crowi.model('Like'), 'getCountsByPageIds')],
+      ['the created pages', () => jest.spyOn(Page(), 'findListByCreator')],
+    ] as const)('answers a fixed 500 without a partial body when %s fails', async (_name, spy) => {
+      const failing = (spy() as jest.SpyInstance).mockRejectedValueOnce(new Error('secret failure'));
+      try {
+        const res = await getProfile(TARGET_USERNAME);
+        expect(res.status).toBe(500);
+        expect(res.body).toEqual({ error: { code: 'INTERNAL_ERROR', message: expect.any(String) } });
+        expect(JSON.stringify(res.body)).not.toContain('secret');
+      } finally {
+        failing.mockRestore();
+      }
+    });
+
+    it('requires both profile:read and pages:read', async () => {
+      const sign = (scopes: string[]) => createJwtUtil(crowi).signOauthAccessToken({ user: targetUser, scopes, clientId: 'crowi-cli' });
+      expect((await getProfile(TARGET_USERNAME, sign(['profile:read']))).status).toBe(403);
+      expect((await getProfile(TARGET_USERNAME, sign(['pages:read']))).status).toBe(403);
+      expect((await getProfile(TARGET_USERNAME, sign(['profile:read', 'pages:read']))).status).toBe(200);
+    });
+
+    it('answers 401 without a token', async () => {
+      expect((await request(app).get(`/api/user/${TARGET_USERNAME}`)).status).toBe(401);
     });
   });
 
@@ -961,9 +1297,7 @@ describe('Routes /api/user (Hono)', () => {
       expect(target).not.toHaveProperty('email');
 
       // name-ascending: 'Target' < 'Viewer'.
-      const names = res.body.users.map((u: { name: string }) => u.name);
-      const sorted = [...names].sort((a, b) => a.localeCompare(b));
-      expect(names).toEqual(sorted);
+      expect(usernames.indexOf(TARGET_USERNAME)).toBeLessThan(usernames.indexOf(VIEWER_USERNAME));
     });
 
     it('filters by q against username/name (case-insensitive)', async () => {
@@ -987,6 +1321,201 @@ describe('Routes /api/user (Hono)', () => {
       const res = await request(app).get('/api/users');
       expect(res.status).toBe(401);
       expect(res.body.error.code).toBe('AUTHENTICATION_REQUIRED');
+    });
+
+    describe('access, validation and failures', () => {
+      const get = (token: string, query: Record<string, unknown> = {}) => request(app).get('/api/users').query(query).set('Authorization', `Bearer ${token}`);
+      const oauth = (...scopes: ('profile:read' | 'pages:read' | 'read')[]) =>
+        createJwtUtil(crowi).signOauthAccessToken({ user: targetUser, scopes, clientId: 'crowi-cli' });
+      // Only the member-list repository's count and page query: populate and by-id reads are not list queries.
+      const listQueries = (records: { op: string; model: string; filter: Record<string, unknown> }[]) =>
+        records.filter(
+          (r) => r.model === 'User' && (r.op === 'countDocuments' || r.op === 'find') && r.filter.status === User().STATUS_ACTIVE && !('_id' in r.filter),
+        );
+
+      it('accepts profile:read and read, refuses other scopes before any list query', async () => {
+        const capture = captureQueries();
+        try {
+          expect((await get(oauth('profile:read'))).status).toBe(200);
+          expect((await get(oauth('read'))).status).toBe(200);
+          const ran = listQueries(capture.records).length;
+          expect(ran).toBe(4);
+          const refused = await get(oauth('pages:read'));
+          expect(refused.status).toBe(403);
+          expect(refused.body.error.code).toBe('INSUFFICIENT_SCOPE');
+          expect(refused.headers['www-authenticate']).toContain('insufficient_scope');
+          expect(listQueries(capture.records)).toHaveLength(ran);
+        } finally {
+          capture.restore();
+        }
+      });
+
+      it('accepts a personal access token by its scopes', async () => {
+        const web = (r: request.Test) => r.set('Authorization', `Bearer ${viewerToken}`);
+        const make = async (scopes: string[]) =>
+          (await web(request(app).post('/api/me/access-tokens')).send({ name: `ml-${scopes.join('-')}`, scopes })).body.token as string;
+        try {
+          expect((await get(await make(['profile:read']))).status).toBe(200);
+          expect((await get(await make(['read']))).status).toBe(200);
+          expect((await get(await make(['pages:read']))).status).toBe(403);
+        } finally {
+          await crowi.model('PersonalAccessToken').deleteMany({ name: { $regex: '^ml-' } });
+        }
+      });
+
+      it('refuses a caller that is not active without running a list query', async () => {
+        const User_ = User();
+        const callers: { label: string; email: string; accessToken: string }[] = [];
+        try {
+          for (const [label, status] of [
+            ['suspended', User_.STATUS_SUSPENDED],
+            ['registered', User_.STATUS_REGISTERED],
+            ['invited', User_.STATUS_INVITED],
+          ] as const) {
+            const email = `ml-caller-${label}@example.com`;
+            const { user, accessToken } = await seedActiveUser({ name: `Caller ${label}`, username: `ml-caller-${label}`, email, password: 'Password!1' });
+            user.status = status;
+            await user.save();
+            callers.push({ label, email, accessToken });
+          }
+          // Registering an active user creates its home page in the background, and that work loads users by id.
+          await crowi.drainSideEffects();
+
+          const outcomes: Record<string, number> = {};
+          const capture = captureQueries();
+          try {
+            for (const { label, accessToken } of callers) outcomes[label] = (await get(accessToken)).status;
+          } finally {
+            capture.restore();
+          }
+          expect(outcomes).toEqual({ suspended: 403, registered: 403, invited: 403 });
+          expect(listQueries(capture.records)).toEqual([]);
+        } finally {
+          await User_.deleteMany({ email: { $in: callers.map((c) => c.email) } });
+        }
+      });
+
+      it('answers 400 VALIDATION_ERROR for out-of-range input without running a list query', async () => {
+        const capture = captureQueries();
+        try {
+          for (const query of [{ limit: 0 }, { limit: 101 }, { limit: 1.5 }, { limit: 'x' }, { offset: -1 }, { offset: 1.5 }, { offset: 'x' }]) {
+            const res = await get(viewerToken, query);
+            expect({ query, status: res.status, code: res.body.error?.code }).toEqual({ query, status: 400, code: 'VALIDATION_ERROR' });
+          }
+          expect(listQueries(capture.records)).toEqual([]);
+        } finally {
+          capture.restore();
+        }
+      });
+
+      it('uses limit 24 and offset 0 by default and honors the 1 and 100 limits', async () => {
+        const base = await get(viewerToken);
+        expect(base.status).toBe(200);
+        expect(base.body.pager.offset).toBe(0);
+        expect(base.body.users.length).toBeLessThanOrEqual(24);
+        expect((await get(viewerToken, { limit: 1 })).body.users).toHaveLength(1);
+        expect((await get(viewerToken, { limit: 100 })).status).toBe(200);
+      });
+
+      it('treats an empty or whitespace-only q as no filter', async () => {
+        const none = await get(viewerToken, { limit: 100 });
+        for (const q of ['', '   ']) {
+          const res = await get(viewerToken, { q, limit: 100 });
+          expect({ q, total: res.body.total, ids: res.body.users.map((u: { _id: string }) => u._id) }).toEqual({
+            q,
+            total: none.body.total,
+            ids: none.body.users.map((u: { _id: string }) => u._id),
+          });
+        }
+      });
+
+      it('returns 500 INTERNAL_ERROR when the count or the page query fails', async () => {
+        const Query = crowi.model('User').base.Query;
+        for (const failing of ['countDocuments', 'find']) {
+          const original = Query.prototype.exec;
+          const inflight: Promise<unknown>[] = [];
+          const spy = jest.spyOn(Query.prototype, 'exec').mockImplementation(function (
+            this: { op: string; model: { modelName: string }; getFilter: () => Record<string, unknown> },
+            ...args: unknown[]
+          ) {
+            const isList = this.model.modelName === 'User' && (this.op === 'countDocuments' || this.op === 'find');
+            if (isList && this.op === failing) return Promise.reject(new Error('secret db detail'));
+            const run = (original as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+            if (isList) inflight.push(run.catch(() => undefined));
+            return run;
+          } as never);
+          try {
+            const res = await get(viewerToken);
+            expect({ failing, status: res.status, body: res.body }).toEqual({
+              failing,
+              status: 500,
+              body: { error: { code: 'INTERNAL_ERROR', message: 'Internal server error' } },
+            });
+            await Promise.all(inflight);
+          } finally {
+            spy.mockRestore();
+          }
+        }
+      });
+    });
+
+    describe('search, order and legacy values', () => {
+      const fixtures = [memberListFixture(), memberListUnicodeFixture(), memberListLegacyFixture()];
+      const cleanups: Array<() => Promise<void>> = [];
+      const get = (query: Record<string, unknown>) => request(app).get('/api/users').query(query).set('Authorization', `Bearer ${viewerToken}`);
+
+      beforeAll(async () => {
+        for (const fixture of fixtures) cleanups.push(await seedMemberListFixture(User(), fixture));
+      });
+      afterAll(async () => {
+        await Promise.all(cleanups.map((cleanup) => cleanup()));
+      });
+
+      it('trims q, keeps literal matches, active members only, with the filtered total', async () => {
+        const trimmed = await get({ q: '  ML Group Alpha  ' });
+        expect(trimmed.body.users.map((u: { _id: string }) => u._id)).toEqual(MEMBER_LIST_ORDER.slice(0, 2));
+        expect(trimmed.body.total).toBe(2);
+        const literal = await get({ q: 'ML Group Literal .*(x)\\z' });
+        expect(literal.body.users.map((u: { username: string }) => u.username)).toEqual(['ml-d']);
+        expect((await get({ q: 'needle' })).body.users.map((u: { username: string }) => u.username)).toEqual(['ml-needle']);
+      });
+
+      it('orders by name then username and concatenates pages', async () => {
+        const all = await get({ q: 'ML Group', limit: 100 });
+        const ids = all.body.users.map((u: { _id: string }) => u._id);
+        expect(ids).toEqual(MEMBER_LIST_ORDER);
+        const first = await get({ q: 'ML Group', limit: 3, offset: 0 });
+        const last = await get({ q: 'ML Group', limit: 3, offset: 6 });
+        const beyond = await get({ q: 'ML Group', limit: 3, offset: 60 });
+        expect(first.body.pager).toEqual({ prev: null, next: 3, offset: 0 });
+        expect(last.body.pager).toEqual({ prev: 3, next: null, offset: 6 });
+        expect(last.body.users.map((u: { _id: string }) => u._id)).toEqual(ids.slice(6));
+        expect(beyond.body.users).toEqual([]);
+        expect(beyond.body.total).toBe(8);
+        expect(beyond.body.pager).toEqual({ prev: 57, next: null, offset: 60 });
+      });
+
+      it('preserves legacy missing/null fields and returns only the public fields', async () => {
+        const rowFor = async (q: string) => (await get({ q })).body.users[0] as Record<string, unknown>;
+        const one = await rowFor('ML Legacy one');
+        const two = await rowFor('ML Legacy two');
+        const three = await rowFor('ml-legacy-three');
+        const four = await rowFor('ml-legacy-four');
+        expect(one).toEqual({ _id: memberListLegacyFixture().users[0].id, name: 'ML Legacy one', image: 'https://img.test/legacy.png' });
+        expect(Object.hasOwn(one, 'username')).toBe(false);
+        expect(two).toEqual({ _id: memberListLegacyFixture().users[1].id, username: null, name: 'ML Legacy two', image: null });
+        expect(three).toEqual({ _id: memberListLegacyFixture().users[2].id, username: 'ml-legacy-three', image: null });
+        expect(Object.hasOwn(three, 'name')).toBe(false);
+        expect(four).toEqual({ _id: memberListLegacyFixture().users[3].id, username: 'ml-legacy-four', name: null, image: null });
+        const admin = await rowFor('ml-h');
+        expect(Object.keys(admin).sort()).toEqual(['_id', 'image', 'name', 'username']);
+      });
+
+      it('keeps Unicode matches and ordering of the real database collation', async () => {
+        const res = await get({ q: 'ML Unicode', limit: 100 });
+        const index = (id: string) => fixtures[1].users.findIndex((user) => user.id === id);
+        expect(res.body.users.map((u: { _id: string }) => index(u._id))).toEqual([7, 8, 1, 2, 0, 3, 4, 5, 6]);
+      });
     });
   });
 });

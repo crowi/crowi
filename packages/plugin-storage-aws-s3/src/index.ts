@@ -1,11 +1,28 @@
 import { randomBytes } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { z } from 'zod/v3';
-import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import {
+  DeleteObjectCommand,
+  type GetObjectCommandOutput,
+  GetObjectCommand,
+  type HeadObjectCommandOutput,
+  HeadObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import type { AwsConfig } from '@crowi/plugin-aws';
 import { CONFIG_VERIFICATION_KEY_PREFIX } from '@crowi/plugin-api';
-import type { CrowiPlugin, PluginConfigVerificationResult, PluginContext, StateCell, StorageDriver, VerificationFailureReason } from '@crowi/plugin-api';
+import type {
+  CrowiPlugin,
+  PluginConfigVerificationResult,
+  PluginContext,
+  StateCell,
+  StorageByteRange,
+  StorageDriver,
+  StorageReadSnapshot,
+  VerificationFailureReason,
+} from '@crowi/plugin-api';
 
 const S3StorageConfigSchema = z
   .object({
@@ -141,6 +158,26 @@ export function createS3Driver(cell: StateCell<S3DriverState>): StorageDriver {
       });
     },
 
+    async openRead(key) {
+      return cell.withValue(async ({ client, bucket }) => {
+        requireBucket(bucket);
+        let head: HeadObjectCommandOutput;
+        try {
+          head = await client.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
+        } catch (err) {
+          // A store that refuses or does not implement HEAD still serves GET.
+          if (isHeadUnsupported(err)) return null;
+          throw err;
+        }
+        const etag = head.ETag;
+        const size = head.ContentLength;
+        if (!etag || !/^"[^"]+"$/.test(etag)) return null;
+        if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 0) return null;
+        if (head.ContentEncoding && head.ContentEncoding.toLowerCase() !== 'identity') return null;
+        return createS3Snapshot(cell, { client, bucket }, key, etag, size);
+      });
+    },
+
     async delete(key) {
       return cell.withValue(async ({ client, bucket }) => {
         requireBucket(bucket);
@@ -153,6 +190,79 @@ export function createS3Driver(cell: StateCell<S3DriverState>): StorageDriver {
         requireBucket(bucket);
         return getSignedUrl(client, new GetObjectCommand({ Bucket: bucket, Key: key }), { expiresIn: expiresInSec });
       });
+    },
+  };
+}
+
+const versionMismatch = (key: string) =>
+  Object.assign(new Error(`S3 object '${key}' changed while it was being read`), { code: 'STORAGE_READ_VERSION_MISMATCH' });
+
+function httpStatusOf(err: unknown): number | undefined {
+  return (err as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
+}
+
+function isHeadUnsupported(err: unknown): boolean {
+  const status = httpStatusOf(err);
+  if (status === 403 || status === 405 || status === 501) return true;
+  const name = (err as { name?: string }).name;
+  return status === 400 && (name === 'NotImplemented' || name === 'MethodNotAllowed' || name === 'UnsupportedOperation');
+}
+
+function createS3Snapshot(cell: StateCell<S3DriverState>, captured: S3DriverState, key: string, etag: string, size: number): StorageReadSnapshot {
+  let body: Readable | null = null;
+  let read = false;
+  let closed = false;
+  return {
+    size,
+    version: JSON.stringify([captured.bucket, key, etag, size]),
+    async read(range?: StorageByteRange) {
+      if (read) throw new Error('StorageReadSnapshot.read may only be called once');
+      if (closed) throw new Error('StorageReadSnapshot is closed');
+      if (
+        range &&
+        !(Number.isSafeInteger(range.start) && Number.isSafeInteger(range.end) && range.start >= 0 && range.start <= range.end && range.end < size)
+      ) {
+        throw new RangeError(`Invalid byte range for object of ${size} bytes`);
+      }
+      read = true;
+      return cell.withValue(async ({ client, bucket }) => {
+        if (client !== captured.client || bucket !== captured.bucket) throw versionMismatch(key);
+        let response: GetObjectCommandOutput;
+        try {
+          response = await client.send(
+            new GetObjectCommand({ Bucket: bucket, Key: key, IfMatch: etag, ...(range ? { Range: `bytes=${range.start}-${range.end}` } : {}) }),
+          );
+        } catch (err) {
+          const status = httpStatusOf(err);
+          if (status === 412 || status === 404 || status === 416 || (err as { name?: string }).name === 'NoSuchKey') throw versionMismatch(key);
+          throw err;
+        }
+        const incoming = response.Body as Readable | undefined;
+        const discard = () => {
+          if (incoming && typeof incoming.destroy === 'function') incoming.destroy();
+        };
+        const expectedLength = range ? range.end - range.start + 1 : size;
+        const expectedStatus = range ? 206 : 200;
+        const encoding = response.ContentEncoding;
+        const valid =
+          incoming &&
+          response.ETag === etag &&
+          response.ContentLength === expectedLength &&
+          response.$metadata?.httpStatusCode === expectedStatus &&
+          (!encoding || encoding.toLowerCase() === 'identity') &&
+          (range ? response.ContentRange === `bytes ${range.start}-${range.end}/${size}` : true);
+        if (!valid) {
+          discard();
+          throw versionMismatch(key);
+        }
+        body = incoming;
+        if (closed) discard();
+        return incoming;
+      });
+    },
+    async close() {
+      closed = true;
+      body?.destroy();
     },
   };
 }

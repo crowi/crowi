@@ -21,6 +21,18 @@ export const wordText = (id: string, filler: number): string => `{${id}}${FILLER
 
 export const wordsOf = (text: string): string[] => [...text.matchAll(WORD)].map((match) => match[1]);
 
+/** The places a whole line can be inserted at. */
+export const lineStartsOf = (text: string): number[] => [0, ...[...text.matchAll(/\n/g)].map((match) => match.index + 1).filter((at) => at < text.length)];
+
+/**
+ * The words that can be taken out of a text by one edit only. Of two words side by side, a diff may as well take the end
+ * of the one and the start of the other, and what someone types between them at that moment would end up inside a word.
+ */
+export const removableFrom = (text: string): Array<{ id: string; from: number; to: number }> =>
+  [...text.matchAll(WORD)]
+    .map((match) => ({ id: match[1], from: match.index, to: match.index + match[0].length }))
+    .filter(({ from, to }) => text[from - 1] !== '}' && text[to] !== '{');
+
 /** The places a word can be inserted at without splitting another. */
 export const gapsOf = (text: string): number[] => {
   const gaps = [...text.matchAll(WORD)].map((match) => match.index);
@@ -130,6 +142,15 @@ export class Generation {
       if (!word) continue;
       word.deleted = word.mayReturn ? 'unsure' : 'received';
       word.excused = word.mayReturn;
+    }
+  }
+
+  /** A write was turned down as a whole: what it would have added is nowhere, and what it would have deleted stays. */
+  refused(added: Iterable<string>, deletions: Iterable<string>): void {
+    for (const id of added) this.words.delete(id);
+    for (const id of deletions) {
+      const word = this.words.get(id);
+      if (word?.deleted === 'pending') word.deleted = 'no';
     }
   }
 

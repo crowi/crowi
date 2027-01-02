@@ -20,7 +20,7 @@
  * `LucideIcon` (see `BrandOrLucideIcon` in `admin/admin-sidebar.tsx`).
  */
 
-interface BrandIconProps {
+export interface BrandIconProps {
   className?: string;
 }
 

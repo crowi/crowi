@@ -42,6 +42,34 @@ Every `register*` is optional. Only the ones you implement are registered.
 | `registerHooks` | Listeners on the core event bus |
 | `registerRoutes` | HTTP routes under `/api/plugins/<name>/...` |
 
+### Conditional and partial storage reads (`openRead`)
+
+A `StorageDriver` may implement `openRead(key)`. It returns a `StorageReadSnapshot`
+(`size`, `version`, `read(range?)`, `close()`) pinned to the current object, and a
+`StorageByteRange` (`start` and `end`, both inclusive) selects a range. With it,
+core can answer `304`, `HEAD` and `Range` (`206`) without reading the body or by
+reading only the bytes needed.
+
+- `version` is an opaque, non-empty string that must be unique across **every
+  location the driver can be pointed at** (connection, root path, bucket, prefix)
+  and key. Objects at different locations or keys, or with different bytes at the
+  same location, must never share a value; opening the same object again must
+  return the same value. Core adds the driver's registered name itself, so do not
+  include it, and never put credentials in it.
+- `read` is called at most once per snapshot and returns that version in full or
+  exactly the requested inclusive range. When the version changed or the range
+  cannot be honoured, reject with an `Error` whose `code` is
+  `'STORAGE_READ_VERSION_MISMATCH'`; core then serves the same candidate as a whole
+  object through the existing `get`.
+- `close` is idempotent and is called even when `read` was never called. Release
+  any unconsumed stream or file descriptor in it.
+- Return `null` when you cannot guarantee the version, size and range read. A driver
+  that does not implement `openRead`, or returns `null`, keeps the whole-object
+  delivery through `get`. Do not implement ranges by fetching the whole object and
+  slicing it.
+- A missing object is the same missing error as `get` (`ENOENT` / `NoSuchKey`).
+  Deadlines, cancellation and error handling are the same as the driver's `get`.
+
 With `adminPlacement.section` omitted, the section is derived from the kind of extension registered. When nothing resolves, the plugin lands in the "settings" group.
 
 The accepted values for `adminPlacement.section` are `settings`, `shared`, `storage`, `mail`, `notification`, `auth`, `search`, `renderer` and `platform`.

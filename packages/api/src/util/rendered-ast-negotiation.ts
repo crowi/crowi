@@ -1,7 +1,8 @@
-import { CURRENT_AST_VERSION } from '@crowi/api-contract';
+import { CURRENT_AST_VERSION, type RenderedAstValue } from '@crowi/api-contract';
 import type { Context } from 'hono';
 import { envelopeInvalidEnvelope, sanitizeAst } from 'src/renderer/sanitize-ast';
 import { AST_VERSION_HEADER } from 'src/hono/middleware/ast-negotiation';
+import { asBareRenderedAst } from './rendered-ast-value';
 
 /**
  * RFC-0023 §9 — the single chokepoint every `renderedAst` emitting
@@ -21,9 +22,9 @@ import { AST_VERSION_HEADER } from 'src/hono/middleware/ast-negotiation';
  *     function; the catch here is the last-resort guarantee that a
  *     declared client's read can never 500 out of AST handling.
  */
-export function pickRenderedAstShape(requestedVersion: number | undefined, root: unknown): unknown {
+export function pickRenderedAstShape(requestedVersion: number | undefined, root: unknown): RenderedAstValue | undefined {
   if (root === undefined) return undefined;
-  if (requestedVersion !== CURRENT_AST_VERSION) return root;
+  if (requestedVersion !== CURRENT_AST_VERSION) return asBareRenderedAst(root);
   try {
     return sanitizeAst(root, { warn: (message) => console.warn(message) });
   } catch {

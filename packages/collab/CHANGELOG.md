@@ -1,5 +1,37 @@
 # @crowi/collab
 
+## 0.2.0-rc.2
+
+### Patch Changes
+
+- 4b78658: Includes everything released in 2.0.14. Edits made together in the editor are no longer lost: an edit made just before closing the tab, just before a restart, or recovered after the server was killed now stays in the stored draft, and a page's text no longer appears twice. The server keeps running when Redis is unreachable or the database fails to record an edit while someone is typing. An editor that is open during the upgrade can still show the text twice once, so ask people to close the editor before you upgrade. Closing a dialog with the keyboard returns the focus to the button that opened it, a page's visibility can be changed with the Enter key again, and a user page creation that could never finish no longer stays in the admin recovery listing.
+- @crowi/api-contract@2.1.0-rc.6
+
+## 0.2.0-rc.1
+
+### Patch Changes
+
+- 65365c4: Update the mongoose dependency to 9.13.6, which fixes a reported vulnerability in how it copies query and aggregate options (GHSA-5cx5-32j5-vrmm). Crowi never passes request data as those options.
+- Updated dependencies [d6721ad]
+  - @crowi/api-contract@2.1.0-rc.3
+
+## 0.2.0-rc.0
+
+### Minor Changes
+
+- 73f3f28: Writing to a page someone is editing no longer reloads their editor. When an AI agent (MCP), the CLI or the API updates such a page, only that change is merged into the document being edited, unsaved typing stays, and the result is saved as one revision. A change that overlaps unsaved edits is refused with the new 409 `PAGE_LIVE_EDIT_CONFLICT` (`crowi update --force` does not override it); since reading the page again does not show those edits, the error names the lines being edited and the revision they are numbered in (also in `details`), so the change can be sent again around them, and a change that was applied but could not be saved answers the new 503 `PAGE_LIVE_WRITE_NOT_SAVED`, which is safe to send again. The editor shows such a write as it lands: the changed text is coloured in the writer's colour for 10 seconds with a name tag such as "alice's Claude Code", a notice says how many places changed and offers to show them, and the AI appears among the people on the page for 3 minutes. When an AI reads a page over MCP while its own user has that page open in the editor, only that user sees it among the people on the page.
+
+### Patch Changes
+
+- Updated dependencies [73f3f28]
+- Updated dependencies [6d770cc]
+- Updated dependencies [45322fe]
+- Updated dependencies [b7a4707]
+- Updated dependencies [eb294f6]
+- Updated dependencies [c4ee9ae]
+- Updated dependencies [29ec2ba]
+  - @crowi/api-contract@2.1.0-rc.0
+
 ## 0.1.3
 
 ### Patch Changes

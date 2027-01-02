@@ -5,15 +5,17 @@ import type { CollabConnectionAccess } from './authorization';
 import type { Compactor } from './compaction';
 import type { ContributorsTracker } from './contributors';
 import type { DocEpochStore } from './doc-epoch';
-import type {
-  CollabContentSequenceAllocator,
-  CollabDraftPublisher,
-  CollabPageSnapshot,
-  CollabPersistencePort,
-  CollabSaveErrorCode,
-  CollabSaveSnapshot,
+import {
+  type CollabCommittedSnapshot,
+  type CollabContentSequenceAllocator,
+  type CollabDraftPublisher,
+  type CollabEditVia,
+  type CollabPageSnapshot,
+  type CollabPersistencePort,
+  type CollabSaveErrorCode,
+  type CollabSaveSnapshot,
+  isSnapshotConflict,
 } from './models';
-import { isSnapshotConflict } from './models';
 import type { CollabPageEventPublisher } from './types';
 import { judgeStoredCheckpoint } from './stored-checkpoint';
 import { CONTENT_FIELD } from './yjs-doc';
@@ -62,8 +64,35 @@ export interface ExecuteSaveResult {
   revisionId: string;
 }
 
+export interface SaveSnapshotInput {
+  pageId: string;
+  /** The actor the Revision is saved by; the protected write decides their EDIT permission. */
+  userId: string;
+  /** The live document the bytes are from. */
+  document: Y.Doc;
+  /** The document's encoded state, taken by the caller in one synchronous span with `epoch`. */
+  bytes: Uint8Array;
+  epoch: number;
+  message?: string;
+  editVia?: CollabEditVia;
+  /** Whether an accepted save of a draft Page publishes it. */
+  publishDraft: boolean;
+  /**
+   * The body a live write's author sent. It is kept on the Revision when the saved body is another one; such a save is
+   * never coalesced, since a winner's Revision would not carry it.
+   */
+  sentBody?: string;
+}
+
+export interface SaveSnapshotResult extends ExecuteSaveResult {
+  /** The accepted write, or the save this one was coalesced into. */
+  committed: CollabCommittedSnapshot;
+}
+
 export interface SaveFlow {
   executeSave(input: ExecuteSaveInput): Promise<ExecuteSaveResult>;
+  /** A save that no connection asked for: the same save from step 2 on, without a connection's own access check. */
+  saveSnapshot(input: SaveSnapshotInput): Promise<SaveSnapshotResult>;
 }
 
 export interface CreateSaveFlowOptions {
@@ -144,16 +173,12 @@ export function createSaveFlow(opts: CreateSaveFlowOptions): SaveFlow {
     }
   }
 
-  type Attempt = Readonly<{ kind: 'done'; revisionId: string }> | Readonly<{ kind: 'moved' }>;
+  type Attempt = Readonly<{ kind: 'done'; committed: CollabCommittedSnapshot }> | Readonly<{ kind: 'moved' }>;
 
   /** Steps 3 to 6 for one snapshot. `moved`: the page is no longer where it was read, and the pointer was not written. */
-  async function attemptSave(
-    input: Pick<ExecuteSaveInput, 'pageId' | 'userId' | 'message' | 'document'>,
-    { snapshot, stored }: Merged,
-    contributors: Set<string>,
-    overtaken: boolean,
-  ): Promise<Attempt> {
-    const { pageId, userId, message } = input;
+  async function attemptSave(input: SaveSnapshotInput, { snapshot, stored }: Merged, contributors: Set<string>, overtaken: boolean): Promise<Attempt> {
+    const { pageId, userId, message, editVia, publishDraft, sentBody } = input;
+    const liveWriteBase = sentBody === snapshot.body ? undefined : sentBody;
     // 3. The protected write, decided afresh.
     const begun = await port.beginSave({ pageId, userId, snapshot });
     if (begun.kind === 'error') {
@@ -168,13 +193,13 @@ export function createSaveFlow(opts: CreateSaveFlowOptions): SaveFlow {
     if (snapshot.body === '') throw fail('DB_ERROR');
     // The save that got in first may well have had this one's bytes from the checkpoint. If its Revision has this very
     // body it answers both, unless this one has a message of its own to record or a draft to publish.
-    if (overtaken && message === undefined && !begun.draft) {
+    if (overtaken && message === undefined && liveWriteBase === undefined && !(begun.draft && publishDraft)) {
       const winner = await port.tryCoalesce(attempt, snapshot.docBase).catch(() => null);
       if (winner) {
         // The names drained for a Revision that is not made go to the next one.
         for (const id of contributors) opts.contributorsTracker.record(pageId, snapshot.epoch, id);
         debug('save coalesced for page %s — winner revision=%s', pageId, winner.revisionId);
-        return { kind: 'done', revisionId: winner.revisionId };
+        return { kind: 'done', committed: winner };
       }
     }
 
@@ -187,7 +212,7 @@ export function createSaveFlow(opts: CreateSaveFlowOptions): SaveFlow {
     for (const id of await opts.contributorsTracker.drain(pageId, snapshot.epoch)) {
       if (id !== userId && Types.ObjectId.isValid(id)) contributors.add(id);
     }
-    const prepared = await port.prepareRevision(attempt, { message, contributors: [...contributors] });
+    const prepared = await port.prepareRevision(attempt, { message, contributors: [...contributors], editVia, liveWriteBase });
     if (prepared.kind === 'error') throw fail(prepared.code);
     const outcome = await port.commitPointer(attempt, prepared.prepared);
     if (outcome.kind !== 'accepted') {
@@ -205,20 +230,47 @@ export function createSaveFlow(opts: CreateSaveFlowOptions): SaveFlow {
       try {
         await contentSequenceAllocator(pageObjectId, revisionObjectId);
       } catch (err) {
-        debug('executeSave: contentSequenceAllocator failed for page %s: %s', pageId, (err as Error)?.message ?? err);
+        debug('save: contentSequenceAllocator failed for page %s: %s', pageId, (err as Error)?.message ?? err);
       }
     }
-    if (begun.draft) {
+    if (begun.draft && publishDraft) {
       try {
         await draftPublisher(pageObjectId, new Types.ObjectId(userId));
       } catch {
         // The saved Revision stands; the next save publishes the draft.
-        debug('executeSave: draftPublisher unexpected rejection for page %s', pageId);
+        debug('save: draftPublisher unexpected rejection for page %s', pageId);
       }
     }
     await opts.pageEventPublisher.publish('update', committed);
     debug('save complete for page %s — revision=%s contributors=%d', pageId, committed.revisionId, contributors.size);
-    return { kind: 'done', revisionId: committed.revisionId };
+    return { kind: 'done', committed };
+  }
+
+  /** Steps 2 to 6, for bytes already taken. */
+  async function saveSnapshot(input: SaveSnapshotInput): Promise<SaveSnapshotResult> {
+    const { pageId, bytes, epoch } = input;
+    const contributors = new Set<string>();
+    let previousBase: string | null | undefined;
+    for (let retries = 0; ; retries += 1) {
+      // 2. The page as it is now. What is wrong with it, a missing one included, is for the protected write to say.
+      let page: CollabPageSnapshot | null;
+      let merged: Merged;
+      try {
+        page = await port.readPage(pageId);
+        merged = await mergeCheckpoint(bytes, page, epoch);
+      } catch (err) {
+        // The page moved between its two reads.
+        if (isSnapshotConflict(err) && retries < MAX_RETRIES) continue;
+        throw fail('DB_ERROR');
+      }
+      const { docBase } = merged.snapshot;
+      const overtaken = previousBase !== undefined && previousBase !== docBase;
+      previousBase = docBase;
+      const outcome = await attemptSave(input, merged, contributors, overtaken);
+      if (outcome.kind === 'done') return { revisionId: outcome.committed.revisionId, committed: outcome.committed };
+      if (retries === MAX_RETRIES || page?.epoch !== epoch || page.contentType !== 'markdown') throw fail('CONFLICT');
+      debug('save of page %s lost the page, starting again (%d)', pageId, retries + 1);
+    }
   }
 
   return {
@@ -226,32 +278,13 @@ export function createSaveFlow(opts: CreateSaveFlowOptions): SaveFlow {
       // 1. The request-time bytes: no await before this block ends.
       const current = access.current();
       const epoch = docEpochRevisions.documentEpoch(document);
-      const requested = Y.encodeStateAsUpdate(document);
+      const bytes = Y.encodeStateAsUpdate(document);
       if (!current.open || current.readonly || current.lastDecided.read !== 'allow' || current.lastDecided.edit !== 'allow') throw fail('READONLY');
       if (epoch === undefined || epoch !== current.epoch || current.document !== document) throw fail('CONFLICT');
 
-      const contributors = new Set<string>();
-      let previousBase: string | null | undefined;
-      for (let retries = 0; ; retries += 1) {
-        // 2. The page as it is now. What is wrong with it, a missing one included, is for the protected write to say.
-        let page: CollabPageSnapshot | null;
-        let merged: Merged;
-        try {
-          page = await port.readPage(pageId);
-          merged = await mergeCheckpoint(requested, page, epoch);
-        } catch (err) {
-          // The page moved between its two reads.
-          if (isSnapshotConflict(err) && retries < MAX_RETRIES) continue;
-          throw fail('DB_ERROR');
-        }
-        const { docBase } = merged.snapshot;
-        const overtaken = previousBase !== undefined && previousBase !== docBase;
-        previousBase = docBase;
-        const outcome = await attemptSave({ pageId, userId, message, document }, merged, contributors, overtaken);
-        if (outcome.kind === 'done') return { revisionId: outcome.revisionId };
-        if (retries === MAX_RETRIES || page?.epoch !== epoch || page.contentType !== 'markdown') throw fail('CONFLICT');
-        debug('save of page %s lost the page, starting again (%d)', pageId, retries + 1);
-      }
+      const { revisionId } = await saveSnapshot({ pageId, userId, document, bytes, epoch, message, publishDraft: true });
+      return { revisionId };
     },
+    saveSnapshot,
   };
 }

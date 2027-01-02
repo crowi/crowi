@@ -1,7 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { Globe, Trash2 } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
+import { ConnectedAppIcon } from '@/components/connected-app-icon';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import {
   AlertDialog,
@@ -15,12 +16,15 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
+import { summarizeOAuthScopes } from '@/lib/oauth-scope-summary';
 import { useDeleteOAuthSession, useOAuthSessions } from '@/lib/use-oauth-sessions';
 import * as m from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
 
+const formatDate = (value: string): string =>
+  new Date(value).toLocaleString(getLocale() === 'ja' ? 'ja-JP' : 'en-US', { dateStyle: 'medium', timeStyle: 'short' });
+
 export function OAuthSessionsSection() {
-  const dateLocale = getLocale() === 'ja' ? 'ja-JP' : 'en-US';
   const { data, isLoading, error: fetchError } = useOAuthSessions();
   const deleteSession = useDeleteOAuthSession();
 
@@ -59,13 +63,6 @@ export function OAuthSessionsSection() {
 
   return (
     <div className="space-y-4">
-      <div className="space-y-1 text-xs text-muted-foreground">
-        <p>{m['me.oauth_sessions.web_session_excluded']()}</p>
-        <p>{m['me.oauth_sessions.last_refreshed_help']()}</p>
-        <p>{m['me.oauth_sessions.access_token_ttl_notice']()}</p>
-        <p>{m['me.oauth_sessions.rotation_notice']()}</p>
-      </div>
-
       {deleteError && (
         <Alert variant="destructive">
           <AlertDescription>{deleteError}</AlertDescription>
@@ -80,23 +77,22 @@ export function OAuthSessionsSection() {
             <li key={session.id} className="flex items-start justify-between gap-4 p-4">
               <div className="space-y-1 min-w-0">
                 <div className="flex items-center gap-2">
-                  <Globe className="size-4 shrink-0 text-muted-foreground" />
-                  <span className="font-medium truncate">{session.clientName}</span>
+                  <ConnectedAppIcon clientId={session.clientId} host={session.clientHost} className="size-5" />
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-2">
+                    <span className="font-medium wrap-anywhere">{session.clientName}</span>
+                    {session.clientHost !== null && <span className="text-sm text-muted-foreground wrap-anywhere">{session.clientHost}</span>}
+                  </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-1">
-                  <span className="text-xs text-muted-foreground">{m['me.oauth_sessions.scopes']()}:</span>
-                  {session.scopes.map((scope) => (
-                    <span key={scope} className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
-                      {scope}
-                    </span>
-                  ))}
-                </div>
+                {session.clientStatus === 'revoked' && <p className="text-sm text-destructive">{m['me.oauth_sessions.unusable_revoked']()}</p>}
+                {session.clientStatus === 'unknown' && <p className="text-sm text-destructive">{m['me.oauth_sessions.unusable_unknown']()}</p>}
+                {session.blockedByPolicy && session.clientStatus !== 'revoked' && (
+                  <p className="text-sm text-destructive">{m['me.oauth_sessions.blocked_by_policy']()}</p>
+                )}
+                <p className="text-sm wrap-anywhere">{summarizeOAuthScopes(session.scopes).join(m['admin.ai_integrations.scope_summary_separator']())}</p>
                 <p className="text-xs text-muted-foreground">
-                  {m['me.oauth_sessions.authorized_at']({ date: new Date(session.authorizedAt).toLocaleString(dateLocale) })}
+                  {m['me.oauth_sessions.last_used']({ date: formatDate(session.lastRefreshedAt) })}
                   {' · '}
-                  {m['me.oauth_sessions.last_refreshed_at']({ date: new Date(session.lastRefreshedAt).toLocaleString(dateLocale) })}
-                  {' · '}
-                  {m['me.oauth_sessions.expires_at']({ date: new Date(session.expiresAt).toLocaleString(dateLocale) })}
+                  {m['me.oauth_sessions.connected_at']({ date: formatDate(session.authorizedAt) })}
                 </p>
               </div>
               <AlertDialog>
@@ -108,7 +104,12 @@ export function OAuthSessionsSection() {
                 <AlertDialogContent>
                   <AlertDialogHeader>
                     <AlertDialogTitle>{m['me.oauth_sessions.revoke_dialog_title']()}</AlertDialogTitle>
-                    <AlertDialogDescription>{m['me.oauth_sessions.revoke_dialog_warn']({ clientName: session.clientName })}</AlertDialogDescription>
+                    <AlertDialogDescription>
+                      {/* An MCP-bound connection is checked against its revocation on every request. */}
+                      {session.resource !== null
+                        ? m['me.oauth_sessions.revoke_dialog_warn_mcp']({ clientName: session.clientName })
+                        : m['me.oauth_sessions.revoke_dialog_warn']({ clientName: session.clientName })}
+                    </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
                     <AlertDialogCancel>{m['me.oauth_sessions.revoke_dialog_cancel']()}</AlertDialogCancel>

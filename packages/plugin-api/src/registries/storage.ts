@@ -14,6 +14,31 @@ export interface StoragePutResult {
   key: string;
 }
 
+/** Inclusive byte range (`end` is the last byte to read). */
+export interface StorageByteRange {
+  start: number;
+  end: number;
+}
+
+/**
+ * A consistent view of one stored object, captured by `openRead`.
+ *
+ * `version` is opaque and must be unique across every location the driver can
+ * be pointed at (root path, bucket, prefix, ...) and key; the same object
+ * opened again must yield the same value, an object with different bytes must
+ * not. `read` returns the whole object (no range) or the inclusive range of
+ * exactly this version, at most once per snapshot. When the version vanished
+ * or the range cannot be honoured natively, it rejects with an Error whose
+ * `code` is `STORAGE_READ_VERSION_MISMATCH`. `close` is idempotent and also
+ * releases an unconsumed stream.
+ */
+export interface StorageReadSnapshot {
+  readonly size: number;
+  readonly version: string;
+  read(range?: StorageByteRange): Promise<Readable>;
+  close(): Promise<void>;
+}
+
 /**
  * Storage driver — the file-system abstraction every uploader plugin
  * implements. The runtime resolves the active driver at boot from
@@ -34,6 +59,15 @@ export interface StorageDriver {
    * for local).
    */
   get(key: string): Promise<Readable>;
+
+  /**
+   * Optional: open a version-pinned snapshot of the current object so core can
+   * answer conditional and byte-range requests without reading the body.
+   * Throws the same missing error as `get`. Returns null (or leave this
+   * unimplemented) when the driver cannot guarantee the version, size and
+   * native range read; core then serves the whole object through `get`.
+   */
+  openRead?(key: string): Promise<StorageReadSnapshot | null>;
 
   /** Delete a blob. Idempotent — no-op if the key is already absent. */
   delete(key: string): Promise<void>;

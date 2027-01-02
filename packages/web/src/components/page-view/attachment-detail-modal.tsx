@@ -9,7 +9,8 @@ import { formatAbsoluteDateTime } from '@/lib/date-utils';
 import { getFileTypeIcon } from '@/lib/file-type-icon';
 import { displayUserName, isDeletedDisplayUser } from '@/lib/page-display-user';
 import { formatBytes, isImageFormat } from './attachment-list';
-import type { Attachment } from '@crowi/api-contract';
+import { AttachmentMediaPlayer } from './attachment-media-player';
+import { type Attachment, attachmentMediaKind } from '@crowi/api-contract';
 import * as m from '@paraglide/messages.js';
 
 interface AttachmentDetailModalProps {
@@ -51,6 +52,7 @@ function FileTypeIconView({ mime, fileName, className }: { mime: string; fileNam
  * Three preview modes by `fileFormat`:
  *   - image (`image/*`): the file enlarged with `object-contain`.
  *   - PDF (`application/pdf`): an `<iframe>` embed with a download fallback.
+ *   - MP4 / WebM video and MP3 / WAV audio: native player controls.
  *   - other: the file-type icon only — no inline preview (PDF-only embed
  *     is an explicit scope decision, see the feature spec).
  *
@@ -71,7 +73,14 @@ export function AttachmentDetailModal({ attachment, open, onOpenChange, canDelet
   const name = attachment.originalName || attachment.fileName;
   const isImage = isImageFormat(attachment.fileFormat);
   const isPdf = attachment.fileFormat === 'application/pdf';
+  const mediaKind = attachmentMediaKind(attachment.fileFormat);
   const creator = attachment.creator;
+  const unavailablePreview = (
+    <div className="flex flex-col items-center gap-3 py-12 text-muted-foreground">
+      <FileTypeIconView mime={attachment.fileFormat} fileName={name} className="h-20 w-20" />
+      <p className="text-sm">{m['page.attachment_detail_preview_unavailable']()}</p>
+    </div>
+  );
 
   const handleDelete = async () => {
     if (!confirm(m['page.attachments_remove_confirm']())) return;
@@ -99,11 +108,17 @@ export function AttachmentDetailModal({ attachment, open, onOpenChange, canDelet
                 {m['page.attachment_detail_pdf_fallback']()}
               </a>
             </iframe>
+          ) : mediaKind ? (
+            <AttachmentMediaPlayer
+              key={`${attachment._id}:${attachment.originalUrl}`}
+              kind={mediaKind}
+              src={attachment.originalUrl}
+              name={name}
+              className={mediaKind === 'video' ? 'max-h-full max-w-full' : 'w-full max-w-xl'}
+              fallback={unavailablePreview}
+            />
           ) : (
-            <div className="flex flex-col items-center gap-3 py-12 text-muted-foreground">
-              <FileTypeIconView mime={attachment.fileFormat} fileName={name} className="h-20 w-20" />
-              <p className="text-sm">{m['page.attachment_detail_preview_unavailable']()}</p>
-            </div>
+            unavailablePreview
           )}
         </div>
 

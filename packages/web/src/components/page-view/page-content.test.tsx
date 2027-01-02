@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, act } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, act, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { PropsWithChildren } from 'react';
 import { createElement } from 'react';
@@ -16,14 +16,16 @@ const expandTableLabel = m['page.table_fullscreen_open']();
 
 // The inline modal's `useAttachment` fetch should never need to fire in
 // these render-interception tests, but mock the client defensively.
+// `useAttachment` reads `apiClient.attachments` for the audio / video embeds.
 // `apiOrigin` is also stubbed: `canonicalizeLegacyAttachmentUrl()`
 // (attachment-url.ts, applied ahead of attachment detection in
 // `page-content.tsx`) reads it via `selfOrigin()` for its self-host-absolute
 // branch — an empty string here means only `window.location.origin` (jsdom's
 // default) is treated as self-host, same as production with no
 // NEXT_PUBLIC_API_URL configured.
+const { getMeta } = vi.hoisted(() => ({ getMeta: vi.fn() }));
 vi.mock('@/lib/api-client', () => ({
-  apiClient: { attachment: { getAttachmentMeta: vi.fn() } },
+  apiClient: { attachment: { getAttachmentMeta: vi.fn() }, attachments: { ':id': { meta: { $get: getMeta } } } },
   apiOrigin: () => '',
 }));
 
@@ -39,6 +41,18 @@ vi.mock('@/lib/use-html-sanitization-policy', () => ({
     policyRef.keys.push(args[0] as string);
     return { snapshot: policyRef.value, status: policyRef.pending ? 'pending' : policyRef.value.policy };
   },
+}));
+
+// Only an embedded artifact frame reads these; without delivery info a frame stays waiting.
+const { appInfoRef, mintEmbedded } = vi.hoisted(() => ({
+  appInfoRef: { value: { data: undefined as unknown, isError: false } },
+  mintEmbedded: vi.fn(),
+}));
+vi.mock('@/lib/use-app-info', () => ({ useAppInfo: () => appInfoRef.value }));
+vi.mock('@/lib/use-artifact-url', () => ({ useMintEmbeddedArtifactUrl: () => ({ mutateAsync: mintEmbedded, reset: vi.fn() }) }));
+vi.mock('next/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('next/navigation')>()),
+  useRouter: () => ({ push: vi.fn() }),
 }));
 
 const HEX = 'b'.repeat(24);
@@ -180,7 +194,7 @@ describe('PageContent — legacy attachment URL canonicalization (feature-api-v2
 });
 
 describe('PageContent — internal <Link> routing for %20/+/<...> space-page destinations (feature-page-link-space-paths Phase 1)', () => {
-  // `toInternalHref` (page-content.tsx) only checks `href.startsWith('/')` —
+  // `toInternalHref` (lib/internal-href.ts) only checks `href.startsWith('/')` —
   // it never inspects/rewrites the string, so any of the three supported
   // notations for a space-containing destination (`%20`-encoded, the v1 `+`
   // convention, or an already-real-space destination as remark-parse
@@ -1429,5 +1443,112 @@ describe('PageContent — an author <a> without a usable href reads as text', ()
     const self = screen.getByText('self');
     expect(self.getAttribute('href')).toBe('');
     expect(self.getAttribute('class')).toContain('text-primary');
+  });
+});
+
+describe('PageContent — embedded artifacts', () => {
+  const EMBED = `/api/attachments/${HEX}#crowi-artifact`;
+  const ARTIFACT_ORIGIN = 'https://artifacts.example';
+  const link = (url: string, value = 'Sales chart') => ({ type: 'link', url, children: [{ type: 'text', value }] });
+  const paragraph = (...children: unknown[]) => ({ type: 'paragraph', children });
+  const embeds = (container: HTMLElement) => container.querySelectorAll('[data-testid="embedded-artifact"]');
+
+  afterEach(() => {
+    appInfoRef.value = { data: undefined, isError: false };
+  });
+
+  it('shows a frame for a paragraph holding only the embed link, surrounding whitespace aside', () => {
+    const { container } = renderPage(
+      pageWithAst({ type: 'root', children: [paragraph(link(EMBED)), paragraph({ type: 'text', value: ' ' }, link(EMBED, 'Second'))] }),
+    );
+    expect(embeds(container)).toHaveLength(2);
+    expect(embeds(container)[0].textContent).toContain('Sales chart');
+    expect(container.querySelector(`a[href="${EMBED}"]`)).toBeNull();
+  });
+
+  it.each([
+    ['text beside the link', paragraph({ type: 'text', value: 'See ' }, link(EMBED))],
+    ['two links', paragraph(link(EMBED), link(EMBED))],
+    ['no fragment', paragraph(link(`/api/attachments/${HEX}`))],
+    ['another fragment', paragraph(link(`/api/attachments/${HEX}#other`))],
+    ['the original download', paragraph(link(`/api/attachments/${HEX}/original#crowi-artifact`))],
+    ['a query string', paragraph(link(`/api/attachments/${HEX}?v=1#crowi-artifact`))],
+    ['a tight list item', { type: 'list', spread: false, children: [{ type: 'listItem', spread: false, children: [paragraph(link(EMBED))] }] }],
+  ])('keeps an ordinary link for %s', (_label, node) => {
+    const { container } = renderPage(pageWithAst({ type: 'root', children: [node] }));
+    expect(embeds(container)).toHaveLength(0);
+    expect(screen.getAllByRole('link').length).toBeGreaterThan(0);
+  });
+
+  it("rejects an author's iframe on the artifact origin next to an embed, leaving only the embed's own frame", async () => {
+    appInfoRef.value = { data: { artifactDelivery: { enabled: true, origin: ARTIFACT_ORIGIN } }, isError: false };
+    mintEmbedded.mockResolvedValue({ url: `${ARTIFACT_ORIGIN}/api/artifact/embedded?t=tok`, expiresAt: '' });
+    policyRef.value = {
+      policy: 'relaxed',
+      iframeOrigins: { webOrigin: 'https://wiki.example', apiOrigin: 'https://wiki.example', artifactOrigin: ARTIFACT_ORIGIN },
+    };
+    const { container } = renderPage(
+      pageWithAst({ type: 'root', children: [paragraph(link(EMBED)), { type: 'html', value: `<iframe src="${ARTIFACT_ORIGIN}/api/artifact/x"></iframe>` }] }),
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const frames = container.querySelectorAll('iframe');
+    expect(frames).toHaveLength(1);
+    expect(frames[0].getAttribute('src')).toMatch(/^\/_artifact-frame\?src=/);
+  });
+});
+
+describe('PageContent — audio and video embeds', () => {
+  const url = `/api/attachments/${HEX}`;
+  const meta = { fileFormat: 'audio/wav', originalName: 'tone.wav', fileName: 'tone.wav', originalUrl: `${url}/original` };
+  const link = (href = url, label = 'audio') => ({ type: 'link', url: href, children: [{ type: 'text', value: label }] });
+  const text = (value: string) => ({ type: 'text', value });
+  const paragraph = (...children: unknown[]) => ({ type: 'paragraph', children });
+
+  const renderBody = (...children: unknown[]) => {
+    getMeta.mockImplementation(async () => new Response(JSON.stringify(meta), { status: 200 }));
+    const page = { revision: { _id: 'rev-media', body: 'x', renderedAst: { type: 'root', children } } } as unknown as PageWithRevision;
+    return renderPage(page);
+  };
+
+  it.each<[string, unknown, number]>([
+    ['mid-sentence', paragraph(text('before @'), link(), text(' after')), 1],
+    ['inside emphasis', paragraph({ type: 'strong', children: [text('@'), link()] }), 1],
+    ['in a list', { type: 'list', ordered: false, children: [{ type: 'listItem', children: [paragraph(text('@'), link())] }] }, 1],
+    ['in a table cell', { type: 'table', children: [{ type: 'tableRow', children: [{ type: 'tableCell', children: [text('@'), link()] }] }] }, 1],
+    ['twice in one paragraph', paragraph(text('@'), link(), text(' and @'), link(`${url}/original`, 'video')), 2],
+  ])('shows a player %s, without the @', async (_where, block, players) => {
+    const { container } = renderBody(block);
+
+    await waitFor(() => expect(container.querySelectorAll('audio')).toHaveLength(players));
+    expect(container.textContent).not.toContain('@');
+    expect(container.querySelector('p div, p p')).toBeNull();
+  });
+
+  it('keeps the text around the embed', async () => {
+    const { container } = renderBody(paragraph(text('before @'), link(), text(' after')));
+
+    await waitFor(() => expect(container.querySelector('audio')).not.toBeNull());
+    expect(container.querySelector('p')?.textContent).toMatch(/^before tone\.wav.* after$/);
+  });
+
+  it('leaves everything that does not match as it was', () => {
+    const { container } = renderBody(
+      paragraph(text('@'), link('https://example.com/a.mp3')),
+      paragraph(text('@'), link(`http://localhost${url}`)),
+      paragraph(text('@'), link(`${url}?x=1`)),
+      paragraph(text('@'), link(`${url}#t`)),
+      paragraph(text('no at '), link()),
+      paragraph(text('@'), link(url, 'Audio')),
+      paragraph(text('@'), { type: 'html', value: `<a href="${url}">` }, text('audio'), { type: 'html', value: '</a>' }),
+      paragraph({ type: 'inlineCode', value: `@[audio](${url})` }),
+      { type: 'code', value: `@[audio](${url})` },
+    );
+
+    expect(container.querySelectorAll('[data-testid="attachment-media"]')).toHaveLength(0);
+    expect(container.querySelectorAll('a')).toHaveLength(7);
+    expect(container.querySelectorAll('code')).toHaveLength(2);
+    expect(getMeta).not.toHaveBeenCalled();
   });
 });

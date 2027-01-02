@@ -99,7 +99,6 @@ export function registerRecent(program: Command): void {
   const command = markNoSkewProbe(program.command('recent'));
   command
     .description('List recently updated pages, newest first (all readable pages)')
-    .allowExcessArguments(false)
     .option('--prefix <path>', 'only pages whose path literally starts with <path> (e.g. /team/ or /team); needs a server that supports it')
     .option('--limit <n>', 'max rows (1-100, default 50)')
     .option('--offset <n>', 'rows to skip (0-2147483647, default 0)')

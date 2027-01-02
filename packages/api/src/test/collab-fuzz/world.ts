@@ -308,6 +308,8 @@ export interface StoredPage {
   status: string;
   revisionId: string;
   body: string;
+  /** What the writer of that body sent, when the one saved was merged from it. */
+  sent: string | null;
   /** The text of the stored checkpoint, or null without one. */
   checkpoint: string | null;
   /** The text a server opening the page now starts from, the journal left aside. */
@@ -381,7 +383,8 @@ export class Store {
     const row = await this.pages.findOne({ _id: new Types.ObjectId(pageId) });
     if (!row) throw new Error(`page ${pageId} is gone`);
     const revisionId = row.currentRevision ?? row.revision;
-    const body = (await this.revisions.findOne({ _id: revisionId }))?.body as string;
+    const revision = await this.revisions.findOne({ _id: revisionId });
+    const body = revision?.body as string;
     const bytes = (row.yjsState as { buffer?: Uint8Array } | null | undefined)?.buffer;
     let checkpoint: string | null = null;
     if (bytes && bytes.length > 0) {
@@ -396,6 +399,7 @@ export class Store {
       status: row.status as string,
       revisionId: String(revisionId),
       body,
+      sent: typeof revision?.liveWriteBase === 'string' ? revision.liveWriteBase : null,
       checkpoint,
       // A checkpoint without text over a body with some is taken for a broken one.
       base: checkpoint || body.replace(/\r\n?/g, '\n'),

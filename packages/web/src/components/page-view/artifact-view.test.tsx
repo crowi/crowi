@@ -1,5 +1,6 @@
 import {
   type AppInfoResponse,
+  ARTIFACT_BLOCKED_MESSAGE_TYPE,
   ARTIFACT_ESCAPE_MESSAGE_TYPE,
   ARTIFACT_HEIGHT_MESSAGE_TYPE,
   ARTIFACT_NAVIGATE_MESSAGE_TYPE,
@@ -505,6 +506,25 @@ describe('ArtifactView', () => {
 
       fireEvent.click(screen.getByRole('button', { name: m['page.artifact.restore']() }));
       expect(currentFrame().style.height).toBe('1500px');
+    });
+
+    it('says that something was blocked in the content on screen, not in the content it replaced', async () => {
+      const { update } = await renderRevisions();
+      const notice = () => screen.queryByText(m['page.artifact.blocked_notice']());
+      await update(rev2());
+      await wait();
+      const second = incomingFrame() as HTMLIFrameElement;
+      post(artifactIn(second).window, { type: ARTIFACT_BLOCKED_MESSAGE_TYPE });
+      post(artifactIn(second).window, { type: ARTIFACT_HEIGHT_MESSAGE_TYPE, height: 1200 });
+      expect(notice()).toBeNull();
+      await load(second);
+      expect(notice()).not.toBeNull();
+      expect(currentFrame().style.height).toBe('1200px');
+
+      await update(rev3());
+      await wait();
+      await load(incomingFrame() as HTMLIFrameElement);
+      expect(notice()).toBeNull();
     });
 
     it('keeps the previous height until the new frame reports one', async () => {

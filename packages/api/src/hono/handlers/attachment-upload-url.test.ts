@@ -341,6 +341,18 @@ describe('signed-URL attachment upload (Hono)', () => {
       expect(listed?.inUse).toBe(true);
     });
 
+    it('returns the @[audio] embed as the markdown of an MP3', async () => {
+      const page = await newPage();
+      const bytes = Buffer.from('ID3 stub audio');
+      const begun = await begin(ownerToken, page._id, { filename: 'tone.mp3', size_bytes: bytes.length });
+
+      const res = await rawRequest({ method: 'PUT', path: putPathOf(begun.body.upload_url), headers: {}, body: bytes });
+
+      expect(res.status).toBe(201);
+      const body = res.json() as { attachment: { id: string }; markdown: string };
+      expect(body.markdown).toBe(`@[audio](/api/attachments/${body.attachment.id})`);
+    });
+
     it('AC-5: 401 UPLOAD_URL_INVALID for an expired URL, without storing anything', async () => {
       const page = await newPage();
       const putPath = await beginPng(page._id);
@@ -585,6 +597,13 @@ describe('signed-URL attachment upload (Hono)', () => {
           expect(over.status).toBe(429);
           expect(over.json().error).toBe('rate_limited');
           expect(over.headers['retry-after']).toBeDefined();
+
+          // HTML sent as text counts towards the same limit.
+          const embedded = await request(app)
+            .post(`/api/pages/${page._id}/embedded-artifacts`)
+            .set(authHeaders(limited.accessToken))
+            .send({ title: 'Widget', html: '<p>x</p>' });
+          expect(embedded.status).toBe(429);
         });
         await crowi.model('User').deleteOne({ _id: limited.user._id });
       });

@@ -38,4 +38,9 @@ describe('artifact production import graph', () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     expect(() => require('./csp')).not.toThrow();
   });
+
+  it.each(['./constants', './embedded-skeleton', './embedded-token'])('%s does not reach ./ingest', (leaf) => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    expect(() => require(leaf)).not.toThrow();
+  });
 });

@@ -117,6 +117,89 @@ describe('Activity', function () {
         expect(deletedCount).toBe(1);
       });
     });
+
+    describe('every matching row', () => {
+      const user = new ObjectId();
+      const target = new ObjectId();
+      const comment = new ObjectId();
+      const parameters = { user, targetModel: 'Page', target, eventModel: 'Comment', event: comment, action: 'COMMENT' };
+
+      afterEach(async () => {
+        await Activity.deleteMany({ user });
+      });
+
+      it('announces each row it deletes and deletes exactly those rows, not one added after the search', async () => {
+        const first = await Activity.createByParameters(parameters);
+        const second = await Activity.createByParameters(parameters);
+        const other = await Activity.createByParameters({ ...parameters, action: 'LIKE' });
+        const announced: string[] = [];
+        const lateId = new ObjectId();
+        let late: Promise<unknown> | undefined;
+        // A listener runs after the search and before the delete: the row it adds was not announced, so it must stay.
+        const onRemove = (activity: { _id: { toHexString: () => string } }) => {
+          announced.push(activity._id.toHexString());
+          late ??= Activity.collection.insertOne({ ...parameters, _id: lateId, createdAt: new Date() } as never);
+        };
+        const activityEvent = crowi.event('Activity');
+        activityEvent.on('remove', onRemove);
+        try {
+          const { deletedCount } = await Activity.removeByParameters(parameters);
+          await late;
+          expect(deletedCount).toBe(2);
+          expect(announced.sort()).toEqual([first._id.toHexString(), second._id.toHexString()].sort());
+        } finally {
+          activityEvent.off('remove', onRemove);
+        }
+        expect(await Activity.exists({ _id: lateId })).toBeTruthy();
+        await crowi.drainSideEffects();
+        expect(await Activity.exists({ _id: { $in: [first._id, second._id] } })).toBeNull();
+        expect(await Activity.exists({ _id: other._id })).toBeTruthy();
+      });
+    });
+  });
+
+  describe('.removeByPageCommentDelete', () => {
+    const user = new ObjectId();
+    const page = new ObjectId();
+    const comment = new ObjectId();
+    const source = { _id: comment, page, creator: user };
+
+    afterEach(async () => {
+      await Activity.deleteMany({ user });
+    });
+
+    it('removes every COMMENT row of the comment, announcing each, and keeps rows of other comments, actions and creators', async () => {
+      const mine = await Promise.all([Activity.createByPageComment(source), Activity.createByPageComment(source)]);
+      const otherComment = await Activity.createByPageComment({ ...source, _id: new ObjectId() });
+      const otherAction = await Activity.createByParameters({
+        user,
+        targetModel: 'Page',
+        target: page,
+        eventModel: 'Comment',
+        event: comment,
+        action: 'MENTION',
+      });
+      await crowi.drainSideEffects();
+      const announced: string[] = [];
+      const onRemove = (activity: { _id: { toHexString: () => string } }) => announced.push(activity._id.toHexString());
+      const activityEvent = crowi.event('Activity');
+      activityEvent.on('remove', onRemove);
+      let result: { deletedCount: number };
+      try {
+        result = await Activity.removeByPageCommentDelete(source);
+      } finally {
+        activityEvent.off('remove', onRemove);
+      }
+      await crowi.drainSideEffects();
+      expect(result.deletedCount).toBe(2);
+      expect(announced.sort()).toEqual(mine.map((row) => row._id.toHexString()).sort());
+      expect(await Activity.countDocuments({ _id: { $in: [otherComment._id, otherAction._id] } })).toBe(2);
+    });
+
+    it('removes nothing when no row matches', async () => {
+      const { deletedCount } = await Activity.removeByPageCommentDelete(source);
+      expect(deletedCount).toBe(0);
+    });
   });
 
   describe('Target users', () => {
@@ -388,6 +471,168 @@ describe('Activity', function () {
       const remaining = await likeNotifications();
       expect(remaining.flatMap((n) => n.activities.map(String))).not.toContain(String(stale._id));
       expect(remaining).toEqual([]);
+    });
+  });
+
+  describe('.createLikeForService / .startWatcherFanOut', () => {
+    const creatorId = new ObjectId();
+    const watcherId = new ObjectId();
+    const likerId = new ObjectId();
+    const PATH_PREFIX = '/activity-like-for-service-test/';
+    let Notification;
+    let pageId: mongoose.Types.ObjectId;
+
+    const likeNotifications = () => Notification.find({ target: pageId, action: 'LIKE' }).lean();
+
+    beforeAll(async () => {
+      Notification = crowi.model('Notification');
+      await User.deleteMany({ _id: { $in: [creatorId, watcherId, likerId] } });
+      await Fixture.generate(
+        'User',
+        [creatorId, watcherId, likerId].map((_id) => ({ _id, email: faker.internet.email(), status: User.STATUS_ACTIVE })),
+      );
+    });
+
+    beforeEach(async () => {
+      pageId = new ObjectId();
+      await Fixture.generate('Page', [{ _id: pageId, path: `${PATH_PREFIX}${pageId}`, grant: Page.GRANT_PUBLIC, creator: creatorId }]);
+      await Watcher.watchByPageId(watcherId, pageId, Watcher.STATUS_WATCH);
+    });
+
+    afterEach(async () => {
+      await crowi.drainSideEffects();
+      await Promise.all([
+        Watcher.deleteMany({ target: pageId }),
+        Activity.deleteMany({ target: pageId }),
+        Notification.deleteMany({ target: pageId }),
+        Page.deleteMany({ path: { $regex: `^${PATH_PREFIX}` } }),
+      ]);
+    });
+
+    it('saves a LIKE whose target is already the page id and starts no notifications by itself', async () => {
+      const activity = await Activity.createLikeForService(pageId, likerId);
+      await crowi.drainSideEffects();
+
+      expect(activity.target).toBeInstanceOf(ObjectId);
+      expect(activity.$locals.skipServiceWatcherFanOut).toBeUndefined();
+      expect(await Activity.countDocuments({ target: pageId, action: 'LIKE', user: likerId })).toBe(1);
+      expect(await likeNotifications()).toEqual([]);
+    });
+
+    it('notifies the watchers once startWatcherFanOut is called, and a later save of the Document fans out again by the hook', async () => {
+      const activity = await Activity.createLikeForService(pageId, likerId);
+      Activity.startWatcherFanOut(activity);
+      await crowi.drainSideEffects();
+      expect((await likeNotifications()).map((n) => String(n.user))).toEqual([String(watcherId)]);
+
+      // The suppression was for that one save only.
+      const spy = jest.spyOn(Activity, 'startWatcherFanOut');
+      await activity.save();
+      expect(spy).not.toHaveBeenCalled();
+      spy.mockRestore();
+    });
+
+    it('keeps the hook fan-out for a LIKE saved the ordinary way', async () => {
+      await Activity.createByParameters({ user: likerId, targetModel: 'Page', target: pageId, action: 'LIKE' });
+      await crowi.drainSideEffects();
+      expect((await likeNotifications()).map((n) => String(n.user))).toEqual([String(watcherId)]);
+    });
+  });
+
+  describe('.createCommentForService', () => {
+    const creatorId = new ObjectId();
+    const watcherId = new ObjectId();
+    const commenterId = new ObjectId();
+    const PATH_PREFIX = '/activity-comment-for-service-test/';
+    let Notification;
+    let pageId: mongoose.Types.ObjectId;
+    let commentId: mongoose.Types.ObjectId;
+
+    const commentNotifications = () => Notification.find({ target: pageId, action: 'COMMENT' }).lean();
+    const source = () => ({ _id: commentId, page: pageId, creator: commenterId });
+
+    beforeAll(async () => {
+      Notification = crowi.model('Notification');
+      await User.deleteMany({ _id: { $in: [creatorId, watcherId, commenterId] } });
+      await Fixture.generate(
+        'User',
+        [creatorId, watcherId, commenterId].map((_id) => ({ _id, email: faker.internet.email(), status: User.STATUS_ACTIVE })),
+      );
+    });
+
+    beforeEach(async () => {
+      pageId = new ObjectId();
+      commentId = new ObjectId();
+      await Fixture.generate('Page', [{ _id: pageId, path: `${PATH_PREFIX}${pageId}`, grant: Page.GRANT_PUBLIC, creator: creatorId }]);
+      await Watcher.watchByPageId(watcherId, pageId, Watcher.STATUS_WATCH);
+    });
+
+    afterEach(async () => {
+      await crowi.drainSideEffects();
+      await Promise.all([
+        Watcher.deleteMany({ target: pageId }),
+        Activity.deleteMany({ target: pageId }),
+        Notification.deleteMany({ target: pageId }),
+        Page.deleteMany({ path: { $regex: `^${PATH_PREFIX}` } }),
+      ]);
+    });
+
+    it('saves the COMMENT row with its page, event and creator and notifies nobody by itself', async () => {
+      const upsert = jest.spyOn(Notification, 'upsertByActivity');
+      try {
+        const activity = await Activity.createCommentForService(source());
+        await crowi.drainSideEffects();
+        expect(activity).toMatchObject({ action: 'COMMENT', targetModel: 'Page', eventModel: 'Comment' });
+        expect(String(activity.event)).toBe(String(commentId));
+        expect(String(activity.user)).toBe(String(commenterId));
+        expect(activity.$locals.skipServiceWatcherFanOut).toBeUndefined();
+        expect(upsert).not.toHaveBeenCalled();
+        expect(await commentNotifications()).toEqual([]);
+      } finally {
+        upsert.mockRestore();
+      }
+    });
+
+    it('notifies the watchers once, and only once startWatcherFanOut is called; a later save fans out by the hook', async () => {
+      const activity = await Activity.createCommentForService(source());
+      Activity.startWatcherFanOut(activity);
+      await crowi.drainSideEffects();
+      expect((await commentNotifications()).map((n) => String(n.user))).toEqual([String(watcherId)]);
+
+      const target = jest.spyOn(activity, 'getNotificationTargetUsers');
+      await activity.save();
+      await crowi.drainSideEffects();
+      expect(target).toHaveBeenCalledTimes(1);
+      target.mockRestore();
+    });
+
+    it('is marked during its own save, and a failed save stores no row', async () => {
+      const save = jest.spyOn(Activity.prototype, 'save').mockImplementationOnce(async function (this: { $locals: Record<string, unknown> }) {
+        expect(this.$locals.skipServiceWatcherFanOut).toBe(true);
+        throw new Error('save failed');
+      });
+      try {
+        await expect(Activity.createCommentForService(source())).rejects.toThrow('save failed');
+      } finally {
+        save.mockRestore();
+      }
+      expect(await Activity.countDocuments({ target: pageId })).toBe(0);
+    });
+
+    it('keeps the hook fan-out for a COMMENT saved the ordinary way, with no second start', async () => {
+      const fanOut = jest.spyOn(Activity, 'startWatcherFanOut');
+      await Activity.createByPageComment(source());
+      await crowi.drainSideEffects();
+      expect(fanOut).not.toHaveBeenCalled(); // the hook calls the closure, not the static
+      expect((await commentNotifications()).map((n) => String(n.user))).toEqual([String(watcherId)]);
+      fanOut.mockRestore();
+    });
+
+    it('removes exactly the rows of the same parameters', async () => {
+      await Activity.createCommentForService(source());
+      await Activity.createCommentForService({ ...source(), _id: new ObjectId() });
+      await Activity.removeByPageCommentDelete(source());
+      expect(await Activity.countDocuments({ target: pageId, action: 'COMMENT' })).toBe(1);
     });
   });
 

@@ -1,5 +1,12 @@
 # @crowi/plugin-renderer-plantuml
 
+## 0.1.1-rc.0
+
+### Patch Changes
+
+- Updated dependencies [669321c]
+  - @crowi/plugin-api@2.1.0-rc.0
+
 ## 0.1.0
 
 ### Patch Changes

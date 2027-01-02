@@ -1,0 +1,20 @@
+{
+  "client_id": "https://grok.com/oauth/mcp-client.json",
+  "client_name": "Grok",
+  "client_uri": "https://grok.com",
+  "logo_uri": "https://grok.com/icon-512x512.png",
+  "redirect_uris": [
+    "https://grok.com/connectors-oauth-exchange-code/",
+    "https://console.x.ai/connectors-oauth-exchange-code/",
+    "http://localhost:8787/callback",
+    "http://127.0.0.1:8787/callback"
+  ],
+  "grant_types": [
+    "authorization_code",
+    "refresh_token"
+  ],
+  "response_types": [
+    "code"
+  ],
+  "token_endpoint_auth_method": "none"
+}

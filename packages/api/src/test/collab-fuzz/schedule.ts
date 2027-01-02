@@ -35,6 +35,11 @@ export type Op =
   | { op: 'reconnect'; who: number; on: number }
   /** A body written from outside the editor: a new one, or the saved one with a word added. */
   | { op: 'write'; on: number; append: boolean }
+  /**
+   * An AI or another tool changes a part of the saved body: one line more, or one word less. While the page is open there,
+   * the change goes into the document being edited. With `recall` it starts from what it sent last, not from the body.
+   */
+  | { op: 'edit'; on: number; at: number; remove?: true; recall?: true }
   | { op: 'revert'; on: number; back: number }
   | { op: 'move'; on: number }
   | { op: 'trash'; on: number }
@@ -113,7 +118,12 @@ const FAIL_POINTS = [
 /** How often a step starts one of the `scenes` below instead of being drawn on its own. */
 const SCENE_SHARE = 0.2;
 
-const WEIGHTS: Readonly<Record<OpName, number>> = {
+/** How often an `edit` follows a step. */
+const EDIT_SHARE = 0.15;
+
+type DrawnOpName = Exclude<OpName, 'edit'>;
+
+const WEIGHTS: Readonly<Record<DrawnOpName, number>> = {
   open: 6,
   type: 24,
   paste: 4,
@@ -177,7 +187,7 @@ export function generate(seed: number, options: GenerateOptions): Schedule {
 
   const on = (): number => int(replicas);
   const who = (): number => int(PEOPLE);
-  const make: Record<OpName, () => Op> = {
+  const make: Record<DrawnOpName, () => Op> = {
     open: () => ({ op: 'open', who: who(), on: on(), ...(chance(0.15) ? { readonly: true } : {}) }),
     type: () => ({ op: 'type', who: who(), at: random(), count: 1 + int(4), filler: int(6), ...(chance(0.12) ? { offline: true } : {}) }),
     paste: () => ({ op: 'paste', who: who(), at: random(), count: 2 + int(12), filler: int(6) }),
@@ -285,9 +295,9 @@ export function generate(seed: number, options: GenerateOptions): Schedule {
       return [...(chance(0.5) ? [{ op: 'leaveAll' } as const] : []), ...visit(0), change, ...visit(1)];
     },
   ];
-  const names = (Object.keys(WEIGHTS) as OpName[]).filter((name) => !options.without?.has(name) && (start.redis || !name.startsWith('redis')));
+  const names = (Object.keys(WEIGHTS) as DrawnOpName[]).filter((name) => !options.without?.has(name) && (start.redis || !name.startsWith('redis')));
   const total = names.reduce((sum, name) => sum + WEIGHTS[name], 0);
-  const draw = (): OpName => {
+  const draw = (): DrawnOpName => {
     let left = random() * total;
     for (const name of names) {
       left -= WEIGHTS[name];
@@ -312,7 +322,42 @@ export function generate(seed: number, options: GenerateOptions): Schedule {
       steps.push({ ...op, n: steps.length + 1, gap, ...(after ? { after } : {}) });
     }
   }
-  return { seed, mode: options.mode, start, steps };
+  return { seed, mode: options.mode, start, steps: options.without?.has('edit') ? steps : withEdits(seed, options, replicas, steps) };
+}
+
+/** Puts edits between the steps, from a random sequence of their own: without them a seed makes the same other steps. */
+function withEdits(seed: number, { mode, without }: GenerateOptions, replicas: number, steps: readonly Step[]): Step[] {
+  const random = randomOf(seed ^ 0x5bd1e995);
+  const edit = (on: number): Op => ({
+    op: 'edit',
+    on,
+    at: random(),
+    ...(random() < 0.3 ? { remove: true } : {}),
+    ...(random() < 0.5 ? { recall: true } : {}),
+  });
+  // A tool that goes on writing while someone types: the typing is merged into its second edit, and its third one may
+  // start from what it sent, which lacks it.
+  const beside = (on: number, who: number): Op[] => [
+    { op: 'open', who, on },
+    edit(on),
+    { op: 'type', who, at: random(), count: 1 + Math.floor(random() * 2), filler: Math.floor(random() * 6) },
+    edit(on),
+    ...(random() < 0.5 ? [{ op: 'save', who } as const] : []),
+    edit(on),
+  ];
+  const all: Step[] = [];
+  let n = steps.length;
+  for (const step of steps) {
+    all.push(step);
+    if (random() >= EDIT_SHARE) continue;
+    const on = Math.floor(random() * replicas);
+    for (const op of random() < 0.4 ? beside(on, Math.floor(random() * PEOPLE)) : [edit(on)]) {
+      if (without?.has(op.op)) continue;
+      n += 1;
+      all.push({ ...op, n, gap: mode === 'concurrent' && random() < 0.5 ? Math.floor(random() * 90) : 0 });
+    }
+  }
+  return all;
 }
 
 /**

@@ -85,11 +85,11 @@ Everything in the delivery design follows from closing that specific hole.
 Artifacts reuse `pages` and `revisions` unchanged. A discriminator field selects the interpretation of the revision body:
 
 ```
-Page     { path, type: 'markdown' | 'artifact', ... }   // denormalized copy
-Revision { body, type: 'markdown' | 'artifact', ... }   // authoritative
+Page     { path, contentType: 'markdown' | 'artifact', ... }   // denormalized copy
+Revision { body, contentType: 'markdown' | 'artifact', ... }   // authoritative
 ```
 
-`Revision.type` is authoritative because the type is a property of the stored bytes, not of the page. A page converted from Markdown to artifact still has Markdown in its older revisions; rendering history correctly requires reading the type from the revision being rendered. `Page.type` is a denormalized copy of the latest revision's type, maintained on write, existing so that listing and routing avoid a join.
+`Revision.contentType` is authoritative because the type is a property of the stored bytes, not of the page. A page converted from Markdown to artifact still has Markdown in its older revisions; rendering history correctly requires reading the type from the revision being rendered. `Page.contentType` is a denormalized copy of the latest revision's type, maintained on write, existing so that listing and routing avoid a join.
 
 Path uniqueness across Markdown and artifact pages is obtained for free, since both live in `pages` under the existing unique index on path. This is the primary reason for not introducing a separate collection: MongoDB cannot express a uniqueness constraint spanning two collections, so a split would require application-level checks with an unavoidable race window.
 
@@ -266,13 +266,21 @@ Opening an artifact page mints its signed delivery URL and renders the sandboxed
 
 The shell displays a persistent indicator that the frame contains sandboxed, agent-authored content, so that a user cannot mistake artifact-rendered chrome for Crowi's own interface. The sandbox and CSP from *Delivery: embedding* bound what a runaway or hostile artifact can do regardless of how its frame came to exist.
 
+### Embedded artifacts
+
+A Markdown page can run an artifact inside its text: an HTML attachment of the page, linked on a paragraph of its own with the `#crowi-artifact` fragment, is shown as a sandboxed frame at that position.
+
+- An embedded artifact is part of a Markdown page's body, which is edited in the Web editor and in collaborative sessions as usual. What is edited is the link line; the HTML itself is an immutable attachment, so the rule that an artifact page's body is written only through the CLI or MCP does not apply.
+- One page can run several frames. A frame starts when it comes near the viewport; frames off screen, and the page's appearances in lists, search results and backlinks, stay inert.
+- The safety premises do not change: delivery from the artifact origin, `sandbox="allow-scripts"` only, hashes of inline scripts and styles recorded at ingest and emitted in the CSP, no external references, `connect-src 'none'`, and the visible sandbox indicator. Ingest runs once, at upload, and the delivery token is signed with a key separate from the one for artifact pages.
+
 ## Resolved decisions
 
 **A single HTML string, not an html/css/js triple.** The triple matches neither shape of real agent output and would require decomposition on write and recomposition on read.
 
 **No new collections and no new required fields.** A discriminator on `Revision`, denormalised to `Page`, is the entire schema change. Path uniqueness, ACL, rename, delete and history all continue to work without modification. A relational migration remains a `pages` → `revisions` foreign key; nullable-column sprawl and key-less embedded documents, which are the actual sources of pain in such a migration, are avoided.
 
-**`Revision.type` is authoritative.** Type is a property of the stored bytes. Deriving it from `Page` alone would render historical revisions with the wrong renderer after a type conversion.
+**`Revision.contentType` is authoritative.** Type is a property of the stored bytes. Deriving it from `Page` alone would render historical revisions with the wrong renderer after a type conversion.
 
 **Ingest-time normalisation, unchanged read.** Keeps artifacts free of derived data and keeps served bytes auditable: the stored bytes go out as stored, followed only by the constant frame bridge.
 

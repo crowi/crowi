@@ -1,12 +1,19 @@
 import { randomBytes } from 'node:crypto';
-import { type Dirent, createReadStream, createWriteStream, existsSync } from 'node:fs';
-import { mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
+import { type BigIntStats, type Dirent, createReadStream, createWriteStream, existsSync } from 'node:fs';
+import { type FileHandle, mkdir, open, readdir, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { z } from 'zod/v3';
 import { CONFIG_VERIFICATION_KEY_PREFIX } from '@crowi/plugin-api';
-import type { CrowiPlugin, PluginConfigVerificationResult, StorageDriver, VerificationFailureReason } from '@crowi/plugin-api';
+import type {
+  CrowiPlugin,
+  PluginConfigVerificationResult,
+  StorageByteRange,
+  StorageDriver,
+  StorageReadSnapshot,
+  VerificationFailureReason,
+} from '@crowi/plugin-api';
 
 const LocalStorageConfigSchema = z
   .object({
@@ -214,7 +221,80 @@ export function createLocalDriver(config: LocalStorageConfig): LocalStorageDrive
     return resolved;
   };
 
+  const NS_PER_SECOND = 1_000_000_000n;
+  // Null when the filesystem cannot give a trustworthy file identity (no inode,
+  // or every timestamp only has whole-second resolution).
+  const versionOf = (target: string, st: BigIntStats): string | null => {
+    if (st.ino === 0n) return null;
+    const times = [st.birthtimeNs, st.ctimeNs, st.mtimeNs];
+    if (times.some((t) => t < 0n)) return null;
+    if (times.every((t) => t % NS_PER_SECOND === 0n)) return null;
+    return JSON.stringify([target, st.dev.toString(), st.ino.toString(), ...times.map(String), st.size.toString()]);
+  };
+
+  const versionMismatch = (key: string) =>
+    Object.assign(new Error(`Storage key '${key}' changed while it was being read`), { code: 'STORAGE_READ_VERSION_MISMATCH' });
+
   return {
+    async openRead(key) {
+      const target = resolveSafe(key);
+      let handle: FileHandle;
+      try {
+        handle = await open(target, 'r');
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+          throw Object.assign(new Error(`Storage key '${key}' does not exist`), { code: 'ENOENT' });
+        }
+        throw err;
+      }
+      let owned = true;
+      try {
+        const st = await handle.stat({ bigint: true });
+        if (!st.isFile()) throw Object.assign(new Error(`Storage key '${key}' is not a regular file`), { code: 'EISDIR' });
+        const version = versionOf(target, st);
+        if (version === null || st.size > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+        const size = Number(st.size);
+
+        let stream: Readable | null = null;
+        let closing: Promise<void> | null = null;
+        let read = false;
+        const snapshot: StorageReadSnapshot = {
+          size,
+          version,
+          async read(range?: StorageByteRange) {
+            if (read) throw new Error('StorageReadSnapshot.read may only be called once');
+            if (closing) throw new Error('StorageReadSnapshot is closed');
+            if (
+              range &&
+              !(Number.isSafeInteger(range.start) && Number.isSafeInteger(range.end) && range.start >= 0 && range.start <= range.end && range.end < size)
+            ) {
+              throw new RangeError(`Invalid byte range for object of ${size} bytes`);
+            }
+            read = true;
+            const current = await handle.stat({ bigint: true });
+            if (!current.isFile() || versionOf(target, current) !== version) throw versionMismatch(key);
+            if (size === 0) {
+              stream = Readable.from([]);
+              return stream;
+            }
+            stream = handle.createReadStream({ autoClose: false, emitClose: false, start: range?.start ?? 0, end: range?.end ?? size - 1 });
+            return stream;
+          },
+          close() {
+            closing ??= (async () => {
+              stream?.destroy();
+              await handle.close().catch(() => undefined);
+            })();
+            return closing;
+          },
+        };
+        owned = false;
+        return snapshot;
+      } finally {
+        if (owned) await handle.close().catch(() => undefined);
+      }
+    },
+
     async put(key, body, _meta) {
       const target = resolveSafe(key);
       await mkdir(path.dirname(target), { recursive: true });

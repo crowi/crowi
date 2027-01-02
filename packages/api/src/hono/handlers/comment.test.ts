@@ -2,7 +2,10 @@ import { Types } from 'mongoose';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
 import request from 'supertest';
+import * as autoWatch from 'src/util/auto-watch';
+import { trashPageCommand } from 'src/service/page-history/commands/trash';
 import * as pageAuthorizationRead from 'src/service/page-authorization-read';
+import * as pageAuthorizationWrite from 'src/service/page-authorization-write';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import { binding, pageUnder, publishPolicy } from 'src/test/authorization-fixtures';
 
@@ -421,6 +424,241 @@ describe('Routes /api/comments (Hono)', () => {
     });
   });
 
+  describe('POST /api/comments — comment post service', () => {
+    const post = (pageId: string, revisionId: string, comment: string, token = accessToken) =>
+      request(app).post('/api/comments').set(authHeaders(token)).send({ page_id: pageId, revision_id: revisionId, comment });
+    const objectId = (id: string) => new Types.ObjectId(id);
+    const related = async (pageId: string) => ({
+      comments: await Comment.countDocuments({ page: objectId(pageId) }),
+      activities: await crowi.model('Activity').countDocuments({ target: objectId(pageId) }),
+    });
+    const trash = async (pageId: string) => {
+      const user = await crowi.model('User').findOne({ username: 'honoCommentTester' }).exec();
+      const current = await Page.findById(pageId);
+      await trashPageCommand(crowi, {
+        page: current,
+        fromPath: current.path,
+        toPath: Page.getDeletedPageName(current.path),
+        fromStatus: current.status ?? null,
+        fromStatusPresent: current.status != null,
+        operationId: `comment-http-trash-${pageId}`,
+        actor: user._id,
+        user,
+        source: 'web',
+      });
+    };
+    /** Runs `during` between the authorization of the post and its insert, the window a concurrent change lands in. */
+    const duringAuthorization = async (during: () => Promise<void>, run: () => Promise<void>) => {
+      const original = pageAuthorizationRead.authorizeRevisionPage;
+      const spy = jest.spyOn(pageAuthorizationRead, 'authorizeRevisionPage').mockImplementation(async (...args: Parameters<typeof original>) => {
+        const authorized = await original(...args);
+        await during();
+        return authorized;
+      });
+      try {
+        await run();
+      } finally {
+        spy.mockRestore();
+      }
+    };
+
+    it('posts to a trashed page the caller can still read and comment on, on a reachable revision', async () => {
+      const { pageId, revisionId } = await createTestPage(`${PATH_PREFIX}post-trashed`);
+      await trash(pageId);
+      expect((await Page.findById(pageId)).status).toBe('deleted');
+
+      const res = await post(pageId, revisionId, 'after trash');
+      expect(res.status).toBe(200);
+      const stored = await Comment.findById(res.body.comment._id);
+      expect(String(stored.page)).toBe(pageId);
+      expect(String(stored.revision)).toBe(revisionId);
+      expect(stored.comment).toBe('after trash');
+    });
+
+    it('posts to a legacy page with no status field and keeps the comment', async () => {
+      const { pageId, revisionId } = await createTestPage(`${PATH_PREFIX}post-legacy`);
+      await Page.collection.updateOne({ _id: objectId(pageId) }, { $unset: { status: '' } });
+      const res = await post(pageId, revisionId, 'on a legacy page');
+      expect(res.status).toBe(200);
+      expect(await Comment.countDocuments({ _id: objectId(res.body.comment._id) })).toBe(1);
+    });
+
+    it('answers 404 and leaves no comment, Activity or add event when the page is trashed after the authorization', async () => {
+      const { pageId, revisionId } = await createTestPage(`${PATH_PREFIX}post-race-trash`);
+      const adds: unknown[] = [];
+      const onAdd = (c: unknown) => adds.push(c);
+      const watchersBefore = await Watcher.countDocuments({ target: objectId(pageId) });
+      crowi.event('Comment').on('add', onAdd);
+      try {
+        await duringAuthorization(
+          () => trash(pageId),
+          async () => {
+            const res = await post(pageId, revisionId, 'raced by trash');
+            expect(res.status).toBe(404);
+            expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
+          },
+        );
+        await crowi.drainSideEffects();
+        expect(await related(pageId)).toEqual({ comments: 0, activities: 0 });
+        expect(adds).toEqual([]);
+        expect(await Watcher.countDocuments({ target: objectId(pageId) })).toBe(watchersBefore);
+      } finally {
+        crowi.event('Comment').off('add', onAdd);
+      }
+    });
+
+    it('answers 404 when the page is hard-deleted after the authorization, and a later sweep leaves nothing', async () => {
+      const { pageId, revisionId } = await createTestPage(`${PATH_PREFIX}post-race-delete`);
+      await duringAuthorization(
+        async () => void (await Page.deleteOne({ _id: objectId(pageId) })),
+        async () => {
+          const res = await post(pageId, revisionId, 'raced by delete');
+          expect(res.status).toBe(404);
+        },
+      );
+      await crowi.drainSideEffects();
+      expect(await related(pageId)).toEqual({ comments: 0, activities: 0 });
+    });
+
+    it('takes back only its own row: another comment of the page survives a compensated post', async () => {
+      const { pageId, revisionId } = await createTestPage(`${PATH_PREFIX}post-race-sibling`);
+      const first = await post(pageId, revisionId, 'stays');
+      expect(first.status).toBe(200);
+      await duringAuthorization(
+        () => trash(pageId),
+        async () => {
+          expect((await post(pageId, revisionId, 'goes')).status).toBe(404);
+        },
+      );
+      expect((await Comment.find({ page: objectId(pageId) })).map((c) => c.comment)).toEqual(['stays']);
+    });
+
+    it('starts exactly one Comment, one COMMENT Activity and one add, and the count catches up', async () => {
+      const { pageId, revisionId } = await createTestPage(`${PATH_PREFIX}post-effects`);
+      const adds: unknown[] = [];
+      const onAdd = (c: unknown) => adds.push(c);
+      crowi.event('Comment').on('add', onAdd);
+      try {
+        const res = await post(pageId, revisionId, 'effects');
+        expect(res.status).toBe(200);
+        await crowi.drainSideEffects();
+        expect(adds).toHaveLength(1);
+        expect(await crowi.model('Activity').countDocuments({ target: objectId(pageId), action: 'COMMENT', event: objectId(res.body.comment._id) })).toBe(1);
+        expect((await Page.findById(pageId)).commentCount).toBe(1);
+        const listed = await request(app).get('/api/comments').set(authHeaders(accessToken)).query({ page_id: pageId });
+        expect(listed.body.comments).toEqual([res.body.comment]);
+      } finally {
+        crowi.event('Comment').off('add', onAdd);
+      }
+    });
+
+    it('creates a new row for an identical repeated post, and deletes both with the old DELETE route, leaving no Activity and a zero count', async () => {
+      const { pageId, revisionId } = await createTestPage(`${PATH_PREFIX}post-delete-roundtrip`);
+      const one = await post(pageId, revisionId, 'same');
+      const two = await post(pageId, revisionId, 'same');
+      expect(one.body.comment._id).not.toBe(two.body.comment._id);
+      await crowi.drainSideEffects();
+      for (const res of [one, two]) {
+        const deleted = await request(app).delete('/api/comments').set(authHeaders(accessToken)).send({ comment_id: res.body.comment._id, page_id: pageId });
+        expect(deleted.status).toBe(200);
+      }
+      await crowi.drainSideEffects();
+      expect(await related(pageId)).toEqual({ comments: 0, activities: 0 });
+      expect((await Page.findById(pageId)).commentCount).toBe(0);
+    });
+
+    it('does not create a MENTION Activity for a comment that looks like a mention', async () => {
+      const { pageId, revisionId } = await createTestPage(`${PATH_PREFIX}post-mention`);
+      expect((await post(pageId, revisionId, 'hello @honoCommentOther')).status).toBe(200);
+      await crowi.drainSideEffects();
+      expect(await crowi.model('Activity').countDocuments({ target: objectId(pageId), action: 'MENTION' })).toBe(0);
+    });
+
+    it('still answers 200 when the Activity cannot be saved', async () => {
+      const { pageId, revisionId } = await createTestPage(`${PATH_PREFIX}post-activity-fails`);
+      const spy = jest.spyOn(crowi.model('Activity'), 'createCommentForService').mockRejectedValueOnce(new Error('activity failed'));
+      try {
+        expect((await post(pageId, revisionId, 'no activity')).status).toBe(200);
+        await crowi.drainSideEffects();
+      } finally {
+        spy.mockRestore();
+      }
+      expect(await crowi.model('Activity').countDocuments({ target: objectId(pageId) })).toBe(0);
+    });
+
+    it('answers 400 with the message when the save fails, and starts nothing', async () => {
+      const { pageId, revisionId } = await createTestPage(`${PATH_PREFIX}post-save-fails`);
+      const spy = jest.spyOn(Comment.prototype, 'save').mockRejectedValueOnce(new Error('save failed'));
+      try {
+        const res = await post(pageId, revisionId, 'nope');
+        expect(res.status).toBe(400);
+        expect(res.body).toEqual({ error: { code: 'INVALID_REQUEST', message: 'save failed' } });
+      } finally {
+        spy.mockRestore();
+      }
+      await crowi.drainSideEffects();
+      expect(await related(pageId)).toEqual({ comments: 0, activities: 0 });
+    });
+
+    it('answers 400 when authorization throws, without writing', async () => {
+      const { pageId, revisionId } = await createTestPage(`${PATH_PREFIX}post-authorize-fails`);
+      const spy = jest.spyOn(pageAuthorizationRead, 'authorizeRevisionPage').mockRejectedValueOnce(new Error('authorize failed'));
+      try {
+        const res = await post(pageId, revisionId, 'nope');
+        expect(res.status).toBe(400);
+        expect(res.body.error.message).toBe('authorize failed');
+      } finally {
+        spy.mockRestore();
+      }
+      expect(await related(pageId)).toEqual({ comments: 0, activities: 0 });
+    });
+
+    it('answers 400 after the effects started when the creator cannot be populated, and does not auto-watch', async () => {
+      const { pageId, revisionId } = await createTestPage(`${PATH_PREFIX}post-populate-fails`);
+      const spy = jest.spyOn(Comment.prototype, 'populate').mockRejectedValueOnce(new Error('populate failed'));
+      try {
+        const res = await post(pageId, revisionId, 'saved anyway', otherAccessToken);
+        expect(res.status).toBe(400);
+        expect(res.body.error.message).toBe('populate failed');
+      } finally {
+        spy.mockRestore();
+      }
+      await crowi.drainSideEffects();
+      expect(await Comment.countDocuments({ page: objectId(pageId), comment: 'saved anyway' })).toBe(1);
+      expect(await Watcher.countDocuments({ user: otherUserId, target: objectId(pageId) })).toBe(0);
+    });
+
+    it('answers 200 with newlyWatching=false when auto-watch rejects with an Error', async () => {
+      const { pageId, revisionId } = await createTestPage(`${PATH_PREFIX}post-watch-error`);
+      const spy = jest.spyOn(autoWatch, 'autoWatchPage').mockRejectedValueOnce(new Error('watch failed'));
+      try {
+        const res = await post(pageId, revisionId, 'watch error');
+        expect(res.status).toBe(200);
+        expect(res.body.newlyWatching).toBe(false);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it.each([
+      ['null', null],
+      ['undefined', undefined],
+    ])('answers 400 with the TypeError message when auto-watch rejects with %s, the comment already saved', async (_name, reason) => {
+      const { pageId, revisionId } = await createTestPage(`${PATH_PREFIX}post-watch-${_name}`);
+      const spy = jest.spyOn(autoWatch, 'autoWatchPage').mockRejectedValueOnce(reason);
+      try {
+        const res = await post(pageId, revisionId, 'watch reject');
+        expect(res.status).toBe(400);
+        expect(res.body.error.code).toBe('INVALID_REQUEST');
+        expect(res.body.error.message).toMatch(/Cannot read properties of (null|undefined)/);
+      } finally {
+        spy.mockRestore();
+      }
+      await crowi.drainSideEffects();
+      expect(await Comment.countDocuments({ page: objectId(pageId), comment: 'watch reject' })).toBe(1);
+    });
+  });
+
   // feature-watch-autosubscribe — commenting auto-creates a WATCH watcher
   // row for the commenter, surfaced synchronously via `newlyWatching`.
   describe('POST /api/comments — auto-watch', () => {
@@ -551,6 +789,185 @@ describe('Routes /api/comments (Hono)', () => {
       expect(delRes.body.error.code).toBe('COMMENT_NOT_FOUND');
       // The comment still exists.
       expect(await Comment.countDocuments({ _id: new Types.ObjectId(commentId) })).toBe(1);
+    });
+  });
+
+  describe('DELETE /api/comments — comment delete service', () => {
+    const objectId = (id: string) => new Types.ObjectId(id);
+    const del = (pageId: string, commentId: string, token = accessToken) =>
+      request(app).delete('/api/comments').set(authHeaders(token)).send({ comment_id: commentId, page_id: pageId });
+    const postAs = async (token: string, pageId: string, revisionId: string) => {
+      const res = await request(app).post('/api/comments').set(authHeaders(token)).send({ page_id: pageId, revision_id: revisionId, comment: 'to remove' });
+      expect(res.status).toBe(200);
+      return res.body.comment._id as string;
+    };
+
+    it('removes the COMMENT Activities and their notification references, recounts, and announces the removal once after the row is gone', async () => {
+      const Activity = crowi.model('Activity');
+      const Notification = crowi.model('Notification');
+      const { pageId, revisionId } = await createTestPage(`${PATH_PREFIX}delete-effects`);
+      const commentId = await postAs(otherAccessToken, pageId, revisionId);
+      await crowi.drainSideEffects();
+      const own = await Activity.findOne({ event: objectId(commentId) }).lean();
+      expect(own).not.toBeNull();
+      const row = { user: own?.user, targetModel: 'Page', target: objectId(pageId), eventModel: 'Comment', event: objectId(commentId), action: 'COMMENT' };
+      const second = (await Activity.collection.insertOne({ ...row, createdAt: new Date() } as never)).insertedId;
+      // An Activity of another comment on the same page and action: not this comment's, so it stays.
+      const foreign = (await Activity.collection.insertOne({ ...row, event: new Types.ObjectId(), createdAt: new Date() } as never)).insertedId;
+      const mixed = (
+        await Notification.collection.insertOne({
+          user: otherUserId,
+          targetModel: 'Page',
+          target: objectId(pageId),
+          action: 'COMMENT',
+          activities: [own?._id, second, foreign],
+          status: 'UNREAD',
+          createdAt: new Date(),
+        } as never)
+      ).insertedId;
+
+      const removedComments: Array<{ id: string; rowGone: boolean }> = [];
+      const removedActivities: string[] = [];
+      const onComment = async (doc: { _id: Types.ObjectId }) => {
+        removedComments.push({ id: String(doc._id), rowGone: (await Comment.countDocuments({ _id: doc._id })) === 0 });
+      };
+      const onActivity = (doc: { _id: Types.ObjectId }) => removedActivities.push(String(doc._id));
+      crowi.event('Comment').on('remove', onComment);
+      crowi.event('Activity').on('remove', onActivity);
+      try {
+        const res = await del(pageId, commentId);
+        expect(res.status).toBe(200);
+        expect(res.body).toEqual({ ok: true });
+        await crowi.drainSideEffects();
+      } finally {
+        crowi.event('Comment').off('remove', onComment);
+        crowi.event('Activity').off('remove', onActivity);
+      }
+      expect(removedComments).toEqual([{ id: commentId, rowGone: true }]);
+      expect(removedActivities.sort()).toEqual([String(own?._id), String(second)].sort());
+      expect(await Activity.countDocuments({ event: objectId(commentId) })).toBe(0);
+      expect(await Activity.countDocuments({ _id: foreign })).toBe(1);
+      expect((await Notification.findById(mixed).lean())?.activities.map(String)).toEqual([String(foreign)]);
+      expect((await Page.findById(pageId)).commentCount).toBe(0);
+      await Activity.deleteMany({ _id: foreign });
+      await Notification.deleteMany({ _id: mixed });
+    });
+
+    it('answers 200 even when removing the Activities fails, and a repeated delete is a plain 404', async () => {
+      const Activity = crowi.model('Activity');
+      const { pageId, revisionId } = await createTestPage(`${PATH_PREFIX}delete-job-fails`);
+      const commentId = await postAs(accessToken, pageId, revisionId);
+      await crowi.drainSideEffects();
+      const spy = jest.spyOn(Activity, 'find').mockRejectedValueOnce(new Error('find failed'));
+      try {
+        expect((await del(pageId, commentId)).status).toBe(200);
+        await crowi.drainSideEffects();
+      } finally {
+        spy.mockRestore();
+      }
+      expect((await Page.findById(pageId)).commentCount).toBe(0);
+      const again = await del(pageId, commentId);
+      expect({ status: again.status, code: again.body.error.code }).toEqual({ status: 404, code: 'COMMENT_NOT_FOUND' });
+    });
+
+    it('decides on the Page the read returned and the actor, at level comment for the author and manage for another, with lifecycle any', async () => {
+      const { pageId, revisionId } = await createTestPage(`${PATH_PREFIX}delete-authorize`);
+      const mine = await postAs(accessToken, pageId, revisionId);
+      const theirs = await postAs(otherAccessToken, pageId, revisionId);
+      const me = await crowi.model('User').findOne({ username: 'honoCommentTester' }).exec();
+      const read = jest.spyOn(Page, 'findPageByIdAndGrantedUser');
+      const authorize = jest.spyOn(pageAuthorizationWrite, 'authorizePageMutation');
+      try {
+        expect((await del(pageId, mine)).status).toBe(200);
+        expect((await del(pageId, theirs)).status).toBe(200);
+        const pages = await Promise.all(read.mock.results.map((result) => result.value));
+        expect(authorize.mock.calls.map(([, page, actor, level, options]) => [page, String(actor), level, options])).toEqual([
+          [pages[0], String(me?._id), 'comment', { lifecycle: 'any' }],
+          [pages[1], String(me?._id), 'manage', { lifecycle: 'any' }],
+        ]);
+      } finally {
+        read.mockRestore();
+        authorize.mockRestore();
+      }
+    });
+
+    it('does not look for the comment when the page cannot be read, and answers 404', async () => {
+      const { pageId } = await createTestPage(`${PATH_PREFIX}delete-unreadable`, '# private', 4);
+      const findOne = jest.spyOn(Comment, 'findOne');
+      try {
+        const res = await del(pageId, new Types.ObjectId().toString(), otherAccessToken);
+        expect({ status: res.status, code: res.body.error.code }).toEqual({ status: 404, code: 'COMMENT_NOT_FOUND' });
+        expect(findOne).not.toHaveBeenCalled();
+      } finally {
+        findOne.mockRestore();
+      }
+    });
+
+    it('answers 200 without announcing anything when the row disappears between the authorization and the delete', async () => {
+      const { pageId, revisionId } = await createTestPage(`${PATH_PREFIX}delete-vanishes`);
+      const commentId = await postAs(accessToken, pageId, revisionId);
+      await crowi.drainSideEffects();
+      const original = pageAuthorizationWrite.authorizePageMutation;
+      const spy = jest.spyOn(pageAuthorizationWrite, 'authorizePageMutation').mockImplementation(async (...args: Parameters<typeof original>) => {
+        const decision = await original(...args);
+        await Comment.deleteOne({ _id: objectId(commentId) });
+        return decision;
+      });
+      const removed: unknown[] = [];
+      const onRemove = (doc: unknown) => removed.push(doc);
+      crowi.event('Comment').on('remove', onRemove);
+      try {
+        expect((await del(pageId, commentId)).status).toBe(200);
+        await crowi.drainSideEffects();
+        expect(removed).toEqual([]);
+      } finally {
+        crowi.event('Comment').off('remove', onRemove);
+        spy.mockRestore();
+      }
+    });
+
+    it('answers 400 with the message, keeping the deletion and its effects, when a synchronous remove listener throws', async () => {
+      const { pageId, revisionId } = await createTestPage(`${PATH_PREFIX}delete-listener-throws`);
+      const commentId = await postAs(accessToken, pageId, revisionId);
+      await crowi.drainSideEffects();
+      const boom = () => {
+        throw new Error('listener failed');
+      };
+      crowi.event('Comment').prependListener('remove', boom);
+      try {
+        const res = await del(pageId, commentId);
+        expect({ status: res.status, message: res.body.error.message }).toEqual({ status: 400, message: 'listener failed' });
+        await crowi.drainSideEffects();
+      } finally {
+        crowi.event('Comment').off('remove', boom);
+      }
+      expect(await Comment.countDocuments({ _id: objectId(commentId) })).toBe(0);
+      expect((await Page.findById(pageId)).commentCount).toBe(0);
+    });
+
+    it('answers a rejection with no value as the common 500 and the failed delete starts no effect', async () => {
+      const { pageId, revisionId } = await createTestPage(`${PATH_PREFIX}delete-null-rejection`);
+      const commentId = await postAs(accessToken, pageId, revisionId);
+      await crowi.drainSideEffects();
+      const read = jest.spyOn(Page, 'findPageByIdAndGrantedUser').mockRejectedValueOnce(undefined);
+      try {
+        const res = await del(pageId, commentId);
+        expect(res.status).toBe(500);
+        expect(res.body).toEqual({ error: { code: 'INTERNAL_ERROR', message: 'Internal server error' } });
+      } finally {
+        read.mockRestore();
+      }
+      const deleteOne = jest.spyOn(Comment, 'deleteOne').mockImplementationOnce((() => ({ exec: () => Promise.reject(new Error('delete failed')) })) as never);
+      const trackSpy = jest.spyOn(crowi, 'trackSideEffect');
+      try {
+        const res = await del(pageId, commentId);
+        expect({ status: res.status, message: res.body.error.message }).toEqual({ status: 400, message: 'delete failed' });
+        expect(trackSpy).not.toHaveBeenCalled();
+      } finally {
+        deleteOne.mockRestore();
+        trackSpy.mockRestore();
+      }
+      expect(await Comment.countDocuments({ _id: objectId(commentId) })).toBe(1);
     });
   });
 

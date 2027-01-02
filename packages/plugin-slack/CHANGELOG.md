@@ -1,5 +1,12 @@
 # @crowi/plugin-slack
 
+## 0.1.3-rc.0
+
+### Patch Changes
+
+- Updated dependencies [669321c]
+  - @crowi/plugin-api@2.1.0-rc.0
+
 ## 0.1.2
 
 ### Patch Changes

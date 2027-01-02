@@ -64,7 +64,7 @@ async function runGet(pathOrId: string, options: { revision?: string }, command:
  * first non-empty, trimmed line so a piped multi-line list still resolves a
  * single page; errors if stdin is empty.
  */
-async function readReferenceFromStdin(): Promise<string> {
+export async function readReferenceFromStdin(): Promise<string> {
   const chunks: Buffer[] = [];
   for await (const chunk of process.stdin) {
     chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);

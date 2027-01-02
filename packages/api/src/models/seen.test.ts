@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { captureQueries, readPreferenceMode } from 'src/test/authorization-fixtures';
 import { crowi } from 'src/test/setup';
 import type { SeenModel } from './seen';
 
@@ -71,6 +72,51 @@ describe('Seen', () => {
       expect(second.inserted).toBe(false);
       expect(second.document?._id.toString()).toBe(first.document?._id.toString());
       expect(await Seen.countDocuments({ page: pageId, user: userId })).toBe(1);
+    });
+
+    it('a retry keeps the first createdAt instead of stamping a new time', async () => {
+      const pageId = new ObjectId();
+      const userId = new ObjectId();
+      const past = new Date(Date.UTC(2020, 0, 2, 3, 4, 5));
+      await Seen.add(pageId, userId);
+      await Seen.updateOne({ page: pageId, user: userId }, { $set: { createdAt: past } });
+
+      const retry = await Seen.add(pageId, userId);
+
+      expect(retry.inserted).toBe(false);
+      expect(retry.document?.createdAt).toEqual(past);
+      expect((await Seen.findOne({ page: pageId, user: userId }).lean())?.createdAt).toEqual(past);
+    });
+
+    describe('recovers a duplicate key from the primary', () => {
+      const duplicateKeyOnce = () => {
+        const spy = jest.spyOn(Seen, 'findOneAndUpdate');
+        spy.mockImplementationOnce((() => ({ exec: () => Promise.reject(Object.assign(new Error('E11000'), { code: 11000 })) })) as never);
+        return spy;
+      };
+
+      it.each([
+        ['returns the existing row', true],
+        ['returns no row when it is gone', false],
+      ])('%s', async (_name, rowExists) => {
+        const pageId = new ObjectId();
+        const userId = new ObjectId();
+        if (rowExists) await Seen.create({ page: pageId, user: userId, createdAt: new Date() });
+        const spy = duplicateKeyOnce();
+        const capture = captureQueries();
+        try {
+          const result = await Seen.add(pageId, userId);
+          expect(result.inserted).toBe(false);
+          expect(result.document !== null).toBe(rowExists);
+          const reads = capture.records.filter((record) => record.model === 'Seen' && record.op === 'findOne');
+          expect(reads).toHaveLength(1);
+          expect(reads[0].filter).toEqual({ page: pageId, user: userId });
+          expect(readPreferenceMode(reads[0])).toBe('primary');
+        } finally {
+          capture.restore();
+          spy.mockRestore();
+        }
+      });
     });
 
     it('concurrent add() calls for the same identity converge on exactly one row (unique index + E11000 fallback, C-CONCURRENCY)', async () => {

@@ -4,7 +4,7 @@ import type { UserDocument } from 'src/models/user';
 import { creationFor } from 'src/test/page-write-helpers';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
-import * as pageResponseModule from 'src/util/page-response';
+import * as pageListRelationsModule from 'src/service/page-list-relations';
 import request from 'supertest';
 
 const RUN = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -133,6 +133,9 @@ describe('Routes /api/pages/list path_prefix (literal prefix recent listing)', (
     const Page = crowi.model('Page');
     const findSpy = jest.spyOn(Page, 'find');
     const countSpy = jest.spyOn(Page, 'countDocuments');
+    const readAdapter = await import('src/service/page-authorization-read');
+    const scopeSpy = jest.spyOn(readAdapter, 'readPageListScope');
+    const viewerSpy = jest.spyOn(readAdapter, 'readViewer');
     try {
       const bad = async (query: Record<string, string | number | boolean>, message: string) => {
         const res = await list(viewerToken, { path_prefix: '/x', ...query });
@@ -156,6 +159,9 @@ describe('Routes /api/pages/list path_prefix (literal prefix recent listing)', (
       await bad({ offset: 0.5 }, 'offset must be an integer between 0 and 2147483647');
       expect(findSpy).not.toHaveBeenCalled();
       expect(countSpy).not.toHaveBeenCalled();
+      // Nothing was authorized either: the answer came before the authorization port.
+      expect(scopeSpy).not.toHaveBeenCalled();
+      expect(viewerSpy).not.toHaveBeenCalled();
 
       const schemaLevel = await list(viewerToken, { path_prefix: '' });
       expect(schemaLevel.status).toBe(400);
@@ -164,6 +170,8 @@ describe('Routes /api/pages/list path_prefix (literal prefix recent listing)', (
     } finally {
       findSpy.mockRestore();
       countSpy.mockRestore();
+      scopeSpy.mockRestore();
+      viewerSpy.mockRestore();
     }
 
     const edge = await list(viewerToken, { path_prefix: `${BASE}/none`, limit: 100, offset: 2147483647, include_deleted: false });
@@ -193,7 +201,7 @@ describe('Routes /api/pages/list path_prefix (literal prefix recent listing)', (
     expect(failedCount.status).toBe(500);
     expect(JSON.stringify(failedCount.body)).not.toContain(secret);
 
-    const enrichSpy = jest.spyOn(pageResponseModule, 'populatePageRelationData').mockRejectedValueOnce(new Error(secret));
+    const enrichSpy = jest.spyOn(pageListRelationsModule, 'readPageRelationCounts').mockRejectedValueOnce(new Error(secret));
     const failedEnrich = await list(viewerToken, { path_prefix: `${BASE}/f/` });
     enrichSpy.mockRestore();
     expect(failedEnrich.status).toBe(500);

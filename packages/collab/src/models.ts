@@ -113,6 +113,9 @@ export type CollabCheckpointCommit = Readonly<{ kind: 'accepted' }> | Readonly<{
  */
 export type CollabSaveSnapshot = Readonly<{ body: string; bytes: Uint8Array; docBase: string | null; epoch: number }>;
 
+/** Which kind of credential a save came through, kept on its Revision. */
+export type CollabEditVia = 'web' | 'oauth' | 'pat';
+
 export type CollabSaveErrorCode = 'RENDERER_FAILED' | 'DB_ERROR' | 'PAGE_NOT_FOUND' | 'USER_NOT_FOUND' | 'READONLY' | 'CONFLICT';
 
 /** `draft` says whether the Page the save began from is a draft: an accepted save then runs the draft publisher. */
@@ -137,7 +140,9 @@ export interface CollabPersistencePort {
    * `CollabSnapshotConflictError` when the primary no longer shows the snapshot's path, pointers or epoch; `null`
    * when the revision is missing, foreign or unreachable.
    */
-  readCanonicalRevision(page: CollabPageSnapshot): Promise<Readonly<{ body: string; createdAt: Date }> | null>;
+  readCanonicalRevision(
+    page: CollabPageSnapshot,
+  ): Promise<Readonly<{ body: string; createdAt: Date; liveWriteBase?: string; savedBy?: string; editVia?: CollabEditVia }> | null>;
   readJournal(pageId: string): Promise<readonly CollabJournalRow[]>;
   countJournal(pageId: string): Promise<number>;
   appendJournal(row: CollabJournalAppend): Promise<void>;
@@ -147,7 +152,14 @@ export interface CollabPersistencePort {
   /** The checkpoint compare-and-set. Throws when the outcome could not be judged: nothing may be cleaned up then. */
   commitCheckpoint(attempt: CollabCheckpointAttempt, bytes: Uint8Array): Promise<CollabCheckpointCommit>;
   beginSave(input: Readonly<{ pageId: string; userId: string; snapshot: CollabSaveSnapshot }>): Promise<CollabSaveBegin>;
-  prepareRevision(attempt: CollabSaveAttempt, input: Readonly<{ message?: string; contributors: readonly string[] }>): Promise<CollabPrepareResult>;
+  /**
+   * `liveWriteBase` is the body a live write's author sent, kept on the Revision when the saved body also holds input of
+   * others: that author's next write is merged against it.
+   */
+  prepareRevision(
+    attempt: CollabSaveAttempt,
+    input: Readonly<{ message?: string; contributors: readonly string[]; editVia?: CollabEditVia; liveWriteBase?: string }>,
+  ): Promise<CollabPrepareResult>;
   commitPointer(attempt: CollabSaveAttempt, candidate: PreparedCollabRevision): Promise<CollabCommitOutcome>;
   /** The save at `observedDocBase`, when it is still canonical and has this attempt's very body, or null. A loser candidate is never published. */
   tryCoalesce(attempt: CollabSaveAttempt, observedDocBase: string | null): Promise<CollabCommittedSnapshot | null>;

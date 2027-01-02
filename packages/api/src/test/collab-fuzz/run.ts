@@ -1,12 +1,15 @@
 /** Runs one operation sequence against real servers, and checks what has to hold while it runs and once it has settled. */
 import { randomUUID } from 'node:crypto';
 import type { FuzzPageState } from 'src/collab/realtime-fuzz-test-support';
-import { Generation, gapsOf, quote, Violation, type ViolationKind, wordsOf, wordText } from './model';
+import { Generation, gapsOf, lineStartsOf, quote, removableFrom, Violation, type ViolationKind, wordsOf, wordText } from './model';
 import { describeStep, PEOPLE, type Schedule, type Step } from './schedule';
 import { Browser, type Fleet, INVALIDATION_MS, listenersOf, RETRY_MS, type Server, ServerGone, type Store, type StoredPage } from './world';
 
 /** Generous: a loaded machine is slow, and nothing here waits by the clock for something that did not happen. */
 const PATIENCE_MS = 20_000;
+
+/** The api's answer to a write that a save got in before. Nothing of it is in the page. */
+const OVERTAKEN = 'The page was changed while this request was being applied';
 
 /** Checkpoint attempts after which one that nobody waits for any more counts as endless. Each waits twice as long as the last. */
 const ENDLESS_ATTEMPTS = 5;
@@ -16,6 +19,8 @@ export interface RunContext {
   store: Store;
   redisUrl: string;
   userId: string;
+  /** Whom the tool writes as. Nobody else does: the servers take a writer that sends what it sent before for one that did not read the page again. */
+  toolUserId: string;
   /** Kinds of failure to pass over, to look for others behind a known one. */
   ignore?: ReadonlySet<ViolationKind>;
 }
@@ -70,6 +75,8 @@ class Run {
   private writing = false;
   private readonly writtenAt = new WeakMap<Server, number>();
   private readonly savesAccepted: number[] = [];
+  /** What the tool sent last, and the Revision it was told its write made. */
+  private sentByTool: { revisionId: string; body: string } | null = null;
   private readonly personTurn: Array<Promise<void>> = Array.from({ length: PEOPLE }, () => Promise.resolve());
 
   constructor(
@@ -353,6 +360,7 @@ class Run {
         body: asked.body,
         userId: this.context.userId,
         key: asked.key ? randomUUID() : undefined,
+        replaces: true,
       });
       const after = await this.storedPage();
       if (response.status !== 200) {
@@ -388,6 +396,104 @@ class Run {
       this.writing = false;
       this.writtenAt.set(server, Date.now());
     }
+  }
+
+  /** A change to the saved body, sent as the whole body. It has to leave everything else alone, saved or not. */
+  private async editByTool(step: Extract<Step, { op: 'edit' }>): Promise<void> {
+    const server = this.server(step.on);
+    const before = await this.storedPage();
+    const old = this.generation(before.epoch);
+    const remembered = this.sentByTool?.revisionId === before.revisionId ? this.sentByTool.body : null;
+    const from = step.recall && remembered !== null ? remembered : before.body;
+    // What was merged into the tool's last write is not taken out on its word: nothing tells whether it read that.
+    const sentWords = before.sent === null ? null : new Set(wordsOf(before.sent));
+    const pick = <T>(list: readonly T[]): T => list[Math.min(list.length - 1, Math.floor(step.at * list.length))];
+    const removable = step.remove ? removableFrom(from) : [];
+    const removed = removable.length > 0 && wordsOf(from).length > 1 ? pick(removable) : null;
+    const added = removed ? [] : [`a${step.n}`];
+    const at = pick(lineStartsOf(from));
+    const makes = removed ? `${from.slice(0, removed.from)}${from.slice(removed.to)}` : `${from.slice(0, at)}{${added[0]}}\n${from.slice(at)}`;
+    const erased = removed ? [removed.id] : [];
+    const live = (await server.state(this.pageId)).text;
+    for (const id of added) old.typed(id);
+    const erasing = erased.filter((id) => !old.isDeleted(id));
+    for (const id of erasing) old.deleted(id);
+
+    const disturbed = Date.now() - (this.writtenAt.get(server) ?? 0) < INVALIDATION_MS * 3;
+    const send = () =>
+      server.call<{ status: number; body: string }>('fuzz.request', {
+        method: 'PUT',
+        path: '/pages',
+        body: { page_id: this.pageId, body: makes, revision_id: before.revisionId },
+        userId: this.context.toolUserId,
+      });
+    let response = await send();
+    const first = response;
+    // Applied and not saved: the same request again saves it, and may not apply it twice.
+    if (response.status === 503) response = await send();
+    const after = await this.storedPage();
+    this.note(`  sent ${quote(makes)}: ${response.status}${response.status === 200 ? '' : ` ${response.body.slice(0, 200)}`}`);
+
+    if (response.status !== 200) {
+      const overtaken = response.body.includes(OVERTAKEN);
+      const conflict = response.body.includes('PAGE_LIVE_EDIT_CONFLICT');
+      if (response === first && (conflict || overtaken)) {
+        old.refused(
+          added,
+          erasing.filter((id) => !this.people.some((browser) => browser?.deletions.has(id))),
+        );
+      } else {
+        old.abandoned(added, erasing);
+      }
+      if (after.epoch !== before.epoch) {
+        this.report(new Violation('write-failed', `an edit started generation ${after.epoch} and answered ${response.status} ${response.body.slice(0, 300)}`));
+        return;
+      }
+      // Turned down because of edits nobody saved, which there have to be; or the change before it was merged with some.
+      const saved = before.body.replace(/\r\n/g, '\n');
+      const liveAfter = server.gone ? null : (await server.state(this.pageId)).text;
+      const unsaved = [live, liveAfter, before.base, after.base].some((text) => text !== null && text !== saved);
+      if (conflict && (unsaved || sentWords !== null)) return;
+      if (this.schedule.mode === 'concurrent' || disturbed || server.failing.size > 0) return;
+      this.report(new Violation('write-failed', `an edit answered ${response.status} ${response.body.slice(0, 300)}`));
+      return;
+    }
+    const revisionId = (JSON.parse(response.body) as { page: { revision: { _id: string } } }).page.revision._id;
+    const revision = await this.context.store.revision(revisionId);
+    if (!revision) throw new Violation('write-failed', `Revision ${revisionId} was answered to an edit and does not exist`);
+    this.sentByTool = { revisionId, body: makes };
+    const words = new Set(wordsOf(revision.body));
+    const keptAnyway = sentWords ? erasing.filter((id) => words.has(id) && !sentWords.has(id)) : [];
+    old.refused([], keptAnyway);
+
+    const replaced = after.epoch > before.epoch;
+    const generation = this.generation(after.epoch);
+    if (replaced) {
+      old.abandoned(added, erasing);
+      const written = (await this.context.store.writtenBody(after.revisionId)) ?? '';
+      generation.startWith(written, after.revisionId);
+      this.epoch = after.epoch;
+      this.writtenAt.set(server, Date.now());
+      this.note(`  generation ${after.epoch}: ${quote(written)}`);
+    } else {
+      old.confirmed(
+        added,
+        erasing.filter((id) => !keptAnyway.includes(id)),
+      );
+    }
+    this.check(() => generation.checkShape(revision.body, `Revision ${revisionId} of an edit`));
+    const missing = added.filter((id) => !words.has(id) && !(generation.isDeleted(id) && !replaced));
+    const dropped = wordsOf(before.body).filter((id) => !words.has(id) && !erased.includes(id) && (replaced || !old.isDeleted(id)));
+    const kept = erasing.filter((id) => words.has(id) && !keptAnyway.includes(id));
+    if (missing.length + dropped.length + kept.length > 0) {
+      const named = (what: string, ids: string[]): string => (ids.length > 0 ? ` ${what} ${ids.map((id) => `{${id}}`).join(' ')}` : '');
+      const wrong = `${named('misses', missing)}${named('dropped', dropped)}${named('kept', kept)}`;
+      this.report(new Violation('save-content', `the Revision of an edit${wrong}: ${quote(revision.body)}`));
+    }
+    if (replaced) return;
+    this.savesAccepted.push(Date.now());
+    generation.refilled(revision.body);
+    generation.revisions.add(revisionId);
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -612,6 +718,11 @@ class Run {
           });
         });
         return;
+      case 'edit':
+        await this.exclusively(async () => {
+          if (!this.trashed) await this.editByTool(step);
+        });
+        return;
       case 'revert':
         await this.exclusively(async () => {
           if (this.trashed) return;
@@ -801,7 +912,8 @@ class Run {
       },
       60_000,
     );
-    if (this.servers[0].hasRedis) {
+    // Around an outage a subscription may outlive its document. Nothing receives on it, so nothing is mixed up.
+    if (this.servers[0].hasRedis && !this.redisWasCut) {
       await this.until('no server listens for the page', 'not-released', async () => (await listenersOf(this.context.redisUrl, this.pageId)).length === 0);
     }
   }
@@ -865,7 +977,11 @@ class Run {
     const interrupted = this.schedule.steps.some((step) => step.op === 'kill' || step.op === 'term' || step.op === 'fail');
     const known = new Set([...this.generations.values()].flatMap((one) => [...one.revisions]));
     const stray = interrupted || this.unheard ? [] : await this.context.store.strayRevisions(this.pageId, known);
-    if (stray.length > 0) this.report(new Violation('extra-history', `${stray.length} Revisions that no save was answered with are in the history`));
+    if (stray.length > 0) {
+      const bodies = await Promise.all(stray.map(async (id) => quote((await this.context.store.revision(id))?.body ?? '')));
+      const found = bodies.join(' | ');
+      this.report(new Violation('extra-history', `${stray.length} Revisions that no save was answered with are in the history: ${found}`));
+    }
     const stale = (await this.context.store.journalRows(this.pageId)).filter((row) => row.epoch !== this.epoch);
     if (stale.length > 0)
       this.report(new Violation('stale-journal', `${stale.length} rows of generations ${[...new Set(stale.map((row) => row.epoch))]}, now ${this.epoch}`));

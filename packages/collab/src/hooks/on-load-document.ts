@@ -4,11 +4,10 @@ import Debug from 'debug';
 import * as Y from 'yjs';
 import type { Compactor } from '../compaction';
 import type { DocEpochStore } from '../doc-epoch';
-import type { CollabJournalRow, CollabPageSnapshot, CollabPersistencePort } from '../models';
-import { isSnapshotConflict } from '../models';
+import { type CollabJournalRow, type CollabPageSnapshot, type CollabPersistencePort, isSnapshotConflict } from '../models';
 import { DELETED_STATUS } from '../page-status';
 import { judgeStoredCheckpoint } from '../stored-checkpoint';
-import { CONTENT_FIELD } from '../yjs-doc';
+import { CONTENT_FIELD, normalizeBodyNewlines } from '../yjs-doc';
 
 const debug = Debug('crowi:collab:load');
 
@@ -126,7 +125,7 @@ export function createOnLoadDocument(deps: OnLoadDocumentDeps) {
       const canonical = await readRevision();
       if (canonical) seededRevisionCreatedAt = canonical.createdAt;
       if (canonical && canonical.body.length > 0) {
-        const body = canonical.body.replace(/\r\n?/g, '\n');
+        const body = normalizeBodyNewlines(canonical.body);
         const seed = new Y.Doc();
         seed.clientID = seedClientId(page, body, abandoned ? page.yjsState : null);
         seed.getText(CONTENT_FIELD).insert(0, body);

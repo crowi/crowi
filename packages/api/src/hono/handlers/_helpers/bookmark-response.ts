@@ -1,15 +1,12 @@
 /**
- * Shared bookmark serializers used by `bookmark.ts` and
- * `user.ts` (both expose a bookmark-embedding response shape).
+ * The bookmark serializer the add-bookmark response uses.
  */
 import type { Types } from 'mongoose';
 
-import type Crowi from 'src/crowi';
 import type { BookmarkDocument } from 'src/models/bookmark';
-import type { PageDocument } from 'src/models/page';
-import type { UserDocument } from 'src/models/user';
-import { type EnrichedPage, type PageLike, pageToListRowResponse, populatePageRelationData } from 'src/util/page-response';
-import { type PopulatedUser, resolvePageUser, toISOStringOrNull, toStringId } from 'src/util/ts-rest-helpers';
+import { type EnrichedPage, type PageLike, pageToListRowResponse } from 'src/util/page-response';
+import { toBookmarkListRowResponse } from 'src/util/bookmark-list-response';
+import { type PopulatedUser, toBookmarkListMetadata } from 'src/util/ts-rest-helpers';
 
 export interface BookmarkLike {
   _id: Types.ObjectId | string;
@@ -29,40 +26,7 @@ export interface BookmarkLike {
  * bookmark by page id.
  */
 export const bookmarkToListRowResponse = (bookmark: BookmarkDocument | BookmarkLike, enrichedPage: EnrichedPage) => {
-  return { ...bookmarkBase(bookmark), page: pageToListRowResponse(enrichedPage) };
-};
-
-const bookmarkBase = (bookmark: BookmarkDocument | BookmarkLike) => {
   const obj: BookmarkLike =
     typeof (bookmark as BookmarkDocument).toObject === 'function' ? (bookmark as BookmarkDocument).toObject() : (bookmark as BookmarkLike);
-  return {
-    _id: toStringId(obj._id),
-    user: resolvePageUser(obj.user) ?? toStringId(obj.user as Types.ObjectId | string),
-    createdAt: toISOStringOrNull(obj.createdAt) || new Date().toISOString(),
-  };
+  return toBookmarkListRowResponse(toBookmarkListMetadata(obj), pageToListRowResponse(enrichedPage));
 };
-
-/**
- * `bookmark.ts`'s `listMyBookmarksRoute` and `user.ts`'s
- * `getUserBookmarksRoute` both page through a `BookmarkDocument[]` (already
- * filtered to entries with a populated `page`) and need the identical D-2
- * pipeline: one batched `populatePageRelationData` call for every bookmarked
- * Page, matched back to its bookmark by page id (never by array position —
- * see `bookmarkToListRowResponse`'s doc comment), then serialized. Pulled out
- * here so both call sites share it verbatim instead of re-deriving the same
- * map-by-id.
- */
-export async function bookmarksToResponseList(crowi: Crowi, bookmarks: BookmarkDocument[], viewer: UserDocument | null) {
-  const pages = bookmarks.map((bookmark) => bookmark.page as PageDocument);
-  const enrichedPages = await populatePageRelationData(crowi, pages, viewer);
-  const enrichedByPageId = new Map<string, EnrichedPage>(enrichedPages.map((page) => [toStringId(page._id), page]));
-  return bookmarksToListRows(bookmarks, enrichedByPageId);
-}
-
-/** Serializes bookmarks as list rows, dropping any whose page has no enriched entry. */
-export function bookmarksToListRows(bookmarks: BookmarkDocument[], enrichedByPageId: Map<string, EnrichedPage>) {
-  return bookmarks.flatMap((bookmark) => {
-    const enriched = enrichedByPageId.get(toStringId((bookmark.page as PageDocument)._id));
-    return enriched ? [bookmarkToListRowResponse(bookmark, enriched)] : [];
-  });
-}

@@ -28,6 +28,14 @@ export const ARTIFACT_HEIGHT_MESSAGE_TYPE = 'crowi:artifact-height';
 export const ARTIFACT_ESCAPE_MESSAGE_TYPE = 'crowi:artifact-escape';
 
 /**
+ * `type` of the `{ type }` message posted, once per document, when the
+ * artifact's Content-Security-Policy refuses something it tried to do. The
+ * browser says so only in the console, so without it neither the reader nor
+ * the author can tell that part of the artifact is missing.
+ */
+export const ARTIFACT_BLOCKED_MESSAGE_TYPE = 'crowi:artifact-blocked';
+
+/**
  * `type` of the `{ type, href, disposition }` message the frame bridge posts
  * when the reader activates a page link inside the artifact. `href` is the raw
  * attribute value; the wiki page parses and authorizes it before navigating.
@@ -73,6 +81,14 @@ export const MintArtifactUrlResponseSchema = z.object({
   expiresAt: z.string(),
 });
 export type MintArtifactUrlResponse = z.infer<typeof MintArtifactUrlResponseSchema>;
+
+// Lowercase only, so the id signed into a token is byte-identical to the one the delivery path compares against.
+export const MintEmbeddedArtifactUrlRequestSchema = z
+  .object({
+    attachmentId: z.string().regex(/^[0-9a-f]{24}$/),
+  })
+  .strict();
+export type MintEmbeddedArtifactUrlRequest = z.infer<typeof MintEmbeddedArtifactUrlRequestSchema>;
 
 // Separate error union from ingest rejections; delivery failures
 // need their own client-facing distinction.

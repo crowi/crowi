@@ -1,0 +1,14 @@
+[
+  {
+    "file": "src/models/comment.ts",
+    "removeWhen": "The legacy model compatibility API (comment statics and direct saves) is removed."
+  },
+  {
+    "file": "src/models/backlink.ts",
+    "removeWhen": "The legacy model compatibility API (backlink statics) is removed."
+  },
+  {
+    "file": "src/util/page-response.ts",
+    "removeWhen": "The page, search and attachment handlers and events/page.ts that still read through it go through injected services instead."
+  }
+]

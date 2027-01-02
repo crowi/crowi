@@ -1,5 +1,81 @@
 # @crowi/admin-cli
 
+## 2.1.0-rc.6
+
+### Patch Changes
+
+- 87c07dc: Includes everything released in 2.0.12. Moving pages together with their sub-pages is much faster, and a move interrupted partway, for example by a restart, now finishes when it is sent again instead of staying pending. Moving a page tree while keeping the page's current permissions now warns about the individual permissions of sub-pages that the move removes. The preview of `crowi-admin access-repair`'s `repoint-page` and `adopt-marker` shows how many active users can read the page under each target and whether it is readable through a link share, and names the policy of the page itself when it is too broken to be offered.
+- ebc3a42: Includes everything released in 2.0.13. A move or rename that takes more than a couple of seconds no longer shows as failed: the dialog shows how many pages are done, the move continues if you close it or reload, and a move, trash, restore or permanent delete that the server stopped part-way is resumed automatically within about 90 seconds. When the server was killed while a page move or a permission change was updating the search index, the recovery listing and `crowi-admin rebuild search-work --repair` now find the pages left unreadable, so the change can be finished. On narrow screens, a folder's header shows its name in a smaller size without overlapping the buttons.
+- 4b78658: Includes everything released in 2.0.14. Edits made together in the editor are no longer lost: an edit made just before closing the tab, just before a restart, or recovered after the server was killed now stays in the stored draft, and a page's text no longer appears twice. The server keeps running when Redis is unreachable or the database fails to record an edit while someone is typing. An editor that is open during the upgrade can still show the text twice once, so ask people to close the editor before you upgrade. Closing a dialog with the keyboard returns the focus to the button that opened it, a page's visibility can be changed with the Enter key again, and a user page creation that could never finish no longer stays in the admin recovery listing.
+- Updated dependencies [87c07dc]
+- Updated dependencies [ebc3a42]
+- Updated dependencies [4b78658]
+  - @crowi/api@2.1.0-rc.6
+
+## 2.1.0-rc.5
+
+### Patch Changes
+
+- 1cb1144: Includes everything released in 2.0.10. You can now always manage your own user page and every page below it, even when the wiki-wide default permissions are narrowed; after upgrading, the server updates existing user pages in the background. A single page with broken permission information no longer stops page creation, moves and permission changes across the whole wiki, and `crowi-admin access-repair` now starts on a wiki with a page that lost its access policy. The user page of an account activated during a large permission change is now finished by the server, running a CLI command again with the `--idempotency-key` it printed no longer fails now and then, and `ws` is updated to 8.23.4, which fixes several denial-of-service vulnerabilities reported in it. Update if your server can be reached by people you do not trust.
+- aa905e9: Includes everything released in 2.0.11. A permission change that took longer than the browser waits no longer shows as failed while it is still running: the permission panel and the change review screen show its progress (pages done out of all), it keeps going if you close the screen, and it continues automatically after a server restart. Saving, moving or deleting a page no longer reads every backlink in the wiki; the server adds the index it needs when it starts. `crowi-admin access-repair` no longer quietly moves a page onto wider permissions: `repoint-page` and `adopt-marker` can point a page at its own policy, and a target that may let more people read the page needs `acknowledgeWiden` in the apply request. `adopt-marker` no longer fails on ordinary pages while blocking page creation and permission changes across the wiki; a repair stopped this way by 2.0.10 is finished by `resume`, or by applying the same request with the same idempotency key.
+- Updated dependencies [1cb1144]
+- Updated dependencies [aa905e9]
+  - @crowi/api@2.1.0-rc.5
+
+## 2.1.0-rc.4
+
+### Patch Changes
+
+- Updated dependencies [9025b77]
+- Updated dependencies [cc64cb2]
+- Updated dependencies [9025b77]
+- Updated dependencies [ad92936]
+- Updated dependencies [0f34d06]
+- Updated dependencies [8971f22]
+  - @crowi/api@2.1.0-rc.4
+
+## 2.1.0-rc.3
+
+### Patch Changes
+
+- Updated dependencies [65365c4]
+- Updated dependencies [d6721ad]
+  - @crowi/api@2.1.0-rc.3
+
+## 2.1.0-rc.2
+
+### Patch Changes
+
+- Updated dependencies [bd0d05d]
+- Updated dependencies [b391f24]
+  - @crowi/api@2.1.0-rc.2
+
+## 2.1.0-rc.1
+
+### Patch Changes
+
+- Updated dependencies [0496c77]
+  - @crowi/api@2.1.0-rc.1
+
+## 2.1.0-rc.0
+
+### Minor Changes
+
+- 6412782: `crowi` and `crowi-admin` now exit with an error when given more arguments than a command accepts, instead of silently ignoring the extra ones (for example, `crowi search foo bar` used to search for `foo` only). Quote arguments that contain spaces, and check scripts that pass extra arguments. The `crowi` CLI now requires Node.js 20 or later.
+
+### Patch Changes
+
+- Updated dependencies [73f3f28]
+- Updated dependencies [6d770cc]
+- Updated dependencies [669321c]
+- Updated dependencies [45322fe]
+- Updated dependencies [b7a4707]
+- Updated dependencies [eb294f6]
+- Updated dependencies [c97bbd4]
+- Updated dependencies [29ec2ba]
+- Updated dependencies [a74b606]
+  - @crowi/api@2.1.0-rc.0
+
 ## 2.0.15
 
 ### Patch Changes

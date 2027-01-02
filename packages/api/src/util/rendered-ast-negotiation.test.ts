@@ -1,4 +1,4 @@
-import { AST_INPUT_LIMIT_BYTES, CURRENT_AST_VERSION, unwrapRenderedAst } from '@crowi/api-contract';
+import { AST_INPUT_LIMIT_BYTES, CURRENT_AST_VERSION, type RenderedAstValue, unwrapRenderedAst } from '@crowi/api-contract';
 import { Hono } from 'hono';
 import { createAstNegotiation } from 'src/hono/middleware/ast-negotiation';
 import { pickRenderedAstShape } from './rendered-ast-negotiation';
@@ -29,6 +29,11 @@ describe('pickRenderedAstShape — negotiation matrix', () => {
   it('no declaration → the stored bare Root, SAME reference, no validation, no transformation', () => {
     const out = pickRenderedAstShape(undefined, bareRoot);
     expect(out).toBe(bareRoot); // identity — nothing was cloned or sanitised
+  });
+
+  it('returns the published RenderedAstValue type, and the bare branch hands back the very object it was given', () => {
+    const typed: RenderedAstValue | undefined = pickRenderedAstShape(undefined, bareRoot);
+    expect(typed).toBe(bareRoot);
   });
 
   it('an unsupported declared version behaves exactly like no declaration (old-client vs new-server skew)', () => {

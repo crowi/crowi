@@ -1,5 +1,86 @@
 # @crowi/web
 
+## 2.1.0-rc.6
+
+### Patch Changes
+
+- 87c07dc: Includes everything released in 2.0.12. Moving pages together with their sub-pages is much faster, and a move interrupted partway, for example by a restart, now finishes when it is sent again instead of staying pending. Moving a page tree while keeping the page's current permissions now warns about the individual permissions of sub-pages that the move removes. The preview of `crowi-admin access-repair`'s `repoint-page` and `adopt-marker` shows how many active users can read the page under each target and whether it is readable through a link share, and names the policy of the page itself when it is too broken to be offered.
+- ebc3a42: Includes everything released in 2.0.13. A move or rename that takes more than a couple of seconds no longer shows as failed: the dialog shows how many pages are done, the move continues if you close it or reload, and a move, trash, restore or permanent delete that the server stopped part-way is resumed automatically within about 90 seconds. When the server was killed while a page move or a permission change was updating the search index, the recovery listing and `crowi-admin rebuild search-work --repair` now find the pages left unreadable, so the change can be finished. On narrow screens, a folder's header shows its name in a smaller size without overlapping the buttons.
+- 4b78658: Includes everything released in 2.0.14. Edits made together in the editor are no longer lost: an edit made just before closing the tab, just before a restart, or recovered after the server was killed now stays in the stored draft, and a page's text no longer appears twice. The server keeps running when Redis is unreachable or the database fails to record an edit while someone is typing. An editor that is open during the upgrade can still show the text twice once, so ask people to close the editor before you upgrade. Closing a dialog with the keyboard returns the focus to the button that opened it, a page's visibility can be changed with the Enter key again, and a user page creation that could never finish no longer stays in the admin recovery listing.
+- @crowi/api-contract@2.1.0-rc.6
+
+## 2.1.0-rc.5
+
+### Patch Changes
+
+- 1cb1144: Includes everything released in 2.0.10. You can now always manage your own user page and every page below it, even when the wiki-wide default permissions are narrowed; after upgrading, the server updates existing user pages in the background. A single page with broken permission information no longer stops page creation, moves and permission changes across the whole wiki, and `crowi-admin access-repair` now starts on a wiki with a page that lost its access policy. The user page of an account activated during a large permission change is now finished by the server, running a CLI command again with the `--idempotency-key` it printed no longer fails now and then, and `ws` is updated to 8.23.4, which fixes several denial-of-service vulnerabilities reported in it. Update if your server can be reached by people you do not trust.
+- aa905e9: Includes everything released in 2.0.11. A permission change that took longer than the browser waits no longer shows as failed while it is still running: the permission panel and the change review screen show its progress (pages done out of all), it keeps going if you close the screen, and it continues automatically after a server restart. Saving, moving or deleting a page no longer reads every backlink in the wiki; the server adds the index it needs when it starts. `crowi-admin access-repair` no longer quietly moves a page onto wider permissions: `repoint-page` and `adopt-marker` can point a page at its own policy, and a target that may let more people read the page needs `acknowledgeWiden` in the apply request. `adopt-marker` no longer fails on ordinary pages while blocking page creation and permission changes across the wiki; a repair stopped this way by 2.0.10 is finished by `resume`, or by applying the same request with the same idempotency key.
+- @crowi/api-contract@2.1.0-rc.5
+
+## 2.1.0-rc.4
+
+### Patch Changes
+
+- 9025b77: Saving the AI integrations policy no longer overwrites a change another administrator made in the meantime: the save is refused and the latest settings are shown. The client list and each user's authorized apps now say when the current policy stops a service. With the maximum access set to read only, approving a tool on your own computer also offers read only.
+- 7285d6c: The AI integrations admin screen is easier to read: settings are explained in plainer words, the connection notes apply to every service instead of only Claude.ai, and the list of connected users shows what each connection can do and when it was last used instead of a six-column table.
+- f0fcfed: Each authorized app in the personal settings shows what it can do in plain words, when it was last used and when it was connected, instead of scope names, the MCP URL and three timestamps. A permission without a plain wording is still listed by its name.
+- 9025b77: Embedding an HTML file that starts with a comment works, reading a page section with a malformed page id answers "not found" instead of a server error, attachments served from storage without version support tell caches to check again before reuse, and the consent screen no longer says that an app with write access cannot read.
+- ad92936: Includes everything released in 2.0.7: saved Artifact settings apply without a reload, and mongoose is updated to 9.13.6. Both were already in 2.1.0-rc.3.
+- 0f34d06: Includes everything released in 2.0.8. MCP results no longer carry the email addresses of the people attached to a page, an app or CLI sign-in approved before a password reset can no longer be completed afterwards, the device sign-in screen shows the code and account with a warning, link cards connect only to addresses that passed the check for internal networks, and the API refuses oversized request bodies.
+- 8971f22: Includes everything released in 2.0.9. The review screen of a proposed permission change says in words what approving it will do, a proposal waits for approval for 24 hours and one made with a token also appears in your in-wiki notifications, permission changes with many pages below them are much faster, saving a new page for the first time no longer shows "page not found" for a moment, and a changed profile picture or name shows everywhere without a reload.
+- 45f4d82: The MCP setup in the personal settings also shows how to connect Grok Build and OpenCode, and sets commands and file names apart from the text. The AI integrations admin screen says that tools running on a user's own computer connect without being allowed there.
+- Updated dependencies [9025b77]
+  - @crowi/api-contract@2.1.0-rc.4
+
+## 2.1.0-rc.3
+
+### Patch Changes
+
+- 501f2d4: After an administrator changes the allowed AI services or revokes a connected app, opening the personal settings shows the change without reloading the browser.
+- 27b2a2a: After an admin saves the Artifact settings, pages opened next in the same browser tab use the new setting without a reload. Until now that tab could keep using the previous setting for up to 5 minutes.
+- d6721ad: Muse can connect to the wiki over OAuth. Muse asks for a client ID when it adds a custom connector; enter `crowi-muse`, which the personal settings now show next to Muse. It works while an administrator allows the host `muse.ai`.
+- Updated dependencies [d6721ad]
+  - @crowi/api-contract@2.1.0-rc.3
+
+## 2.1.0-rc.2
+
+### Patch Changes
+
+- bd0d05d: Includes the fix released in 2.0.6: "Mark all as read" now clears the unread mark on every notification as well as the badge.
+- Updated dependencies [b391f24]
+  - @crowi/api-contract@2.1.0-rc.2
+
+## 2.1.0-rc.1
+
+### Patch Changes
+
+- 0496c77: Includes the changes released in 2.0.5: rendered diagrams and link cards stay on screen when the service behind them is briefly down, and each screen downloads only its own texts, so the first load is smaller.
+- @crowi/api-contract@2.1.0-rc.1
+
+## 2.1.0-rc.0
+
+### Minor Changes
+
+- 73f3f28: Writing to a page someone is editing no longer reloads their editor. When an AI agent (MCP), the CLI or the API updates such a page, only that change is merged into the document being edited, unsaved typing stays, and the result is saved as one revision. A change that overlaps unsaved edits is refused with the new 409 `PAGE_LIVE_EDIT_CONFLICT` (`crowi update --force` does not override it); since reading the page again does not show those edits, the error names the lines being edited and the revision they are numbered in (also in `details`), so the change can be sent again around them, and a change that was applied but could not be saved answers the new 503 `PAGE_LIVE_WRITE_NOT_SAVED`, which is safe to send again. The editor shows such a write as it lands: the changed text is coloured in the writer's colour for 10 seconds with a name tag such as "alice's Claude Code", a notice says how many places changed and offers to show them, and the AI appears among the people on the page for 3 minutes. When an AI reads a page over MCP while its own user has that page open in the editor, only that user sees it among the people on the page.
+- 669321c: Attachments are re-fetched far more cheaply. Images and files now carry an ETag and are revalidated against the current page permission on every request, so a browser that already has the file gets a body-less 304, and PDFs, video, audio and resumed downloads can fetch just the bytes they need with Range requests. MP4, WebM, MP3 and WAV attachments play (and seek) in the attachment detail view, with the original download always available. Local and AWS S3 storage support this; GCS and external storage plugins keep delivering the whole file. External storage plugins can opt in through the new optional `StorageDriver.openRead`. Reverse proxies must not compress raw attachment responses (the Caddy and nginx examples are updated).
+- 45322fe: HTML artifacts can now be embedded in the text of a Markdown page. Store the HTML with `crowi attach add --artifact` or the MCP tool `crowi_embed_html`, which takes the HTML directly so that AI services without other access to the wiki can use it, put the returned line in the body as its own paragraph, and it runs there in an isolated sandbox, with buttons to open it full screen and to reload it. The HTML is validated at upload by the artifact rules, is limited to 256 KiB, and needs artifact delivery to be configured on the server.
+- b7a4707: Administrators can let external MCP clients such as ChatGPT and Claude.ai connect over OAuth from the new "AI integrations" admin screen: turn the feature on, list the allowed client metadata hosts (one click for ChatGPT, Claude, Muse, Perplexity, Grok and Google Antigravity), and cap external access at read-only or read/write. A service on an allowed host connects as soon as a user consents, with no separate approval; administrators review the connected clients, see who is connected and revoke a client from the same screen. External access stays off until an administrator turns it on. Users see each connection's host and MCP resource under their OAuth sessions and can revoke it there. External clients always show a consent screen naming the client, its host and the signed-in account, where the user chooses read-only or read/write access (read/write covers changing pages and adding files); Crowi now publishes Protected Resource Metadata for the MCP URL and adds `iss` to authorization responses, issues a refresh token only to clients whose metadata document allows it, and no longer serves the public `/oauth/client-info` endpoint.
+- eb294f6: Claude Code and the Codex CLI can now connect to a wiki's MCP server without an access token: the command shown in personal settings opens Crowi in the browser, where the user picks read only or read and write and approves. It works without any administrator setup, including on wikis where AI integrations are off, and the connection appears under Authorized apps as `MCP client (Claude Code, Codex, etc.)`. Its token only works for MCP and only for reading and writing pages and adding files. The wiki must be served over https (or opened on localhost); elsewhere personal settings explains why and shows the access token steps, which also remain available, folded, for CI and permission proposals. Personal settings also lists the AI services an administrator allowed, with how to add the MCP URL to each service's custom connector.
+
+### Patch Changes
+
+- 6d770cc: An HTML artifact now says "Part of this content was blocked" above its frame when the sandbox policy stops something in it. Until now only the browser console said so, and a broken chart looked like a finished one.
+- f8fb2e8: An HTML artifact embedded in a page now has the same "Maximize" button as an artifact page. It fills the browser window instead of the whole screen, keeps what you typed, and closes with "Restore" or Escape.
+- b311b42: The "Authorized apps" section in personal settings explains itself in one sentence instead of five paragraphs about tokens, and the revoke dialog says plainly what happens to the app and when.
+- Updated dependencies [73f3f28]
+- Updated dependencies [6d770cc]
+- Updated dependencies [45322fe]
+- Updated dependencies [b7a4707]
+- Updated dependencies [eb294f6]
+- Updated dependencies [c4ee9ae]
+- Updated dependencies [29ec2ba]
+  - @crowi/api-contract@2.1.0-rc.0
+
 ## 2.0.15
 
 ### Patch Changes

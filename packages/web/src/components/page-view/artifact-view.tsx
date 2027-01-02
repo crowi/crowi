@@ -1,26 +1,21 @@
 'use client';
 
 import {
-  ARTIFACT_ESCAPE_MESSAGE_TYPE,
-  ARTIFACT_HEIGHT_MESSAGE_TYPE,
   ARTIFACT_STATE_REQUEST_MESSAGE_TYPE,
   ARTIFACT_STATE_RESTORE_MESSAGE_TYPE,
-  type ArtifactNavigateMessage,
-  ArtifactNavigateMessageSchema,
   type ArtifactStateMessage,
   ArtifactStateMessageSchema,
   type PageWithRevision,
 } from '@crowi/api-contract';
 import * as m from '@paraglide/messages.js';
-import { Fullscreen, Maximize2, Minimize2, X } from 'lucide-react';
-import { useRouter } from 'next/navigation';
+import { X } from 'lucide-react';
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
+import { normalizeOrigin, useArtifactFrameBridge } from '@/components/page-view/artifact-frame-bridge';
+import { ArtifactFrameShell, artifactFrameSize, useArtifactMaximize } from '@/components/page-view/maximizable-artifact-frame';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
-import { type ArtifactNavigationTarget, resolveArtifactNavigation } from '@/lib/artifact-navigation';
 import { pageDisplayName } from '@/lib/page-path';
-import { isParentInputQuiet } from '@/lib/parent-input-clock';
 import { env } from '@/lib/runtime-env';
 import { useAppInfo } from '@/lib/use-app-info';
 import { ArtifactUrlUnavailableFailure, useMintArtifactUrl } from '@/lib/use-artifact-url';
@@ -76,14 +71,6 @@ function toFrame(content: ArtifactContent, state: ArtifactStateMessage | null): 
   };
 }
 
-function normalizeOrigin(origin: string): string | null {
-  try {
-    return new URL(origin).origin;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * The placeholder's fixed failure copy for a given reason. `canRetry` is
  * false only for the STATIC origin-mismatch case (a config self-
@@ -115,23 +102,6 @@ function FailureAlert({ reason, canRetry, onRetry }: { reason: FailureReason; ca
 }
 
 /**
- * Past this the frame stops growing and scrolls inside instead. The height
- * comes from code the artifact's author controls, so it needs some bound.
- */
-const MAX_ARTIFACT_FRAME_HEIGHT = 100_000;
-
-/**
- * The artifact runs on an opaque origin (its `event.origin` is "null"), so
- * the sender is recognised by window identity instead: the one frame inside
- * `/_artifact-frame`, which `frame` loads.
- */
-function isFromArtifact(frame: HTMLIFrameElement | null, event: Pick<MessageEvent, 'source'>): boolean {
-  const artifactWindow = frame?.contentWindow?.frames[0];
-  if (!artifactWindow) return false;
-  return event.source === artifactWindow;
-}
-
-/**
  * Posts a state message into the artifact and resolves with its answer, or
  * with null when none that passes the schema arrives in time (or `signal`
  * aborts the wait).
@@ -160,68 +130,12 @@ function askArtifact(frame: HTMLIFrameElement | null, message: object, timeout: 
   });
 }
 
-function isForwardedEscape(data: unknown): boolean {
-  return typeof data === 'object' && data !== null && (data as { type?: unknown }).type === ARTIFACT_ESCAPE_MESSAGE_TYPE;
-}
-
-function readReportedHeight(data: unknown): number | null {
-  if (typeof data !== 'object' || data === null) return null;
-  const { type, height } = data as { type?: unknown; height?: unknown };
-  if (type !== ARTIFACT_HEIGHT_MESSAGE_TYPE || typeof height !== 'number' || !Number.isFinite(height) || height <= 0) return null;
-  return Math.min(Math.ceil(height), MAX_ARTIFACT_FRAME_HEIGHT);
-}
-
-/**
- * Whether the reader is acting inside this artifact's frame right now. The
- * artifact's document cannot be observed from here, so this relies on two
- * parent-side facts: a transient user activation is live, and the document's
- * focus sits on the outer frame element. Either alone is not enough — an
- * arrival click or typing in a comment box leaves an activation behind, and
- * a frame that merely loaded has no focus.
- */
-function isReaderActingInFrame(frame: HTMLIFrameElement | null): boolean {
-  if (!frame) return false;
-  if (typeof navigator === 'undefined' || navigator.userActivation?.isActive !== true) return false;
-  return document.hasFocus() && document.activeElement === frame;
-}
-
-type Disposition = ArtifactNavigateMessage['disposition'];
-
-interface PendingNavigation {
-  target: ArtifactNavigationTarget;
-  disposition: Disposition;
-}
-
-/**
- * Follows a resolved wiki link. The target was produced by the resolver, but
- * the same-origin, query-free shape is checked again right here because this
- * is the one place a URL leaves for the router or a new tab.
- */
-function followArtifactLink(target: ArtifactNavigationTarget, disposition: Disposition, push: (href: string) => void): void {
-  const url = new URL(target.href, window.location.origin);
-  if (url.origin !== window.location.origin || url.search !== '') return;
-  try {
-    if (disposition === 'new-tab') window.open(url.href, '_blank', 'noopener');
-    else push(target.href);
-  } catch {
-    // A refused popup or a failed route change is not reported back to the artifact.
-  }
-}
-
 const NOTICE_CLASS =
   'pointer-events-auto flex w-fit max-w-full items-center gap-2 rounded-md border bg-popover px-3 py-2 text-sm text-popover-foreground shadow-lg transition-[opacity,translate] duration-200 ease-out starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none';
 
 /**
- * A running artifact: the outer iframe, the sandbox notice under it, and the
- * maximise control. Inline, the frame is sized to the artifact's content
- * height once the artifact reports it (delivery appends a frame bridge to
- * every served artifact); until then — or if it never does — it keeps a
- * fixed viewport-relative height and the artifact scrolls inside it.
- *
- * Maximising restyles this same block into a viewport-filling overlay
- * instead of moving the iframe into a dialog: moving an iframe reloads it,
- * which would drop whatever the reader did inside the artifact and, once the
- * one-minute signed URL has expired, fail to load at all.
+ * A running artifact page: the outer iframe in the shell it shares with
+ * embedded artifacts.
  *
  * A newer `content` loads in a second, hidden frame that takes over once it
  * has loaded, so this block (and with it the overlay and full screen) stays.
@@ -246,28 +160,17 @@ function RunningArtifact({
   onFrameFailed: () => void;
   onRetry: () => void;
 }) {
-  const router = useRouter();
-  const containerRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const incomingRef = useRef<HTMLIFrameElement>(null);
-  const toggleRef = useRef<HTMLButtonElement>(null);
-  const [height, setHeight] = useState<number | null>(null);
-  const [maximized, setMaximized] = useState(false);
-  const [fullscreen, setFullscreen] = useState(false);
-  const maximizedRef = useRef(false);
-
   const [shown, setShown] = useState(() => toFrame(content, null));
   const [incoming, setIncoming] = useState<ArtifactFrame | null>(null);
   // A superseded frame goes, signed URL and all, in the commit that supersedes it.
   if (incoming && (stale || incoming.url !== content.url)) setIncoming(null);
-  // What the hidden frame reported: the bridge says it once, so it is kept
-  // until that frame is the one on screen.
-  const incomingHeightRef = useRef<{ source: MessageEventSource | null; height: number } | null>(null);
+  const bridge = useArtifactFrameBridge(frameRef, pagePath, shown.url, incomingRef);
+  const overlay = useArtifactMaximize('page', frameRef);
+  const { maximized } = overlay;
   const refocusRef = useRef(false);
 
-  // A link the reader may not have activated inside the artifact (see
-  // `isParentInputQuiet`), held until the reader confirms it.
-  const [pending, setPending] = useState<PendingNavigation | null>(null);
   const [notice, setNotice] = useState<{ editorName: string; focused: boolean } | null>(null);
   const pendingRef = useRef<HTMLDivElement>(null);
 
@@ -282,9 +185,7 @@ function RunningArtifact({
 
   const takeOver = useEffectEvent((frame: ArtifactFrame) => {
     refocusRef.current = document.activeElement === frameRef.current || pendingRef.current?.contains(document.activeElement) === true;
-    // A held link was resolved against the content being replaced.
-    setPending(null);
-    if (maximizedRef.current && isHeadNewer(shown.revision, frame.revision)) {
+    if (maximized && isHeadNewer(shown.revision, frame.revision)) {
       setNotice((previous) => ({ editorName: frame.editorName, focused: previous?.focused ?? false }));
     }
     setShown(frame);
@@ -321,9 +222,6 @@ function RunningArtifact({
   useLayoutEffect(() => {
     if (refocusRef.current) frameRef.current?.focus();
     refocusRef.current = false;
-    const reported = incomingHeightRef.current;
-    if (reported && isFromArtifact(frameRef.current, reported)) setHeight(reported.height);
-    incomingHeightRef.current = null;
   }, [shown.url]);
 
   useEffect(() => {
@@ -337,232 +235,83 @@ function RunningArtifact({
     frameRef.current?.focus();
   };
 
-  // iPhone Safari cannot put an arbitrary element into full screen; there the
-  // overlay is as far as it goes.
-  const fullscreenAvailable = typeof document !== 'undefined' && document.fullscreenEnabled === true;
-
-  // Registered in a layout effect so that, when the page path changes while the
-  // frame stays mounted, the old listener is gone and the new one (reading the
-  // new path) is in place within the same commit. Every check and the
-  // navigation itself run synchronously inside the handler: nothing may sit
-  // between the activation / focus check and the action it authorises.
-  useLayoutEffect(() => {
-    const navigate = (data: unknown) => {
-      const message = ArtifactNavigateMessageSchema.safeParse(data);
-      if (!message.success) return;
-      const target = resolveArtifactNavigation(pagePath, message.data.href);
-      if (!target) return;
-      if (!isReaderActingInFrame(frameRef.current)) return;
-      if (isParentInputQuiet()) followArtifactLink(target, message.data.disposition, (href) => router.push(href));
-      else setPending({ target, disposition: message.data.disposition });
-    };
-    const onMessage = (event: MessageEvent) => {
-      const reported = readReportedHeight(event.data);
-      if (isFromArtifact(frameRef.current, event)) {
-        if (reported !== null) setHeight(reported);
-        else navigate(event.data);
-      } else if (reported !== null && isFromArtifact(incomingRef.current, event)) {
-        incomingHeightRef.current = { source: event.source, height: reported };
-      }
-    };
-    window.addEventListener('message', onMessage);
-    return () => {
-      window.removeEventListener('message', onMessage);
-      // A held link was resolved against the path this listener read.
-      setPending(null);
-    };
-  }, [pagePath, router]);
-
-  const confirmPending = () => {
-    if (!pending) return;
-    followArtifactLink(pending.target, pending.disposition, (href) => router.push(href));
-    setPending(null);
-  };
-
   useEffect(() => {
-    const onFullscreenChange = () => setFullscreen(document.fullscreenElement === containerRef.current);
-    document.addEventListener('fullscreenchange', onFullscreenChange);
-    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
-  }, []);
-
-  useEffect(() => {
-    if (!maximized) return;
-    maximizedRef.current = true;
-    const root = document.documentElement;
-    const previousOverflow = root.style.overflow;
-    root.style.overflow = 'hidden';
-    // Escape in full screen belongs to the browser, which leaves full screen
-    // first; the overlay closes on the next one. Focus goes back to the
-    // control that opened the overlay: on an Escape pressed inside the
-    // artifact it would otherwise stay in the frame, and on one pressed on
-    // the full screen control it would be dropped when that control unmounts.
-    const restoreFromEscape = () => {
-      if (document.fullscreenElement != null) return;
-      setMaximized(false);
-      toggleRef.current?.focus();
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') restoreFromEscape();
-    };
-    // Keys pressed inside the artifact never reach this page; the artifact
-    // forwards the Escapes it leaves unhandled instead.
-    const onMessage = (event: MessageEvent) => {
-      if (isFromArtifact(frameRef.current, event) && isForwardedEscape(event.data)) restoreFromEscape();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('message', onMessage);
-    return () => {
-      maximizedRef.current = false;
-      setNotice(null);
-      root.style.overflow = previousOverflow;
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('message', onMessage);
-    };
+    if (maximized) return () => setNotice(null);
   }, [maximized]);
 
-  const toggleMaximized = () => {
-    if (fullscreen) void document.exitFullscreen();
-    setMaximized(!maximized);
-  };
-
-  const toggleFullscreen = () => {
-    if (fullscreen) void document.exitFullscreen();
-    // A refused request (the browser's own policy) leaves the overlay as it is.
-    else void containerRef.current?.requestFullscreen().catch(() => undefined);
-  };
-
-  return (
+  const status = (
     <div
-      ref={containerRef}
-      role={maximized ? 'dialog' : undefined}
-      aria-modal={maximized || undefined}
-      aria-label={maximized ? title : undefined}
-      // `m-0`: the page body spaces its children with margins, and an
-      // inherited margin would leave a strip of the page showing.
-      className={cn(maximized ? 'fixed inset-0 z-50 m-0 flex flex-col bg-background' : 'space-y-2')}
-      data-testid="artifact-running"
+      role="status"
+      className={cn(
+        maximized ? 'pointer-events-none absolute right-4 bottom-[max(1rem,env(safe-area-inset-bottom))] left-4 flex flex-col items-end gap-2' : 'empty:hidden',
+      )}
     >
-      {/* Tab past the last control wraps to the first and back, so focus
-          cannot reach the page hidden behind the overlay. The frame's own
-          content is cross-origin, so its keystrokes never reach a handler
-          here; these stops catch focus as it leaves the frame instead. */}
-      {maximized && <span tabIndex={0} data-testid="artifact-focus-start" onFocus={() => frameRef.current?.focus()} />}
-      <div className={cn('flex items-center justify-end gap-1', maximized && 'shrink-0 border-b px-4 py-2')}>
-        {maximized && <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">{title}</h2>}
-        {maximized && fullscreenAvailable && (
-          <Button variant="ghost" size="sm" onClick={toggleFullscreen} className="text-muted-foreground hover:text-foreground">
-            <Fullscreen className="mr-1 h-4 w-4" />
-            {fullscreen ? m['page.artifact.exit_fullscreen']() : m['page.artifact.enter_fullscreen']()}
+      {notice && maximized && (
+        <div
+          className={NOTICE_CLASS}
+          onFocus={() => setNotice((current) => current && { ...current, focused: true })}
+          onBlur={() => setNotice((current) => current && { ...current, focused: false })}
+          data-testid="artifact-update-notice"
+        >
+          <span className="min-w-0 break-words">{m['page.live_sync_updated_by']({ name: notice.editorName })}</span>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7 shrink-0"
+            aria-label={m['page.live_sync_dismiss']()}
+            title={m['page.live_sync_dismiss']()}
+            onClick={dismissNotice}
+          >
+            <X className="h-4 w-4" />
           </Button>
-        )}
-        <Button ref={toggleRef} variant="ghost" size="sm" onClick={toggleMaximized} className="text-muted-foreground hover:text-foreground">
-          {maximized ? <Minimize2 className="mr-1 h-4 w-4" /> : <Maximize2 className="mr-1 h-4 w-4" />}
-          {maximized ? m['page.artifact.restore']() : m['page.artifact.maximize']()}
-        </Button>
-      </div>
-      {/* Maximized, the frame takes exactly the height under the title bar
-          and the notice follows it inside one scroll region: a footer held at
-          the bottom of the screen ate a large share of a phone's height for as
-          long as the overlay stayed open. */}
-      <div className={cn('relative', maximized ? 'min-h-0 flex-1 overflow-y-auto' : 'space-y-2')}>
-        {/* Keyed by URL so that the frame taking over keeps its DOM node: a
-            moved iframe reloads. */}
-        {[shown, incoming].map((frame) => {
-          if (!frame) return null;
-          const hidden = frame !== shown;
-          return (
-            <iframe
-              key={frame.url}
-              ref={hidden ? incomingRef : frameRef}
-              data-frame={hidden ? 'incoming' : 'current'}
-              src={frame.src}
-              title={m['page.artifact.iframe_title']()}
-              aria-hidden={hidden || undefined}
-              tabIndex={hidden ? -1 : undefined}
-              onLoad={hidden ? () => setIncoming((current) => current && { ...current, loaded: true }) : undefined}
-              // The hidden frame gets the height a freshly opened page has, so
-              // a viewport-sized artifact does not grow with every update.
-              className={cn(
-                'w-full',
-                maximized ? 'block h-full' : (hidden || height === null) && 'h-[70vh] min-h-[480px]',
-                hidden && 'invisible absolute inset-x-0 top-0',
-              )}
-              style={hidden || maximized || height === null ? undefined : { height }}
-            />
-          );
-        })}
-        {pending && (
-          <div
-            ref={pendingRef}
-            role="group"
-            aria-label={m['page.artifact.navigate_confirm_label']()}
-            className={cn('flex flex-wrap items-center gap-2 rounded-md border bg-muted/50 px-3 py-2 text-sm', maximized && 'mx-4 mt-2')}
-            data-testid="artifact-navigate-confirm"
-          >
-            <span className="text-muted-foreground">{m['page.artifact.navigate_confirm_label']()}</span>
-            <span className="min-w-0 flex-1 break-all font-medium text-foreground">{pending.target.pagePath}</span>
-            <Button size="sm" onClick={confirmPending}>
-              {pending.disposition === 'new-tab' ? m['page.artifact.navigate_confirm_open_new_tab']() : m['page.artifact.navigate_confirm_open']()}
-            </Button>
-            <Button variant="ghost" size="sm" onClick={() => setPending(null)}>
-              {m['page.artifact.navigate_confirm_dismiss']()}
-            </Button>
-          </div>
-        )}
-        <div className={cn('text-sm text-muted-foreground', maximized && 'border-t px-4 py-2')}>
-          <p>{m['page.artifact.sandbox_notice_generated']()}</p>
-          <p>{m['page.artifact.sandbox_notice_input_note']()}</p>
         </div>
-      </div>
-      {/* Inside the container, the only part of the page full screen shows.
-          Present before it has anything to say, so that it is announced. */}
-      <div
-        role="status"
-        className={cn(
-          maximized
-            ? 'pointer-events-none absolute right-4 bottom-[max(1rem,env(safe-area-inset-bottom))] left-4 flex flex-col items-end gap-2'
-            : 'empty:hidden',
-        )}
-      >
-        {notice && maximized && (
-          <div
-            className={NOTICE_CLASS}
-            onFocus={() => setNotice((current) => current && { ...current, focused: true })}
-            onBlur={() => setNotice((current) => current && { ...current, focused: false })}
-            data-testid="artifact-update-notice"
+      )}
+      {updateFailed && (
+        <div className={NOTICE_CLASS}>
+          <span className="min-w-0 break-words">{m['page.artifact.update_failed']()}</span>
+          <Button
+            variant="outline"
+            size="sm"
+            className="shrink-0"
+            onClick={() => {
+              frameRef.current?.focus();
+              onRetry();
+            }}
           >
-            <span className="min-w-0 break-words">{m['page.live_sync_updated_by']({ name: notice.editorName })}</span>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7 shrink-0"
-              aria-label={m['page.live_sync_dismiss']()}
-              title={m['page.live_sync_dismiss']()}
-              onClick={dismissNotice}
-            >
-              <X className="h-4 w-4" />
-            </Button>
-          </div>
-        )}
-        {updateFailed && (
-          <div className={NOTICE_CLASS}>
-            <span className="min-w-0 break-words">{m['page.artifact.update_failed']()}</span>
-            <Button
-              variant="outline"
-              size="sm"
-              className="shrink-0"
-              onClick={() => {
-                frameRef.current?.focus();
-                onRetry();
-              }}
-            >
-              {m['page.artifact.retry_button']()}
-            </Button>
-          </div>
-        )}
-      </div>
-      {maximized && <span tabIndex={0} data-testid="artifact-focus-end" onFocus={() => toggleRef.current?.focus()} />}
+            {m['page.artifact.retry_button']()}
+          </Button>
+        </div>
+      )}
     </div>
+  );
+
+  // Present before it has anything to say, so that it is announced.
+  return (
+    <ArtifactFrameShell overlay={overlay} bridge={bridge} frameRef={frameRef} title={title} status={status} confirmRef={pendingRef}>
+      {/* Keyed by URL so that the frame taking over keeps its DOM node: a
+            moved iframe reloads. */}
+      {[shown, incoming].map((frame) => {
+        if (!frame) return null;
+        const hidden = frame !== shown;
+        // The hidden frame gets the height a freshly opened page has, so
+        // a viewport-sized artifact does not grow with every update.
+        const size = artifactFrameSize('page', maximized, hidden ? null : bridge.height);
+        return (
+          <iframe
+            key={frame.url}
+            ref={hidden ? incomingRef : frameRef}
+            data-frame={hidden ? 'incoming' : 'current'}
+            src={frame.src}
+            title={m['page.artifact.iframe_title']()}
+            aria-hidden={hidden || undefined}
+            tabIndex={hidden ? -1 : undefined}
+            onLoad={hidden ? () => setIncoming((current) => current && { ...current, loaded: true }) : undefined}
+            className={cn(size.className, hidden && 'invisible absolute inset-x-0 top-0')}
+            style={size.style}
+          />
+        );
+      })}
+    </ArtifactFrameShell>
   );
 }
 

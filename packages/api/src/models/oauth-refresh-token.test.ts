@@ -31,12 +31,13 @@ describe('OAuthRefreshToken', () => {
       authorizedAt: Date;
       createdAt: Date;
       familyId: string;
+      clientId: string;
     }> = {},
   ) => {
     const { token, tokenHash } = OAuthRefreshToken.generateToken();
     return OAuthRefreshToken.create({
       tokenHash,
-      clientId: 'crowi-cli',
+      clientId: overrides.clientId ?? 'crowi-cli',
       userId: overrides.userId ?? new ObjectId(),
       scopes: ['pages:read'],
       expiresAt: overrides.expiresAt ?? new Date(Date.now() + 86_400_000),
@@ -242,6 +243,38 @@ describe('OAuthRefreshToken', () => {
       const { doc } = await create();
       expect(doc.authorizedAt).toBeUndefined();
     });
+  });
+
+  it('lists and counts the live tips of a client', async () => {
+    const now = new Date();
+    const userId = new ObjectId();
+    const otherUserId = new ObjectId();
+    const ago = (seconds: number) => new Date(now.getTime() - seconds * 1000);
+    const forked = crypto.randomUUID();
+    const clientId = 'client-a';
+
+    const first = await create({ clientId, userId, familyId: forked, createdAt: ago(30) });
+    const fork = await create({ clientId, userId, familyId: forked, createdAt: ago(20) });
+    const second = await create({ clientId, userId, createdAt: ago(10) });
+    const third = await create({ clientId, userId: otherUserId, createdAt: ago(40) });
+    await create({ clientId, userId, revokedAt: now });
+    await create({ clientId, userId, rotatedTo: 'deadbeef' });
+    await create({ clientId, userId, expiresAt: ago(1) });
+    const familyless = await create({ clientId, userId });
+    await OAuthRefreshToken.collection.updateOne({ _id: familyless.doc._id }, { $unset: { familyId: '' } });
+    await create({ clientId: 'client-b', userId });
+    await create({ clientId: 'client-unasked', userId });
+
+    const listed = async (limit: number) => (await OAuthRefreshToken.listActiveByClient(clientId, now, limit)).map((row) => row._id.toString());
+    expect(await listed(10)).toEqual([second, fork, first, third].map((row) => row.doc._id.toString()));
+    expect(await listed(2)).toEqual([second, fork].map((row) => row.doc._id.toString()));
+
+    expect(await OAuthRefreshToken.countActiveByClients([clientId, 'client-b', 'client-none'], now)).toEqual(
+      new Map([
+        [clientId, { connections: 3, users: 2, lastIssuedAt: ago(10) }],
+        ['client-b', { connections: 1, users: 1, lastIssuedAt: expect.any(Date) }],
+      ]),
+    );
   });
 
   describe('.listActiveByUser', () => {

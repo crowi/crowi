@@ -1,5 +1,12 @@
 # @crowi/plugin-renderer-katex
 
+## 1.0.2-rc.0
+
+### Patch Changes
+
+- Updated dependencies [669321c]
+  - @crowi/plugin-api@2.1.0-rc.0
+
 ## 1.0.1
 
 ### Patch Changes

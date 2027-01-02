@@ -107,6 +107,7 @@ async function main(): Promise<number> {
     store,
     redisUrl: REDIS,
     userId: await store.makeUser(),
+    toolUserId: await store.makeUser(),
     ignore: new Set(list(values.ignore) as ViolationKind[]),
   };
   let stopping = false;

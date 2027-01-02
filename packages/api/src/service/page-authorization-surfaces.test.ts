@@ -13,13 +13,22 @@ import request from 'supertest';
 import ts from 'typescript';
 import * as evaluator from './page-authorization-evaluator';
 import { setRequestAuthorityForTests } from './page-authorization-evaluator';
-import { authorizePageRead, authorizePagesRead, readViewer } from './page-authorization-read';
+import { buildPageListReadFilter } from 'src/models/page-list-read-filter';
+import { authorizePageRead, authorizePagesRead, readPageListScope, readViewer } from './page-authorization-read';
 
 const SRC = path.resolve(__dirname, '..');
 const read = (relative: string): string => fs.readFileSync(path.join(SRC, relative), 'utf8');
 
 /** Source with comments removed, so a word in a doc comment never counts as a call. */
 const stripComments = (source: string): string => source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+
+const sliceBetween = (source: string, start: RegExp, end: RegExp): string => {
+  const from = source.search(start);
+  if (from < 0) throw new Error(`no match for ${start}`);
+  const rest = source.slice(from);
+  const to = rest.slice(1).search(end);
+  return to < 0 ? rest : rest.slice(0, to + 1);
+};
 
 /** Every production module under `src`: no test, type test, declaration or fixture. */
 const productionFiles = (dir = SRC, out: string[] = []): string[] => {
@@ -111,6 +120,7 @@ const EVALUATOR = abs('service/page-authorization-evaluator.ts');
 const READ_ADAPTER = abs('service/page-authorization-read.ts');
 const PAGE = abs('models/page.ts');
 const LOWER = abs('models/page-read-evidence.ts');
+const LIST_FILTER = abs('models/page-list-read-filter.ts');
 
 describe('read surfaces through one authorization facade (RFC-0026 read surfaces)', () => {
   describe('D-8のproduction呼び出し厳密inventoryとR-1のimport方向・normalizer再export同一性', () => {
@@ -129,14 +139,28 @@ describe('read surfaces through one authorization facade (RFC-0026 read surfaces
         it('D-8のproduction呼び出し厳密inventoryとR-1のimport方向・normalizer再export同一性', () => {
           const calls = countIn(/visiblePageGrantOr\(/g);
           // Each file's count includes the definition, if it holds one.
-          expect(calls).toEqual({ 'service/page-authorization-read.ts': 1, 'models/page-visibility.ts': 2 });
+          expect(calls).toEqual({ 'models/page-list-read-filter.ts': 1, 'models/page-visibility.ts': 2 });
           expect(stripComments(read('models/page-visibility.ts')).match(/export function visiblePageGrantOr\(/g)).toHaveLength(1);
-          const readAdapter = stripComments(read('service/page-authorization-read.ts'));
-          const legacy = readAdapter.slice(readAdapter.indexOf('function legacyReadFilter('), readAdapter.indexOf('export async function authorizePageRead('));
+          const filterLeaf = stripComments(read('models/page-list-read-filter.ts'));
+          const legacy = filterLeaf.slice(
+            filterLeaf.indexOf('export function legacyReadFilter('),
+            filterLeaf.indexOf('export function buildModelReadFilterFromSets('),
+          );
           expect(legacy).toContain('visiblePageGrantOr(actorId)');
           const facade = stripComments(read('service/page-authorization.ts'));
           expect(facade).toContain('isLegacyPageGrantedFor(');
           expect(facade).not.toMatch(/isGrantedFor\(|visiblePageGrantOr\(/);
+        });
+      });
+
+      describe('keeps the creator list read behind the Page repository adapter', () => {
+        it('calls findListByCreator in production only from that adapter', () => {
+          const sites: string[] = [];
+          for (const file of productionFiles()) {
+            const source = stripComments(fs.readFileSync(file, 'utf8'));
+            if (/\.findListByCreator\(/.test(source)) sites.push(path.relative(SRC, file));
+          }
+          expect(sites).toEqual(['repository/mongoose/page-repository.ts']);
         });
       });
 
@@ -149,10 +173,10 @@ describe('read surfaces through one authorization facade (RFC-0026 read surfaces
           }
           expect(sites.sort()).toEqual(
             [
-              'hono/handlers/page.ts listViewer',
               'hono/handlers/page.ts user',
               'hono/handlers/page.ts user',
               'models/page.ts viewer',
+              'repository/mongoose/page-repository.ts viewer',
               // The legacy move preview counts exactly the members the legacy subtree rename would enumerate.
               'service/page-access/move-preview.ts request.actor',
               'service/page-history/commands/subtree-rename.ts input.user as UserDocument',
@@ -164,7 +188,40 @@ describe('read surfaces through one authorization facade (RFC-0026 read surfaces
       });
     });
 
+    describe('the sidebar and page-name completion reads', () => {
+      it('call each repository operation from one service, run one Page.find each in the repository, and re-read the output rows in the access adapter only', () => {
+        expect(countIn(/\.listChildDescendants\(/g)).toEqual({ 'service/page-children.ts': 1 });
+        expect(countIn(/\.findAutocompleteCandidates\(/g)).toEqual({ 'service/page-autocomplete.ts': 1 });
+        expect(countIn(/projectChildCallerAccess\(/g)).toEqual({ 'adapters/mongoose/page-list-read-authorizer.ts': 1 });
+        expect(countIn(/findChildSegments/g)).toEqual({});
+        const repository = stripComments(read('repository/mongoose/page-repository.ts'));
+        expect(sliceBetween(repository, /listChildDescendants: async/, /findAutocompleteCandidates: async/).match(/\.find\(/g)).toHaveLength(1);
+        expect(sliceBetween(repository, /findAutocompleteCandidates: async/, /locatePortal: async/).match(/\.find\(/g)).toHaveLength(1);
+        const adapter = stripComments(read('adapters/mongoose/page-list-read-authorizer.ts'));
+        expect(sliceBetween(adapter, /const projectChildCallerAccess = async/, /const projectCallerAccess: /).match(/Page\.find\(/g)).toHaveLength(1);
+        // The route holds no Page model for the completion, and the services reach no model or concrete repository.
+        expect(stripComments(read('hono/handlers/autocomplete.ts'))).not.toMatch(/model\('Page'\)/);
+        for (const file of ['service/page-children.ts', 'service/page-autocomplete.ts', 'service/page-children-grouping.ts']) {
+          expect({ file, models: /models\/|mongoose|repository\/mongoose/.test(stripComments(read(file))) }).toEqual({ file, models: false });
+        }
+      });
+    });
+
     describe('R-1 import direction', () => {
+      describe('keeps the shared list-filter leaf free of the facade, evaluator, Page model and read adapter, directly and transitively', () => {
+        it('D-8のproduction呼び出し厳密inventoryとR-1のimport方向・normalizer再export同一性', () => {
+          const forbidden = [FACADE, EVALUATOR, READ_ADAPTER, PAGE];
+          const direct = importEdges(LIST_FILTER)
+            .filter((edge) => !edge.typeOnly)
+            .map((edge) => edge.resolved);
+          for (const target of forbidden)
+            expect({ target: path.relative(SRC, target), direct: direct.includes(target) }).toEqual({ target: path.relative(SRC, target), direct: false });
+          const closure = runtimeClosure(LIST_FILTER);
+          for (const target of forbidden)
+            expect({ target: path.relative(SRC, target), reached: closure.has(target) }).toEqual({ target: path.relative(SRC, target), reached: false });
+        });
+      });
+
       describe('keeps the read-evidence module free of the facade, evaluator, Page model and read adapter, directly and transitively', () => {
         it('D-8のproduction呼び出し厳密inventoryとR-1のimport方向・normalizer再export同一性', () => {
           const forbidden = [FACADE, EVALUATOR, READ_ADAPTER, PAGE];
@@ -351,6 +408,13 @@ describe('read surfaces through one authorization facade (RFC-0026 read surfaces
             ids,
             [...batch.entries()].filter(([, decision]) => decision === 'allow').map(([hex]) => hex),
           );
+          // The issued scope, turned into a Mongo condition by the shared leaf, selects the very same Pages as the point decisions.
+          const scoped = { $and: [buildPageListReadFilter(await readPageListScope(crowi, actor._id, lifecycle)), { _id: { $in: [...ids.values()] } }] };
+          answers[`scope ${lifecycle}`] = labelsOf(
+            ids,
+            (await Page.find(scoped).select('_id').lean()).map((row) => String(row._id)),
+          );
+          answers[`scope count ${lifecycle}`] = [String(await Page.countDocuments(scoped))];
         }
 
         const listed = await request(app).get('/api/pages/list').set(headers).query({ path: PREFIX, limit: 100 });
@@ -408,6 +472,10 @@ describe('read surfaces through one authorization facade (RFC-0026 read surfaces
             'batch live': expectedLive,
             'point any': expectedAny,
             'batch any': expectedAny,
+            'scope live': expectedLive,
+            'scope any': expectedAny,
+            'scope count live': [String(expectedLive.length)],
+            'scope count any': [String(expectedAny.length)],
             'list live': expectedLive,
             'count live': [String(expectedLive.length)],
             'list any': expectedAny,
@@ -479,6 +547,33 @@ describe('read surfaces through one authorization facade (RFC-0026 read surfaces
               const stored = await Bookmark.find({ user: actor._id }).exec();
               const populated = await Bookmark.populatePage(stored, actor as never);
               const bookmarked = populated.map((bookmark) => String((bookmark.page as { _id: Types.ObjectId })._id));
+
+              // The formal list entry points answer the readable public Pages only, and the compatibility statics keep
+              // their old shape for a plugin still calling them. The newest row is the public `target`.
+              await Bookmark.collection.insertOne({ page: target, user: actor._id, createdAt: new Date(Date.UTC(2030, 0, 1) + 10_000) });
+              const mine = await request(app).get('/api/bookmarks/me').set(headers);
+              const username = (await collectionOf('users').findOne({ _id: actor._id })) as { username: string };
+              const others = await request(app).get(`/api/user/${username.username}/bookmarks`).set(headers);
+              const listedIds = (body: { bookmarks: { page: { _id: string } }[] }) => body.bookmarks.map((b) => b.page._id);
+              const compat = await Bookmark.findByUserId(actor._id, { limit: 10, offset: 0 }, actor as never);
+              const compatUser = await Bookmark.findByUser(actor, { requestUser: actor, populatePage: true });
+              expect({
+                authority,
+                mine: listedIds(mine.body),
+                others: listedIds(others.body),
+                compatTotal: compat.meta.total,
+                compat: compat.data.map((bookmark) => String((bookmark.page as { _id: Types.ObjectId })._id)),
+                compatUser: compatUser.map((bookmark) => String((bookmark.page as { _id: Types.ObjectId })._id)),
+              }).toEqual({
+                authority,
+                mine: [String(target)],
+                others: [String(target)],
+                compatTotal: 3,
+                compat: [String(target)],
+                compatUser: [String(target), String(granted)],
+              });
+              await expect(Bookmark.findByUser(actor, { populatePage: true })).rejects.toThrow('populatePage requires requestUser');
+              await Bookmark.collection.deleteMany({ page: target, user: actor._id });
 
               const lru = jest.spyOn(crowi.lru, 'get').mockResolvedValueOnce(sources.map(String));
               const recent = await request(app).get('/api/me/recently-viewed-pages').set(headers);

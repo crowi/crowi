@@ -19,6 +19,7 @@
  * download route serves them untouched).
  */
 import {
+  ARTIFACT_BLOCKED_MESSAGE_TYPE,
   ARTIFACT_ESCAPE_MESSAGE_TYPE,
   ARTIFACT_HEIGHT_MESSAGE_TYPE,
   ARTIFACT_LINK_MAX_LENGTH,
@@ -157,6 +158,11 @@ export const ARTIFACT_FRAME_BRIDGE_DIGEST = sha256DigestToken(ARTIFACT_FRAME_BRI
 // `defaultPrevented` is read on entry: an earlier capture listener that
 // cancelled the event vetoes the message, but a later author preventDefault
 // cannot recall one already sent. This listener never stops propagation.
+//
+// This script also reports the first policy violation, because it runs earlier
+// than the frame bridge. A script in the document's head still runs before it,
+// and Chromium can deliver that script's violation before the listener exists
+// (when the head arrives in pieces); its buffered ReportingObserver replays it.
 export const ARTIFACT_NAVIGATION_GUARD_SCRIPT = `(function () {
   var HTML_NS = 'http://www.w3.org/1999/xhtml';
   var BLOCKING_TAGS = { input: 1, label: 1, select: 1, textarea: 1, summary: 1 };
@@ -212,6 +218,14 @@ export const ARTIFACT_NAVIGATION_GUARD_SCRIPT = `(function () {
   document.addEventListener('click', handleLinkActivation, true);
   document.addEventListener('auxclick', handleLinkActivation, true);
   document.addEventListener('contextmenu', handleLinkActivation, true);
+  var blockedReported = false;
+  function reportBlocked() {
+    if (blockedReported || window.parent === window) return;
+    blockedReported = true;
+    window.parent.parent.postMessage({ type: ${JSON.stringify(ARTIFACT_BLOCKED_MESSAGE_TYPE)} }, '*');
+  }
+  document.addEventListener('securitypolicyviolation', reportBlocked, true);
+  if (window.ReportingObserver) new window.ReportingObserver(reportBlocked, { types: ['csp-violation'], buffered: true }).observe();
 })();`;
 
 /** CSP hash-source token (without quotes) matching exactly {@link ARTIFACT_NAVIGATION_GUARD_SCRIPT}. */

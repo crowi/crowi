@@ -2,6 +2,7 @@
  * What `realtime-test-harness.ts` adds for the randomized collaboration test (`src/test/collab-fuzz/`): page writes through
  * the api's own routes, and a view of everything one process still holds or still owes for a page.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { HttpBindings } from '@hono/node-server';
 import type { CollabEngine, CollabPersistencePort } from '@crowi/collab';
 import type { Document } from '@hocuspocus/server';
@@ -12,6 +13,7 @@ import { createJwtUtil } from 'src/util/jwt';
 import { createWsTokenUtil } from 'src/util/ws-token';
 import type { AttachedCollab } from './attach';
 import { createCollabAuthorizationAdapter } from './authorization';
+import type { createCollabPersistenceAdapter } from './persistence';
 
 /** One page in one process, as `fuzz.state` answers it. */
 export interface FuzzPageState {
@@ -50,7 +52,12 @@ interface PageWork {
 export interface FuzzSupport {
   /** Wraps the port the engine gets, outside the fault points: a refused call counts as refused. */
   observe(port: CollabPersistencePort): CollabPersistencePort;
-  ops(engine: CollabEngine, instances: Map<string, Array<{ document: Document }>>, epochOf: (document: Document) => number | undefined): FuzzOps;
+  ops(
+    engine: CollabEngine,
+    instances: Map<string, Array<{ document: Document }>>,
+    epochOf: (document: Document) => number | undefined,
+    persistence: Pick<ReturnType<typeof createCollabPersistenceAdapter>, 'committedPage'>,
+  ): FuzzOps;
 }
 
 type FuzzOps = Record<string, (args: Record<string, unknown>) => Promise<unknown> | unknown>;
@@ -124,12 +131,21 @@ export function createFuzzSupport(crowi: Crowi): FuzzSupport {
       };
     },
 
-    ops(engine, instances, epochOf) {
+    ops(engine, instances, epochOf, persistence) {
       const { hocuspocus, invalidator } = engine;
       // The parent is gone, by a crash or a SIGKILL: nobody is left to stop this process.
       process.stdin.once('end', () => process.exit(1));
-      // What `Page.updatePage` and the move and trash commands reach the live documents of their own process through.
+      // Set while a request runs that has to replace the body, as one does on a replica where nobody has the page open.
+      const replacing = new AsyncLocalStorage<true>();
+      // What the api's own writes reach the live documents of their own process through.
       crowi.collabAttachment = {
+        writeLive: async (input) => {
+          if (replacing.getStore()) return { kind: 'not-live' };
+          const result = await engine.writeLive(input);
+          if (result.kind === 'saved') return { ...result, page: await persistence.committedPage(result.committed) };
+          return result.kind === 'conflict' ? result : { kind: result.kind };
+        },
+        notifyLiveRead: (input) => engine.notifyLiveRead(input),
         invalidatePages: (pageIds, reason) => invalidator.invalidatePages(pageIds, reason),
         recheckConnections: (target) => engine.recheckConnections(target),
         shutdown: async () => undefined,
@@ -166,7 +182,9 @@ export function createFuzzSupport(crowi: Crowi): FuzzSupport {
             body: JSON.stringify(args.body),
           });
           const env = { incoming: { socket: { remoteAddress: '127.0.0.1', remotePort: 1, remoteFamily: 'IPv4' } }, outgoing: {} } as unknown as HttpBindings;
-          const response = await dispatchToHonoApp(app, request, env);
+          const honoApp = app;
+          const send = () => dispatchToHonoApp(honoApp, request, env);
+          const response = await (args.replaces ? replacing.run(true, send) : send());
           return { status: response.status, body: await response.text() };
         },
 

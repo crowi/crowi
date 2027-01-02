@@ -1,7 +1,13 @@
 import Debug from 'debug';
 import * as Y from 'yjs';
-import type { CollabCheckpointBegin, CollabJournalRow, CollabPageSnapshot, CollabPersistencePort, CollabSaveAttempt } from './models';
-import { isSnapshotConflict } from './models';
+import {
+  type CollabCheckpointBegin,
+  type CollabJournalRow,
+  type CollabPageSnapshot,
+  type CollabPersistencePort,
+  type CollabSaveAttempt,
+  isSnapshotConflict,
+} from './models';
 import { persistYjsState } from './persist-yjs-state';
 import { judgeStoredCheckpoint } from './stored-checkpoint';
 import { CONTENT_FIELD } from './yjs-doc';
