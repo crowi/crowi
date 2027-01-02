@@ -2,6 +2,7 @@ import type { SearchableDoc, SearchDriver } from '@crowi/plugin-api';
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { STATUS_PUBLISHED } from 'src/models/page';
+import { hasStoredUpdateDate } from 'src/models/page-read-evidence';
 import { populateCanonicalRevisions } from 'src/service/page-access/revision-reachability';
 import { readRequestAuthority, type RequestAuthority } from 'src/service/page-authorization-evaluator';
 import { createLogger } from './logger';
@@ -111,6 +112,8 @@ function toSearchableDoc(id: string, target: PageLike, likeCount: number, mode: 
       like_count: likeCount,
       created_at: target.createdAt,
       updated_at: target.updatedAt,
+      // Only a row that stores a real date may enter the driver's newest-first sequence.
+      feed_time_eligible: hasStoredUpdateDate(target),
       ...accessMeta(id, target),
     },
   };

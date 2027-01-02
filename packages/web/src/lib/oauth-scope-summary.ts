@@ -29,6 +29,11 @@ export function summarizeOAuthScopes(scopes: readonly string[]): string[] {
   if (uncovered.has('attachments:write')) {
     add(m['admin.ai_integrations.scope_summary_attachments_write'](), (scope) => scope.startsWith('attachments:'));
   }
+  if (uncovered.has('feeds:write')) {
+    add(m['admin.ai_integrations.scope_summary_feeds_read_write'](), (scope) => scope.startsWith('feeds:'));
+  } else if (uncovered.has('feeds:read')) {
+    add(m['admin.ai_integrations.scope_summary_feeds_read'](), (scope) => scope === 'feeds:read');
+  }
   if (uncovered.has('page-access:propose') || uncovered.has('roles:propose')) {
     add(m['admin.ai_integrations.scope_summary_propose'](), (scope) => scope.endsWith(':propose'));
   }

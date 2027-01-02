@@ -1,7 +1,7 @@
 'use client';
 
 import { QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { useState, type ReactNode, useEffect, useMemo } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { ThemeProvider } from '@/components/theme-provider';
 import { AuthSync } from './auth-sync';
 import { ConnectionProvider, useConnection } from './connection-context';
@@ -33,19 +33,25 @@ function extractStatus(error: unknown): number | undefined {
  * 4xx → no retry (the request is wrong, retrying won't help). 5xx / network /
  * timeout → retry a couple of times for transient blips. Anything else → also
  * retry sparingly. Keeps spinner→error transitions snappy for hard errors.
+ * An error can opt out with `autoRetry: false`.
  */
 function shouldRetryQuery(failureCount: number, error: unknown): boolean {
   const status = extractStatus(error);
   if (status !== undefined && status >= 400 && status < 500) {
     return false;
   }
+  if ((error as { autoRetry?: unknown } | null)?.autoRetry === false) return false;
   return failureCount < 2;
 }
 
-function createQueryClient(): QueryClient {
+export function createQueryClient(): QueryClient {
   return new QueryClient({
     queryCache: new QueryCache({
-      onError: (error) => {
+      onError: (error, query) => {
+        // A query can name the failures its own screen handles; those never raise the app-wide connection modal.
+        const handlesInline = query.meta?.handlesInline;
+        if (typeof handlesInline === 'function' && handlesInline(error)) return;
+
         const handlers = getConnectionErrorHandlers();
         if (!handlers) return;
 

@@ -175,6 +175,17 @@ function normalizePersistedPageEvidence(raw: Record<string, unknown>): DecisionP
 /** Evidence captured from the raw row each hydrated document was built from; `null` means the row was malformed. */
 const captured = new WeakMap<object, DecisionPageEvidence | null>();
 
+/** Whether the raw row each hydrated document was built from stored `updatedAt` as a valid date. */
+const capturedDatedRows = new WeakMap<object, boolean>();
+
+/**
+ * Whether a hydrated document's row stored a real date in `updatedAt`. Casting turns a stored string into a
+ * `Date`, so the document alone cannot tell; `false` when nothing was captured for it.
+ */
+export function hasStoredUpdateDate(document: object): boolean {
+  return capturedDatedRows.get(document) === true;
+}
+
 /**
  * Record the evidence of the raw row a document is being hydrated from, before casting, defaults or
  * population can change what the fields look like. A malformed row is recorded as `null`, so a later
@@ -182,6 +193,7 @@ const captured = new WeakMap<object, DecisionPageEvidence | null>();
  */
 export function captureReadPageEvidence(document: object, raw: Record<string, unknown>): void {
   captured.set(document, normalizePersistedPageEvidence(raw));
+  capturedDatedRows.set(document, raw.updatedAt instanceof Date && !Number.isNaN(raw.updatedAt.getTime()));
 }
 
 /** The read evidence of a snapshot: what was captured when it was hydrated, else the normalized snapshot itself. */

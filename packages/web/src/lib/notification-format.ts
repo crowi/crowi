@@ -1,4 +1,4 @@
-import type { Notification } from '@crowi/api-contract';
+import type { FeedNotification, Notification, NotificationAccessChange as AccessChange } from '@crowi/api-contract';
 import * as m from '@paraglide/messages.js';
 import { formatPlanTime, type PlanSubject, planTitle } from './access-change-plan-title';
 import { formatDistanceToNow } from './date-utils';
@@ -15,9 +15,9 @@ export const formatRelativeTime = formatDistanceToNow;
  * count) live inside the message strings.
  */
 export function buildNotificationMessage(notification: Notification): string {
+  if (notification.targetModel === 'Feed') return buildFeedMessage(notification);
+  if (notification.targetModel === 'AccessChangePlan') return buildAccessChangeMessage(notification.accessChange);
   const { actionUsers, target, action } = notification;
-  // Looked at before the target: a proposal row's target has the redacted shape.
-  if (action === 'ACCESS_CHANGE') return buildAccessChangeMessage(notification.accessChange);
   const firstUser = actionUsers[0];
   const user = firstUser ? displayUserName(firstUser) : m['notifications.unknown_user']();
   // Show the page's short name (trailing path segment, date-run aware) like
@@ -42,7 +42,17 @@ export function buildNotificationMessage(notification: Notification): string {
   return m['notifications.message_one_user']({ user, path, action: actionLabel });
 }
 
-type AccessChange = NonNullable<Notification['accessChange']>;
+// A feed notification has no actor: it names the feed and, for new pages, how many.
+function buildFeedMessage({ target, action, itemCount, truncated }: FeedNotification): string {
+  if (isRedactedNotificationTarget(target)) return m['notifications.message_feed_redacted']();
+  const name = target.name;
+  if (action === 'FEED_PAUSED') return m['notifications.message_feed_paused']({ name });
+  const count = itemCount ?? 0;
+  return truncated ? m['notifications.message_feed_truncated']({ name, count }) : m['notifications.message_feed']({ name, count });
+}
+
+const accessChangeOf = (notification: Notification): AccessChange | undefined =>
+  notification.targetModel === 'AccessChangePlan' ? notification.accessChange : undefined;
 
 /** The title of the proposal, or only its kind when the reader is told none of its names. */
 function accessChangeTitle({ kind, path, roleName, userName, userDeleted }: AccessChange): string {
@@ -64,7 +74,7 @@ const ACCESS_CHANGE_STATES: Record<Exclude<AccessChange['state'], 'proposed'>, (
 };
 
 /** Plain text, without bold markers: a path or a name may hold `**` itself. */
-function buildAccessChangeMessage(accessChange: Notification['accessChange']): string {
+function buildAccessChangeMessage(accessChange: AccessChange | undefined): string {
   if (!accessChange) return m['access_plan.title_generic']();
   const title = accessChangeTitle(accessChange);
   if (accessChange.state === 'proposed') return m['notifications.access_plan_pending']({ title });
@@ -72,8 +82,9 @@ function buildAccessChangeMessage(accessChange: Notification['accessChange']): s
 }
 
 /** The second line of a row: when it happened, and for a waiting proposal whose it is and until when it can be approved. */
-export function notificationMeta(notification: Pick<Notification, 'createdAt' | 'accessChange'>): string {
-  const { accessChange, createdAt } = notification;
+export function notificationMeta(notification: Notification): string {
+  const { createdAt } = notification;
+  const accessChange = accessChangeOf(notification);
   if (!accessChange) return formatRelativeTime(createdAt);
   const when =
     accessChange.state === 'proposed' ? m['notifications.access_plan_until']({ at: formatPlanTime(accessChange.expiresAt) }) : formatRelativeTime(createdAt);
@@ -94,7 +105,7 @@ export function splitMessageSegments(message: string): Array<{ text: string; bol
     .filter((segment) => segment.text.length > 0);
 }
 
-function resolveActionLabel(action: Exclude<Notification['action'], 'ACCESS_CHANGE'>): string {
+export function resolveActionLabel(action: Exclude<Notification['action'], 'ACCESS_CHANGE'>): string {
   switch (action) {
     case 'COMMENT':
       return m['notifications.action_comment']();
@@ -104,6 +115,10 @@ function resolveActionLabel(action: Exclude<Notification['action'], 'ACCESS_CHAN
       return m['notifications.action_mention']();
     case 'UPDATE':
       return m['notifications.action_update']();
+    case 'FEED':
+      return m['notifications.action_feed']();
+    case 'FEED_PAUSED':
+      return m['notifications.action_feed_paused']();
     default: {
       // Exhaustiveness check — if a new NotificationAction is added to
       // the contract but this switch isn't updated, TS will fail to
@@ -120,7 +135,7 @@ function resolveActionLabel(action: Exclude<Notification['action'], 'ACCESS_CHAN
  * OPENED: viewed (target page navigated to).
  * A proposal that no longer waits for approval is never marked.
  */
-export function isUnopenedNotification(notification: Pick<Notification, 'status' | 'action' | 'accessChange'>): boolean {
-  if (notification.action === 'ACCESS_CHANGE' && notification.accessChange?.state !== 'proposed') return false;
+export function isUnopenedNotification(notification: Notification): boolean {
+  if (notification.targetModel === 'AccessChangePlan' && notification.accessChange?.state !== 'proposed') return false;
   return notification.status === 'UNREAD' || notification.status === 'UNOPENED';
 }

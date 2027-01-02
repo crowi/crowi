@@ -56,7 +56,7 @@ describe('list / task-list class-name constants', () => {
 });
 
 // A components map mirroring the `ul` / `ol` / `li` / `input` overrides
-// shipped by `page-content.tsx` and `MarkdownPreview.tsx` — same merge
+// shipped by `page-body.tsx` and `MarkdownPreview.tsx` — same merge
 // + checkbox handling. Render tests below assert the produced DOM.
 const listComponents = {
   ul: ({ children, className, ...props }: { children?: React.ReactNode; className?: unknown }) => (

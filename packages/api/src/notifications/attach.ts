@@ -109,15 +109,15 @@ interface NotificationsConnection {
  *      `subscribe`s that user's Redis channel; later connections for
  *      the same userId reuse the subscription (one Redis subscribe
  *      regardless of tab count).
- *   6. On message receive, fan the `{type:'changed'}` payload out to
- *      every locally-connected socket for that userId.
+ *   6. On message receive, fan the signal out to every locally-connected
+ *      socket for that userId.
  *   7. On close, unregister the connection; the last `close` for a
  *      userId `unsubscribe`s the Redis channel so the subscriber's
  *      working set stays bounded.
  *
  * Degrade: when `crowi.redis === null` (single-instance dev with
  * `REDIS_URL` unset) we skip subscribe/unsubscribe entirely. The
- * WebSocket still accepts connections — the model layer's publish
+ * WebSocket still accepts connections — `publishUserSignal`
  * also no-ops — so the channel is silent but the API + handler boot
  * cleanly and the dev experience is "no realtime invalidation, next
  * user action triggers react-query refetch".
@@ -140,7 +140,7 @@ export async function attachNotificationsServer(
   const primaryRedis = (crowi.redis as NotificationsRedisClient | null) ?? null;
 
   // Instance-scoped channel naming (feature-redis-key-prefix §1/§2), matching
-  // `models/notification.ts`'s `publishNotificationsChange` (both sides must
+  // `notifications/publish.ts`'s `publishUserSignal` (both sides must
   // agree on the same `crowi:<slug>:notifications:user:<userId>` channel for
   // a given `crowi`).
   const keyspace = resolveRedisKeyspaceIfEnabled(crowi);
@@ -148,7 +148,7 @@ export async function attachNotificationsServer(
   // Dedicated subscriber client — node-redis v4 puts a connection into
   // subscriber mode on `subscribe`, after which it can no longer issue
   // regular commands. publish happens on the original `crowi.redis`
-  // (see `models/notification.ts`), subscribe on this duplicate.
+  // (see `notifications/publish.ts`), subscribe on this duplicate.
   let subscriber: NotificationsRedisClient | null = null;
   if (primaryRedis !== null) {
     try {
@@ -222,10 +222,10 @@ export async function attachNotificationsServer(
   };
 
   /**
-   * Redis subscriber message handler — fan the `changed` signal out
-   * to every locally-connected socket for the receiving userId. The
-   * payload from Redis is the JSON `{type:'changed'}` string the
-   * model layer publishes; we parse it once as a JSON-validation gate
+   * Redis subscriber message handler — fan a signal out to every
+   * locally-connected socket for the receiving userId. The payload
+   * from Redis is the JSON string `publishUserSignal` publishes; we
+   * parse it once as a JSON-validation gate
    * (a non-JSON publish is necessarily not ours and is dropped) and
    * then schema-validate against `NotificationsServerMessageSchema`
    * before re-serialising via `sendJson` for each receiver. Defence
@@ -246,8 +246,8 @@ export async function attachNotificationsServer(
     }
     const parsed = NotificationsServerMessageSchema.safeParse(payload);
     if (!parsed.success) {
-      // A shape that doesn't match the contract is necessarily not the
-      // model layer's publish — drop it rather than leaking arbitrary
+      // A shape that doesn't match the contract is necessarily not our
+      // publish — drop it rather than leaking arbitrary
       // JSON to the browser.
       debug('drop schema-invalid publish on user %s channel: %s', userId, parsed.error.issues.map((i) => i.message).join('; '));
       return;

@@ -5,7 +5,7 @@ import { readEveryoneRole } from 'src/models/role';
 import type { PlannedPageCreation } from 'src/service/import/page-publication';
 import { binding, hexOf } from 'src/test/authorization-fixtures';
 import * as cutover from 'src/test/cutover-fixtures';
-import { withSearchDriver } from 'src/test/reader-fixtures';
+import { withSearchDriver } from 'src/test/feed-services';
 import type { TestImportRun } from 'src/test/import-fixtures';
 import { nthWrite, oid, type PageCreationActors, pageCreationWorld, raw, registerPageCreationHooks } from 'src/test/import-page-helpers';
 import { app, crowi } from 'src/test/setup';
@@ -114,6 +114,8 @@ describe('imported page publication: what each account can read and change', () 
     } as Partial<SearchDriver>;
   }
 
+  const definition = { schemaVersion: 1, match: [{ field: 'text', query: 'zanzibarbody' }], sort: { by: 'updatedAt', dir: 'desc' } };
+
   /** Every read surface of one account, as one list of named responses. */
   async function read(who: Who, step: PlannedPageCreation) {
     const { pageId } = step.page;
@@ -121,11 +123,21 @@ describe('imported page publication: what each account can read and change', () 
     const driver = await searchDriver(step);
     return cutover.withCutoverSnapshot(crowi, { mode: 'model' }, async () =>
       withSearchDriver(driver, async () => {
+        const feed =
+          who === 'anonymous'
+            ? null
+            : await request(app)
+                .post('/api/feeds')
+                .set(headers(who))
+                .send({ name: `z-${who}-${Date.now()}`, definition });
+        const feedId = feed?.body?._id ?? feed?.body?.id ?? feed?.body?.feed?.id;
         const responses = {
           byId: await get(who, `/api/pages?page_id=${pageId}`),
           byPath: await get(who, `/api/pages?path=${encodeURIComponent(step.page.path)}`),
           list: await get(who, '/api/pages/list?path=%2Fimport%2F'),
           search: await get(who, '/api/search?q=zanzibarbody'),
+          preview: await request(app).post('/api/feeds/preview').set(headers(who)).send({ definition }),
+          items: await get(who, `/api/feeds/${feedId ?? new Types.ObjectId()}/items`),
           revisions: await get(who, `/api/pages/${pageId}/revisions`),
           revision: await get(who, `/api/pages/revisions/${revisionId}`),
           history: await get(who, `/api/pages/${pageId}/history`),
@@ -168,6 +180,8 @@ describe('imported page publication: what each account can read and change', () 
       expect(textOf(planned.revisions)).toContain(step.seed.revisionId);
       expect(textOf(planned.revision)).toContain('zanzibarbody');
       expect(textOf(planned.search)).toContain('zanzibarpath');
+      expect(textOf(planned.preview)).toContain('zanzibarpath');
+      expect(textOf(planned.items)).toContain('zanzibarpath');
     }
   });
 

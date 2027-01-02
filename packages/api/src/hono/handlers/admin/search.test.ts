@@ -69,5 +69,40 @@ describe('Routes /api/admin/search (Hono)', () => {
         expect(matching.supportsRebuild).toBe(res.body.active.supportsRebuild);
       }
     });
+
+    it.each([
+      ['an available driver', { capabilities: async () => ({ timeSort: true, indexLagMs: 10_000 }) }, { available: true, indexLagMs: 10_000 }],
+      [
+        'an old index',
+        { capabilities: async () => ({ timeSort: false, timeSortUnavailableReason: 'rebuild-required' as const }) },
+        { available: false, unavailableCode: 'rebuild-required' },
+      ],
+      ['a driver without time sort', {}, { available: false, unavailableCode: 'unsupported' }],
+      [
+        'an unreachable engine',
+        {
+          capabilities: async () => {
+            throw new Error('down');
+          },
+        },
+        { available: false, unavailableCode: 'unreachable' },
+      ],
+    ])('reports keyword feeds for %s as the active driver', async (_label, extra, keywordFeeds) => {
+      const driver = { supportsAuthorizationFilter: true, ...extra };
+      const original = crowi.pluginRegistries;
+      const entry = { driverName: 'fake', plugin: 'fake-plugin' };
+      crowi.pluginRegistries = {
+        ...original,
+        active: { ...original?.active, search: driver },
+        search: { list: () => [entry], get: () => driver },
+      } as never;
+      try {
+        const res = await request(app).get('/api/admin/search').set(authHeaders(adminToken));
+        expect(res.status).toBe(200);
+        expect(res.body.active.keywordFeeds).toEqual(keywordFeeds);
+      } finally {
+        crowi.pluginRegistries = original;
+      }
+    });
   });
 });

@@ -100,6 +100,15 @@ export function AttachmentMediaEmbed({ mediaKind, attachmentId, href }: Attachme
   );
 }
 
+/** The embed as a link, for content whose embeds are off. */
+export function AttachmentMediaLink({ mediaKind, attachmentId, href }: AttachmentMediaProps) {
+  return (
+    <InlineAttachmentLink attachmentId={attachmentId} variant="link" href={href} className={BODY_LINK_CLASSNAME}>
+      {kindName(mediaKind)}
+    </InlineAttachmentLink>
+  );
+}
+
 /** The editor preview's stand-in: the file name and a note, never a player. */
 export function AttachmentMediaPreviewLabel({ mediaKind, attachmentId }: Omit<AttachmentMediaProps, 'href'>) {
   const { data: attachment } = useAttachment(attachmentId);

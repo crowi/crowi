@@ -36,6 +36,8 @@ type UserId = Types.ObjectId | string;
 
 export interface ConsumeCommit {
   passwordHash: string;
+  /** The reset link reached the account's address, which confirms it. */
+  emailConfirmedAt: Date;
 }
 
 export type IssuedChallenge = { ok: true; token: string; challenge: MfaChallenge } | { ok: false; reason: 'user-not-found' };
@@ -209,7 +211,13 @@ const reachableAddress = { email: { $not: RESERVED_ACCOUNT_EMAIL_PATTERN } };
 
 /** Completing a password reset with the second factor. `mfaChallenges` is replaced since a pipeline has no `$pull`. */
 function commitSet(commit: ConsumeCommit) {
-  return { ...credentialFenceUpdate(), password: { $literal: commit.passwordHash }, mfaChallenges: [], mfaAttempts: MFA_NO_ATTEMPTS };
+  return {
+    ...credentialFenceUpdate(),
+    password: { $literal: commit.passwordHash },
+    emailConfirmedAt: commit.emailConfirmedAt,
+    mfaChallenges: [],
+    mfaAttempts: MFA_NO_ATTEMPTS,
+  };
 }
 
 /** A lost password also takes the passkeys with it. */

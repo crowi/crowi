@@ -1,7 +1,7 @@
 import * as m from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
 
-const dateLocale = () => (getLocale() === 'ja' ? 'ja-JP' : 'en-US');
+export const dateLocale = () => (getLocale() === 'ja' ? 'ja-JP' : 'en-US');
 
 export function formatDistanceToNow(dateString: string): string {
   const date = new Date(dateString);

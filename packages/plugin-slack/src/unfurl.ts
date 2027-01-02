@@ -1,5 +1,6 @@
 import { extractHtmlPreview, type HtmlPreview } from './html-preview';
 import { markdownToMrkdwn } from './mrkdwn';
+import { escapeSlackText } from './slack-text';
 
 /**
  * A single Slack `attachment` (legacy unfurl block) keyed by the link URL
@@ -157,10 +158,6 @@ function buildHtmlAttachment(url: string, page: ResolvedPage): SlackUnfurlAttach
     attachment.ts = String(Math.floor(page.updatedAtMs / 1000));
   }
   return attachment;
-}
-
-function escapeSlackText(text: string): string {
-  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 /**

@@ -1,4 +1,4 @@
-import type { Notification } from '@crowi/api-contract';
+import type { AccessChangeNotification, FeedNotification, Notification, PageNotification } from '@crowi/api-contract';
 import { NotificationActionEnum } from '@crowi/api-contract';
 import { pagePathToHref } from './page-path';
 import { SCROLL_TARGETS } from './scroll-to-section';
@@ -18,19 +18,29 @@ export function isRedactedNotificationTarget(target: Pick<Notification['target']
  * scrolls straight to the discussion that triggered the notification;
  * other actions land on the page top as before. The hash uses the same
  * `SCROLL_TARGETS.COMMENTS` id the comments heading renders with, so
- * page-content's hash-watching MutationObserver picks it up once the
- * AST has rendered.
+ * page-body's hash-watching MutationObserver picks it up once the
+ * AST has rendered. A feed notification opens the feed's reading screen,
+ * or its notification settings when the delivery was paused.
  *
  * A permission-change proposal (`accessChange`) leads to its review screen.
  * Its target has the redacted shape, so it is looked at first.
  *
  * Returns `null` for a redacted target (`_id === ''`, see `isRedactedNotificationTarget`):
- * the page is not one the reader may open, and an empty path must not be
+ * the page or feed is not one the reader may open, and an empty path must not be
  * turned into a link to the root page.
  */
-export function resolveNotificationHref(notification: Pick<Notification, 'action' | 'target' | 'accessChange'>): string | null {
-  if (notification.accessChange) return `/_access-change-plans/${notification.accessChange.planId}`;
+export function resolveNotificationHref(
+  notification:
+    | Pick<PageNotification, 'targetModel' | 'action' | 'target'>
+    | Pick<FeedNotification, 'targetModel' | 'action' | 'target'>
+    | Pick<AccessChangeNotification, 'targetModel' | 'action' | 'target' | 'accessChange'>,
+): string | null {
+  if (notification.targetModel === 'AccessChangePlan') return notification.accessChange ? `/_access-change-plans/${notification.accessChange.planId}` : null;
   if (isRedactedNotificationTarget(notification.target)) return null;
+  if (notification.targetModel === 'Feed') {
+    const href = `/_feeds/${encodeURIComponent(notification.target._id)}`;
+    return notification.action === NotificationActionEnum.FEED_PAUSED ? `${href}/notify` : href;
+  }
   const href = pagePathToHref(notification.target.path);
   if (notification.action === NotificationActionEnum.COMMENT) {
     return `${href}#${SCROLL_TARGETS.COMMENTS}`;

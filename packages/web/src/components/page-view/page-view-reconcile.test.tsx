@@ -35,7 +35,7 @@ import type { UsePresenceOptions } from '@/lib/use-presence';
 const { usePresence } = vi.hoisted(() => ({ usePresence: vi.fn() }));
 // Lifecycle counters: a re-render is allowed, a remount / reconnect is not.
 const lifecycle = vi.hoisted(() => ({ contentMounts: 0, contentUnmounts: 0, presenceSetups: 0, presenceCleanups: 0 }));
-const { getPage, getRevision } = vi.hoisted(() => ({ getPage: vi.fn(), getRevision: vi.fn() }));
+const { getPage, getRevision, postRead } = vi.hoisted(() => ({ getPage: vi.fn(), getRevision: vi.fn(), postRead: vi.fn() }));
 const { useAuth } = vi.hoisted(() => ({ useAuth: vi.fn() }));
 const { usePageChildren } = vi.hoisted(() => ({ usePageChildren: vi.fn() }));
 const { useMarkSeenOnView } = vi.hoisted(() => ({ useMarkSeenOnView: vi.fn() }));
@@ -49,6 +49,7 @@ vi.mock('@/lib/api-client', () => ({
     pages: {
       $get: getPage,
       revisions: { ':id': { $get: getRevision } },
+      read: { $post: postRead },
     },
   },
 }));
@@ -69,7 +70,8 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ push: routerPush, replac
 
 vi.mock('./page-header', () => ({ PageHeader: () => createElement('div', { 'data-testid': 'page-header-stub' }) }));
 vi.mock('./page-content', () => ({
-  PageContent: ({ page }: { page: PageWithRevision }) => {
+  PageContent: ({ page, onRenderStatus }: { page: PageWithRevision; onRenderStatus?: (status: string) => void }) => {
+    useEffect(() => onRenderStatus?.('rendered'), [onRenderStatus]);
     useEffect(() => {
       lifecycle.contentMounts += 1;
       return () => {
@@ -210,6 +212,7 @@ beforeEach(() => {
     return { viewers: [], selfUserId, status: 'connected', pageUpdatedSeq: pageUpdatedSeqRef };
   });
   useAuth.mockReturnValue({ isAuthenticated: true });
+  postRead.mockResolvedValue(makeApiResponse(200, { pageId: 'page-1', marked: true, revisionId: 'rev-1', previousRevisionId: null, readAt: null }));
   usePageChildren.mockReturnValue({ data: { children: [] } });
   useMarkSeenOnView.mockReturnValue(undefined);
   useRevertDeletedPage.mockReturnValue({ mutate: vi.fn(), isPending: false, isError: false, error: null });
@@ -869,5 +872,25 @@ describe('reading width change (R-8)', () => {
     expect(screen.getByTestId('page-content-stub').textContent).toBe(bodyText);
     expect(getPage.mock.calls.length + getRevision.mock.calls.length).toBe(requests);
     expect(lifecycle).toEqual({ contentMounts, contentUnmounts, presenceSetups, presenceCleanups });
+  });
+});
+
+describe('recording the read across live updates', () => {
+  const sent = () => postRead.mock.calls.map(([request]) => request.json.revision_id);
+
+  it('records each revision a live update puts on screen, once, and none while reading the previous one', async () => {
+    const page = makePage();
+    renderPageView(page);
+    await flush();
+    expect(sent()).toEqual(['rev-1']);
+
+    getRevision.mockResolvedValueOnce(okResponse({ revision: { ...page.revision, _id: 'rev-2', createdAt: '2026-05-02T00:00:00.000Z', author: null } }));
+    emitPageUpdated({ type: 'page-updated', pageId: page._id, revisionId: 'rev-2', editorUserId: 'bob', editorDisplayName: 'Bob' });
+    await flush(300);
+    expect(sent()).toEqual(['rev-1', 'rev-2']);
+
+    fireEvent.click(screen.getByRole('button', { name: m['page.live_sync_read_previous']() }));
+    await flush();
+    expect(sent()).toEqual(['rev-1', 'rev-2']);
   });
 });

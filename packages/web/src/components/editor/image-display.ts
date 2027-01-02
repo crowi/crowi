@@ -4,7 +4,7 @@ import type { CSSProperties } from 'react';
 /**
  * RFC-0015 image display attributes — the SINGLE shared helper that
  * re-validates `data-crowi-image-*` transport properties by VALUE
- * before deriving any style/class. Consumed by `page-content.tsx`
+ * before deriving any style/class. Consumed by `page-body.tsx`
  * (plain img + attachment img), `MarkdownPreview.tsx` (plain img), and
  * `InlineAttachmentLink` (attachment img variant) — every image/figure
  * render path in the app funnels through this module (AC-B1).
@@ -52,7 +52,7 @@ const FLOAT_CAMEL = 'dataCrowiImageFloat';
  * Every transport key, both casings. `hast-util-to-jsx-runtime`
  * delivers unrecognised `data-*` properties to component overrides in
  * camelCase in the common case, but (mirroring the defensive read
- * already used for `data-source-line` in `page-content.tsx`'s
+ * already used for `data-source-line` in `page-body.tsx`'s
  * `TargetedSection`) some versions hand them through hyphenated
  * instead — read/strip both forms so neither leaks regardless of
  * library version.

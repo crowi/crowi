@@ -1,6 +1,6 @@
 # @crowi/plugin-slack
 
-Slack integration for Crowi 2.0. **Phase 1 (link unfurling)**: when a
+Slack integration for Crowi 2.0. **Link unfurling and feed notifications**: when a
 Crowi page link is shared in Slack, the bot replaces it with a rich
 preview (title, excerpt, breadcrumb, last-updated). Only pages that every
 signed-in user can read get it. A link to a folder with no page of its own gets
@@ -21,7 +21,16 @@ for the full design, and the operator setup guide at
   Slack App manifest JSON to paste into Slack's "create app from manifest"
   flow, pre-filled with this instance's inbound URL, the `link_shared`
   bot event, the wiki host as the unfurl domain, and least-privilege OAuth
-  scopes (`links:read`, `links:write`, `chat:write`).
+  scopes (`links:read`, `links:write`, `chat:write`, `channels:read`,
+  `groups:read`, `users:read`, `users:read.email`).
+- **Feed digests**: posts the digest of a saved feed with `chat.postMessage`.
+  The feed's notification settings list public channels (`conversations.list`)
+  and the private channels the person shares with the app, found from their
+  confirmed address (`users.lookupByEmail`, `users.conversations`). A save
+  reads the channel with `conversations.info`, and each scheduled send checks
+  it the same way. The app posts only to channels it has been added to. An app
+  installed without the newer scopes has to be updated from a newly generated
+  manifest and reinstalled; unfurling and public channels keep working.
 - **Inbound webhook** `POST /api/plugins/@crowi/plugin-slack/events`
   (public; authenticated by Slack's request signature, not a Crowi
   session): verifies the HMAC signature (with a ±5-minute replay guard),
@@ -72,5 +81,5 @@ New installs created after the cutover already get the canonical
 
 ## Scope
 
-Phase 1 is unfurl-only. Slash commands / interactivity (Phase 2) and the
-notifier driver (Phase 3) are tracked separately in RFC-0013.
+Slash commands, interactivity and a notifier driver (forwarding page
+notifications) are not implemented; see RFC-0013.

@@ -39,8 +39,28 @@ Every `register*` is optional. Only the ones you implement are registered.
 | `registerRenderer` | A renderer that adds body syntax |
 | `registerAuth` | A provider for signing in with an external account |
 | `registerNotifier` | A destination for notifications |
+| `registerFeedDigest` | A driver that sends one digest of a feed |
+| `registerFeedChannelDirectory` | The list of destinations a feed digest can be sent to |
 | `registerHooks` | Listeners on the core event bus |
 | `registerRoutes` | HTTP routes under `/api/plugins/<name>/...` |
+
+### Feed digests (`FeedDigest` and `FeedChannelDirectory`)
+
+Both are registered under a target name (such as `'slack'`). Only one plugin can register a given name.
+
+`FeedDigestDriver.sendDigest(digest)`, registered with `registerFeedDigest`, sends one `FeedDigest` that core has built. It carries the language of the wording (`locale`), the feed (`id`, `name`), `feedUrl`, the `destination`, up to 10 `items` (title, URL, last updater, plain-text excerpt), the total number of pages (`totalItems`, a lower bound when `truncated`), and whether it is a test send (`test`). Core decides which pages go in, when to send, retries, and pausing.
+
+- Do not throw; return `{ ok: true }` or `{ ok: false, code, retryable }`. `code` is one of `not-configured`, `channel-unavailable`, `rate-limited`, `transient`, `rejected`, `unsupported`.
+- `retryable` decides whether the same delivery is tried again shortly. When `not-configured`, `channel-unavailable`, `rejected` or `unsupported` repeats, core pauses the feed's notification.
+- Core gives up after 60 seconds. Delivery is at least once, so the same content occasionally arrives twice.
+
+A `FeedChannelDirectory`, registered with `registerFeedChannelDirectory`, has three methods. None of them throws; each returns its outcome.
+
+- `listChannels({ viewerEmail })` — the destinations: `{ ok: true, channels: [{ id, name, isMember, isPrivate }], truncated, privateChannels }` or `{ ok: false, code }`. `privateChannels` is one of `included`, `app-update-needed`, `no-email`, `no-slack-user` or `unavailable`: whether private channels are included, or why not. Set `truncated` to `true` when there are more channels than you returned.
+- `resolveChannel({ id, viewerEmail })` — reads the name and `isPrivate` again when a channel is saved: `{ ok: true, channel }` or `{ ok: false, code }`. Answer `not-selectable` for every channel that cannot be chosen, without saying why.
+- `inspectChannel({ id })` — checks `isPrivate` and the name just before a scheduled send. Archived channels are reported too.
+
+A private channel has `isMember: true`. `viewerEmail` is a confirmed email address, or `null`; return no private channels when it is `null`. **Never put the address in a result, a log or an error.** Only the person who created a feed can read the list, and core does the authorization.
 
 ### Conditional and partial storage reads (`openRead`)
 

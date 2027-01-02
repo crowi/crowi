@@ -45,9 +45,19 @@ export function EmbeddedArtifactProvider({ pageId, pagePath, children }: { pageI
   return <EmbeddedArtifactContext.Provider value={value}>{children}</EmbeddedArtifactContext.Provider>;
 }
 
+/** Keeps the embeds below as plain links: no artifact mounts or uses up an automatic start, and no media player loads. */
+export function EmbeddedArtifactsDisabled({ children }: { children: ReactNode }) {
+  return <EmbeddedArtifactContext.Provider value={null}>{children}</EmbeddedArtifactContext.Provider>;
+}
+
 /** `null` where bodies are rendered without a saved page to attach to; the link then stays a link. */
 function useEmbeddedArtifactContext(): EmbeddedArtifactContextValue | null {
   return useContext(EmbeddedArtifactContext);
+}
+
+/** Whether embeds here are to stay links. */
+export function useEmbedsDisabled(): boolean {
+  return useEmbeddedArtifactContext() === null;
 }
 
 function textContent(node: ReactNode): string {

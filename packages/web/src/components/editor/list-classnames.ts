@@ -2,7 +2,7 @@
  * RFC-0005 — shared list / task-list class names for the markdown
  * renderer's `ul` / `ol` / `li` component overrides.
  *
- * Both the show page (`page-view/page-content.tsx`) and the editor
+ * Both the show page (`page-view/page-body.tsx`) and the editor
  * preview (`editor/markdown-preview.tsx`) render server-emitted mdast
  * through the same `renderMdastToReactNode` pipeline, so their list
  * styling must stay identical. These constants are the single source

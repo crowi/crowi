@@ -374,7 +374,7 @@
 /*
  * Markdown body section wrapping. Every heading + its following content
  * is wrapped in a `<section data-section-id>` (see rehypeWrapSection in
- * page-content.tsx) so the whole block can be highlighted when the
+ * page-body.tsx) so the whole block can be highlighted when the
  * heading is the URL fragment target. The heading itself keeps `id`,
  * which is what anchor jumps + the TOC scroll-spy resolve.
  */
@@ -478,7 +478,7 @@
  * exists in a cell, so a long unbroken token (a path, an identifier) makes
  * every cell in its column collapse to one-character-per-line instead of
  * triggering the `overflow-x-auto` wrapper that already surrounds every
- * rendered table (`page-content.tsx` / `MarkdownPreview.tsx`). Resetting
+ * rendered table (`page-body.tsx` / `MarkdownPreview.tsx`). Resetting
  * both `white-space` and `overflow-wrap` restores each cell's real
  * intrinsic width, so the table (not the viewport) grows past the wrapper
  * and the wrapper's existing horizontal scroll takes over, matching GitHub
@@ -509,7 +509,7 @@
 }
 
 /* Section highlight when its heading is the URL fragment target.
- * Toggled in JS (page-content.tsx) rather than via CSS `:target` so it
+ * Toggled in JS (page-body.tsx) rather than via CSS `:target` so it
  * survives the case where the URL fragment is set before ReactMarkdown
  * has committed the heading to the DOM (e.g. opening `…#anchor` in a
  * new tab). */
@@ -707,12 +707,12 @@
  * Written unlayered (like every other rule in this section), so it
  * beats the `utilities`-layer classes the generic `<img>`/`<figure>`
  * component overrides always merge in (`rounded-lg my-6` —
- * `page-content.tsx` / `MarkdownPreview.tsx`) regardless of class
+ * `page-body.tsx` / `MarkdownPreview.tsx`) regardless of class
  * order, without needing `!important` (same reasoning as the
  * `.crowi-prose th, .crowi-prose td` rule above).
  *
  * The anchor is targeted STRUCTURALLY (`.crowi-link-card > a`), not via
- * its own `.crowi-link-card-link` class: `page-content.tsx`'s `a`
+ * its own `.crowi-link-card-link` class: `page-body.tsx`'s `a`
  * component override destructures `className` out of its props and
  * replaces it with the standard prose-link style for any plain
  * (non-internal, non-attachment) `<a>` — including ours — so the raw

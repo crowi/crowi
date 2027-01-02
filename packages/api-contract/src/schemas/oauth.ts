@@ -39,6 +39,9 @@ export const SCOPES = [
   // profile — me, user
   'profile:read',
   'profile:write',
+  // feeds — feed definitions and their items
+  'feeds:read',
+  'feeds:write',
   // reserved — admin API is web-session-only in v1 (no issuing path)
   'admin:read',
   'admin:write',
@@ -85,6 +88,16 @@ const ISSUABLE_SCOPE_SET: ReadonlySet<string> = new Set(ISSUABLE_SCOPES);
 export function isIssuableScope(value: string): value is Scope {
   return ISSUABLE_SCOPE_SET.has(value);
 }
+
+/**
+ * The two grants an external (client ID metadata document) connector can be
+ * offered. The server compares the consent screen's submitted `scope` with these
+ * as sets, so server and web must both read them from here.
+ */
+export const EXTERNAL_SCOPE_CHOICES: Readonly<Record<'read' | 'read_write', readonly Scope[]>> = {
+  read: ['pages:read', 'feeds:read'],
+  read_write: ['pages:read', 'pages:write', 'attachments:write', 'feeds:read', 'feeds:write'],
+};
 
 const SCOPE_SET: ReadonlySet<string> = new Set(SCOPES);
 

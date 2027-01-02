@@ -14,6 +14,7 @@ export { CLOBBERING_NAMES, filterAuthorAnchorAttributes, isReservedChromeId } fr
 export type { CrowiAlertVariant, HastLike, MdastToHastObserver, RenderMdastToHastOptions } from './html-sanitizer/mdast-to-hast';
 export { CROWI_ALERT_VARIANTS, isCrowiAlertVariant, renderMdastToHast, wrapSections } from './html-sanitizer/mdast-to-hast';
 export type { SanitizeFailure } from './html-sanitizer/model';
+export { PHRASING_TAGS } from './html-sanitizer/model';
 export type {
   HtmlIframeOrigins,
   HtmlSanitizationPolicy,
@@ -24,6 +25,7 @@ export type {
 } from './html-sanitizer/sanitize';
 export {
   composeGeneratedFragments,
+  isWrappableGeneratedHtml,
   parseAuthoredHast,
   prepareAuthoredTree,
   RELAXED_HTML_SCHEMA,

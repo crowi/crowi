@@ -8,6 +8,7 @@ import { ErrorAlert } from '@/components/ui/error-alert';
 import { PageLinkShareUnavailable } from '@/components/page-view/page-link-share-unavailable';
 import { PageReadForbidden } from '@/components/page-view/page-read-forbidden';
 import { NotFoundCard } from '@/components/ui/not-found-card';
+import { markLinkShareLanding } from '@/lib/link-share-landing';
 import { useClaimPageLinkAccess } from '@/lib/use-claim-page-link-access';
 import { usePage } from '@/lib/use-page';
 import { pagePathToHref } from '@/lib/page-path';
@@ -42,6 +43,13 @@ export function IdRedirector({ pageId, accessKey }: IdRedirectorProps) {
     url.searchParams.delete('access');
     window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
   }, [claim.answered]);
+
+  // Arriving through a share link is not a read; the page view this redirects to takes the mark. Declared before the
+  // redirect so the mark is there when that view mounts. A portal (trailing slash) is not drawn by the page view, so a
+  // mark left for one would stay behind and swallow a later read.
+  useEffect(() => {
+    if (key && page?._id && !page.path.endsWith('/')) markLinkShareLanding(page._id);
+  }, [key, page?._id, page?.path]);
 
   // Use replace (not push) so the id URL stays out of browser history. The
   // replace is still part of opening the id URL, so the shell must not move

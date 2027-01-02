@@ -59,9 +59,14 @@ function explicitScopeHint(scope: string): string {
   return m['oauth.consent.scope_page_access_propose']();
 }
 
+const FEED_HINTS: Record<string, () => string> = {
+  'feeds:read': () => m['me.access_tokens.scope_feeds_read_hint'](),
+  'feeds:write': () => m['me.access_tokens.scope_feeds_write_hint'](),
+};
+
 function scopeHint(scope: string): string | null {
-  const umbrella = UMBRELLA_HINTS[scope];
-  if (umbrella) return umbrella();
+  const hint = UMBRELLA_HINTS[scope] ?? FEED_HINTS[scope];
+  if (hint) return hint();
   return isExplicitPermissionScope(scope) ? explicitScopeHint(scope) : null;
 }
 

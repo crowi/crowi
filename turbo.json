@@ -103,6 +103,11 @@
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/plugin-import-markdown/src/**"],
       "env": ["CROWI_TEST_SKIP_ANALYSIS"]
     },
+    "@crowi/plugin-slack#test": {
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/web/messages/*.json"],
+      "env": ["CROWI_TEST_SKIP_ANALYSIS"]
+    },
     "@crowi/collab#test": {
       "dependsOn": [
         "^build",
@@ -151,6 +156,12 @@
         "^build"
       ]
     },
+    "@crowi/import-contract#test": {
+      "dependsOn": [
+        "build",
+        "^build"
+      ]
+    },
     "@crowi/cli#test": {
       "dependsOn": [
         "^build"
@@ -158,12 +169,6 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/apps/crowi-site/content/docs/**"
-      ]
-    },
-    "@crowi/import-contract#test": {
-      "dependsOn": [
-        "build",
-        "^build"
       ]
     },
     "@crowi/runner-app#build": {

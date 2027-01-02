@@ -1,10 +1,11 @@
 /**
  * RFC-0006 Phase 4 Batch 3 — `revision` resource ported to
- * `@hono/zod-openapi` route definitions. Three endpoints:
+ * `@hono/zod-openapi` route definitions:
  *
  *   GET /pages/{page_id}/revisions       — list revisions of a page (meta only)
  *   GET /pages/revisions                 — fetch multiple revisions by ids
  *   GET /pages/revisions/{id}            — fetch a single revision (with body)
+ *   GET /pages/{page_id}/changes         — blocks changed since an earlier revision
  *
  * All endpoints require JWT authentication. The Hono handler applies
  * `createJwtAuth(crowi)` broadly to `/pages/*` so `c.get('user')` is
@@ -22,8 +23,10 @@
  */
 import { createRoute, z } from '@hono/zod-openapi';
 
-import { AuthenticationRequiredErrorSchema } from '../schemas/common';
+import { AuthenticationRequiredErrorSchema, InternalServerErrorSchema } from '../schemas/common';
+import { InsufficientScopeErrorSchema } from '../schemas/oauth';
 import { PageNotFoundErrorSchema } from '../schemas/page';
+import { GetPageChangesQuerySchema, PageChangeViewResponseSchema } from '../schemas/page-change-view';
 import {
   GetRevisionResponseSchema,
   GetRevisionsRequestSchema,
@@ -125,6 +128,45 @@ export const getRevisionRoute = createRoute({
   },
 });
 
+export const getPageChangesRoute = createRoute({
+  method: 'get',
+  path: '/pages/{page_id}/changes',
+  tags: ['revision'],
+  security: [{ bearerAuth: [] }],
+  summary: 'Changes of the current revision since an earlier one, as rendered mdast blocks',
+  request: {
+    params: PageIdParamSchema,
+    query: GetPageChangesQuerySchema,
+  },
+  responses: {
+    200: {
+      description:
+        'Current-body blocks with the changes marked (`mode: changes`), or the current body with a fixed `reason` when changes cannot be produced (`mode: full`). No HTML strings are built; `node` / `marked` / `previous` are single mdast block nodes.',
+      content: { 'application/json': { schema: PageChangeViewResponseSchema } },
+    },
+    400: {
+      description: 'Invalid page id or base_revision_id',
+      content: { 'application/json': { schema: z.object({ error: z.object({ code: z.string(), message: z.string() }) }) } },
+    },
+    401: {
+      description: 'Authentication required',
+      content: { 'application/json': { schema: AuthenticationRequiredErrorSchema } },
+    },
+    403: {
+      description: 'INSUFFICIENT_SCOPE (the token lacks pages:read)',
+      content: { 'application/json': { schema: InsufficientScopeErrorSchema } },
+    },
+    404: {
+      description: 'Page not found (also covers grant-denied to avoid leaking existence)',
+      content: { 'application/json': { schema: PageNotFoundErrorSchema } },
+    },
+    500: {
+      description: 'Rendering the current revision failed',
+      content: { 'application/json': { schema: InternalServerErrorSchema } },
+    },
+  },
+});
+
 export const revisionRoutes = {
   listRevisionsRoute,
   // `getRevisionsRoute` (list-by-ids) must come before `getRevisionRoute`
@@ -132,4 +174,5 @@ export const revisionRoutes = {
   // falling through to the `{id}` template. See the file header.
   getRevisionsRoute,
   getRevisionRoute,
+  getPageChangesRoute,
 };

@@ -12,7 +12,13 @@ import { normalizeProcessFailureReason } from './process-failure-reason';
  */
 export type ShutdownCrowi = Pick<
   Crowi,
-  'userHomeRollout' | 'pagePolicyResumeTimer' | 'authorizationInvalidation' | 'collabAttachment' | 'presenceAttachment' | 'notificationsAttachment'
+  | 'userHomeRollout'
+  | 'pagePolicyResumeTimer'
+  | 'authorizationInvalidation'
+  | 'collabAttachment'
+  | 'presenceAttachment'
+  | 'notificationsAttachment'
+  | 'feedDeliveryAttachment'
 >;
 
 type AttachmentName = keyof ShutdownCrowi;
@@ -27,6 +33,7 @@ const ATTACHMENT_ORDER: readonly AttachmentName[] = [
   'collabAttachment',
   'presenceAttachment',
   'notificationsAttachment',
+  'feedDeliveryAttachment',
 ];
 
 /** Fixed epoch for every reduced record — never `new Date()`, since deriving it must not touch a timestamp formatter that may itself be the fault. */

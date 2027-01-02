@@ -35,6 +35,7 @@ const { useAuthMock } = vi.hoisted(() => {
 });
 vi.mock('./use-auth', () => ({ useAuth: useAuthMock }));
 
+import { feedKeys } from './feed-api';
 import { notificationKeys } from './use-notifications';
 import { resolveNotificationsUrl, useNotificationsSocket } from './use-notifications-socket';
 import { notifyTokenRefreshed } from './token-refresh-notifier';
@@ -142,6 +143,23 @@ describe('useNotificationsSocket', () => {
     await flush();
     await flush();
     expect(FakeWebSocket.instances).toHaveLength(1);
+  });
+
+  it('reads only that feed again when it is told the feed changed', async () => {
+    getNotificationsToken.mockResolvedValue(tokenOkResponse(TOKEN_OK));
+    const h = makeHarness();
+    h.render();
+    await flush();
+
+    act(() => {
+      FakeWebSocket.instances[0].open();
+      FakeWebSocket.instances[0].emitRaw(JSON.stringify({ type: 'feed-changed', feedId: 'feed-1' }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+
+    expect(h.invalidateSpy).toHaveBeenCalledExactlyOnceWith({ queryKey: feedKeys.detailOf('feed-1') });
   });
 
   it('does not open a WebSocket when disabled', async () => {

@@ -265,7 +265,7 @@ export function createImportReadChecks(input: {
   async function checkList(actorId: TargetId, expected: ReadonlySet<TargetId>): Promise<FinishCheckResult> {
     const mismatch = failed('list-mismatch', actorId);
     const scope = await issuePageListScope(createPageListReadAuthorizer(crowi), { actorId, lifecycle: 'live' });
-    const pages = createMongoosePageRepository(crowi.model('Page'));
+    const pages = createMongoosePageRepository(crowi.model('Page'), crowi);
     const seen = new Set<string>();
     let matched = 0;
     let offset = 0;

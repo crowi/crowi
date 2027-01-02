@@ -5,6 +5,10 @@ import Bookmark from './bookmark';
 import Comment from './comment';
 // import with allow-js flag
 import Config from './config';
+import Feed from './feed';
+import FeedDelivery from './feed-delivery';
+import FeedNotification from './feed-notification';
+import FeedNotificationPref from './feed-notification-pref';
 import ImportRun from './import-run';
 import MigrationApplication from './migration-application';
 import Notification from './notification';
@@ -19,6 +23,8 @@ import Page from './page';
 import PageDeletionRecord from './page-deletion-record';
 import PageHistoryEvent from './page-history-event';
 import PageHistoryOperation from './page-history-operation';
+import PageRead from './page-read';
+import PageReadBaseline from './page-read-baseline';
 import PageYjsUpdate from './page-yjs-update';
 import PendingAuthRegistration from './pending-auth-registration';
 import { RoleExternalKey } from './role-external-key';
@@ -48,12 +54,18 @@ export default {
   Bookmark,
   Like,
   Seen,
+  PageRead,
+  PageReadBaseline,
   Comment,
   Attachment,
   Share,
   Activity,
   Notification,
   Watcher,
+  Feed,
+  FeedNotification,
+  FeedNotificationPref,
+  FeedDelivery,
   Config,
   MigrationApplication,
   ImportRun,

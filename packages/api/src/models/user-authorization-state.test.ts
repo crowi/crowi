@@ -1,5 +1,18 @@
 import mongoose, { type Types } from 'mongoose';
-import { binding, captureQueries, clearCollections, collectionOf, hexOf, makeUser, newId, publishPolicy } from 'src/test/authorization-fixtures';
+import {
+  binding,
+  captureQueries,
+  clearCollections,
+  collectionOf,
+  expectRedactedOperationalError,
+  failQueriesOf,
+  hexOf,
+  makeUser,
+  newDriverFailure,
+  newId,
+  publishPolicy,
+  readPreferenceMode,
+} from 'src/test/authorization-fixtures';
 import { crowi } from 'src/test/setup';
 import { createRole } from './role';
 import { addRoleMembership } from './role-membership';
@@ -766,5 +779,65 @@ describe('link-claim reservations and the removal barrier (RFC-0026 mutation lea
       const pairRow = await states().findOne({ userId: pair._id });
       expect((pairRow?.claimReservations as { pageId: Types.ObjectId }[]).map((entry) => String(entry.pageId))).toEqual([String(p2)]);
     });
+  });
+});
+
+describe('readRoleMembersByRoleIdsPrimary', () => {
+  const [dev, ops, other] = [newId(), newId(), newId()];
+  const devOnly = Array.from({ length: 501 }, () => newId());
+  const both = newId();
+
+  beforeAll(async () => {
+    await stateModule.ensureUserAuthorizationStateIndexes(crowi);
+    await states().insertMany(
+      [
+        ...devOnly.map((userId) => ({ userId, generation: 1, roleIds: [dev, other] })),
+        { userId: both, generation: 1, roleIds: [ops, dev] },
+        { userId: newId(), generation: 1, roleIds: [other] },
+      ].map((row) => ({ ...row, claims: [], createdAt: new Date() })),
+    );
+  });
+
+  afterAll(async () => {
+    await states().deleteMany({ roleIds: { $in: [dev, ops, other] } });
+  });
+
+  const read = () => stateModule.readRoleMembersByRoleIdsPrimary(crowi, [dev, ops]);
+
+  it('returns only the wanted pairs from the settled Role sets, without any RoleMembership row', async () => {
+    await states().updateOne({ userId: devOnly[0] }, { $set: { claims: [] } });
+    const rows = await read();
+    const of = (roleId: Types.ObjectId) => rows.filter((row) => row.roleId.equals(roleId)).map((row) => hexOf(row.userId));
+    expect(of(dev).sort()).toEqual([...devOnly, both].map(hexOf).sort());
+    expect(of(ops)).toEqual([hexOf(both)]);
+    expect(rows).toHaveLength(503);
+    expect(await memberships().countDocuments({ roleId: { $in: [dev, ops] } })).toBe(0);
+  });
+
+  it('reads once from the primary with a projection and a time limit, and nothing for no ids', async () => {
+    const capture = captureQueries();
+    try {
+      await read();
+      expect(await stateModule.readRoleMembersByRoleIdsPrimary(crowi, [])).toEqual([]);
+    } finally {
+      capture.restore();
+    }
+    expect(capture.records).toHaveLength(1);
+    expect(readPreferenceMode(capture.records[0])).toBe('primary');
+    expect(capture.records[0].options.maxTimeMS).toBe(2000);
+    expect(capture.records[0].fields).toEqual({ _id: 0, userId: 1, roleIds: 1 });
+    expect(capture.records[0].filter).toEqual({ roleIds: { $in: [dev, ops] } });
+  });
+
+  it.each([
+    ['a driver failure', newDriverFailure()],
+    ['an expired time limit', new mongoose.mongo.MongoServerError({ message: 'operation exceeded time limit 0123456789abcdef', code: 50 })],
+  ])('sanitizes %s', async (_label, injected) => {
+    const failing = failQueriesOf('UserAuthorizationState', injected);
+    try {
+      expectRedactedOperationalError(await read().catch((err: unknown) => err), injected);
+    } finally {
+      failing.restore();
+    }
   });
 });

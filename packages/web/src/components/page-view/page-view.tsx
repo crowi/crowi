@@ -21,6 +21,7 @@ import { isUserHomePath, pagePathToHref, recoverOverEncodedPagePath } from '@/li
 import { isStalePageRevision } from '@/lib/page-revision';
 import { useAppInfo } from '@/lib/use-app-info';
 import { useAuth } from '@/lib/use-auth';
+import { canMarkPageRead, useBodyShown, useMarkPageReadOnView } from '@/lib/use-feed-read';
 import { usePage } from '@/lib/use-page';
 import {
   invalidateAfterPageAccessChange,
@@ -728,6 +729,15 @@ function PageViewBody({ path, revisionId, unsent }: PageViewProps & { unsent: bo
   const toc = isArtifact ? EMPTY_TOC : (displayedPage?.revision?.meta?.toc ?? EMPTY_TOC);
   const activeTocId = useTocScrollSpy(toc);
 
+  // RFC-0027: the displayed Revision counts as read once its body is on screen. A read is shared with the feeds and,
+  // unlike `Seen` above, is not recorded for drafts, older versions or a visit through a share link.
+  const { shown: bodyShown, onRenderStatus } = useBodyShown(displayedPage?.revision?._id, isArtifact);
+  useMarkPageReadOnView({
+    pageId: page?._id,
+    revisionId: displayedPage?.revision?._id,
+    enabled: canMarkSeen && bodyShown && !!page && canMarkPageRead(page, { isViewingPastRevision, isDisplayingOld: isDisplayingOld(bannerState) }),
+  });
+
   if (isLoading) {
     return <LoadingSpinner message={m['page.loading']()} />;
   }
@@ -913,7 +923,11 @@ function PageViewBody({ path, revisionId, unsent }: PageViewProps & { unsent: bo
           {showPortalizeBanner && (
             <PortalizeBanner page={page} title={m['page.portalize_descendants_title']()} description={m['page.portalize_descendants_body']()} />
           )}
-          {isArtifact ? <ArtifactView page={renderedPage} /> : <PageContent page={renderedPage} onEdit={canEditBody ? handleEdit : undefined} />}
+          {isArtifact ? (
+            <ArtifactView page={renderedPage} />
+          ) : (
+            <PageContent page={renderedPage} onEdit={canEditBody ? handleEdit : undefined} onRenderStatus={onRenderStatus} />
+          )}
           {!isStaleRevision && (
             <>
               <BacklinkList pageId={page._id} />

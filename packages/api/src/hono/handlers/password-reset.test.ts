@@ -105,6 +105,7 @@ describe('Routes /api/auth password reset (Hono)', () => {
       const reloaded = await User.findById(user._id).select('+password');
       expect(reloaded?.isPasswordValid('brand-new-pw')).toBe(true);
       expect(reloaded?.isPasswordValid('original-password')).toBe(false);
+      expect(reloaded?.emailConfirmedAt?.getTime()).toBeGreaterThan(Date.now() - 60_000);
     });
 
     it('rejects an invalid token with 401', async () => {

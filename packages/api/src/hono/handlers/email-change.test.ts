@@ -66,6 +66,8 @@ describe('Routes /api/auth/confirm-email-change (Hono)', () => {
       expect(res.status).toBe(200);
 
       const after = await userRow(user._id);
+      // The link was opened at the new address, so it is confirmed.
+      expect(after.emailConfirmedAt?.getTime()).toBeGreaterThan(Date.now() - 60_000);
       expect(after.passwordResetGeneration).toBe((before.passwordResetGeneration ?? 0) + 1);
       expect(after.mfaFenceVersion).toBe((before.mfaFenceVersion ?? 0) + 1);
       expect((await request(app).get('/api/auth/reset-password').query({ token: resetToken })).status).toBe(401);

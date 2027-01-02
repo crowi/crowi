@@ -19,7 +19,7 @@
  * predictable.
  */
 import { type InsufficientScopeError, type Scope, scopeSatisfies } from '@crowi/api-contract';
-import type { Hono } from 'hono';
+import type { Context, Hono } from 'hono';
 import { createMiddleware } from 'hono/factory';
 
 import type { CrowiHonoBindings } from '../app';
@@ -54,6 +54,19 @@ export const applyScope = (app: Hono<CrowiHonoBindings>, route: RouteLike, scope
   app.on(route.method, route.getRoutingPath(), requireScope(scope));
 };
 
+/** The 403 of a scope shortfall, for a check a handler can only make once it has read something. */
+export const insufficientScope = (c: Context<CrowiHonoBindings>, scope: Scope) => {
+  c.header('WWW-Authenticate', `Bearer error="insufficient_scope", scope="${scope}"`);
+  const body: InsufficientScopeError = {
+    error: {
+      code: 'INSUFFICIENT_SCOPE',
+      message: `This action requires the '${scope}' scope.`,
+      details: { requiredScope: scope },
+    },
+  };
+  return c.json(body, 403);
+};
+
 export const requireScope = (scope: Scope) =>
   createMiddleware<CrowiHonoBindings>(async (c, next) => {
     const authScopes = c.get('authScopes');
@@ -62,15 +75,7 @@ export const requireScope = (scope: Scope) =>
     }
 
     if (!scopeSatisfies(scope, authScopes)) {
-      c.header('WWW-Authenticate', `Bearer error="insufficient_scope", scope="${scope}"`);
-      const body: InsufficientScopeError = {
-        error: {
-          code: 'INSUFFICIENT_SCOPE',
-          message: `This action requires the '${scope}' scope.`,
-          details: { requiredScope: scope },
-        },
-      };
-      return c.json(body, 403);
+      return insufficientScope(c, scope);
     }
 
     await next();

@@ -1,6 +1,8 @@
 import type { RevisionUser, RevisionDetailRow } from 'src/repository/revision-repository';
 import type { ListPagesSort, PageContentType } from '@crowi/api-contract';
 
+import type { FeedPosition } from 'src/service/feed-cursor';
+import type { FeedQueryPlan } from 'src/service/feed-query-plan';
 import type { PageListReadScope } from 'src/service/page-list-read-scope';
 import type { PageMutationReadScope, PageViewReadScope } from 'src/service/page-read-authorizer';
 
@@ -23,6 +25,8 @@ export type PageListRowSource = Readonly<{
   updatedAt?: Date | string | null;
   latestRevision?: string;
   contentType?: string | null;
+  /** The stored `revision` pointer, for read state. It never reaches a response. */
+  canonicalRevisionId?: string | null;
 }>;
 
 export type PageListWindow = Readonly<{ limit: number; offset: number }>;
@@ -95,7 +99,61 @@ export type PageAutocompleteCandidate = Readonly<{
 /** What a comment post compares at the end of its write: the Page's lifecycle status (null for a legacy page with none) and path. */
 export type CommentPageSnapshot = Readonly<{ status: unknown; path: string }>;
 
+/** The feed selection query ran past its time limit; nothing of it is returned. */
+export class FeedPageQueryTimeoutError extends Error {}
+export type FeedPageReadInput = Readonly<{
+  scope: PageListReadScope;
+  plan: FeedQueryPlan;
+  cursor?: FeedPosition;
+  since?: FeedPosition;
+  limit: number;
+}>;
+export type FeedPageReadResult = Readonly<{ rows: readonly PageListRowSource[]; hasMore: boolean }>;
+
+export type FeedCountReadInput = Readonly<{ scope: PageListReadScope; plan: FeedQueryPlan }>;
+/** `capped`: at least `value` Pages are selected. `unknown`: they could not be counted. */
+export type FeedCountResult = Readonly<{ kind: 'count'; value: number; capped: boolean }> | Readonly<{ kind: 'unknown' }>;
+
+/** A Page a scan looks at, without populating anything. */
+export type FeedRevisionPageRow = Readonly<{
+  id: string;
+  revisionId: string | null;
+  updatedAt: Date | null;
+  path: string;
+  lastUpdateUserId: string | null;
+}>;
+export type FeedRevisionScanInput = Readonly<{ scope: PageListReadScope; plan: FeedQueryPlan; cursor?: FeedPosition; limit: number }>;
+export type FeedRevisionScanResult = Readonly<{ rows: readonly FeedRevisionPageRow[]; hasMore: boolean }>;
+export type ReadablePageRevision = Readonly<{ pageId: string; revisionId: string | null }>;
+
+/** A position of a Page that has an update time. */
+export type DatedFeedPosition = Readonly<{ updatedAt: Date; id: string }>;
+export type FeedPositionReadInput = Readonly<{
+  scope: PageListReadScope;
+  /** At most 200 for `findFeedCandidates`, at most 1005 for `findReadableFeedPositions`. */
+  candidates: readonly DatedFeedPosition[];
+  upperBound: Date;
+  cursor?: FeedPosition;
+  since?: FeedPosition;
+}>;
+export type FeedCandidateReadInput = FeedPositionReadInput & Readonly<{ plan: FeedQueryPlan }>;
+
 export type PageRepository = Readonly<{
+  /**
+   * The rows of the candidates that are still published Pages `scope` may read, at exactly the candidate's `updatedAt`,
+   * that the Page conditions of `plan` select. In no particular order; read from the primary.
+   */
+  findFeedCandidates: (input: FeedCandidateReadInput) => Promise<readonly PageListRowSource[]>;
+  /** Which candidates are published Pages `scope` may read at exactly that `updatedAt`, whatever a feed selects. */
+  findReadableFeedPositions: (input: FeedPositionReadInput) => Promise<readonly DatedFeedPosition[]>;
+  /** Published Pages `scope` may read that `plan` selects, between the two positions, newest `updatedAt` then id first. */
+  findFeedPage: (input: FeedPageReadInput) => Promise<FeedPageReadResult>;
+  /** How many Pages `findFeedPage` would select in all, up to `FEED_LIMITS.maxCount`. Never rejects. */
+  countFeedPages: (input: FeedCountReadInput) => Promise<FeedCountResult>;
+  /** The same selection and order as `findFeedPage`, as plain revision pointers. */
+  findFeedPageRevisions: (input: FeedRevisionScanInput) => Promise<FeedRevisionScanResult>;
+  /** Of `pageIds`, those `scope` may read, with their stored revision pointer. In no particular order. */
+  readReadablePageRevisions: (scope: PageListReadScope, pageIds: readonly string[]) => Promise<readonly ReadablePageRevision[]>;
   /** Pages `creatorId` created that `scope` may read, newest `createdAt` first. `total` counts the same set. */
   listByCreator: (creatorId: string, scope: PageListReadScope, window: PageListWindow) => Promise<PageListResult>;
   /** Pages whose path starts with `prefix` (literally, case-sensitive, the prefix itself excluded) that `scope` may read, by path then id. */

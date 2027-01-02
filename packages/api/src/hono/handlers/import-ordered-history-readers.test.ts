@@ -5,7 +5,7 @@ import type { PlannedRevisionAppend } from 'src/service/import/ordered-history';
 import type { PlannedPageCreation } from 'src/service/import/page-publication';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import { binding, collectionOf, hexOf, resetNonRootPolicies } from 'src/test/authorization-fixtures';
-import { asModelAuthority, withSearchDriver } from 'src/test/reader-fixtures';
+import { asModelAuthority, withSearchDriver } from 'src/test/feed-services';
 import { EXECUTION_AT, TestImportRun } from 'src/test/import-fixtures';
 import { interceptWrites, oid, raw } from 'src/test/import-page-helpers';
 import { app, crowi } from 'src/test/setup';
@@ -102,6 +102,7 @@ describe('imported ordered history readers', () => {
   /** Every read surface's answer about this Page, as one text per surface. */
   async function surfaces(page: PlannedPageCreation, revisionIds: string[], account: Account | undefined, token: string | undefined) {
     const { pageId, path } = page.page;
+    const definition = { schemaVersion: 1, match: [{ field: 'path', op: 'exact', values: [path] }], sort: { by: 'updatedAt', dir: 'desc' } };
     const answers: [string, number, string][] = [];
     const add = async (name: string, pending: request.Test) => {
       const res = await pending;
@@ -114,7 +115,14 @@ describe('imported ordered history readers', () => {
       await add('batch', get(`/api/pages/revisions?ids=${revisionIds.join(',')}`, account));
       await add('versions', get(`/api/pages/${pageId}/revisions`, account));
       await add('history', get(`/api/pages/${pageId}/history`, account));
+      await add('changes', get(`/api/pages/${pageId}/changes?base_revision_id=${revisionIds[0]}`, account));
       await add('attachments', get(`/api/pages/${pageId}/attachments`, account));
+      const preview = request(app).post('/api/feeds/preview');
+      await add('feed-preview', (account ? preview.set(authHeaders(account.accessToken)) : preview).send({ definition }));
+      if (account && account !== accounts.suspended) {
+        const feed = await request(app).post('/api/feeds').set(authHeaders(account.accessToken)).send({ name: 'imported', definition });
+        await add('feed-items', get(`/api/feeds/${feed.body.feed.id}/items`, account));
+      }
       if (token) {
         for (const id of revisionIds) answers.push([`mcp-revision:${id}`, 200, await callMcp(token, 'crowi_get_revision', { id })]);
         answers.push(['mcp-search', 200, await callMcp(token, 'crowi_search_pages', { q: 'walrus' })]);
@@ -144,7 +152,7 @@ describe('imported ordered history readers', () => {
         // Every surface does answer a reader: the refusals below are about who asks, not a surface that shows nothing.
         const text = (name: string) => answers.find(([answered]) => answered === name)![2];
         expect(text(`mcp-revision:${page.seed.revisionId}`)).toContain('seed-walrus-body');
-        expect([nth, text('mcp-search').includes(page.page.path)]).toEqual([nth, true]);
+        for (const name of ['mcp-search', 'feed-preview', 'feed-items']) expect([nth, name, text(name).includes(page.page.path)]).toEqual([nth, name, true]);
         if (staged) {
           // A direct id does not reach a version that is only staged.
           for (const [name, status, text] of answers) expect([name, status, text.includes('append-1-walrus-body')]).toEqual([name, status, false]);
@@ -280,6 +288,9 @@ describe('imported ordered history readers', () => {
       expect(await crowi.model('Notification').countDocuments({ user: accounts.second.user._id })).toBe(1);
       const versions = await get(`/api/pages/${page.page.pageId}/revisions`, accounts.reader);
       expect(versions.body.revisions.map((entry: { _id: string }) => entry._id)).toEqual([edited, steps[0].revision.revisionId, page.seed.revisionId]);
+      const changes = await get(`/api/pages/${page.page.pageId}/changes?base_revision_id=${steps[0].revision.revisionId}`, accounts.reader);
+      expect(changes.status).toBe(200);
+      expect(changes.text).toContain('append-0-walrus-body');
     });
   });
 });

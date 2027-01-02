@@ -40,7 +40,7 @@ const CHROME_FILES = [
   'components/page-view/backlink-list.tsx',
   'components/page-view/attachment-list.tsx',
   'components/page-view/attachment-usage-view.tsx',
-  'components/page-view/page-content.tsx',
+  'components/page-view/page-body.tsx',
   'components/page-view/page-toc.tsx',
 ];
 

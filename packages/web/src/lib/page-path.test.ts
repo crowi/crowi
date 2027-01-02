@@ -13,6 +13,7 @@ import {
   pageDisplayName,
   pageDisplayParent,
   pagePathToHref,
+  pageTitleContext,
 } from './page-path';
 
 describe('pageBasename', () => {
@@ -291,5 +292,19 @@ describe('decodeRouteParamSegment', () => {
 
   it('leaves a plain segment untouched', () => {
     expect(decodeRouteParamSegment('foo')).toBe('foo');
+  });
+});
+
+describe('pageTitleContext', () => {
+  it.each([
+    ['/user/sato/memo/2026/12/24', '/user/sato/memo/'],
+    ['/docs/24', '/docs/'],
+    ['/2026/12/24/', '/'],
+  ])('names the parent of the number-only title of %s', (path, parent) => {
+    expect(pageTitleContext(path)).toBe(parent);
+  });
+
+  it.each(['/docs/guide', '/docs/2026/plan', '/'])('adds nothing to %s', (path) => {
+    expect(pageTitleContext(path)).toBeNull();
   });
 });

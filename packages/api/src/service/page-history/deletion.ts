@@ -132,6 +132,7 @@ export async function deletePageWithMode(crowi: Crowi, input: PageDeletionInput,
   // this function's `steps[]` comment above and D-6's discussion of why).
   await runBestEffortCleanup('Like.removeByPageId', input.pageId, () => Like.removeByPageId(input.pageId));
   await runBestEffortCleanup('Seen.removeByPageId', input.pageId, () => Seen.removeByPageId(input.pageId));
+  await runBestEffortCleanup('PageRead.removeByPageId', input.pageId, () => crowi.model('PageRead').removeByPageId(input.pageId));
 
   // A failed cleanup never skips its sibling. The Page is already gone, so
   // callers need one terminal error containing every incomplete step.
@@ -191,6 +192,7 @@ export const PAGE_RELATION_CLEANUP_STEPS = [
   'watchers',
   'likes',
   'seens',
+  'page-reads',
   'activities',
   'shares',
 ] as const;
@@ -220,6 +222,7 @@ export async function cleanupDeletedPageRelations(
     watchers: () => crowi.model('Watcher').removeByPageId(pageId),
     likes: () => crowi.model('Like').removeByPageId(pageId),
     seens: () => crowi.model('Seen').removeByPageId(pageId),
+    'page-reads': () => crowi.model('PageRead').removeByPageId(pageId),
     activities: () => crowi.model('Activity').removeByPage(pageId),
     shares: () => crowi.model('Share').deleteByPageId(pageId),
   };

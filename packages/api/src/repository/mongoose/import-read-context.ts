@@ -77,6 +77,8 @@ async function registerAuthDrivers(crowi: Crowi, projectDir: string) {
     search,
     auth,
     notifier: new DriverRegistry('notifier'),
+    feedDigest: new DriverRegistry('feedDigest'),
+    feedChannel: new DriverRegistry('feedChannel'),
     mail: new DriverRegistry('mail'),
     active: { storage: null, search: null, mail: null, notifiers: [], auth: auth.list().flatMap(({ driverName }) => auth.get(driverName) ?? []) },
   };

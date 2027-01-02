@@ -612,6 +612,11 @@ describe('process boundary', () => {
             order.push('invalidation:attempted');
           }),
         };
+        const feedDelivery = {
+          shutdown: jest.fn(async () => {
+            order.push('feedDelivery:attempted');
+          }),
+        };
         const userHomeRollout = {
           shutdown: jest.fn(async () => {
             order.push('rollout:attempted');
@@ -629,6 +634,7 @@ describe('process boundary', () => {
           collabAttachment: collab,
           presenceAttachment: presence,
           notificationsAttachment: notifications,
+          feedDeliveryAttachment: feedDelivery,
         } as unknown as ShutdownCrowi;
         const exit = jest.fn();
 
@@ -642,6 +648,7 @@ describe('process boundary', () => {
           'collab:attempted',
           'presence:attempted',
           'notifications:attempted',
+          'feedDelivery:attempted',
         ]);
         expect(exit).toHaveBeenCalledTimes(1);
         expect(exit).toHaveBeenCalledWith(0);

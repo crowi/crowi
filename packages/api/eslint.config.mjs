@@ -75,6 +75,14 @@ const BACKLINK_HANDLER_MODEL_GUARD_SELECTORS = [
   },
 ];
 
+// The feed route registrations take the Crowi only to install their JWT middleware and the preview limiter.
+const FEED_HANDLER_MODEL_GUARD_SELECTORS = [
+  {
+    selector: "CallExpression[callee.type='MemberExpression'][callee.property.name='model']",
+    message: 'The feed route registration does not read a model; the injected feed services and their repositories do.',
+  },
+];
+
 // The revision-list slice keeps its dependency direction by file: each path may import only the listed modules
 // (a negated whole-match regex over the import source), and the escape hatches that would bypass an import
 // (require, dynamic import, `import x = require()`, `typeof import()`) are refused. The `no-restricted-syntax`
@@ -331,6 +339,32 @@ export default defineConfig([
     'The backlink list type test',
     ['src/repository/backlink-repository', 'src/service/backlink-list', 'src/service/page-list-read-scope', 'src/util/user-public-response'],
   ),
+  readLayerDependencyGuard(
+    ['src/hono/handlers/feed.ts'],
+    [
+      '@crowi/api-contract',
+      'debug',
+      'src/service/feed',
+      'src/service/feed-search',
+      'src/util/rate-limit',
+      'src/util/redis-keyspace',
+      '../middleware/auth',
+      '../middleware/require-scope',
+      '../middleware/rate-limit',
+      './_helpers/caller-credential',
+      './_helpers/errors',
+    ],
+    'The feed route registration',
+    ['@hono/zod-openapi', 'hono', 'zod', 'src/crowi', '../app', 'src/service/feed-role-reader', 'src/service/feed-notification'],
+    FEED_HANDLER_MODEL_GUARD_SELECTORS,
+  ),
+  readLayerDependencyGuard(
+    ['src/hono/handlers/admin/feed-deletion.ts'],
+    ['@crowi/api-contract', 'debug', '../../middleware/admin', '../_helpers/errors'],
+    'The admin feed deletion route registration',
+    ['@hono/zod-openapi', 'src/crowi', '../../app', 'src/service/feed', 'src/service/feed-notification'],
+    FEED_HANDLER_MODEL_GUARD_SELECTORS,
+  ),
   readLayerDependencyGuard(['src/repository/member-list-repository.ts'], [], 'The member list repository type'),
   readLayerDependencyGuard(['src/service/member-list.ts'], ['src/util/pagination'], 'The member list service', ['src/repository/member-list-repository']),
   readLayerDependencyGuard(['src/util/pagination.ts'], [], 'The pagination helper'),
@@ -397,6 +431,18 @@ export default defineConfig([
     ['@crowi/api-contract', 'src/service/revision-detail', 'src/repository/revision-repository', 'src/util/rendered-ast-value'],
   ),
   readLayerDependencyGuard(
+    ['src/hono/handlers/page-change-view.ts'],
+    ['debug', './_helpers/errors', 'src/util/object-id'],
+    'The page change view handler',
+    ['@crowi/api-contract', 'src/service/page-change-view'],
+  ),
+  readLayerDependencyGuard(
+    ['src/service/page-change-view.ts'],
+    ['debug', 'src/renderer/version', 'src/service/rendered-ast-diff'],
+    'The page change view service',
+    ['@crowi/api-contract', '@crowi/plugin-api', 'src/repository/revision-repository', 'src/service/revision-render-artifacts'],
+  ),
+  readLayerDependencyGuard(
     ['src/hono/handlers/revision.ts'],
     [
       '@crowi/api-contract',
@@ -404,10 +450,11 @@ export default defineConfig([
       '../middleware/require-scope',
       './revision-list',
       './revision-detail',
+      './page-change-view',
       'src/util/rendered-ast-negotiation',
     ],
     'The revision route registration',
-    ['@hono/zod-openapi', 'src/crowi', '../app', 'src/service/revision-list', 'src/service/revision-detail'],
+    ['@hono/zod-openapi', 'src/crowi', '../app', 'src/service/revision-list', 'src/service/revision-detail', 'src/service/page-change-view'],
     [
       {
         selector: "CallExpression[callee.type='MemberExpression'][callee.property.name='model']",
@@ -528,7 +575,116 @@ export default defineConfig([
     ['src/repository/page-repository.ts'],
     [],
     'The page repository type',
-    ['@crowi/api-contract', 'src/service/page-list-read-scope', 'src/repository/revision-repository', 'src/service/page-read-authorizer'],
+    [
+      '@crowi/api-contract',
+      'src/service/page-list-read-scope',
+      'src/repository/revision-repository',
+      'src/service/page-read-authorizer',
+      'src/service/feed-query-plan',
+      'src/service/feed-cursor',
+    ],
+  ),
+  readLayerDependencyGuard(['src/util/page-type.ts'], [], 'The page type helper', ['@crowi/api-contract']),
+  readLayerDependencyGuard(['src/service/feed-cursor.ts'], ['@crowi/api-contract', 'src/util/object-id'], 'The feed cursor codec', ['src/repository/page-repository']),
+  readLayerDependencyGuard(['src/service/feed-query-plan.ts'], ['@crowi/api-contract', 'src/util/object-id'], 'The feed query compiler', [
+    'src/util/page-type',
+  ]),
+  readLayerDependencyGuard(['src/service/feed-search.ts'], ['src/service/feed-cursor', 'src/service/feed-query-plan', 'src/util/object-id'], 'The keyword feed evaluator', [
+    '@crowi/api-contract',
+    '@crowi/plugin-api',
+    'src/repository/page-repository',
+    'src/service/page-list-read-scope',
+  ]),
+  readLayerDependencyGuard(
+    ['src/service/feed.ts'],
+    [
+      '@crowi/api-contract',
+      'debug',
+      'zod',
+      'src/repository/page-repository',
+      'src/repository/revision-repository',
+      'src/service/feed-cursor',
+      'src/service/feed-query-plan',
+      'src/service/feed-search',
+      'src/service/page-list-read-authorizer',
+      'src/service/page-list-relations',
+      'src/service/page-read',
+      'src/service/user-profile-status',
+      'src/util/object-id',
+      'src/util/page-excerpt',
+      'src/util/page-list-response',
+      'src/util/response-fields',
+    ],
+    'The feed service',
+    [
+      '@crowi/plugin-api',
+      'src/repository/feed-notification-repository',
+      'src/repository/feed-repository',
+      'src/repository/page-read-repository',
+      'src/repository/user-repository',
+      'src/service/feed-change-signal',
+      'src/service/feed-role-reader',
+      'src/service/page-caller-access',
+      'src/service/page-list-read-scope',
+    ],
+  ),
+  readLayerDependencyGuard(['src/service/feed-role-reader.ts'], [], 'The feed role reader port'),
+  readLayerDependencyGuard(
+    ['src/adapters/mongoose/feed-role-reader.ts'],
+    [
+      'mongoose',
+      'src/models/page-access-canonical',
+      'src/models/role',
+      'src/models/user-authorization-state',
+      'src/service/page-access/active-roles',
+      'src/service/page-access/pointer-operation',
+      'src/service/page-authorization-evaluator',
+    ],
+    'The mongoose feed role reader',
+    ['src/crowi', 'src/service/feed-role-reader'],
+  ),
+  readLayerDependencyGuard(['src/repository/feed-repository.ts'], [], 'The feed repository type', [
+    '@crowi/api-contract',
+    'src/service/feed-cursor',
+    'src/service/feed-query-plan',
+  ]),
+  readLayerDependencyGuard(
+    ['src/repository/mongoose/feed-repository.ts'],
+    ['mongoose', 'src/util/object-id', './position-bound'],
+    'The mongoose feed repository',
+    ['src/models/feed', '../feed-repository'],
+  ),
+  readLayerDependencyGuard(['src/repository/mongoose/position-bound.ts'], ['mongoose'], 'The feed position bound', ['src/service/feed-cursor']),
+  readLayerDependencyGuard(
+    ['src/repository/mongoose/feed-query-filter.ts'],
+    ['mongoose', 'src/models/page-list-read-filter', 'src/util/page-type', 'src/util/regex', './position-bound'],
+    'The feed query filter',
+    ['src/models/page', 'src/service/feed-cursor', 'src/service/feed-query-plan', 'src/service/page-list-read-scope'],
+  ),
+  readLayerDependencyGuard(['src/test/feed-repository-contract.ts'], [], 'The feed repository contract', ['src/repository/feed-repository']),
+  readLayerUnitTestDependencyGuard(['src/util/page-type.test.ts'], ['./page-type'], 'The page type unit test'),
+  readLayerUnitTestDependencyGuard(['src/service/feed-cursor.unit.test.ts'], ['./feed-cursor'], 'The feed cursor unit test'),
+  readLayerUnitTestDependencyGuard(['src/service/feed-query-plan.unit.test.ts'], ['./feed-query-plan'], 'The feed query compiler unit test', [
+    '@crowi/api-contract',
+  ]),
+  readLayerUnitTestDependencyGuard(['src/service/feed-search.unit.test.ts'], ['./feed-cursor', './feed-search'], 'The keyword feed evaluator unit test', [
+    '@crowi/plugin-api',
+    'src/repository/page-repository',
+    'src/service/page-list-read-scope',
+  ]),
+  readLayerUnitTestDependencyGuard(
+    ['src/service/feed.unit.test.ts'],
+    ['./feed', './feed-cursor', 'src/repository/page-repository'],
+    'The feed service unit test',
+    [
+      'src/repository/feed-repository',
+      'src/repository/user-repository',
+      'src/service/page-list-read-scope',
+      'src/service/page-list-read-authorizer',
+      'src/service/feed-role-reader',
+      '@crowi/api-contract',
+      '@crowi/plugin-api',
+    ],
   ),
   readLayerDependencyGuard(
     ['src/service/page-list.ts'],

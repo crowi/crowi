@@ -12,6 +12,7 @@ import {
   projectViewerCallerAccess,
   readPageListScope,
 } from 'src/service/page-authorization-read';
+import type { FeedSearchViewerResolver } from 'src/service/feed-search';
 import type { CallerAccessCredential } from 'src/service/page-caller-access';
 import type { ListAccessMap, PageListAccessAuthorizer, PageListReadAuthorizer } from 'src/service/page-list-read-authorizer';
 import type { PageListReadScope } from 'src/service/page-list-read-scope';
@@ -25,6 +26,24 @@ export const createPageListReadAuthorizer =
 /** A scope this process issued, with the viewer it was built with; anything else (a copy, a forgery) is refused. */
 const assertIssued = (scope: PageListReadScope): void => {
   if (getPageListScopeViewer(scope) === undefined) throw new Error('the list scope was not issued by this authorizer');
+};
+
+/**
+ * The search driver's view of an issued list scope: the same actor and authorization snapshot, never resolved a second
+ * time. Null when the scope was refused.
+ */
+export const createFeedSearchViewer = (): FeedSearchViewerResolver => (scope, username) => {
+  assertIssued(scope);
+  if (scope.kind === 'denied') return null;
+  const sets =
+    scope.kind === 'model'
+      ? {
+          modelState: 'ready' as const,
+          allowedPolicyIds: [...scope.allowedPolicyIds],
+          allowedClaims: scope.allowedClaims.map(({ pageId, policyId }) => ({ pageId, policyId })),
+        }
+      : { modelState: 'unavailable' as const, allowedPolicyIds: [], allowedClaims: [] };
+  return { viewer: { id: scope.actorId, username }, authorization: { level: 'read', authority: scope.authority, ...sets } };
 };
 
 /**

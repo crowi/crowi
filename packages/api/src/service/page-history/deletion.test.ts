@@ -872,3 +872,35 @@ describe('arm offのfilterとjointのexact filterがsite writer経由で削除�
     expect(await fixtures.collectionOf('pages').countDocuments({ _id: page._id })).toBe(0);
   });
 });
+
+describe('read state of a deleted page', () => {
+  let user: UserDocument;
+
+  beforeAll(async () => {
+    [user] = await Fixture.generate('User', [{ name: 'Read Deleter', username: 'read-deleter', email: 'read-deleter@example.com' }]);
+  });
+
+  const rows = (pageId: Types.ObjectId) => crowi.model('PageRead').countDocuments({ page: pageId });
+  const mark = (pageId: Types.ObjectId, userId: Types.ObjectId = user._id) =>
+    crowi.model('PageRead').create({ user: userId, page: pageId, lastReadRevisionId: new Types.ObjectId(), readAt: new Date() });
+
+  it('removes the rows when a page is deleted for good, by either path', async () => {
+    const [page] = await Fixture.generate('Page', [{ path: '/read-state-deletion', creator: user }]);
+    await mark(page._id);
+    await deletePageWithMode(crowi, { pageId: page._id, path: page.path, mode: 'internal_cleanup', actor: user._id });
+    expect(await rows(page._id)).toBe(0);
+
+    const joint = new Types.ObjectId();
+    await mark(joint);
+    await cleanupDeletedPageRelations(crowi, { pageId: joint, done: [], record: async () => {} });
+    expect(await rows(joint)).toBe(0);
+  });
+
+  it('keeps them when the user is deleted', async () => {
+    const [leaving] = await Fixture.generate('User', [{ name: 'Leaving', username: 'read-leaving', email: 'read-leaving@example.com' }]);
+    const pageId = new Types.ObjectId();
+    await mark(pageId, leaving._id);
+    await new Promise<void>((resolve, reject) => leaving.statusDelete((err) => (err ? reject(err) : resolve())));
+    expect(await rows(pageId)).toBe(1);
+  });
+});

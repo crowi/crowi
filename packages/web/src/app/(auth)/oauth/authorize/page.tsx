@@ -192,6 +192,7 @@ function ConsentScreen() {
           resource={outcome.context.resource}
           account={outcome.context.account}
           scopeChoice={scopeChoice}
+          scopes={scopes}
           error={error}
           isSubmitting={isApproving || isDenying}
           disabled={isExpired}

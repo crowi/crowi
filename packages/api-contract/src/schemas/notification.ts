@@ -20,22 +20,33 @@ export type NotificationStatus = z.infer<typeof NotificationStatusSchema>;
 // MENTION is dispatched by RFC-0002 Phase 8 mention-dispatch listener.
 // UPDATE is fanned out to watchers on a page body revision
 // (feature-page-update-notification).
+// FEED (new pages of a saved feed) and FEED_PAUSED (its Slack delivery stopped) target a Feed.
 // ACCESS_CHANGE tells a proposer that a permission change waits for approval; only a caller that asks with
 // `includeAccessChanges` ever receives it.
-export const NotificationActionSchema = z.enum(['COMMENT', 'LIKE', 'MENTION', 'UPDATE', 'ACCESS_CHANGE']);
+const PageNotificationActionSchema = z.enum(['COMMENT', 'LIKE', 'MENTION', 'UPDATE']);
+const FeedNotificationActionSchema = z.enum(['FEED', 'FEED_PAUSED']);
+const AccessChangeNotificationActionSchema = z.literal('ACCESS_CHANGE');
+export const NotificationActionSchema = z.enum([
+  ...PageNotificationActionSchema.options,
+  ...FeedNotificationActionSchema.options,
+  AccessChangeNotificationActionSchema.value,
+]);
 export const NotificationActionEnum = {
   COMMENT: 'COMMENT',
   LIKE: 'LIKE',
   MENTION: 'MENTION',
   UPDATE: 'UPDATE',
+  FEED: 'FEED',
+  FEED_PAUSED: 'FEED_PAUSED',
   ACCESS_CHANGE: 'ACCESS_CHANGE',
 } as const;
 export type NotificationAction = z.infer<typeof NotificationActionSchema>;
 
 // Notification target model enum
-export const NotificationTargetModelSchema = z.enum(['Page', 'AccessChangePlan']);
+export const NotificationTargetModelSchema = z.enum(['Page', 'Feed', 'AccessChangePlan']);
 export const NotificationTargetModelEnum = {
   PAGE: 'Page',
+  FEED: 'Feed',
   ACCESS_CHANGE_PLAN: 'AccessChangePlan',
 } as const;
 export type NotificationTargetModel = z.infer<typeof NotificationTargetModelSchema>;
@@ -51,6 +62,10 @@ export const PageRefSchema = PageSchema.pick({
 });
 export type PageRef = z.infer<typeof PageRefSchema>;
 
+// Lightweight Feed reference; both fields are empty when the reader can no longer see the feed.
+export const FeedRefSchema = z.object({ _id: z.string(), name: z.string() }).strict();
+export type FeedRef = z.infer<typeof FeedRefSchema>;
+
 // What an ACCESS_CHANGE row says about its proposal, as the reader may see it now. A name the reader may not see is `null`.
 export const NotificationAccessChangeSchema = z.object({
   planId: z.string(),
@@ -64,19 +79,46 @@ export const NotificationAccessChangeSchema = z.object({
 });
 export type NotificationAccessChange = z.infer<typeof NotificationAccessChangeSchema>;
 
-// Notification schema - matches NotificationDocument shape with target populated
-// to a lightweight PageRef and actionUsers virtual resolved to UserPublicSchema[].
-export const NotificationSchema = z.object({
+const notificationBase = {
   _id: z.string(),
   user: z.string(),
-  targetModel: NotificationTargetModelSchema,
-  target: PageRefSchema,
-  action: NotificationActionSchema,
   status: NotificationStatusSchema,
   actionUsers: z.array(UserPublicSchema),
   createdAt: z.string(),
+};
+
+// Notification schema - matches NotificationDocument shape with target populated
+// to a lightweight reference and actionUsers virtual resolved to UserPublicSchema[].
+export const PageNotificationSchema = z.object({
+  ...notificationBase,
+  targetModel: z.literal('Page'),
+  target: PageRefSchema,
+  action: PageNotificationActionSchema,
+});
+export type PageNotification = z.infer<typeof PageNotificationSchema>;
+
+export const FeedNotificationSchema = z.object({
+  ...notificationBase,
+  targetModel: z.literal('Feed'),
+  target: FeedRefSchema,
+  action: FeedNotificationActionSchema,
+  // Null for FEED_PAUSED. `truncated` means `itemCount` is a lower bound.
+  itemCount: z.number().int().nullable(),
+  truncated: z.boolean().nullable(),
+});
+export type FeedNotification = z.infer<typeof FeedNotificationSchema>;
+
+export const AccessChangeNotificationSchema = z.object({
+  ...notificationBase,
+  targetModel: z.literal('AccessChangePlan'),
+  // Always the empty reference: what the row is about is in `accessChange`, absent when the proposal could not be read.
+  target: PageRefSchema,
+  action: AccessChangeNotificationActionSchema,
   accessChange: NotificationAccessChangeSchema.optional(),
 });
+export type AccessChangeNotification = z.infer<typeof AccessChangeNotificationSchema>;
+
+export const NotificationSchema = z.discriminatedUnion('targetModel', [PageNotificationSchema, FeedNotificationSchema, AccessChangeNotificationSchema]);
 export type Notification = z.infer<typeof NotificationSchema>;
 
 // Proposal notifications are returned and counted only when asked for, so a client that does not know the kind never gets one.
@@ -179,10 +221,9 @@ export const NotificationsTokenPayloadSchema = z.object({
 export type NotificationsTokenPayload = z.infer<typeof NotificationsTokenPayloadSchema>;
 
 /**
- * Server → client message on `/notifications/<userId>`. The only
- * message kind is a `changed` signal — the browser uses it to invalidate
- * its `notificationKeys.all` react-query cache, then re-fetches via the
- * existing REST endpoints. The payload itself carries no notification
+ * The `changed` signal on `/notifications/<userId>` — the browser uses it to
+ * invalidate its `notificationKeys.all` react-query cache, then re-fetches via
+ * the existing REST endpoints. The payload itself carries no notification
  * data, keeping the message size constant regardless of unread count.
  */
 export const NotificationsChangedMessageSchema = z.object({
@@ -190,5 +231,15 @@ export const NotificationsChangedMessageSchema = z.object({
 });
 export type NotificationsChangedMessage = z.infer<typeof NotificationsChangedMessageSchema>;
 
-export const NotificationsServerMessageSchema = NotificationsChangedMessageSchema;
+export const NotificationsFeedChangedMessageSchema = z
+  .object({
+    type: z.literal('feed-changed'),
+    feedId: z.string(),
+  })
+  .strict()
+  .describe('A feed the recipient owns was updated or deleted. It carries the id only; the feed is read again over REST.');
+export type NotificationsFeedChangedMessage = z.infer<typeof NotificationsFeedChangedMessageSchema>;
+
+/** Server → client message on `/notifications/<userId>`. */
+export const NotificationsServerMessageSchema = z.discriminatedUnion('type', [NotificationsChangedMessageSchema, NotificationsFeedChangedMessageSchema]);
 export type NotificationsServerMessage = z.infer<typeof NotificationsServerMessageSchema>;

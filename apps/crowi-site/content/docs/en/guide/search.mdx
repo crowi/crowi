@@ -63,6 +63,92 @@ use the pager at the bottom of the results to move to the next page. The
 total hit count is reported by the backend and shown above the result
 list.
 
+## Saved feeds
+
+A feed is a saved set of conditions on page metadata (path, depth, author, last updater, creation and update time, page type) and on a keyword. Unlike a search, it is evaluated again each time someone reads it, against **the pages that reader may see**, and the result is always ordered by `(updatedAt desc, _id desc)`. Sharing a feed shares the conditions, never the access to pages.
+
+You can use feeds on the Feeds screen of the web app, from AI clients ([Using Crowi from AI tools (MCP)](./mcp)) and from the command line with `crowi feed` ([CLI](./cli#saved-feeds-crowi-feed)).
+
+### Visibility and audience
+
+The create and edit screen of a feed offers three choices under "Who can see this feed". The API, the CLI and AI clients use the value in parentheses.
+
+| Visibility | Who can open the feed |
+| --- | --- |
+| Only me (`private`, the default) | Its creator |
+| Specific people (`restricted`) | Its creator, the people you choose and the members of the roles you choose |
+| Everyone (`workspace`) | Every active user |
+
+With "Specific people", the ones you chose and the button to add more appear right below. You can mix people and roles, up to 50 in total, and a feed cannot be saved with none. You can always open your own feed, so choosing yourself does not add you to the audience. Saving the feed with another visibility removes the audience.
+
+People who can open a feed read its page list and pages, keep their own read state and can turn on their own Crowi notification. To everyone else, administrators outside the audience included, the feed does not exist. Only its creator can edit it, delete it and set up its Slack notification. An administrator can delete another person's feed that is for everyone, or for specific people including that administrator.
+
+Only the creator sees who a feed is shared with. Others learn only that its visibility is "Specific people".
+
+Sharing with a role needs a wiki that uses page access policies, and you can choose the same roles as in an [author condition](#narrowing-authors-by-role). Membership is checked on every read: someone removed from a role cannot open the feed from their next request and gets no more Crowi notifications, and both come back if they rejoin. A deactivated or deleted role matches nobody. A role the creator can no longer select is shown as "Unavailable role", and a deleted person as "Deleted user"; remove them before saving a change to the audience.
+
+<Callout type="warn">
+  The name, description, paths, usernames and keywords of a feed for specific people or for everyone are visible to everyone who can open it, whatever pages they can read. Role names are shown only to people who can select those roles. Each reader sees only pages they can read, but may infer role membership from the authors of those pages. Check that this is appropriate to show before sharing.
+</Callout>
+
+### Reading a feed
+
+Opening a feed in the web app shows its pages in a list next to the page you are reading. Select a row and the page appears on the right, so you can read on without leaving the feed. A row shows the title, the author, how long ago it was updated and the start of the text. A narrow screen shows either the list or the page, and the browser's Back returns from the page to the list. The open page and the filter are part of the URL, so reloading brings you back to the same place.
+
+The page is rendered as it is on its own screen. Below it you can like and unlike the page, and the comment count opens the page's comments in a new tab. "Open page" opens the page screen in a new tab.
+
+When you open a page that was updated since you last read it, you see only what changed, laid out like the page itself. A line on the left marks what was added or changed, and a strikethrough marks what was removed. Words added inside a changed block are also underlined (a block that is wholly new has only the line). "Show unchanged part" opens a folded part. Switch to "Full text" to see the current page: changed paragraphs have a line on the left, and only the place of a removed paragraph is shown (some changed paragraphs have no underline). "Next change" (in full text) or `c` moves to the next change. When the changes cannot be shown, you see the full text with a one-line notice.
+
+#### Unread and read
+
+Above the list you switch between "Unread" and "All". A page is unread when it has an update you have not read in its current form, or when you marked it unread. Only updates made after the point 7 days before you first saw a feed list or an unread count are included.
+
+- A page is marked as read once its text is shown. The same happens when you open the current version on the normal page screen. Arriving through a share link, past revisions, and pages in the trash, drafts, wip and deprecated pages are not marked.
+- What you save on the web counts as read for you (saves from the CLI or AI clients do not).
+- Read state belongs to you and the page, and is the same in every feed. It does not change what other people have read.
+- A page updated since the version you read is marked "Updated".
+- "Mark as unread" makes the open page unread again.
+- "Mark all as read" marks everything unread in the feed. The "Undo" in the notice that follows reverses that action. When there is too much to finish at once, "Continue" goes on.
+- The unread list and count cover the 500 newest pages that meet the conditions. Read older pages under "All".
+- Reading from an AI client or the command line does not mark pages as read. Ask your AI to read and summarize the unread pages of a feed, or run `crowi feed read <id> --unread --body`, and mark them as read once you have looked ([Using Crowi from AI tools (MCP)](./mcp#saved-feeds), [CLI](./cli#saved-feeds-crowi-feed)). A page updated after it was read can be left unread.
+
+Unread counts also appear on each row of the feed list and next to the feed links in the sidebar (the first 8). Counts of 100 or more show as `99+`. When not everything could be counted, you see a lower bound such as `N+`, or "Not counted".
+
+#### Keyboard
+
+The keys work while the reading screen has focus. They do nothing in text fields, dialogs and menus, or while Ctrl, Command or Alt is held.
+
+| Key | Action |
+| --- | ------ |
+| `n` | Open the next unread page |
+| `j` / `k` | Open the next or previous page |
+| `Space` | Scroll the page, then go to the next unread |
+| `c` | On an updated page, go to the next change |
+| `m` | Mark the open page as unread |
+| `v` | Open the open page in a new tab |
+| `Esc` | Close the page |
+
+### Narrowing by keyword
+
+A feed takes one keyword condition (not among the exclusions). Combined with other conditions, a page has to meet all of them. The order stays newest update first, not the relevance order of search results.
+
+- **Default search (MongoDB)**: pages whose path or current body contains the text as written, ignoring case (artifact pages by path only). Saved changes count at once.
+- **Elasticsearch / OpenSearch**: the text is read like a query on the search page, with the configured analyzer. A keyword made only of excluded words matches nothing. A saved or renamed page may take about 10 seconds to appear. If it does not, ask your administrator.
+
+One read of a keyword feed looks through a limited number of matches. Few or no pages with "Load more" still shown means there is more to read. When the search engine cannot be reached, you see a loading failure, not an empty result: try again, and contact your administrator if it continues.
+
+When the search of the wiki does not support keywords, or its index needs a rebuild, the condition cannot be added and the reason is shown. A saved keyword feed lists no pages and says that the condition cannot be evaluated. Remove the keyword to save the conditions; the name, description and visibility can be changed either way.
+
+### Narrowing authors by role
+
+Besides users and "the person viewing this feed", an author condition can name roles. It matches pages created by a member of the role; a page matches when any of the named people or roles does. Roles work in exclusions too, but not in last-updater conditions. Role conditions need a wiki that uses page access policies. On a wiki with the older permission system the reason is shown, and the other conditions work as usual. A saved feed that names a role cannot list pages there until the role condition is removed.
+
+You can select the active roles you belong to. An administrator on the web can select every active role. With a token (CLI or MCP), only an administrator's token that carries `roles:read` can select every role. So a role that an administrator saved on the web without belonging to it can be unavailable through that same person's token.
+
+A feed stores the role itself, not its name, so renaming a role keeps the feed pointing at it. Adding or removing members applies from the next read. It covers pages written before the change too, so read the feed again from the top: following a cursor or using `since` can miss older pages that became part of the feed when a member was added.
+
+A role the reader cannot select (including a deactivated or deleted one) is shown as "Unavailable role". It is treated as a role with no members: users and "the person viewing this feed" in the same author condition still match. If the role is all a match condition names, the feed returns nothing; if it is all an exclusion names, nothing is excluded. The result says the pages shown may differ.
+
 ## When search is unavailable
 
 Search works with no extra middleware: by default MongoDB itself backs it.

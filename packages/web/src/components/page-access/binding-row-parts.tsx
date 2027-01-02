@@ -31,6 +31,7 @@ export function OptionSelect({
   disabled = false,
   placeholder,
   className,
+  aria,
 }: {
   label: string;
   value: string;
@@ -39,10 +40,12 @@ export function OptionSelect({
   disabled?: boolean;
   placeholder?: string;
   className?: string;
+  /** Ties the control to an error message shown elsewhere. */
+  aria?: { 'aria-invalid'?: true; 'aria-describedby'?: string };
 }) {
   return (
     <Select value={value} onValueChange={onChange} disabled={disabled}>
-      <SelectTrigger aria-label={label} className={cn('w-full min-w-0 disabled:opacity-70', className)}>
+      <SelectTrigger aria-label={label} {...aria} className={cn('w-full min-w-0 disabled:opacity-70', className)}>
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>
       <SelectContent>

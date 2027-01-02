@@ -54,10 +54,10 @@ export function NotificationList() {
     const href = resolveNotificationHref(opened);
     if (href === null) return;
     // `scroll: false` so Next.js doesn't jump-to-top while the target
-    // heading is still being rendered; page-content's hash-watching
+    // heading is still being rendered; page-body's hash-watching
     // MutationObserver does the in-page scroll once the AST lands.
-    // The review screen is read from its top, so it does not keep the scroll position.
-    router.push(href, { scroll: opened.accessChange !== undefined });
+    // A feed and the review screen have no such anchor, so they are read from the top.
+    router.push(href, { scroll: opened.targetModel !== 'Page' });
     // Same caveat as notification-bell: hash-watch only re-runs on
     // an actual hashchange; drive the scroll manually for COMMENT
     // actions so same-pathname/same-hash clicks still land properly.

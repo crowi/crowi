@@ -1,4 +1,4 @@
-import { PAGE_OPERATION_REQUIREMENTS, type PageWriteNotGrantedError } from '@crowi/api-contract';
+import { type Feed, type FeedKeywordUnavailableCode, PAGE_OPERATION_REQUIREMENTS, type PageWriteNotGrantedError } from '@crowi/api-contract';
 import type { DirectPageReadOptions } from 'src/models/page';
 
 /**
@@ -18,6 +18,40 @@ import type { DirectPageReadOptions } from 'src/models/page';
 export const INTERNAL_ERROR_BODY = {
   error: { code: 'INTERNAL_ERROR' as const, message: 'Internal server error' as const },
 };
+
+/** The one 404 of every feed route: an unknown feed and a feed the caller may not see read the same. */
+export const FEED_NOT_FOUND_BODY = {
+  error: { code: 'NOT_FOUND' as const, message: 'Feed not found' as const },
+};
+
+export const FEED_FORBIDDEN_BODY = {
+  error: { code: 'FORBIDDEN' as const, message: 'Only the feed owner can modify this feed' as const },
+};
+
+export const feedVersionConflictBody = (feed: Feed) => ({
+  error: { code: 'FEED_VERSION_CONFLICT' as const, message: 'The feed has been updated since it was read', details: { feed } },
+});
+
+export const FEED_NOTIFICATION_UNAVAILABLE_BODY = {
+  error: {
+    code: 'SERVICE_UNAVAILABLE' as const,
+    feature: 'feed-notification' as const,
+    message: 'Feed notifications cannot be sent right now.' as const,
+  },
+};
+
+export const FEED_UNAVAILABLE_BODY = {
+  error: {
+    code: 'SERVICE_UNAVAILABLE' as const,
+    feature: 'feed',
+    message:
+      'Feed evaluation is unavailable. Try again. If the problem persists, contact an administrator to check the search engine and inspect search work with crowi-admin rebuild search-work.' as const,
+  },
+};
+
+/** `FEED_UNAVAILABLE_BODY`, naming why a `text` condition could not be served when that was the cause. */
+export const feedUnavailableBody = (keywordUnavailableCode?: FeedKeywordUnavailableCode) =>
+  keywordUnavailableCode ? { error: { ...FEED_UNAVAILABLE_BODY.error, keywordUnavailableCode } } : FEED_UNAVAILABLE_BODY;
 
 export const AUTH_REQUIRED_BODY = {
   error: { code: 'AUTHENTICATION_REQUIRED' as const, message: 'Authentication is required' as const },

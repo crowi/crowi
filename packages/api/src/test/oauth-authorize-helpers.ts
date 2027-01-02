@@ -4,6 +4,7 @@
  * its outcome. `params` is the authorization request as the screen would read it
  * from its URL.
  */
+import { EXTERNAL_SCOPE_CHOICES } from '@crowi/api-contract';
 import request, { type Response } from 'supertest';
 
 import { bearerAuthHeaders } from './test-helpers';
@@ -37,8 +38,8 @@ export const authorizeThroughContext = async (app: App, webToken: string, params
   const { res, cookie } = await createAuthorizeContext(app, webToken, params);
   if (res.status !== 200) return res;
   // Without a choice of its own, an external approval grants everything the context holds.
-  const scope =
-    options.scope ?? (res.body.scopeChoice?.options.includes('read_write') ? 'pages:read pages:write attachments:write' : res.body.scopeChoice && 'pages:read');
+  const choice = res.body.scopeChoice?.options.includes('read_write') ? 'read_write' : 'read';
+  const scope = options.scope ?? (res.body.scopeChoice ? EXTERNAL_SCOPE_CHOICES[choice].join(' ') : undefined);
   return postAsBrowser(app, webToken, '/api/oauth/authorize', { context: res.body.context, ...(scope ? { scope } : {}) }, cookie);
 };
 

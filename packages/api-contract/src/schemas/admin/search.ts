@@ -1,5 +1,7 @@
 import { z } from '@hono/zod-openapi';
 
+import { FeedKeywordUnavailableCodeSchema } from '../feed';
+
 /**
  * One row in the "installed search drivers" list. A driver is registered
  * by exactly one plugin (`pluginName`) under a stable `driverName`
@@ -29,6 +31,14 @@ export const ActiveSearchDriverSchema = z.object({
   driverName: z.string(),
   pluginName: z.string(),
   supportsRebuild: z.boolean(),
+  /** Whether feeds with a `text` condition can be evaluated with this driver. */
+  keywordFeeds: z
+    .object({
+      available: z.boolean(),
+      unavailableCode: FeedKeywordUnavailableCodeSchema.optional(),
+      indexLagMs: z.number().int().min(0).optional(),
+    })
+    .optional(),
 });
 export type ActiveSearchDriver = z.infer<typeof ActiveSearchDriverSchema>;
 

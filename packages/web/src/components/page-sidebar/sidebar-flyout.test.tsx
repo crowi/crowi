@@ -6,6 +6,8 @@ import { SidebarFlyoutProvider, SidebarFlyoutTrigger } from './sidebar-flyout';
 // The provider itself no longer reads the pathname; this keeps the modules in
 // the panel's import graph from reaching for the App Router runtime.
 vi.mock('next/navigation', () => ({ usePathname: () => '/some/page' }));
+vi.mock('@/lib/feed-api', () => ({ useSidebarFeeds: () => ({ data: undefined }) }));
+vi.mock('@/lib/use-feed-read', () => ({ useFeedUnreadCounts: () => ({ data: undefined }) }));
 
 // The panel's contents are covered by their own tests; this file is about
 // the open/close machine, so both are stubbed down to markers.

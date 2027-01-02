@@ -1,8 +1,8 @@
 // @vitest-environment node
 import * as m from '@paraglide/messages.js';
 import { describe, expect, it } from 'vitest';
-import { makeNotification, REDACTED_NOTIFICATION_TARGET } from '@/lib/test-utils/factories';
-import { buildNotificationMessage, isUnopenedNotification, notificationMeta } from './notification-format';
+import { makeAccessChangeNotification, makeFeedNotification, makeNotification, REDACTED_NOTIFICATION_TARGET } from '@/lib/test-utils/factories';
+import { buildNotificationMessage, isUnopenedNotification, notificationMeta, resolveActionLabel } from './notification-format';
 import { resolveNotificationHref } from './notification-href';
 
 describe('buildNotificationMessage', () => {
@@ -34,26 +34,28 @@ describe('buildNotificationMessage — deleted actors', () => {
   });
 });
 
+describe('buildNotificationMessage — feeds', () => {
+  const name = 'Daily reports';
+
+  it('names the feed and the number of new pages, as a lower bound when truncated', () => {
+    expect(buildNotificationMessage(makeFeedNotification())).toBe(m['notifications.message_feed']({ name, count: 3 }));
+    expect(buildNotificationMessage(makeFeedNotification({ itemCount: 50, truncated: true }))).toBe(
+      m['notifications.message_feed_truncated']({ name, count: 50 }),
+    );
+  });
+
+  it('says that delivery paused, and names nothing for a feed the reader cannot see', () => {
+    expect(buildNotificationMessage(makeFeedNotification({ action: 'FEED_PAUSED', itemCount: null, truncated: null }))).toBe(
+      m['notifications.message_feed_paused']({ name }),
+    );
+    expect(buildNotificationMessage(makeFeedNotification({ target: { _id: '', name: '' } }))).toBe(m['notifications.message_feed_redacted']());
+    expect(resolveActionLabel('FEED')).toBe(m['notifications.action_feed']());
+    expect(resolveActionLabel('FEED_PAUSED')).toBe(m['notifications.action_feed_paused']());
+  });
+});
+
 describe('permission-change proposal rows', () => {
-  type AccessChange = NonNullable<Parameters<typeof notificationMeta>[0]['accessChange']>;
-  const row = (change: Partial<AccessChange> = {}) =>
-    makeNotification({
-      targetModel: 'AccessChangePlan',
-      action: 'ACCESS_CHANGE',
-      target: REDACTED_NOTIFICATION_TARGET,
-      actionUsers: [],
-      accessChange: {
-        planId: 'plan-1',
-        kind: 'role.create',
-        state: 'proposed',
-        expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
-        path: null,
-        roleName: '経理',
-        userName: null,
-        userDeleted: false,
-        ...change,
-      },
-    });
+  const row = makeAccessChangeNotification;
 
   it('says a waiting proposal waits, by its title, until when, and is marked unread', () => {
     const waiting = row();

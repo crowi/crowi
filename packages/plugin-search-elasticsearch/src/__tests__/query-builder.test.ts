@@ -1,6 +1,13 @@
 import type { SearchAuthorizationFilter } from '@crowi/plugin-api';
 import { docToEsSource } from '../driver';
-import { accessClaimKey, buildSearchBody, GRANT_PUBLIC, defaultKeywordQueryFields, defaultPhraseQueryFields } from '../query-builder';
+import {
+  accessClaimKey,
+  buildSearchBody,
+  buildTimeSortedSearchBody,
+  GRANT_PUBLIC,
+  defaultKeywordQueryFields,
+  defaultPhraseQueryFields,
+} from '../query-builder';
 import { parseQuery } from '../parse-query';
 
 const baseArgs = {
@@ -283,5 +290,52 @@ describe('buildSearchBody', () => {
     expect(body.highlight).toEqual({ pre_tags: ['<mark>'], post_tags: ['</mark>'], fields: { 'path.ja': {}, 'body.ja': {}, body: {} } });
     expect(body._source).toEqual(['path', 'bookmark_count', 'username', 'grant']);
     expect(body).toMatchObject({ from: 50, size: 50 });
+  });
+});
+
+describe('buildTimeSortedSearchBody', () => {
+  const after = { updatedAt: '2026-05-01T00:00:00.000Z', id: 'aaaaaaaaaaaaaaaaaaaaaaaa' };
+  const filterOf = (body: { query: Record<string, unknown> }) => (body.query as { bool: { filter?: Clause[]; must_not?: Clause[] } }).bool;
+  const eligibility = [{ exists: { field: 'updated_at' } }, { exists: { field: 'page_id' } }, { term: { feed_time_eligible: true } }];
+
+  it('keeps the ranked search clauses and adds eligibility, the upper bound and the keyset position', () => {
+    const parsed = parseQuery('hello -nope "a phrase"');
+    const scope = { parsed, pathPrefix: '/team', viewer, authorization: auth({ allowedPolicyIds: ['p1'] }) };
+    const ranked = filterOf(buildSearchBody({ ...scope, from: 0, size: 10 }));
+    const body = buildTimeSortedSearchBody({ ...scope, size: 10, after, updatedAtMax: '2026-06-01T00:00:00.000Z' });
+    const timed = filterOf(body);
+
+    expect((body.query as { bool: { must: unknown } }).bool.must).toEqual(
+      (buildSearchBody({ ...scope, from: 0, size: 10 }).query as { bool: { must: unknown } }).bool.must,
+    );
+    expect(timed.must_not).toEqual(ranked.must_not);
+    expect(timed.filter).toEqual([...(ranked.filter ?? []), ...eligibility, { range: { updated_at: { lte: '2026-06-01T00:00:00.000Z' } } }]);
+    expect(body).toMatchObject({
+      size: 10,
+      sort: [{ updated_at: 'desc' }, { page_id: 'desc' }],
+      search_after: [Date.parse(after.updatedAt), after.id],
+      track_total_hits: false,
+      _source: ['path'],
+    });
+  });
+
+  it('omits the position and the bound when they are not given', () => {
+    const body = buildTimeSortedSearchBody({ parsed: parseQuery('hello'), viewer, size: 5 });
+    expect(body.search_after).toBeUndefined();
+    expect(filterOf(body).filter).toEqual([LEGACY_CLAUSE, ...eligibility]);
+  });
+
+  it('applies the model authorization sets and claims like the ranked search', () => {
+    const authorization = auth({ allowedPolicyIds: ['p1'], allowedClaims: [{ pageId: 'g1', policyId: 'p2' }] });
+    const body = buildTimeSortedSearchBody({ parsed: parseQuery('q'), viewer, authorization, size: 5 });
+    expect(filterOf(body).filter?.[0]).toEqual(authorizationClause(authorization));
+  });
+
+  it('matches nothing without a positive term, and still rejects an unusable authorization', () => {
+    const body = buildTimeSortedSearchBody({ parsed: parseQuery('-nope'), viewer, size: 5 });
+    expect(filterOf(body).filter).toContainEqual({ bool: { must_not: [{ match_all: {} }] } });
+    expect(() => buildTimeSortedSearchBody({ parsed: parseQuery('q'), viewer, authorization: auth({ modelState: 'unavailable' }), size: 5 })).toThrow(
+      /unavailable/,
+    );
   });
 });

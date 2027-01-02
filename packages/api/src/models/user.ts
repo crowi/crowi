@@ -757,7 +757,8 @@ export default (crowi: Crowi) => {
     if (isReservedAccountEmail(email)) throw new ReservedIdentityError();
     return User.findOneAndUpdate(
       { _id: this._id },
-      { $set: { email }, $inc: { authVersion: 1, passwordResetGeneration: 1, mfaFenceVersion: 1 } },
+      // Nobody has confirmed an address an admin typed.
+      { $set: { email, emailConfirmedAt: null }, $inc: { authVersion: 1, passwordResetGeneration: 1, mfaFenceVersion: 1 } },
       { returnDocument: 'after' },
     ).exec();
   };

@@ -35,6 +35,7 @@ export default class PageEvent extends EventEmitter {
     this.registerBacklinks(savedPage);
     if (isPageLike(savedPage)) this.crowi.trackSideEffect(indexPageInSearch(this.crowi, savedPage));
     this.autoWatch(savedPage, user);
+    this.markReadOnSave(savedPage, user);
   }
 
   // The third arg of the 'update' emit is unused (Page.updatePage passes
@@ -49,7 +50,10 @@ export default class PageEvent extends EventEmitter {
     // notification: getNotificationTargetUsers excludes the actionUser, so
     // the editor never gets notified of their own save.
     this.autoWatch(savedPage, user);
-    if (revisionCreated === true) this.notifyPageUpdate(savedPage, user);
+    if (revisionCreated === true) {
+      this.notifyPageUpdate(savedPage, user);
+      this.markReadOnSave(savedPage, user);
+    }
   }
 
   // Hard delete (Page.completelyDeletePage) ONLY. Soft delete does NOT
@@ -135,6 +139,33 @@ export default class PageEvent extends EventEmitter {
         })
         .catch((err) => {
           warnAfterSave('notifying the watchers', savedPage, err);
+        }),
+    );
+  }
+
+  /**
+   * A web save leaves its author having read the revision they wrote. A save made with an OAuth or personal access
+   * token is an AI or a script writing, not the person reading, so it marks nothing. No baseline is created.
+   * Best-effort, like `autoWatch`.
+   */
+  private markReadOnSave(savedPage: unknown, user: unknown) {
+    if (!hasId(savedPage) || !hasId(user)) return;
+    if ((savedPage as { status?: unknown }).status === STATUS_DELETED) return;
+    const revision = (savedPage as { revision?: { _id?: unknown; editVia?: unknown } }).revision;
+    if (!revision?._id || revision.editVia === 'oauth' || revision.editVia === 'pat') return;
+
+    this.crowi.trackSideEffect(
+      Promise.resolve()
+        .then(() => {
+          if (!this.crowi.isMongoConnected()) return;
+          const state = { lastReadRevisionId: revision._id as Types.ObjectId, readAt: new Date() };
+          return this.crowi
+            .model('PageRead')
+            .writeState(user._id, savedPage._id, state)
+            .then(() => undefined);
+        })
+        .catch((err) => {
+          warnAfterSave('marking the page as read', savedPage, err);
         }),
     );
   }
