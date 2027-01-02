@@ -4,17 +4,16 @@
  * turned into one of them here before anything acts on it.
  */
 import { type AuthProvider, ExternalDirectoryFailureReasonSchema } from '@crowi/api-contract';
-import type { AuthDriver, ExternalDirectoryFailureReason, ExternalMemberDirectory, ExternalMemberLookup, ExternalRoleListResult } from '@crowi/plugin-api';
+import type { ExternalDirectoryFailureReason, ExternalMemberDirectory, ExternalMemberLookup, ExternalRoleListResult } from '@crowi/plugin-api';
 import type Crowi from 'src/crowi';
 import { createLogger } from 'src/util/logger';
 import { EXTERNAL_ID_PATTERN, isRoleSyncingDriver, normalizeExternalRoles } from './external-roles';
+import { type FederatedRouteDriver, hasClientConfig, isFederatedDriver } from './sign-in-policy';
 
 const EXTERNAL_GROUP_ROLES_MAX = 250;
 
 /** Counted in code points. */
 const EXTERNAL_ROLE_NAME_MAX = 100;
-
-type FederatedAuthDriver = Extract<AuthDriver, { kind: 'oauth2' | 'oidc' }>;
 
 /** A directory together with the name it is registered under, which is what its failures are logged against. */
 export interface NamedMemberDirectory {
@@ -25,9 +24,7 @@ export interface NamedMemberDirectory {
 export type ResolvedMemberDirectory =
   | { kind: 'unknown-provider' }
   | { kind: 'unavailable'; reason: 'not-role-syncing' | 'no-directory' | 'not-configured' }
-  | { kind: 'ready'; driver: FederatedAuthDriver; directory: NamedMemberDirectory };
-
-const isFederatedDriver = (driver: AuthDriver | undefined): driver is FederatedAuthDriver => driver?.kind === 'oauth2' || driver?.kind === 'oidc';
+  | { kind: 'ready'; driver: FederatedRouteDriver; directory: NamedMemberDirectory };
 
 function isDirectoryConfigured(directory: ExternalMemberDirectory): boolean {
   try {
@@ -37,16 +34,10 @@ function isDirectoryConfigured(directory: ExternalMemberDirectory): boolean {
   }
 }
 
-function hasClientConfig(driver: FederatedAuthDriver): boolean {
-  try {
-    return driver.getClientConfig() != null;
-  } catch {
-    return false;
-  }
-}
+export type RegisteredAuthProvider = Omit<AuthProvider, 'enabled' | 'linkedUsers' | 'usersWithoutOtherSignIn' | 'usersNeedingSetup'>;
 
 /** Every registered redirect sign-in provider, in name order. Reaches no external service. */
-export function listFederatedAuthProviders(crowi: Crowi): AuthProvider[] {
+export function listFederatedAuthProviders(crowi: Crowi): RegisteredAuthProvider[] {
   const { auth } = crowi.getPlugins();
   return auth
     .list()

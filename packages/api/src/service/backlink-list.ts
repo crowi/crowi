@@ -13,7 +13,7 @@ export type ListBacklinks = (input: BacklinkListInput) => Promise<BacklinkListRe
 export type BacklinkListDependencies = Readonly<{
   authorizer: PageReadAuthorizer;
   listAuthorizer: PageListReadAuthorizer;
-  backlinks: BacklinkRepository;
+  backlinks: Pick<BacklinkRepository, 'listReadableByTarget'>;
 }>;
 
 export const createBacklinkListService =

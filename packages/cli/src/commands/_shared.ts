@@ -1,3 +1,4 @@
+import type { PageListRow } from '@crowi/api-contract';
 import type { Command } from 'commander';
 
 import { type GlobalOptions, getGlobalOptions } from '../cli';
@@ -96,3 +97,42 @@ export function requireProfile(command: Command): { profile: Profile; globals: G
 
 /** What a logically deleted account is called where its blank profile cannot be shown. */
 export const DELETED_USER_LABEL = '(deleted user)';
+
+/** Only the list row fields the CLI renders; everything else is read leniently. */
+export type ListedPage = Partial<Pick<PageListRow, '_id' | 'path' | 'updatedAt' | 'lastUpdateUser' | 'backlinkCount'>>;
+
+export interface PageDisplayRow {
+  path: string;
+  updatedAt: string;
+  lastUpdateUser: string;
+  _id: string;
+  backlinkCount?: number;
+}
+
+export const PAGE_DISPLAY_COLUMNS = ['path', 'updatedAt', 'lastUpdateUser', '_id'];
+
+const nonEmptyString = (value: unknown): string | undefined => (typeof value === 'string' && value !== '' ? value : undefined);
+
+/** One listed page as the flat strings the table / human / template views print. */
+export function toPageDisplayRow(page: ListedPage): PageDisplayRow {
+  const updatedAtRaw: unknown = page.updatedAt;
+  const updatedAtMs = typeof updatedAtRaw === 'string' ? Date.parse(updatedAtRaw) : Number.NaN;
+
+  const updater: unknown = page.lastUpdateUser;
+  let updaterName = '';
+  if (typeof updater === 'string') {
+    updaterName = updater;
+  } else if (updater !== null && typeof updater === 'object') {
+    const record = updater as Record<string, unknown>;
+    updaterName =
+      record.deleted === true ? DELETED_USER_LABEL : (nonEmptyString(record.username) ?? nonEmptyString(record.name) ?? nonEmptyString(record._id) ?? '');
+  }
+
+  return {
+    path: typeof page.path === 'string' ? page.path : '',
+    updatedAt: Number.isNaN(updatedAtMs) ? '' : new Date(updatedAtMs).toISOString(),
+    lastUpdateUser: updaterName,
+    _id: typeof page._id === 'string' ? page._id : '',
+    ...(typeof page.backlinkCount === 'number' ? { backlinkCount: page.backlinkCount } : {}),
+  };
+}

@@ -35,7 +35,7 @@ description: crowi コマンドのサブコマンド・フラグ・終了コー�
 | `get <path-or-id>` (別名 `cat`) | ページ本文を保存されたとおりに標準出力へ書き出す (本文が改行で終わらないときだけ改行を 1 つ足す) | `--revision <id>` | `pages:read` |
 | `toc <path-or-id>` | markdown ページの見出しを 1 行ずつ出す。anchorId、タブ、深さを表す `#`、見出しの文字列の順。見出しが無いページでは何も出さず、artifact ページは断る (終了コード `6`) | `--revision <id>` | `pages:read` |
 | `section <path-or-id> <anchor>` | markdown ページの 1 つの節を標準出力へ書き出す。`toc` が出した anchorId の見出しから、同じか浅いレベルの次の見出しの直前までを返す。anchor が無ければ終了コード `4`、artifact ページなら `6` | `--revision <id>` | `pages:read` |
-| `ls [path]` | パス配下の子ページを一覧する | `--format <mode>` / `--template <tpl>` | `pages:read` |
+| `ls [path]` | パス配下の子ページを一覧する | `--recursive` / `--format <mode>` / `--template <tpl>` | `pages:read` |
 | `diff <path-or-id>` | ページの最新の本文とローカルのファイルを比べる。末尾の改行の数は無視し、違えば unified diff を出して `1` で終わる | `-f, --file <path>` | `pages:read` |
 | `recent` | 最近更新されたページを新しい順に一覧する | `--prefix <path>` / `--limit <n>` / `--offset <n>` / `--format <mode>` / `--template <tpl>` | `pages:read` |
 | `guidelines` | この wiki のページ整理方針 (ページの置き場所と名前の方針) を Markdown のまま表示する。`--json` で `{ guidelines, source }` を出す | `--json` | `pages:read` |
@@ -43,6 +43,7 @@ description: crowi コマンドのサブコマンド・フラグ・終了コー�
 | `edit <path>` | エディタで対話編集する (artifact ページでも使え、`.html` の一時ファイルを開く) | `--editor <bin>` / `--force` | `pages:write` |
 | `update <path>` | 本文を非対話で置き換える | `-m, --message <text>` / `-f, --file <path>` / `--stdin` / `--force` / `--type <kind>` | `pages:write` |
 | `mv <old> <new>` | ページを移動 / リネームする | `--no-redirect` / `--recursive` / `--preview` / `--preview-token <token>` / `--strategy <strategy>` / `--confirm-scope-change <digest>` / `--confirm-destructive <digest>` / `--confirmation-reason <reason>` / `--idempotency-key <key>` | `pages:write` |
+| `batch-move [file]` | 対応表で多くのページをまとめて移動する ([下記](#batch-move)) | `--reverse <operationId>` / `--resume <file>` / `--preview` / `--print-table` / `--yes` | `pages:write` |
 | `rm <path>` | ページを削除する | `--completely` / `--force` / `--preview` / `--preview-token <token>` / `--confirm-scope-change <digest>` / `--confirm-destructive <digest>` / `--confirmation-reason <reason>` / `--idempotency-key <key>` | `pages:write` |
 | `watch status <path-or-id>` | ウォッチしているかを表示する | — | `pages:read` |
 | `watch subscribe <path-or-id>` | ウォッチを開始する | — | `pages:write` |
@@ -108,9 +109,19 @@ crowi mv /team/a /team/b --preview-token <token> --confirm-scope-change <digest>
 
 `whoami` の `--json` は従来のキー (`profile` / `endpoint` / `scope` / `user`) を保ち、`credential` (サーバが認証した `kind` と `scopes`) を加えます。`scope` は保存済みのプロファイルの値で、サーバの値とは限りません。古いサーバは `credential` を返さないので、人間向けの表示では `unknown (older server)` と出ます。人間向けの表示だけ、末尾に `crowi access me` への案内が付きます。
 
+## ls
+
+`crowi ls [path]` はパスの直下を一覧します。`--recursive` を付けると、配下の全ページを平らな一覧でパス順 (`sort=path`) に出し、`total` 件に達するまで 100 件ずつ読みます。パスの末尾には `/` が補われ、大文字小文字は区別し、末尾 `/` を付けたそのパスのページ自体も含まれます。行に本文は入りません。table の列は `path`・`updatedAt`・`lastUpdateUser`・`backlinkCount` で、既定の出力は 1 行 1 パスです。`--json` は `{ pages, total, appliedPathPrefix }` を出します。一覧はライブなので、読んでいる間に保存や移動されたページは飛ぶことがあります。空のパスは終了コード `6` で拒否し、サーバが prefix の適用を確認できない場合は終了コード `7` になります。
+
+```bash
+crowi ls /team/
+crowi ls --recursive /team
+crowi ls --recursive /team/ --json
+```
+
 ## recent
 
-`crowi recent [--prefix <path>] [--limit N] [--offset N]` は、閲覧できるページを最終更新の新しい順にフラットに表示します。検索語も検索プラグインも不要です。1 行は更新イベントではなくページの現在の状態で、同じページを何度更新しても 1 行です。列は `path`、`updatedAt` (UTC)、`lastUpdateUser` (作成者ではなく最後の更新者)、`_id` の順です。
+`crowi recent [--prefix <path>] [--limit N] [--offset N]` は、閲覧できるページを最終更新の新しい順にフラットに表示します。検索語も検索プラグインも不要です。1 行は更新イベントではなくページの現在の状態で、同じページを何度更新しても 1 行です。列は `path`、`updatedAt` (UTC)、`lastUpdateUser` (作成者ではなく最後の更新者)、`_id` の順です。`--prefix` を付けた `--format json` の行には `backlinkCount` (読めるページからの backlink の数) も含まれます。
 
 ```bash
 crowi recent
@@ -126,6 +137,39 @@ crowi recent --template '{{path}}\t{{updatedAt}}\t{{lastUpdateUser.username}}\t{
 - 一覧の行にはページの本文が含まれません。`--json` の `revision` に `body` は無く、`--template` の `{{revision.body}}` は空になります。本文は `crowi get <path>` で取得します。
 - `--json` はサーバの応答全体をそのまま出力します。`--template` なしの `--format template` は元のページから同じ 4 項目を引くので、`lastUpdateUser` は JSON オブジェクトになります。名前は `{{lastUpdateUser.username}}` で取り出します。
 - `--prefix` は `path_prefix` に対応したサーバが必要です。応答で prefix の適用を確認できないと、標準出力には何も書かず、`server did not confirm literal prefix filtering; upgrade Crowi and retry` を出して終了コード `7` で終わります。`--prefix` なし (または `--prefix /`) なら古いサーバでも使えます。
+
+## batch-move
+
+対応表のファイル (`-` は標準入力)、`--reverse <operationId>`、`--resume <file>` のうち、ちょうど 1 つを指定します。例を含む説明は [まとめて移動する](../guide/cli#まとめて移動する-batch-move) にあります。
+
+### 対応表のファイル
+
+名前が `.csv` で終わるファイルは CSV、それ以外は JSON として読みます。標準入力は、最初の文字が `[` か `{` なら JSON、それ以外は CSV です。
+
+- **CSV**: 1 行目は列名です。`source` と `to_path` は必須、`include_descendants` と `create_redirect` は省略でき、`true`・`false`・空 (false) を指定します。`source` が 24 桁の 16 進ならページ ID、それ以外はパスです。引用符で囲んだ値には、カンマや改行を含められます。
+- **JSON**: 配列か `{ "moves": [...] }` です。各行は `page_id` か `from_path` のどちらか 1 つと `to_path` を持ち、`include_descendants` と `create_redirect` は省略できます。
+
+対応表は 1〜100 行です。不正な行や表は、何も送らずに拒否します。
+
+### フラグ
+
+| フラグ | 意味 |
+| --- | --- |
+| `--preview` | バッチが何をするかを表示して終わる。`--resume` とは併用できない |
+| `--yes` | 確認しない。標準入力が端末でないときと `--json` のときは必須 |
+| `--reverse <operationId>` | 自分が実行して完了したバッチを、逆向きの対応表で戻す |
+| `--print-table` | `--reverse` と併用する。今回の表 (最大 100 行) を JSON で標準出力に出して終わる。説明は標準エラーに出る |
+| `--resume <file>` | 再開用のファイルから、同じ本文とキーで、確認なしに続きを実行する |
+
+`--json` のとき、標準出力に出るのは最後の答え (プレビュー、結果、止まった場合は `{ "outcome": "pending", ... }`) だけです。
+
+### 再開用のファイル
+
+送る前に、作業ディレクトリに `crowi-batch-move-<key>.json` を、本人だけが読める権限で作ります。ページのパスを含み、認証情報は含みません。バッチが完了した、失敗した、受理前に拒否された場合は削除します。それ以外は残し、同じサーバに対して `--resume` で続きを実行できます。入っているのは実行中だった回の表だけなので、`--reverse` の途中で再開した後は、残りのためにもう一度 `--reverse` を実行してください。サーバが再開できないと答えた場合は、管理者に修復を依頼してください。
+
+### batch-move の終了コード
+
+`0` 完了 (または衝突の無いプレビュー)。`1` 終わっていない、失敗、確認で断った。`4` 知らない operation ID、または戻すものが無い。`5` プレビューに衝突がある、逆向きの表を取った後にページが変わった、`--reverse --yes` の途中で行が増えた。`6` 対応表・フラグ・再開用ファイルが不正、または `--yes` が無い。
 
 ## 出力フォーマット
 
@@ -163,7 +207,7 @@ requiredLevel: edit
 | `4` | 対象が存在しない |
 | `5` | 編集競合 (`--force` で上書きできる) |
 | `6` | 引数不正 (artifact の書き込み拒否も含む — `400` / `413` / `422` はいずれもここに落ちる) |
-| `7` | サーバ利用不可 / 機能が無効 (`access apply` の実行が失敗し、適用されたかを証明できない場合も含む。`recent --prefix` で、サーバが prefix の適用を確認できなかった場合も含む) |
+| `7` | サーバ利用不可 / 機能が無効 (`access apply` の実行が失敗し、適用されたかを証明できない場合も含む。`recent --prefix` と `ls --recursive` で、サーバが prefix の適用を確認できなかった場合も含む) |
 
 `access apply` は、実行が完了した (applied) ときだけ `0` で、未完了 (pending)・承認待ち (approval-required) は `1` です。実行が失敗した (failed) ときは理由の code で決まり、評価が古い場合は `5`、権限を失った場合は `3`、変更案の内容を直せば通る拒否 (承認者が MANAGE を失う場合や、実行時に拒否された場合を含む) は `6`、適用されたかを証明できない場合 (recovery-closed) は `7` です。`access status` は、変更案が失敗や期限切れでも読めれば `0` です。
 

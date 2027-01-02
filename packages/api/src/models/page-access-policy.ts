@@ -108,6 +108,30 @@ export async function readCurrentPolicy(crowi: Crowi, policyId: Types.ObjectId, 
   );
 }
 
+/** Several current heads by id, one primary read. A missing id has no entry; the root head (no anchor) is returned like any other. */
+export async function readCurrentPolicies(
+  crowi: Crowi,
+  policyIds: readonly Types.ObjectId[],
+  budget?: AuthorizationReadBudget,
+): Promise<readonly PolicySnapshotHead[]> {
+  if (policyIds.length === 0) return Object.freeze([]);
+  return guarded(
+    MODULE,
+    async () => {
+      const rows = await applyReadBudget(
+        compilePageAccessPolicy(crowi)
+          .find({ _id: { $in: [...policyIds] } })
+          .read('primary'),
+        budget,
+      )
+        .lean<PolicyRow[]>()
+        .exec();
+      return Object.freeze(rows.map(toHead));
+    },
+    budget,
+  );
+}
+
 export async function readPolicyByScope(crowi: Crowi, scope: PolicyScopeInput, budget?: AuthorizationReadBudget): Promise<PolicySnapshotHead | null> {
   const { scopeKey } = deriveScope(scope);
   return guarded(

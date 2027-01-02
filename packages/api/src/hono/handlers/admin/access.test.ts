@@ -98,7 +98,12 @@ describe('Routes /api/admin/access (Hono)', () => {
     const PersonalAccessToken = crowi.model('PersonalAccessToken');
     const { token: pat, tokenHash } = PersonalAccessToken.generateToken();
     await PersonalAccessToken.create({ tokenHash, userId: admin._id, name: 'access-admin-pat', scopes: ['read', 'write'] });
-    const oauth = createJwtUtil(crowi).signOauthAccessToken({ user: admin as never, scopes: ['read', 'write'], clientId: 'crowi-cli' });
+    const oauth = createJwtUtil(crowi).signOauthAccessToken({
+      apiCredentialVersion: 1,
+      user: admin as never,
+      scopes: ['read', 'write'],
+      clientId: 'crowi-cli',
+    });
     const verbs = request(app) as unknown as Record<string, (path: string) => request.Test>;
     for (const [method, path] of [
       ['get', '/api/admin/access/root-policy'],
@@ -1009,7 +1014,12 @@ describe('Routes /api/admin/access/recovery/operations (RFC-0026 §9 recovery re
       const PersonalAccessToken = crowi.model('PersonalAccessToken');
       const { token: pat, tokenHash } = PersonalAccessToken.generateToken();
       await PersonalAccessToken.create({ tokenHash, userId: admin._id, name: 'repair-pat', scopes: ['read', 'write'] });
-      const oauth = createJwtUtil(crowi).signOauthAccessToken({ user: admin as never, scopes: ['read', 'write'], clientId: 'crowi-cli' });
+      const oauth = createJwtUtil(crowi).signOauthAccessToken({
+        apiCredentialVersion: 1,
+        user: admin as never,
+        scopes: ['read', 'write'],
+        clientId: 'crowi-cli',
+      });
       for (const [method, path] of [
         ['get', route(id)],
         ['post', `${route(id)}/resume`],

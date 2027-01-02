@@ -227,7 +227,7 @@ async function codeOfPending(crowi: Crowi, operationId: Types.ObjectId): Promise
 /** Take over this page's own unfinished install, so a failed or interrupted one is finished rather than repeated. */
 async function resumePendingInstall(crowi: Crowi, path: string): Promise<EnsureUserHomeResult | null> {
   for (const candidate of await listPendingPathPrefixOperations(crowi, { limit: PENDING_SCAN })) {
-    if (candidate.prefix !== path) continue;
+    if (!candidate.prefixes.includes(path)) continue;
     const operation = await readAuthorizationOperationPrimary(crowi, candidate.id);
     if (!operation || operation.command !== USER_HOME_COMMAND || operation.state !== 'pending') continue;
     if (isHeldForPerson(operation)) return codeOfPending(crowi, operation._id);

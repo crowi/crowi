@@ -90,6 +90,15 @@ afterEach(() => {
 });
 
 describe('recent', () => {
+  it('recent --prefix --format json passes backlinkCount through', async () => {
+    handler = (url) =>
+      url.pathname.endsWith('/app/info')
+        ? jsonResponse(200, { version: '1.0.0' })
+        : jsonResponse(200, listBody([page({ backlinkCount: 2 })], { appliedPathPrefix: '/a' }));
+    await run('recent', '--prefix', '/a', '--format', 'json');
+    expect(JSON.parse(out()).pages[0].backlinkCount).toBe(2);
+  });
+
   it('recent defaults and explicit paging call only pages/list', async () => {
     await run('recent');
     expect(listCalls()).toHaveLength(1);

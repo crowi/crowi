@@ -161,6 +161,10 @@ export interface FederatedLinkState {
   expiresAt: number;
   codeVerifier?: string;
   oidcNonce?: string;
+  /** Where to go once a sign-in method setup is done; a validated local path, `/` for no destination. */
+  continuePath: string;
+  /** Started by a session limited to setting up a sign-in method, so the callback lands on that screen. */
+  signInSetup?: true;
 }
 
 /**
@@ -521,6 +525,8 @@ function isFederatedLinkStateShape(value: unknown): value is FederatedLinkState 
     typeof v.userId === 'string' &&
     typeof v.authVersion === 'number' &&
     typeof v.expiresAt === 'number' &&
+    typeof v.continuePath === 'string' &&
+    (v.signInSetup === undefined || v.signInSetup === true) &&
     (v.codeVerifier === undefined || typeof v.codeVerifier === 'string') &&
     (v.oidcNonce === undefined || typeof v.oidcNonce === 'string')
   );
@@ -676,32 +682,38 @@ export function buildLoginErrorUrl(webUrl: string, errorCode: string, continuePa
 }
 
 /**
- * Where a
- * successful link callback lands: `/me?provider=<provider>&link_completion=<code>`.
- * Never `/login`: the visitor was already signed in the whole time, so
- * bouncing them through the login screen would read as "you got signed
- * out" for what is really a settings change. Carries ONLY `provider` +
- * the completion `code` — never `accountLabel`, never a result string (the
- * confirmation GET/POST decide and report the actual outcome).
+ * Where a link callback lands. An ordinary link returns to the account settings (`/me`), never `/login`: the
+ * visitor was signed in the whole time, so the login screen would read as "you got signed out". A sign-in method
+ * setup returns to its own screen with the destination the visitor had.
  */
-export function buildLinkCompletionUrl(webUrl: string, provider: string, code: string): string {
-  const url = new URL('/me', webUrl);
+function linkReturnUrl(webUrl: string, provider: string, setup: Pick<FederatedLinkState, 'signInSetup' | 'continuePath'> | undefined): URL {
+  const url = new URL(setup?.signInSetup ? '/_sign-in-setup' : '/me', webUrl);
   url.searchParams.set('provider', provider);
+  if (setup?.signInSetup && setup.continuePath !== '/') url.searchParams.set('continue', setup.continuePath);
+  return url;
+}
+
+/**
+ * Where a successful link callback lands, with only `provider` and the completion `code` — never `accountLabel`,
+ * never a result string (the confirmation GET/POST decide and report the actual outcome).
+ */
+export function buildLinkCompletionUrl(
+  webUrl: string,
+  provider: string,
+  code: string,
+  setup?: Pick<FederatedLinkState, 'signInSetup' | 'continuePath'>,
+): string {
+  const url = linkReturnUrl(webUrl, provider, setup);
   url.searchParams.set('link_completion', code);
   return url.toString();
 }
 
 /**
- * Where a FAILED
- * link callback lands: `/me?provider=<provider>&link=link_failed`. Carries
- * ONLY `provider` + the single generic failure marker — never a completion
- * code, never `accountLabel`, never the underlying reason (protocol
- * failure, duplicate-issue race, oversized cookie, ...) — the callback
- * link branch never reveals WHY to the browser.
+ * Where a FAILED link callback lands, with only `provider` and the single generic failure marker — the callback
+ * never reveals WHY to the browser.
  */
-export function buildLinkFailureUrl(webUrl: string, provider: string): string {
-  const url = new URL('/me', webUrl);
-  url.searchParams.set('provider', provider);
+export function buildLinkFailureUrl(webUrl: string, provider: string, setup?: Pick<FederatedLinkState, 'signInSetup' | 'continuePath'>): string {
+  const url = linkReturnUrl(webUrl, provider, setup);
   url.searchParams.set('link', 'link_failed');
   return url.toString();
 }

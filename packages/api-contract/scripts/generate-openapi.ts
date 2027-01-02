@@ -38,15 +38,16 @@ import {
   adminAccessRoutes,
   adminAppRoutes,
   adminArtifactRoutes,
-  adminAuthRoutes,
   adminAuthProvidersRoutes,
   adminAuthTestSignInRoutes,
   adminCryptoRoutes,
   adminMailRoutes,
   adminPageDeletionRoutes,
+  adminPasswordSignInRoutes,
   adminPluginsRoutes,
   adminRolesRoutes,
   adminSearchRoutes,
+  adminSearchMissRoutes,
   adminSecurityRoutes,
   adminStorageRoutes,
   adminWikiGuidelinesRoutes,
@@ -71,6 +72,8 @@ import {
   installerRoutes,
   inviteAcceptRoutes,
   meRoutes,
+  meTwoFactorRoutes,
+  passkeyRoutes,
   accessTokenRoutes,
   oauthSessionRoutes,
   mcpConnectionRoutes,
@@ -80,12 +83,14 @@ import {
   pageCollabRoutes,
   pagePreviewRoutes,
   pageRoutes,
+  batchMoveRoutes,
   presenceRoutes,
   revisionRoutes,
   // RFC-0021 Phase 3 — the merged timeline; a page-scoped read like revisions.
   pageHistoryRoutes,
   searchRoutes,
   tokenAuthRoutes,
+  twoFactorRoutes,
   userRoutes,
   AccessChangeApprovalRequestSchema,
   AccessChangeErrorSchema,
@@ -160,6 +165,19 @@ import {
   ListOAuthSessionsResponseSchema,
   McpConnectionResponseSchema,
   OAuthSessionSchema,
+  TwoFactorAcknowledgeResponseSchema,
+  TwoFactorBackupCodesResponseSchema,
+  TwoFactorDisableResponseSchema,
+  TwoFactorSelfServiceErrorSchema,
+  TwoFactorSetupResponseSchema,
+  TwoFactorStatusResponseSchema,
+  PasskeyCapabilitySchema,
+  PasskeyMutationResponseSchema,
+  PasskeyOptionsResponseSchema,
+  PasskeyRegistrationAuthorizeResponseSchema,
+  PasskeyRegistrationStartResponseSchema,
+  PasskeyStatusSchema,
+  PasskeySummarySchema,
   ListAttachmentsResponseSchema,
   ListDraftsResponseSchema,
   ListPagesRequestSchema,
@@ -279,6 +297,23 @@ const schemas = [
   ['OAuthSession', OAuthSessionSchema],
   ['ListOAuthSessionsResponse', ListOAuthSessionsResponseSchema],
   ['McpConnectionResponse', McpConnectionResponseSchema],
+
+  // two-factor self-service
+  ['TwoFactorStatusResponse', TwoFactorStatusResponseSchema],
+  ['TwoFactorSetupResponse', TwoFactorSetupResponseSchema],
+  ['TwoFactorBackupCodesResponse', TwoFactorBackupCodesResponseSchema],
+  ['TwoFactorAcknowledgeResponse', TwoFactorAcknowledgeResponseSchema],
+  ['TwoFactorDisableResponse', TwoFactorDisableResponseSchema],
+  ['TwoFactorSelfServiceError', TwoFactorSelfServiceErrorSchema],
+
+  // passkeys
+  ['PasskeyCapability', PasskeyCapabilitySchema],
+  ['PasskeyStatus', PasskeyStatusSchema],
+  ['PasskeySummary', PasskeySummarySchema],
+  ['PasskeyOptionsResponse', PasskeyOptionsResponseSchema],
+  ['PasskeyRegistrationStartResponse', PasskeyRegistrationStartResponseSchema],
+  ['PasskeyRegistrationAuthorizeResponse', PasskeyRegistrationAuthorizeResponseSchema],
+  ['PasskeyMutationResponse', PasskeyMutationResponseSchema],
 
   // user / shared
   ['UserPublic', UserPublicSchema],
@@ -423,6 +458,7 @@ const routeGroups = [
   appRoutes,
   installerRoutes,
   tokenAuthRoutes,
+  twoFactorRoutes,
   // RFC-0014 phase 1 — federated (OAuth2/OIDC) sign-in flow skeleton.
   // Registered right after tokenAuth to mirror the buildHonoApp chain.
   federatedAuthRoutes,
@@ -442,6 +478,10 @@ const routeGroups = [
   // Registered right after access-token and before oauth to mirror the
   // buildHonoApp chain.
   oauthSessionRoutes,
+  // Self-service two-factor settings, also under `/me/*`.
+  meTwoFactorRoutes,
+  // Passkey sign-in and the `/me/passkeys*` settings (RFC-0031).
+  passkeyRoutes,
   // What the personal settings MCP section shows, also under `/me/*`.
   mcpConnectionRoutes,
   // RFC-0010 Phase 3 — OAuth authorization-server endpoints (authorize /
@@ -462,6 +502,7 @@ const routeGroups = [
   // -> pageCollab -> presence -> notification — see
   // `packages/api/src/hono/index.ts:buildHonoApp`).
   pageRoutes,
+  batchMoveRoutes,
   // A Page's access policy, registered between page and page-preview to mirror the buildHonoApp chain.
   pageAccessRoutes,
   // Read-only Role routes for an admin's agent, registered right after the page access routes.
@@ -499,15 +540,16 @@ const routeGroups = [
   // / storage / search / users / plugins). Spec ordering
   // mirrors the buildHonoApp chain.
   adminAppRoutes,
-  adminAuthRoutes,
   adminAuthProvidersRoutes,
   adminAuthTestSignInRoutes,
+  adminPasswordSignInRoutes,
   adminSecurityRoutes,
   adminWikiGuidelinesRoutes,
   adminAiIntegrationsRoutes,
   adminMailRoutes,
   adminStorageRoutes,
   adminSearchRoutes,
+  adminSearchMissRoutes,
   adminUsersRoutes,
   adminPluginsRoutes,
   // The `/admin/artifact` GET/PUT routes are registered right after the

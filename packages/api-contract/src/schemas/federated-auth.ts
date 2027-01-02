@@ -75,7 +75,8 @@ export const FederatedHandoffResponseSchema = TokenAuthResponseSchema;
  * a third party's account identifier into a page that has no use for it.
  */
 export const LinkedAuthProviderListResponseSchema = z.object({
-  identities: z.array(z.object({ provider: z.string() })),
+  /** `label` is the provider's button label; omitted when no plugin registers it any more. */
+  identities: z.array(z.object({ provider: z.string(), label: z.string().optional() })),
 });
 
 /**
@@ -108,6 +109,8 @@ export const PendingLinkCompletionResponseSchema = z.object({
 /** Both the final `POST`'s fresh-winner success AND an already-consumed replay's `linked` outcome share this one 200 body (spec design decision 18). */
 export const CompleteProviderLinkResponseSchema = z.object({
   result: z.literal('linked'),
+  /** Only for a session limited to setting up a sign-in method: the ordinary session that replaces it. */
+  tokens: TokenAuthResponseSchema.optional(),
 });
 
 /** `GET link-completions/{code}` 409 — the caller's OWN prior consume. Non-destructive: repeatable, never re-derives a different result. */
@@ -140,15 +143,14 @@ export const CompleteProviderLinkConflictErrorSchema = ApiErrorSchema.extend({
 });
 
 /**
- * Unlink refusals. Both are 409 and neither reveals how many identities
- * remain or who else might own one — the caller learns only what they can
- * act on. `FEDERATED_UNLINK_DISABLED` is fixed instance policy (password
- * auth is off, so unlinking could strand the account); `PASSWORD_REQUIRED`
- * is actionable by the user (set a password first).
+ * Unlink refusal (409). It reveals neither how many identities remain nor who
+ * else might own one. `PASSWORD_REQUIRED` is actionable by the user (set a
+ * password first). `LAST_SIGN_IN_METHOD_REQUIRED`: password sign-in is limited
+ * to administrators, so removing it would leave this user no way in.
  */
 export const UnlinkAuthProviderErrorSchema = z.object({
   error: z.object({
-    code: z.enum(['FEDERATED_UNLINK_DISABLED', 'PASSWORD_REQUIRED']),
+    code: z.enum(['PASSWORD_REQUIRED', 'LAST_SIGN_IN_METHOD_REQUIRED']),
     message: z.string(),
   }),
 });

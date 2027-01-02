@@ -45,6 +45,8 @@ export interface MailTokenClaims {
   authVersion?: number;
   /** email-change only: the account's `emailChangeGeneration` at issue time, so a newer request supersedes this link. */
   emailChangeGeneration?: number;
+  /** activate only: the account's `activationGeneration` at issue time (single-use binding). */
+  activationGeneration?: number;
 }
 
 export interface SignMailTokenResult {

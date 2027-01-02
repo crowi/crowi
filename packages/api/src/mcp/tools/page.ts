@@ -174,7 +174,7 @@ const routeCreateVariant: NonNullable<ToolDescriptor['routeFrom']> = (args) => {
 };
 
 /** E-5: the key (and no other dry-run field) leaves the body as the `Idempotency-Key` header. */
-const requestFromIdempotencyKey: NonNullable<ToolDescriptor['requestFrom']> = (args) => {
+export const requestFromIdempotencyKey: NonNullable<ToolDescriptor['requestFrom']> = (args) => {
   const headers: Record<string, string> = {};
   if (typeof args.idempotencyKey === 'string') headers['Idempotency-Key'] = args.idempotencyKey;
   return { headers, omitFromBody: ['idempotencyKey', 'preview'] };
@@ -373,7 +373,9 @@ const mapPageListResult = listMapper({
   empty: 'No pages found.',
   formatLine: (p) => `- ${String(p.path)}`,
   extra: (env) => ({
+    total: env.total,
     pager: env.pager,
+    ...(env.appliedPathPrefix !== undefined ? { appliedPathPrefix: env.appliedPathPrefix } : {}),
     ...(env.portalPage !== undefined ? { portalPage: pageIdentityWithAccess(env.portalPage) } : {}),
     ...(env.contentPage !== undefined ? { contentPage: pageIdentityWithAccess(env.contentPage) } : {}),
   }),
@@ -458,10 +460,10 @@ export const pageTools: ToolDescriptor[] = [
   {
     name: 'crowi_list_pages',
     description:
-      'List wiki pages under a `path` or created by a `user`, paginated. Returns page paths and metadata, not bodies. Each `pages[].access` is what this token may do on that page (null: unknown); `portalPage` / `contentPage` carry only `_id`, `path` and `access`.',
+      'List wiki pages under a `path` or created by a `user`, paginated. Returns page paths and metadata, not bodies. A `path` ending in `/` already lists the whole subtree, but lists its portal page separately (`portalPage` / `contentPage`, carrying only `_id`, `path` and `access`). For a flat list of every page whose path literally starts with a prefix (case-sensitive; `/team` also matches `/teamwork`, `/team/` only what is under it, the portal page included), pass `path_prefix` instead: it cannot be combined with `path` / `user` / `revision_id`, takes `limit` 1-100 and `offset`, and each row carries `backlinkCount`. The list is complete once `offset + pages.length >= total`. When paging, use `sort=path`: with the default `updatedAt`, pages updated at the same time have no defined order, so offset paging can repeat or skip them. Each `pages[].access` is what this token may do on that page (null: unknown).',
     method: 'GET',
     path: '/pages/list',
-    schema: ListPagesRequestSchema.omit({ path_prefix: true }).shape,
+    schema: ListPagesRequestSchema.shape,
     kind: 'query',
     scope: 'pages:read',
     resultMapper: mapPageListResult,

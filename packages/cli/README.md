@@ -107,7 +107,7 @@ profile: <alias>`, see [Errors & exit codes](#errors--exit-codes)).
 ## Commands
 
 Auth / lifecycle: `login`, `logout`, `whoami`, `profiles`. Read: `search`,
-`get` (alias `cat`), `toc`, `section`, `diff`, `ls`, `recent`, `guidelines`. Write: `create`, `edit`, `update`, `mv`, `rm`.
+`get` (alias `cat`), `toc`, `section`, `diff`, `ls`, `recent`, `guidelines`. Write: `create`, `edit`, `update`, `mv`, `rm`, `batch-move`.
 Phase 2 (need extra scopes): `comment`, `attach`, `bookmark`, `watch`, `open`.
 
 ### The wiki's page-organization guidelines (`guidelines`)

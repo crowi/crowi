@@ -1,10 +1,11 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { useMailSettings, idle, usersTable, resetMutate, statusMutate, dialogs } = vi.hoisted(() => ({
   resetMutate: vi.fn(),
   statusMutate: vi.fn(),
   dialogs: {
+    confirm: undefined as undefined | { user: unknown; onConfirm: () => void; onOpenChange: (open: boolean) => void },
     action: undefined as undefined | { onConfirm: () => void },
     email: null as unknown,
   },
@@ -32,6 +33,10 @@ vi.mock('@/components/admin/user-action-dialogs', () => ({
   },
   EditUserDialog: () => null,
   InviteUsersDialog: () => null,
+  ResetPasswordConfirmDialog: (props: { user: unknown; onConfirm: () => void; onOpenChange: (open: boolean) => void }) => {
+    dialogs.confirm = props;
+    return null;
+  },
   ResetPasswordResultDialog: () => null,
   UnlinkIdentityDialog: () => null,
   UpdateEmailDialog: (props: { user: unknown }) => {
@@ -65,6 +70,36 @@ describe('AdminUsersPage mail readiness', () => {
   });
 });
 
+describe('AdminUsersPage password reset (AC-17)', () => {
+  const user = { _id: 'u2' };
+  const choose = () => {
+    useMailSettings.mockReturnValue({ data: { ready: true } });
+    render(<AdminUsersPage />);
+    act(() => {
+      (usersTable.mock.lastCall![0] as unknown as { onAction: (a: unknown) => void }).onAction({ kind: 'reset-password', user });
+    });
+  };
+
+  beforeEach(() => resetMutate.mockReset());
+
+  it('sends nothing until confirmed, and nothing at all on cancel', () => {
+    choose();
+    expect(dialogs.confirm?.user).toBe(user);
+    act(() => dialogs.confirm!.onOpenChange(false));
+
+    expect(resetMutate).not.toHaveBeenCalled();
+    expect(dialogs.confirm?.user).toBeNull();
+  });
+
+  it('resets the same user once confirmed, and closes the confirmation', () => {
+    choose();
+    act(() => dialogs.confirm!.onConfirm());
+
+    expect(resetMutate).toHaveBeenCalledWith({ id: 'u2' });
+    expect(dialogs.confirm?.user).toBeNull();
+  });
+});
+
 describe('AdminUsersPage imported person', () => {
   const imported = { _id: 'u3', imported: true };
   const choose = (kind: string, user: object) => {
@@ -88,6 +123,7 @@ describe('AdminUsersPage imported person', () => {
     expect(statusMutate).toHaveBeenCalledWith({ id: 'u3', nextStatus: 'active' }, expect.anything());
 
     choose('reset-password', imported);
+    act(() => dialogs.confirm!.onConfirm());
     expect(resetMutate).toHaveBeenCalledWith({ id: 'u3' });
   });
 });

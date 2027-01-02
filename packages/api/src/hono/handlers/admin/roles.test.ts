@@ -187,7 +187,12 @@ describe('Routes /api/admin/roles (Hono)', () => {
     const PersonalAccessToken = crowi.model('PersonalAccessToken');
     const { token: pat, tokenHash } = PersonalAccessToken.generateToken();
     await PersonalAccessToken.create({ tokenHash, userId: admin._id, name: 'roles-admin-pat', scopes: ['read', 'write'] });
-    const oauth = createJwtUtil(crowi).signOauthAccessToken({ user: admin as never, scopes: ['read', 'write'], clientId: 'crowi-cli' });
+    const oauth = createJwtUtil(crowi).signOauthAccessToken({
+      apiCredentialVersion: 1,
+      user: admin as never,
+      scopes: ['read', 'write'],
+      clientId: 'crowi-cli',
+    });
     const id = hexOf(newId());
     const paths: [string, string][] = [
       ['get', '/api/admin/roles'],

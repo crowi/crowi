@@ -1,6 +1,7 @@
 import request from 'supertest';
 
 import { app, crowi } from 'src/test/setup';
+import { enrollTotpForTest } from 'src/test/mfa-fixtures';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
 import type { UserDocument } from 'src/models/user';
 import { createJwtUtil } from 'src/util/jwt';
@@ -70,6 +71,17 @@ describe('Routes /api/me/access-tokens (Hono)', () => {
   const web = (req: request.Test) => req.set('Authorization', `Bearer ${accessToken}`);
 
   describe('POST /me/access-tokens', () => {
+    it("saves the caller's API credential version on the row", async () => {
+      await User().updateOne({ _id: user._id }, { $set: { apiCredentialVersion: 3 } });
+      try {
+        const res = await web(request(app).post('/api/me/access-tokens')).send({ name: 'versioned', scopes: ['pages:read'] });
+        expect(res.status).toBe(201);
+        expect((await PAT().findById(res.body.id))?.apiCredentialVersion).toBe(3);
+      } finally {
+        await User().updateOne({ _id: user._id }, { $set: { apiCredentialVersion: 1 } });
+      }
+    });
+
     it('issues a PAT and returns the plaintext exactly once', async () => {
       const res = await web(request(app).post('/api/me/access-tokens')).send({ name: 'cli', scopes: ['pages:read'] });
       expect(res.status).toBe(201);
@@ -208,6 +220,46 @@ describe('Routes /api/me/access-tokens (Hono)', () => {
       const res = await request(app).get('/api/me/access-tokens');
       expect(res.status).toBe(401);
       expect(res.body.error.code).toBe('AUTHENTICATION_REQUIRED');
+    });
+  });
+
+  describe('accounts with two-step verification or a passkey', () => {
+    const create = (token: string) =>
+      request(app)
+        .post('/api/me/access-tokens')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ name: 'guarded', scopes: ['pages:read'] });
+    const session = async (amr: string[], ageSeconds = 0) => {
+      const current = await User().findById(user._id);
+      return createJwtUtil(crowi).generateTokens(current!, { amr, authTime: Math.floor(Date.now() / 1000) - ageSeconds }).accessToken;
+    };
+    const expectRefused = async (token: string) => {
+      const res = await create(token);
+      expect([res.status, res.body.error?.code]).toEqual([409, 'PASSKEY_RECENT_AUTH_REQUIRED']);
+      expect(await PAT().countDocuments({ userId: user._id })).toBe(0);
+    };
+
+    afterEach(async () => {
+      await User().collection.updateOne({ _id: user._id }, { $unset: { mfa: '' } });
+    });
+
+    it('asks a two-factor account for a recent sign-in with its second factor', async () => {
+      await enrollTotpForTest(crowi, user._id);
+      await expectRefused(accessToken);
+      await expectRefused(await session(['pwd']));
+      await expectRefused(await session(['pwd', 'otp'], 6 * 60));
+      expect((await create(await session(['pwd', 'otp']))).status).toBe(201);
+    });
+
+    it('asks an account with a passkey only for a recent local sign-in', async () => {
+      await User().collection.updateOne({ _id: user._id }, { $set: { 'mfa.passkeys': [{ id: 'k', credentialId: 'pat-owner-key' }] } });
+      await expectRefused(accessToken);
+      await expectRefused(await session(['google']));
+      expect((await create(await session(['pwd']))).status).toBe(201);
+    });
+
+    it('asks nothing more of an account with neither', async () => {
+      expect((await create(accessToken)).status).toBe(201);
     });
   });
 });

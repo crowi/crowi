@@ -28,6 +28,10 @@ export type TokenPayload =
        * never as "no generation to check".
        */
       av?: number;
+      /** How the session was authenticated (RFC 8176 names plus Crowi's own, see `AMR_VALUES`). */
+      amr?: string[];
+      /** Unix seconds of the sign-in that started the session. */
+      authTime?: number;
     }
   | {
       userId: string;
@@ -36,6 +40,8 @@ export type TokenPayload =
       /** space-delimited scope claim (RFC 6749 §3.3) */
       scope: string;
       client_id: string;
+      /** `User.apiCredentialVersion` at issue time; absent on tokens minted before the claim existed. */
+      acv?: number;
       aud?: undefined;
       family_id?: undefined;
     }
@@ -46,6 +52,7 @@ export type TokenPayload =
       type: 'oauth_access';
       scope: string;
       client_id: string;
+      acv?: number;
       aud: string;
       iss: string;
       family_id: string;
@@ -84,24 +91,37 @@ const REFRESH_TOKEN_TTL_SEC = Number(process.env.JWT_REFRESH_TOKEN_TTL_SECONDS) 
  *    or the whole mechanism would be opt-out by simply omitting it.
  *
  * `?? 0` on the user side covers rows written before the field existed.
- * Only web-session (`access` / `refresh`) credentials go through here;
- * PATs and OAuth access tokens carry their own revocation records.
+ * Only web-session (`access` / `refresh`) credentials go through here; API
+ * credentials are fenced by `isCurrentApiCredentialVersion`.
  */
 export function isCurrentAuthVersion(tokenAuthVersion: number | undefined, user: { authVersion?: number | null }): boolean {
   return tokenAuthVersion === (user.authVersion ?? 0);
 }
 
-export function createJwtUtil(crowi: Crowi) {
+/** Value a new account starts at; also what a missing field or claim reads as. */
+export const INITIAL_API_CREDENTIAL_VERSION = 1;
+
+/**
+ * Whether an API credential (PAT, OAuth access / refresh token, authorization
+ * or device code, signed upload URL) minted under `credentialVersion` is still
+ * current. Equality, not ordering. A missing value on either side counts as 1,
+ * so credentials issued before the field existed work until the first raise.
+ */
+export function isCurrentApiCredentialVersion(credentialVersion: number | undefined | null, user: { apiCredentialVersion?: number | null }): boolean {
+  return (credentialVersion ?? INITIAL_API_CREDENTIAL_VERSION) === (user.apiCredentialVersion ?? INITIAL_API_CREDENTIAL_VERSION);
+}
+
+export function createJwtUtil(_crowi: Crowi) {
   // Resolved once, at construction, from `util/signed-token-factory.ts`'s
-  // single runtime resolver (env, not `crowi.getConfig()`/DB). `crowi` is
-  // still accepted (rather than a narrower `Pick<...>`) because
-  // `refreshAccessToken` needs `crowi.model` for the user lookup.
+  // single runtime resolver (env, not `crowi.getConfig()`/DB).
   const secret = resolveSignedTokenSecret();
 
   /**
-   * Generate access and refresh tokens for a user
+   * Generate access and refresh tokens for a user. Production callers go through
+   * `service/interactive-auth.ts`, which always passes `assurance`; a token
+   * without it cannot be refreshed and carries no MFA assurance.
    */
-  function generateTokens(user: any) {
+  function generateTokens(user: any, assurance?: { amr: string[]; authTime: number }) {
     const payload = {
       userId: user._id.toString(),
       email: user.email,
@@ -109,6 +129,7 @@ export function createJwtUtil(crowi: Crowi) {
       // `authVersion` (password change) invalidates every token minted
       // before it. `?? 0` covers rows written before the field existed.
       av: user.authVersion ?? 0,
+      ...(assurance ? { amr: assurance.amr, authTime: assurance.authTime } : {}),
     };
 
     const accessToken = jwt.sign({ ...payload, type: 'access' }, secret, {
@@ -140,11 +161,13 @@ export function createJwtUtil(crowi: Crowi) {
     user: { _id: { toString(): string }; email: string };
     scopes: readonly string[];
     clientId: string;
+    /** The version the grant was checked against, never re-read from the user here. */
+    apiCredentialVersion: number;
     expiresInSec?: number;
     /** When set the token is audience-bound (`aud` / `iss` / `family_id`) and omits `email`. */
     binding?: OauthAudienceBinding;
   }): string {
-    const { user, scopes, clientId, expiresInSec, binding } = params;
+    const { user, scopes, clientId, apiCredentialVersion, expiresInSec, binding } = params;
     if (binding) {
       return jwt.sign(
         {
@@ -152,6 +175,7 @@ export function createJwtUtil(crowi: Crowi) {
           type: 'oauth_access',
           scope: scopes.join(' '),
           client_id: clientId,
+          acv: apiCredentialVersion,
           family_id: binding.familyId,
         },
         secret,
@@ -169,6 +193,7 @@ export function createJwtUtil(crowi: Crowi) {
         type: 'oauth_access',
         scope: scopes.join(' '),
         client_id: clientId,
+        acv: apiCredentialVersion,
       },
       secret,
       {
@@ -226,37 +251,10 @@ export function createJwtUtil(crowi: Crowi) {
     return parts[1];
   }
 
-  /**
-   * Generate a new access token from a refresh token
-   */
-  async function refreshAccessToken(refreshToken: string) {
-    const payload = verifyToken(refreshToken, 'refresh');
-    if (!payload) {
-      return null;
-    }
-
-    const User = crowi.model('User');
-    const user = await User.findById(payload.userId);
-
-    if (!user || user.status !== User.STATUS_ACTIVE) {
-      return null;
-    }
-
-    // Same session-generation gate the auth middleware applies: a refresh
-    // token from a revoked session must not be tradeable for a live access
-    // token, otherwise a password change would not end the session at all.
-    if (!isCurrentAuthVersion(payload.av, user)) {
-      return null;
-    }
-
-    return generateTokens(user);
-  }
-
   return {
     generateTokens,
     signOauthAccessToken,
     verifyToken,
     extractTokenFromHeader,
-    refreshAccessToken,
   };
 }

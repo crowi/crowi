@@ -4,6 +4,7 @@ import type { Attachment, AttachmentMeta, ListAttachmentsResponse } from '@crowi
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { acquireRefreshedToken, apiBaseUrl, apiClient } from './api-client';
 import { getAccessToken } from './auth-token';
+import { allowEditorToken } from './editor-reauth-account';
 
 /**
  * RFC-0006 Phase 4 Batch 6 — switched from `apiClient.attachment.*`
@@ -107,6 +108,8 @@ export function useAddAttachment(pageId: string | undefined) {
       const formData = new FormData();
       formData.append('file', file);
 
+      if (!allowEditorToken(accessToken)) throw new Error('Authentication is required.');
+
       const send = (token: string) =>
         fetch(`${apiBaseUrl()}/pages/${encodeURIComponent(pageId)}/attachments`, {
           method: 'POST',
@@ -116,7 +119,7 @@ export function useAddAttachment(pageId: string | undefined) {
       let response = await send(accessToken);
       if (response.status === 401) {
         const renewedToken = await acquireRefreshedToken();
-        if (renewedToken) response = await send(renewedToken);
+        if (renewedToken && allowEditorToken(renewedToken)) response = await send(renewedToken);
       }
 
       const body: unknown = await response.json().catch(() => ({}));

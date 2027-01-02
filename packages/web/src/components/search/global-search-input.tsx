@@ -45,10 +45,10 @@ export function GlobalSearchInput() {
     return () => clearTimeout(id);
   }, [value]);
 
-  // Don't pass `limit` — useSearchPages cache key is limit-agnostic, so
-  // the dropdown's request shares cache with the /_search page (typing
-  // pre-warms the eventual full-page render). Slice to 5 client-side.
-  const searchQuery = useSearchPages({ q: debouncedQ });
+  // Don't pass `limit` — useSearchPages' cache key is limit-agnostic. Slice
+  // to 5 client-side. Without the focus the list is not shown, and `/_search`
+  // mirrors its term into this box, so asking then would repeat its search.
+  const searchQuery = useSearchPages({ q: isFocused ? debouncedQ : '', preview: true });
   const recentsQuery = useRecentlyViewedPages({ enabled: isFocused && debouncedQ.length === 0 });
 
   // mousedown (not click) so a clicked Link still navigates: setting

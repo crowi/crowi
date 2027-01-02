@@ -157,6 +157,23 @@ export const ALL_BOOT_STEPS: BootStep[] = [
     },
   },
   {
+    name: 'passkeyCapability',
+    layer: 'config',
+    // After the migrations, so the count of stored keys is read from indexed data.
+    after: ['config', 'models', 'bootMigrations'],
+    debugLabel: 'reportPasskeyCapabilityAtBoot',
+    run: async (crowi) => {
+      await crowi.reportPasskeyCapabilityAtBoot();
+    },
+  },
+  {
+    name: 'securityEvents',
+    layer: 'config',
+    after: ['models'],
+    debugLabel: 'prepareSecurityEvents',
+    run: (crowi) => crowi.prepareSecurityEvents(),
+  },
+  {
     name: 'relationUniqueIndexes',
     layer: 'config',
     // Only reachable once every blocking preflight migration has been
@@ -234,8 +251,8 @@ export const ALL_BOOT_STEPS: BootStep[] = [
 /**
  * Boot steps `initForCli()` (`@crowi/admin-cli`'s lightweight init) omits:
  * Redis / mailer / search / LRU / the render-cache TTL index change / the
- * boot-time migration framework / the relation unique-index build — the
- * migration (and the index build that depends on it being clean) belongs to
+ * security event collection / the boot-time migration framework /
+ * the relation unique-index build — the migration (and the index build that depends on it being clean) belongs to
  * the long-running server so it runs the DB-mutating work exactly once; the
  * CLI shouldn't mutate Mongo as a side effect of starting up. Named here as
  * a single set so "what does the CLI skip" is readable in one place instead
@@ -248,12 +265,22 @@ export const CLI_SKIP_STEPS: ReadonlySet<string> = new Set([
   // artifacts and reserves stdout for command output, not boot notes.
   'artifactPolicy',
   'bootMigrations',
+  // A server diagnostic, like `artifactPolicy`.
+  'passkeyCapability',
+  'securityEvents',
   'relationUniqueIndexes',
   'accessPolicyBootstrap',
   'seedOAuthClients',
   'mailer',
   'lru',
 ]);
+
+/**
+ * `initForCli({ withoutConfig: true })`: nothing reads the Config collection, so a deployment whose
+ * `CROWI_ENCRYPTION_KEY` was lost or changed still boots. `plugins` needs the config and `renderer`
+ * is only there for them, so both go with it.
+ */
+export const CLI_NO_CONFIG_SKIP_STEPS: ReadonlySet<string> = new Set([...CLI_SKIP_STEPS, 'config', 'renderer', 'plugins']);
 
 /**
  * Topologically sort `steps` by their `after` edges. Mirrors

@@ -19,6 +19,7 @@ import type { RouteHandler } from '@hono/zod-openapi';
 import Debug from 'debug';
 
 import { normalizeExternalRoles } from 'src/auth/external-roles';
+import { isProviderDisabled } from 'src/auth/sign-in-policy';
 import type Crowi from 'src/crowi';
 import type { FederatedHandoffStore } from 'src/service/federated-handoff';
 import { syncExternalRoles, warnInvalidExternalRoleReport } from 'src/service/page-access/external-role-sync';
@@ -88,6 +89,13 @@ export function submitPendingRegistration(deps: FederatedRegistrationRouteDeps):
     const { username, lang } = c.req.valid('json');
 
     try {
+      // Refused before anything is created: the account would hold only a link it cannot sign in with. A
+      // registration already waiting for approval keeps its answer — the administrator decides it.
+      const pending = await crowi.model('PendingAuthRegistration').findByRegistrationGrant(token);
+      if (pending && pending.state !== 'APPROVAL_PENDING' && isProviderDisabled(crowi, pending.provider)) {
+        return c.json({ error: { code: 'PROVIDER_DISABLED' as const, message: 'This sign-in provider was switched off' } }, 409);
+      }
+
       const outcome = await provisionPendingRegistration(crowi, token, username, resolveRequestLang(c.req.raw.headers, lang));
       switch (outcome.kind) {
         case 'not_found':
@@ -136,6 +144,7 @@ export function submitPendingRegistration(deps: FederatedRegistrationRouteDeps):
             userId: outcome.user._id.toString(),
             handoffJkt: outcome.handoffJkt,
             identityFence: { userId: outcome.user._id.toString(), provider: outcome.identity.provider, providerUserId: outcome.identity.providerUserId },
+            authVersion: outcome.user.authVersion ?? 0,
           });
           return c.json({ status: 'active' as const, code: handoffCode }, 200);
         }

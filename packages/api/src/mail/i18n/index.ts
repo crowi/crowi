@@ -46,6 +46,12 @@ export interface MailCatalog {
   test: MailMessageStrings;
   /** Security notification: the account's password was changed. */
   passwordChanged: MailMessageStrings;
+  /** Security notifications: a passkey was added to, or removed from, the account. */
+  passkeyAdded: MailMessageStrings;
+  passkeyRemoved: MailMessageStrings;
+  /** Security notifications: an administrator removed the second factors; the second one adds what happened to the passkeys. */
+  twoFactorRemoved: MailMessageStrings;
+  twoFactorRemovedWithPasskeys: MailMessageStrings;
   /** Admin notification: a self-registered user is awaiting approval. */
   adminApprovalPending: MailMessageStrings;
   /** Confirm a requested email-address change (link sent to the new address). */

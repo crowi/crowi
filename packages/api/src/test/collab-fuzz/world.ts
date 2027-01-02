@@ -5,6 +5,7 @@ import { createClient } from 'redis';
 import type { FuzzPageState } from 'src/collab/realtime-fuzz-test-support';
 import { openSocket, type RealtimeHarness, spawnRealtimeHarness } from 'src/test/realtime-harness-client';
 import { type RedisTcpRelay, startRedisRelay } from 'src/test/redis-tcp-relay';
+import { INITIAL_API_CREDENTIAL_VERSION } from 'src/util/jwt';
 import type WsWebSocket from 'ws';
 import * as Y from 'yjs';
 import { Violation } from './model';
@@ -336,7 +337,17 @@ export class Store {
   async makeUser(): Promise<string> {
     const _id = new Types.ObjectId();
     const name = `fuzz${_id.toHexString()}`;
-    await this.db.collection('users').insertOne({ _id, name, username: name, email: `${name}@example.com`, status: 2, admin: false, createdAt: new Date() });
+    await this.db.collection('users').insertOne({
+      _id,
+      name,
+      username: name,
+      email: `${name}@example.com`,
+      status: 2,
+      admin: false,
+      // A server does not boot while a user has none.
+      apiCredentialVersion: INITIAL_API_CREDENTIAL_VERSION,
+      createdAt: new Date(),
+    });
     return _id.toHexString();
   }
 

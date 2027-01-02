@@ -58,16 +58,19 @@
 import { PAGE_OPERATION_REQUIREMENTS, type SearchHit as SearchHitResponse, searchPagesRoute } from '@crowi/api-contract';
 import type { SearchDriver, SearchHits, SearchQuery } from '@crowi/plugin-api';
 import Debug from 'debug';
+import type { Context } from 'hono';
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import type { PageDocument } from 'src/models/page';
+import type { SearchQuerySource } from 'src/models/search-query-record';
 import { compareSearchAuthorization } from 'src/service/page-access/cutover-compare';
 import { projectViewerCallerAccess, readSearchViewer, readViewer } from 'src/service/page-authorization-read';
+import { recordSearch } from 'src/service/search-miss-recording';
 import { PAGE_LIST_PAGE_SELECT } from 'src/util/page-list-projection';
 import { pageToListRowResponse, populatePageRelationData } from 'src/util/page-response';
 import { isDraftHiddenFrom } from 'src/util/ts-rest-helpers';
 
-import type { CrowiRouteApp } from '../app';
+import type { CrowiHonoBindings, CrowiRouteApp } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
 import { callerCredentialOf } from './_helpers/caller-credential';
@@ -102,6 +105,14 @@ const SEARCH_AUTHORIZATION_UNSUPPORTED_BODY = {
 export const isSearchAvailable = (searcher: SearchDriver | null | undefined): searcher is SearchDriver =>
   searcher != null && searcher.supportsAuthorizationFilter === true;
 
+/** The kind of client a search came from, as far as the server can tell. */
+export const resolveSearchSource = (c: Context<CrowiHonoBindings>): SearchQuerySource => {
+  if (c.get('dispatchAuth')) return 'mcp';
+  if (c.get('authContext').kind === 'web') return 'web';
+  if (c.req.header('user-agent')?.startsWith('crowi-cli/')) return 'cli';
+  return 'api';
+};
+
 export const registerSearchRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const Page = crowi.model('Page');
   const Bookmark = crowi.model('Bookmark');
@@ -117,7 +128,7 @@ export const registerSearchRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
 
   return app.openapi(searchPagesRoute, async (c) => {
     const user = c.get('user');
-    const { q, tree, type, page, limit } = c.req.valid('query');
+    const { q, tree, type, page, limit, preview } = c.req.valid('query');
 
     debug('searchPages called with:', { q, tree, type, page, limit, userId: user._id.toString() });
 
@@ -128,6 +139,11 @@ export const registerSearchRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
     if (!isSearchAvailable(search)) {
       return c.json(SEARCH_AUTHORIZATION_UNSUPPORTED_BODY, 503);
     }
+
+    // Fire and forget: the response never waits for the record, and `recordSearch` cannot reject.
+    // Tracked only so that shutdown (and the test harness) can drain the write.
+    const record = (resultCount: number) =>
+      crowi.trackSideEffect(recordSearch(crowi, { query: q, resultCount, source: resolveSearchSource(c), preview, page, tree, type }));
 
     try {
       // Resolved once and carried with the request: the driver filters under the
@@ -166,6 +182,7 @@ export const registerSearchRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
       // matters for "no hits" queries which are the common case for
       // typo'd / mid-typing search input.
       if (hits.length === 0) {
+        record(total);
         return c.json(
           {
             meta: {
@@ -268,11 +285,13 @@ export const registerSearchRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
       // direct DB edit or import still counts until an administrator repairs
       // the page or its authorization data.
       const dropped = hits.length - data.length;
+      const visibleTotal = Math.max(0, total - dropped);
+      record(visibleTotal);
       return c.json(
         {
           meta: {
             ...(took !== undefined ? { took } : {}),
-            total: Math.max(0, total - dropped),
+            total: visibleTotal,
             results: data.length,
           },
           data,

@@ -375,6 +375,48 @@ describe('D-8: 別sessionのrename直後のローカル入力、force-reload/440
     }
   }, 20000);
 
+  it('after the token is refused until recovery gives up (setup became required), a new token brings the session back, keeping unsent input', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retryDelay: 0, gcTime: 0 } } });
+    const hook = renderHook(() => useEditorShell('page-1'), {
+      wrapper: ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client }, children),
+    });
+    await waitFor(() => expect(providerInstances).toHaveLength(1));
+    act(() => {
+      current().config.onAuthenticated?.({ scope: 'read-write' });
+      current().config.onSynced?.({ state: true });
+    });
+    const first = current();
+    // The server closed the socket: typing from here on does not reach it.
+    act(() => {
+      first.document.getText('content').insert(0, 'typed but never sent');
+      hook.result.current.setDirty(true);
+    });
+    getYjsToken.mockResolvedValue({ ok: false, status: 403, json: () => Promise.resolve({ error: { code: 'TWO_FACTOR_SETUP_REQUIRED', message: '' } }) });
+    vi.useFakeTimers();
+    act(() => {
+      first.config.onAuthenticationFailed?.();
+    });
+    // The 1s, 2s and 4s backoff.
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(hook.result.current.session.authRecoveryExhausted).toBe(true);
+    vi.useRealTimers();
+    expect(providerInstances).toHaveLength(1);
+
+    // Setup done: the dialog drops the token query, which is all the session needs.
+    getYjsToken.mockResolvedValue(tokenOk('jwt.after-setup'));
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['yjsToken', 'page-1'], refetchType: 'active' });
+    });
+    await waitFor(() => expect(providerInstances).toHaveLength(2), { timeout: 5000 });
+    expect(hook.result.current.recovery.pendingCopies.map((copy) => copy.text)).toEqual(['typed but never sent']);
+    act(() => {
+      current().config.onAuthenticated?.({ scope: 'read-write' });
+      current().config.onSynced?.({ state: true });
+    });
+    await waitFor(() => expect(hook.result.current.session.authRecoveryExhausted).toBe(false));
+    expect(hook.result.current.session.hasEverSynced).toBe(true);
+  });
+
   it('a session with no unsaved local edits keeps nothing', async () => {
     const { result } = await editingSession();
     act(() => {

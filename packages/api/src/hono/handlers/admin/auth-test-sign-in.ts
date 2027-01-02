@@ -7,6 +7,7 @@
 import { adminAuthTestSignInRoutes } from '@crowi/api-contract';
 import { setCookie } from 'hono/cookie';
 
+import { getConfiguredFederatedDriver } from 'src/auth/sign-in-policy';
 import type Crowi from 'src/crowi';
 import type { AuthTestResultStore } from 'src/service/auth-test-sign-in-store';
 import {
@@ -20,7 +21,7 @@ import { createLogger } from 'src/util/logger';
 
 import type { CrowiRouteApp } from '../../app';
 import { INTERNAL_ERROR_BODY, invalidRequestBody } from '../_helpers/errors';
-import { getEnabledFederatedDriver, PROVIDER_NOT_FOUND_BODY, prepareIdpAuthorization } from '../federated-auth';
+import { PROVIDER_NOT_FOUND_BODY, prepareIdpAuthorization } from '../federated-auth';
 
 /** One body for every reason a result cannot be read, so a code says nothing to anyone but its owner. */
 const resultNotFoundBody = {
@@ -51,7 +52,7 @@ export const registerAdminAuthTestSignInRoutes = (app: CrowiRouteApp, crowi: Cro
       const user = c.get('user');
       try {
         const urls = crowi.getFederatedAuthPublicUrls();
-        const driver = urls ? getEnabledFederatedDriver(crowi, name) : null;
+        const driver = urls ? getConfiguredFederatedDriver(crowi, name) : null;
         if (!urls || !driver) return c.json(PROVIDER_NOT_FOUND_BODY, 404);
 
         // A configuration that cannot hold the result must fail before the administrator is sent to the provider.

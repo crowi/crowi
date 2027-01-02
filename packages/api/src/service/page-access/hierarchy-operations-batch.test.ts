@@ -12,7 +12,17 @@ import {
   resetNonRootPolicies,
 } from 'src/test/authorization-fixtures';
 import { expireLease } from 'src/test/authorization-operation-fixtures';
-import { armOff, armOn, confirmationOf, hierarchyKey, planFor, randomTag, readyPage, runHierarchyCommand } from 'src/test/hierarchy-fixtures';
+import {
+  acceptingDispatcher,
+  armOff,
+  armOn,
+  confirmationOf,
+  hierarchyKey,
+  planFor,
+  randomTag,
+  readyPage,
+  runHierarchyCommand,
+} from 'src/test/hierarchy-fixtures';
 import { crowi } from 'src/test/setup';
 import * as renameModule from '../page-history/commands/rename';
 import * as materializeModule from '../page-history/materialize';
@@ -820,5 +830,57 @@ describe('path moves in batches', () => {
       expect(await events().countDocuments({ kind: 'page_renamed' })).toBe(0);
       if (at === 'at the path writes') expect((await stored(ids[1])).path).toBe(`${prefix}/m1`);
     });
+  });
+
+  it('stops between units once the deadline has passed, with its lease given back, and finishes on the next drive', async () => {
+    const takeOver = async (operationId: Types.ObjectId) => {
+      const reclaimed = await operationsModule.reclaimAuthorizationOperation(crowi, operationId, 'unit-deadline');
+      if (reclaimed.kind !== 'ok') throw new Error(`not reclaimed: ${reclaimed.kind}`);
+      return reclaimed;
+    };
+    const hour = 60 * 60 * 1000;
+    const stages = [
+      { module: pageTransitionModule, name: 'setPageAccessTransitionsBatch', marked: 100 },
+      { module: transitionModule, name: 'enterJointTransitionsBatch', marked: 102 },
+      { module: eventCommandModule, name: 'runMarkerReleaseEventBatch', marked: 2 },
+    ] as { module: Record<string, any>; name: string; marked: number }[];
+    for (const { module, name, marked } of stages) {
+      const prefix = prefixOf();
+      const ids = await region(`${prefix}/src`, 102);
+      const before = await snapshotOf(ids);
+      const request = await prepared(subtreeMove(ids[0], `${prefix}/dst`));
+      // The request itself dies before it marks anything, which leaves its operation to the drives below.
+      const died = stopOnce(pageTransitionModule, 'setPageAccessTransitionsBatch');
+      await runHierarchyCommand(request).catch(() => undefined);
+      expect(died).toHaveBeenCalled();
+      died.mockRestore();
+      expect(await markedCount()).toBe(0);
+      await expireHolders();
+      const operationId = (await operations().findOne({ idempotencyKey: request.idempotencyKey }))?._id as Types.ObjectId;
+      const dispatcher = acceptingDispatcher();
+
+      const first = await takeOver(operationId);
+      const realNow = Date.now;
+      const clock = jest.spyOn(Date, 'now');
+      const real = module[name];
+      const unit = jest.spyOn(module, name).mockImplementation(async (...args: any[]) => {
+        const result = await real(...args);
+        clock.mockImplementation(() => realNow() + 2 * hour);
+        return result;
+      });
+      try {
+        await dispatcher.dispatch(first.operation, first.token, { deadline: Date.now() + hour });
+      } finally {
+        clock.mockRestore();
+        unit.mockRestore();
+      }
+      expect(await markedCount()).toBe(marked);
+
+      const second = await takeOver(operationId);
+      await dispatcher.dispatch(second.operation, second.token);
+      expect(await operations().findOne({ _id: operationId })).toMatchObject({ state: 'succeeded' });
+      await expectMoved(ids, `${prefix}/src`, `${prefix}/dst`, before);
+      expect(await renameEventsOf(ids, await groupOf(request.idempotencyKey))).toBe(102);
+    }
   });
 });

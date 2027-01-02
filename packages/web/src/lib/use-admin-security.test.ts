@@ -13,6 +13,7 @@ vi.mock('./api-client', () => ({
   apiClient: { admin: { security: { $get: securityGet, $put: securityPut } } },
 }));
 
+import * as m from '@paraglide/messages.js';
 import { appInfoKeys } from './use-app-info';
 import { adminAppSettingsKeys } from './use-admin-app-settings';
 import { useUpdateAdminSecuritySettings } from './use-admin-security';
@@ -68,5 +69,37 @@ describe('useUpdateAdminSecuritySettings — partial body (html-policy-mutation)
 
     expect(securityPut).toHaveBeenCalledWith({ json: { htmlSanitizationEnabled: false } });
     expect(client.getQueryData(['admin', 'security'])).toEqual(full);
+  });
+});
+
+describe('useUpdateAdminSecuritySettings — a refused proxy entry', () => {
+  const refusedWith = async (error: unknown) => {
+    securityPut.mockResolvedValue({ status: 400, json: async () => ({ error }) });
+    const { result } = renderHook(() => useUpdateAdminSecuritySettings(), { wrapper: wrapperFor(makeClient()) });
+    return result.current.mutateAsync({ trustedProxyCidrs: ['nope'] }).catch((err: Error) => err.message);
+  };
+
+  it('names the entries in the language of the screen', async () => {
+    const message = await refusedWith({
+      code: 'VALIDATION_ERROR',
+      message: 'server text',
+      details: { fieldErrors: { trustedProxyCidrs: ['nope', '10.0.0.1/99'] }, formErrors: [] },
+    });
+    expect(message).toBe(m['admin.security.invalid_trusted_proxy_cidrs']({ entries: 'nope, 10.0.0.1/99' }));
+  });
+
+  it('falls back to the general message for any other refusal', async () => {
+    expect(await refusedWith({ code: 'VALIDATION_ERROR', message: 'server text' })).toBe(m['admin.security.failed_to_save']());
+  });
+});
+
+describe('useUpdateAdminSecuritySettings — external-only registration with no usable provider', () => {
+  it('says why in the language of the screen', async () => {
+    securityPut.mockResolvedValue({ status: 409, json: async () => ({ error: { code: 'NO_USABLE_PROVIDER', message: 'server text' } }) });
+    const { result } = renderHook(() => useUpdateAdminSecuritySettings(), { wrapper: wrapperFor(makeClient()) });
+
+    const message = await result.current.mutateAsync({ registrationMethods: 'external-only' }).catch((err: Error) => err.message);
+
+    expect(message).toBe(m['errors.no_usable_provider']());
   });
 });

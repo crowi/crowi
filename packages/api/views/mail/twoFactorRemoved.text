@@ -1,0 +1,9 @@
+{{ t.twoFactorRemoved.heading }}
+
+{{ t.twoFactorRemoved.intro }}
+
+{{ t.twoFactorRemoved.ignoreNote }}
+
+--
+{{ appTitle }}
+{{ appUrl }}

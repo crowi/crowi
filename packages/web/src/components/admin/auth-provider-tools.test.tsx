@@ -25,6 +25,10 @@ function makeProvider(overrides: Partial<AuthProvider> = {}): AuthProvider {
     configured: true,
     syncsExternalRoles: true,
     directory: 'configured',
+    enabled: true,
+    linkedUsers: 0,
+    usersWithoutOtherSignIn: 0,
+    usersNeedingSetup: 0,
     ...overrides,
   };
 }

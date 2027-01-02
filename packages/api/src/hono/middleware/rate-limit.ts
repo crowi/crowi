@@ -44,8 +44,10 @@ import type { CrowiHonoBindings } from '../app';
  *  - `attachment-upload-envelope` matches `UploadAttachmentErrorSchema`
  *    with `error: 'rate_limited'`:
  *    `{ error: 'rate_limited', message, details: { retryAfterSeconds } }`.
+ *  - `two-factor-self-service-envelope` matches `TwoFactorSelfServiceErrorSchema`:
+ *    `{ error: { code: 'TWO_FACTOR_RATE_LIMITED', message, details: { retryAfterSeconds } } }`.
  */
-export type RateLimitWireShape = 'autocomplete-envelope' | 'attachment-upload-envelope';
+export type RateLimitWireShape = 'autocomplete-envelope' | 'attachment-upload-envelope' | 'two-factor-self-service-envelope';
 
 export interface WithRateLimitOptions {
   limiter: RateLimiter;
@@ -86,6 +88,19 @@ export const withRateLimit = (options: WithRateLimitOptions): MiddlewareHandler<
           error: 'rate_limited' as const,
           message: message(result.retryAfterSeconds),
           retryAfterSeconds: result.retryAfterSeconds,
+        },
+        429,
+      );
+    }
+
+    if (wireShape === 'two-factor-self-service-envelope') {
+      return c.json(
+        {
+          error: {
+            code: 'TWO_FACTOR_RATE_LIMITED' as const,
+            message: message(result.retryAfterSeconds),
+            details: { retryAfterSeconds: result.retryAfterSeconds },
+          },
         },
         429,
       );

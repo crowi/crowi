@@ -21,6 +21,9 @@ description: crowi-admin のサブコマンド・オプション・終了コー�
 | `replace url` | 全ページ本文の URL / ホスト文字列を一括置換する | [v1 からの移行](../operations/upgrading-from-v1) |
 | `watcher backfill` | 自動ウォッチ以前に作られたページのウォッチ行を補完する (冪等) | [通知](../guide/notifications) |
 | `page-history repair` | ページのメタデータ変更履歴の内部状態を修復する | [管理画面](../operations/admin) |
+| `mfa disable` | 二要素認証やパスキーから締め出されたアカウントの二要素認証とパスキーを外す | [管理画面](../operations/admin) |
+| `mfa purge-passkeys` | パスキーの無いバージョンに戻す前に、すべてのパスキーを削除する (api をすべて停止して実行) | [管理画面](../operations/admin) |
+| `mfa require-off` | 2 段階認証の必須化を解除する。実行後にすべての api プロセスを再起動する (引数なし。成功は `0`、失敗は `1`) | [管理画面](../operations/admin) |
 | `import sources` | (2.2 以降) 設定した plugin が提供するデータの取り込み元を一覧する | — |
 | `import prepare` | (2.2 以降) 取り込み元を読み、封印した bundle directory を `--out` に作る。移行先の wiki は稼働したままでよい | — |
 | `import check` | (2.2 以降) 封印した bundle を、書き換えずに検査する | — |
@@ -76,6 +79,12 @@ description: crowi-admin のサブコマンド・オプション・終了コー�
 | `page-history repair` | `--batch-size <n>` | `200` | 1 往復で読み込むページ数の上限 |
 | `page-history repair` | `--resume-after <pageId>` | — | ページ単位の再開位置 |
 | `page-history repair` | `--resume-after-operation <operationId>` | — | `--transitions` の操作単位の再開位置 |
+| `mfa disable` | `--user <identifier>` | (必須) | 対象のアカウント (ユーザー ID・メールアドレス・ユーザー名) |
+| `mfa disable` | `--reason <text>` | (必須) | セキュリティイベントに残す理由 (1 〜 500 文字) |
+| `mfa disable` | `--yes` | オフ | 確認プロンプトをスキップする |
+| `mfa disable` | `--json` | オフ | 結果を 1 行の JSON で出力する |
+| `mfa purge-passkeys` | `--yes` | オフ | 確認プロンプトをスキップする |
+| `mfa purge-passkeys` | `--json` | オフ | 結果を 1 行の JSON で出力する |
 | `import` | `--json` | オフ | 標準出力を 1 つの JSON にする (進捗は標準エラー) |
 | `import` | `--lang <en\|ja>` | `en` | 人向けの文の言語 |
 | `import prepare` | `--out <dir>` | (必須) | bundle の directory。新しく取得するときは作成するので、まだ存在しない場所にする。`--resume` と `--recover-seal` では、すでにある directory (自分だけが読める 0700) を指定する。移行先のストレージと入力の外に置く |
@@ -111,6 +120,8 @@ crowi-admin import status --run <id> --json   # claim.oldToken を確かめる
 crowi-admin import recover --run <id> --token <token>
 crowi-admin import discard --run <id>         # 書込みを始めていない記録だけ
 ```
+
+`mfa purge-passkeys` の `--json` の行は `{"outcome":"purged"|"failed","affectedAccounts":n,"remainingPasskeys":n|null,"remainingChallenges":n|null}` です。件数を読めなかった場合は `null` になります。終了コード `0` は、残りの件数がともに `0` であることを意味します。`mfa disable` は、パスキーを外した場合に `reset` の行へ `passkeysRemoved` と `passkeyNotice` (`sent` / `unavailable`) を加えます。
 
 ## 診断のファイル
 
@@ -187,6 +198,9 @@ crowi-admin import verify <dir> --plan <file>
 | `0` | 成功 (dry-run の完走を含む) | すべて |
 | `1` | 致命的エラー (初期化失敗、オプションの値が不正、処理開始前の例外) | すべて |
 | `2` | 部分的失敗。完走したが 1 件以上失敗した (再実行を推奨) | `rebuild storage copy` / `rebuild attachment-display-derivatives` / `replace url` / `page-history repair` |
+| `1` | 完了していない (中断を含む)。古いバージョンを起動する前にもう一度実行する | `mfa purge-passkeys` |
+| `1` | 必須化を解除できなかった | `mfa require-off` |
+| `2` | 入力が不正。何も変更していない | `mfa disable` / `mfa purge-passkeys` |
 | `130` | 中断 (Ctrl-C)。片付けと進捗サマリの出力後に終了する | `rebuild attachment-display-derivatives` / `rebuild backlink` |
 | `1` | 取り込み元・file・設定の失敗、実行記録を読めない、解除か破棄の拒否、適用・仕上げ・確認の停止 | `import` |
 | `2` | 引数・入力の file・取り込み元の内容が不正、指定した実行記録が無い、確認されなかった、計画の SHA-256 が `--accept` と違う、`import verify` の計画の実行記録が無い | `import` |

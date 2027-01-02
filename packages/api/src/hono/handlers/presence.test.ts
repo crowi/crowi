@@ -160,12 +160,12 @@ describe('Routes /api/pages/:id/presence-token (Hono getPresenceToken)', () => {
 
   it('refuses the presence token and the liker list to a credential without pages:read', async () => {
     const pageId = await createPage('scope-none');
-    const token = createJwtUtil(crowi).signOauthAccessToken({ user: ownerUser, scopes: ['profile:read'], clientId: 'crowi-cli' });
+    const token = createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user: ownerUser, scopes: ['profile:read'], clientId: 'crowi-cli' });
     for (const route of ['presence-token', 'likers']) {
       const res = await request(app).get(`/api/pages/${pageId}/${route}`).set(authHeaders(token));
       expect({ route, status: res.status, code: res.body.error?.code }).toEqual({ route, status: 403, code: 'INSUFFICIENT_SCOPE' });
     }
-    const reader = createJwtUtil(crowi).signOauthAccessToken({ user: ownerUser, scopes: ['pages:read'], clientId: 'crowi-cli' });
+    const reader = createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user: ownerUser, scopes: ['pages:read'], clientId: 'crowi-cli' });
     expect((await request(app).get(`/api/pages/${pageId}/presence-token`).set(authHeaders(reader))).status).toBe(200);
   });
 });

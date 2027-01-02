@@ -26,8 +26,18 @@ import {
   TokenAuthRegisterRequestSchema,
   TokenAuthResponseSchema,
 } from '../schemas/auth';
+import { FederatedProviderSchema } from '../schemas/federated-auth';
 import { SCOPES } from '../schemas/oauth';
+import { TwoFactorChallengeResponseSchema } from '../schemas/two-factor';
 import { ApiErrorSchema, ApplicationNotInstalledErrorSchema, AuthenticationRequiredErrorSchema, InternalServerErrorSchema } from '../schemas/common';
+
+/** A correct password refused because password sign-in is limited to administrators: what this account can use instead. */
+export const PasswordSignInNotAllowedResponseSchema = z.object({
+  error: z.object({ code: z.literal('PASSWORD_SIGN_IN_NOT_ALLOWED'), message: z.string() }),
+  providers: z.array(FederatedProviderSchema),
+  passkey: z.boolean(),
+});
+export type PasswordSignInNotAllowedResponse = z.infer<typeof PasswordSignInNotAllowedResponseSchema>;
 
 const TokenLogoutResponseSchema = z.object({ message: z.string() });
 
@@ -47,6 +57,8 @@ export const TokenMeResponseSchema = z.object({
     kind: z.enum(['web', 'pat', 'oauth']),
     scopes: z.array(z.enum(SCOPES)),
   }),
+  /** The web session may only set up a sign-in method until it has one. */
+  signInSetupRequired: z.literal(true).optional(),
 });
 export type TokenMeResponse = z.infer<typeof TokenMeResponseSchema>;
 
@@ -69,13 +81,18 @@ export const tokenLoginRoute = createRoute({
       description: 'Successful login',
       content: { 'application/json': { schema: TokenAuthResponseSchema } },
     },
+    202: {
+      description: 'Second factor required; a pending challenge was issued',
+      content: { 'application/json': { schema: TwoFactorChallengeResponseSchema } },
+    },
     401: {
       description: 'Invalid email or password',
       content: { 'application/json': { schema: ApiErrorSchema } },
     },
     403: {
-      description: 'User account is not active',
-      content: { 'application/json': { schema: ApiErrorSchema } },
+      description:
+        'User account is not active, or (PASSWORD_SIGN_IN_NOT_ALLOWED) password sign-in is limited to administrators and this account has another way in',
+      content: { 'application/json': { schema: z.union([PasswordSignInNotAllowedResponseSchema, ApiErrorSchema]) } },
     },
     500: {
       description: 'Internal server error',
@@ -112,7 +129,7 @@ export const tokenRegisterRoute = createRoute({
       content: { 'application/json': { schema: ApiErrorSchema } },
     },
     403: {
-      description: 'Registration is closed by the admin',
+      description: 'Registration is closed by the admin, the address is not allowed, or only external accounts may register (REGISTRATION_EXTERNAL_ONLY)',
       content: { 'application/json': { schema: ApiErrorSchema } },
     },
     409: {

@@ -65,7 +65,7 @@ describe('a driver with inspectProfile', () => {
 
   async function linkCallback() {
     const state = generateLinkStateValue();
-    const cookie = stateUtil().issueLink({ flow: 'link', state, provider: 'inspected', userId, authVersion: 0 }, Date.now());
+    const cookie = stateUtil().issueLink({ flow: 'link', state, provider: 'inspected', userId, authVersion: 0, continuePath: '/' }, Date.now());
     return app().request(`/auth/providers/inspected/callback?code=abc&state=${state}`, { headers: { cookie: `${linkCookieNameFor(state)}=${cookie}` } });
   }
 

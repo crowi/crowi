@@ -7,7 +7,7 @@ import path, { sep } from 'path';
 import { createClient } from 'redis';
 import { reportArtifactPolicyAtBoot } from 'src/artifact/policy';
 import { type AttachedCollab, attachCollabServer } from 'src/collab/attach';
-import { ALL_BOOT_STEPS, CLI_SKIP_STEPS, resolveBootOrder } from 'src/crowi/boot-steps';
+import { ALL_BOOT_STEPS, CLI_NO_CONFIG_SKIP_STEPS, CLI_SKIP_STEPS, resolveBootOrder } from 'src/crowi/boot-steps';
 import events from 'src/events';
 import { registerMentionDispatch } from 'src/events/mention-dispatch';
 import { registerPresencePageBroadcast } from 'src/events/presence-broadcast';
@@ -17,6 +17,7 @@ import { dispatchToHonoApp } from 'src/hono/path-rewrite';
 import models from 'src/models';
 import { type AttachedNotifications, attachNotificationsServer } from 'src/notifications/attach';
 import { PluginManager, type PluginRegistries } from 'src/plugin';
+import { reportPasskeyCapabilityAtBoot } from 'src/service/passkey-capability';
 import { type AttachedPresence, attachPresenceServer } from 'src/presence/attach';
 import { type AuthorizationInvalidationRuntime, createAuthorizationInvalidationRuntime } from 'src/service/page-access/realtime-invalidation';
 import { startPagePolicyResumeTimer } from 'src/service/page-access/page-policy-resume-timer';
@@ -25,6 +26,7 @@ import { createRenderer, type Renderer } from 'src/renderer';
 import { MailService } from 'src/service/mail';
 import { installPageWriteBoundary } from 'src/models/page-write-boundary';
 import { ensureRenderCacheRetention } from 'src/models/plugin-render-cache';
+import { prepareSecurityEvents } from 'src/models/security-event';
 import { ensureAccessPolicyBootstrap } from 'src/service/page-access/access-policy-bootstrap';
 import { deriveLiveCommandStatics } from 'src/service/page-access/page-write-registry';
 import { type BootLayer, type BootReporter, createBootReporter, formatFailMarker } from 'src/util/boot-reporter';
@@ -370,8 +372,11 @@ class Crowi {
    *
    * The CLI follows up with `teardownForCli()` to disconnect Mongo so
    * the Node process exits cleanly.
+   *
+   * `withoutConfig` also skips `CLI_NO_CONFIG_SKIP_STEPS`, for a command that must
+   * run when encrypted Config rows cannot be decrypted.
    */
-  async initForCli(options: { accessRepair?: boolean } = {}) {
+  async initForCli(options: { withoutConfig?: boolean; accessRepair?: boolean } = {}) {
     this.cliContext = true;
     this.emitEnvValidationWarnings();
     // `CLI_SKIP_STEPS` (boot-steps.ts) is the single, named place that
@@ -383,7 +388,7 @@ class Crowi {
     // page-save side-effect listeners (mention dispatch / render-cache
     // invalidation) — a migration's `updatePage` writes must not @-ping
     // users or race the teardown connection close.
-    const ordered = resolveBootOrder(ALL_BOOT_STEPS, { skip: CLI_SKIP_STEPS });
+    const ordered = resolveBootOrder(ALL_BOOT_STEPS, { skip: options.withoutConfig ? CLI_NO_CONFIG_SKIP_STEPS : CLI_SKIP_STEPS });
     for (const bootStep of ordered) {
       await bootStep.run(this, { mode: 'cli', accessRepair: options.accessRepair });
     }
@@ -796,6 +801,18 @@ class Crowi {
     }
   }
 
+  /**
+   * An event is recorded between ending the old session and answering with the new one. Creating the collection there
+   * can take seconds on a busy disk, long enough for another request to be refused and sign the user out.
+   */
+  async prepareSecurityEvents(): Promise<void> {
+    try {
+      await prepareSecurityEvents(this);
+    } catch (err) {
+      this.bootNote(() => console.warn(`[crowi] could not prepare the security event log; continuing: ${(err as Error).message}`));
+    }
+  }
+
   async setupModels() {
     const keys = Object.keys(models) as (keyof typeof models)[];
     keys.forEach((key) => {
@@ -842,6 +859,11 @@ class Crowi {
    */
   reportArtifactPolicyAtBoot(): void {
     reportArtifactPolicyAtBoot(this);
+  }
+
+  /** Whether passkeys are usable and how many stored keys belong to another public URL. Never fails the boot. */
+  reportPasskeyCapabilityAtBoot(): Promise<void> {
+    return reportPasskeyCapabilityAtBoot(this);
   }
 
   setupEvents() {

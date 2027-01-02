@@ -9,11 +9,68 @@ import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { FormErrorList } from '@/components/ui/form-error-list';
+import { LoadingSpinner } from '@/components/ui/loading-spinner';
+import { ProviderButtons } from '@/components/auth/provider-buttons';
 import { apiClient } from '@/lib/api-client';
 import { errorMessage } from '@/lib/error-message';
 import { useAppInfo } from '@/lib/use-app-info';
+import { useAuthProviders } from '@/lib/use-auth-providers';
 import * as m from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
+
+/** Registration on a wiki that only accepts external accounts: the same buttons as the login screen. */
+function ExternalRegistration() {
+  const { data: providers, isLoading, isError, refetch } = useAuthProviders();
+  const [errors, setErrors] = useState<string[]>([]);
+
+  let body: React.ReactNode;
+  if (isLoading) {
+    body = <LoadingSpinner />;
+  } else if (isError || !providers) {
+    body = (
+      <Alert variant="destructive">
+        <AlertDescription>
+          <p>{m['auth.providers.load_failed']()}</p>
+          <Button type="button" variant="outline" size="sm" onClick={() => void refetch()}>
+            {m['auth.register.retry']()}
+          </Button>
+        </AlertDescription>
+      </Alert>
+    );
+  } else if (providers.length === 0) {
+    body = (
+      <Alert>
+        <Lock className="h-4 w-4" />
+        <AlertDescription>{m['auth.register.external_unavailable']()}</AlertDescription>
+      </Alert>
+    );
+  } else {
+    body = (
+      <div className="space-y-3">
+        <ProviderButtons providers={providers} continueUrl={null} onStart={() => setErrors([])} onError={(message) => setErrors([message])} />
+      </div>
+    );
+  }
+
+  return (
+    <Card className="shadow-2xl">
+      <CardHeader className="space-y-1">
+        <CardTitle className="text-xl text-center">{m['auth.register.title']()}</CardTitle>
+        {providers && providers.length > 0 && <CardDescription className="text-center">{m['auth.register.external_lead']()}</CardDescription>}
+      </CardHeader>
+      <CardContent>
+        <FormErrorList errors={errors} />
+        {body}
+        <div className="mt-6 pt-6 border-t text-center">
+          <Link href="/login" className="inline-flex items-center gap-1 text-sm text-primary hover:underline">
+            <LogIn className="h-4 w-4" />
+            {m['auth.register.to_signin']()}
+          </Link>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
 
 export function RegisterForm() {
   // Public UX hint: when self-service registration is closed (invite-only)
@@ -23,7 +80,9 @@ export function RegisterForm() {
   // still enforces the real guard on submit). Reuses the shared /app/info
   // query the login / register pages already issue for the site title.
   const { data: appInfo, isLoading: isAppInfoLoading } = useAppInfo();
-  const registrationClosed = appInfo?.canSelfRegister === false;
+  // `canSelfRegister` is also false on an external-only wiki, which has its own screen.
+  const externalOnly = appInfo?.registration === 'external-only';
+  const registrationClosed = !externalOnly && appInfo?.canSelfRegister === false;
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
@@ -95,6 +154,8 @@ export function RegisterForm() {
       </Card>
     );
   }
+
+  if (externalOnly) return <ExternalRegistration />;
 
   // Self-service registration is closed (invite-only): show an explanatory
   // card with a way back to sign in instead of the form. Same Card pattern

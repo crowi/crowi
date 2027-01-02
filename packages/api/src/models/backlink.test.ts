@@ -953,6 +953,8 @@ describe('Backlink', () => {
   /** What the contract fixtures insert, so the harness can remove exactly that. */
   const makeBacklinkHarness = async (scenario: BacklinkContractScenario): Promise<BacklinkRepositoryContractHarness> => {
     const target = new ObjectId();
+    const secondTarget = new ObjectId();
+    const unlinkedTarget = new ObjectId();
     const actor = user._id as import('mongoose').Types.ObjectId;
     const tag = `/bl-contract/${scenario}/`;
     const base = Date.parse('2026-05-01T00:00:00Z');
@@ -976,6 +978,7 @@ describe('Backlink', () => {
       revision?: boolean | 'other-page';
       author?: unknown;
       at?: number;
+      to?: import('mongoose').Types.ObjectId;
     };
     const readableFields = (readable: NonNullable<SourceOpts['readable']>): Record<string, unknown> => {
       if (readable === 'both') return { grant: 1, effectiveAccessPolicyId: POLICY };
@@ -1014,7 +1017,7 @@ describe('Backlink', () => {
         });
       }
       const _id = new ObjectId();
-      await nativeBacklinks().insertOne({ _id, page: target, fromPage: pageId, fromRevision: revisionId, updatedAt });
+      await nativeBacklinks().insertOne({ _id, page: opts.to ?? target, fromPage: pageId, fromRevision: revisionId, updatedAt });
       const row = (who: Author = firstAuthor): BacklinkReadRow => ({
         kind: 'row',
         id: String(_id),
@@ -1041,6 +1044,8 @@ describe('Backlink', () => {
       const legacyOnly = await edge({ readable: 'legacy' });
       const modelOnly = await edge({ readable: 'model' });
       await edge({ readable: 'none' });
+      await edge({ to: secondTarget });
+      await edge({ to: secondTarget, readable: 'none' });
       // Newest first. An own draft and the trash are readable under an any scope; a foreign draft, a redirect, a
       // transition marker, a non-string path and a dangling page or revision never are.
       expected = {
@@ -1107,6 +1112,8 @@ describe('Backlink', () => {
       };
     }
 
+    const countOf = (id: import('mongoose').Types.ObjectId, count: number): Record<string, number> => (count > 0 ? { [String(id)]: count } : {});
+
     // Counted by wrapping the prototypes directly: a jest spy would be cleared or restored between the contract's cases.
     let aggregateCount = 0;
     let authorCount = 0;
@@ -1137,12 +1144,17 @@ describe('Backlink', () => {
       targetId: String(target),
       scopes,
       expected,
+      countTargets: [String(target), String(secondTarget), String(unlinkedTarget), 'not-an-id'],
+      expectedCounts: {
+        legacy: { ...countOf(target, expected.legacy.length), ...countOf(secondTarget, scenario === 'sources' ? 1 : 0) },
+        model: { ...countOf(target, expected.model.length), ...countOf(secondTarget, scenario === 'sources' ? 1 : 0) },
+      },
       readAggregates: () => aggregateCount,
       readAuthors: () => authorCount,
       cleanup: async () => {
         mongoose.Aggregate.prototype.exec = realAggregateExec;
         mongoose.Query.prototype.exec = realQueryExec;
-        await nativeBacklinks().deleteMany({ page: target });
+        await nativeBacklinks().deleteMany({ page: { $in: [target, secondTarget] } });
         await nativePages().deleteMany({ _id: { $in: pageIds } });
         await nativeRevisions().deleteMany({ path: { $regex: `^${tag}` } });
         await crowi.model('User').deleteMany({ _id: { $in: extraUsers.map((u) => (u as { _id: unknown })._id) } });

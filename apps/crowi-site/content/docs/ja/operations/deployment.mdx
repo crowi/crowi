@@ -133,10 +133,21 @@ gzip_min_length 1024;
 location ~ "^/api/attachments/([0-9a-fA-F]{24}(/original)?|by-key/.+)$" {
   gzip off;
   proxy_pass http://api:3000;
+  proxy_set_header Host $http_host;
 }
-location /api/         { proxy_pass http://api:3000; }
-location /files/       { proxy_pass http://api:3000; }
-location /.well-known/ { proxy_pass http://api:3000; }  # OAuth discovery と MCP の資料 (/.well-known/oauth-protected-resource と /api/mcp 版) 等
+location /api/ {
+  proxy_pass http://api:3000;
+  proxy_set_header Host $http_host;
+}
+location /files/ {
+  proxy_pass http://api:3000;
+  proxy_set_header Host $http_host;
+}
+# OAuth discovery と MCP の資料 (/.well-known/oauth-protected-resource と /api/mcp 版) 等
+location /.well-known/ {
+  proxy_pass http://api:3000;
+  proxy_set_header Host $http_host;
+}
 
 # realtime WebSocket — Upgrade ヘッダの透過が必須
 # 末尾の (/|$) で素の `/collab`(セグメントなし)も拾う
@@ -145,11 +156,17 @@ location ~ ^/(collab|presence|notifications)(/|$) {
   proxy_http_version 1.1;
   proxy_set_header Upgrade    $http_upgrade;
   proxy_set_header Connection "upgrade";
+  proxy_set_header Host $http_host;
   proxy_read_timeout 3600s;   # 長時間 WS 接続を維持
 }
 
-location / { proxy_pass http://web:3000; }
+location / {
+  proxy_pass http://web:3000;
+  proxy_set_header Host $http_host;
+}
 ```
+
+二要素認証を使うには、プロキシがブラウザの `Host` をそのまま api へ渡すか (上の例の `proxy_set_header Host $http_host;`。Caddy は既定で渡します)、api の `CLIENT_URL` を web の公開 origin にし、production では HTTPS で配信する必要があります (サインインそのものには要りません)。`NODE_ENV` を設定していない api も production として動くため、HTTP で開く構成 (同梱の docker-compose を localhost で試す場合を含む) では二要素認証を使えません。
 
 添付の raw 配信(`/api/attachments/<id>`・`<id>/original`・`by-key/*`)の応答は
 `Cache-Control: private, no-cache, no-transform` と `ETag` を持ち、`Range` に対応します。
@@ -185,6 +202,7 @@ crowi の上限より少し大きい値に設定する必要があります(同�
 ```nginx
 location /api/ {
   proxy_pass http://api:3000;
+  proxy_set_header Host $http_host;
   client_max_body_size 51m;  # crowi の CROWI_UPLOAD_MAX_BYTES(既定 50MB)+ multipart のフレーミング分の余裕(下記参照)
 }
 ```
@@ -220,6 +238,28 @@ MCP の `crowi_begin_attachment_upload` が発行する URL には、ファイ�
 - Next.js の rewrite を通して api に届ける構成 (前段で `/api` を api に直接流さない構成) では、Next の proxy に 30 秒の timeout があります。timeout で接続が切れても api は保存を続けることがあるため、送り直す前に添付一覧を確かめるよう利用者に案内しています。
 - この URL はパスにトークンを含みます。前段のプロキシのアクセスログに URL を残す場合、トークンもログに残ります (トークンは 10 分で失効します)。api 自身はリクエストの URL をログに出しません。
 
+## Content-Security-Policy と前段の proxy
+
+Web アプリは、すべてのページに自分で `Content-Security-Policy` を付けます。nonce は
+レスポンスごとに変わります。前段の proxy や CDN では次を守ってください。
+
+- **このヘッダを通過させ、自前の `Content-Security-Policy` を付けないでください。**
+  ブラウザはすべてのポリシーを重ねて適用するので、追加のポリシーは止めるものを
+  増やすだけです。`/api/*` や `/_artifact-frame` では、添付や artifact のポリシーとも
+  重なります。**proxy ですでに付けている場合は、アップグレード時に削除してください。**
+- **`/api/*` と `/files/*` の api のヘッダを壊さないでください**
+  (`Content-Security-Policy: sandbox`、`X-Content-Type-Options`)。
+- **HTML をキャッシュしないでください。** キャッシュしたページは古い nonce を持ちます。
+- **元の `Host` header を転送してください** (Caddy は既定で転送します。nginx では上の例の
+  とおり `proxy_set_header Host $http_host;` が必要です。`$host` はポートを落とします)。
+  ポリシーは同一オリジンの WebSocket をこの名前で許可するので、nginx の既定の値
+  (`web:3000`) のままだとブラウザが WebSocket を止めます。
+- **別オリジン構成では、web コンテナのランタイム env に `NEXT_PUBLIC_API_URL` を、
+  WebSocket には `NEXT_PUBLIC_COLLAB_URL` を設定してください。** 新しい環境変数は
+  ありません。ランタイムの値が無いときは、ビルド時に焼き込んだ値も使われます。
+
+ポリシーが許可するものは [設定](./configuration) を参照してください。
+
 ## 添付ファイルの配信とヘッダ
 
 添付ファイルの配信は、api がレスポンスヘッダで安全性を確保しています。前段のリバースプロキシでは、次のヘッダを**書き換えたり削ったりしないでください**。
@@ -243,6 +283,8 @@ Crowi では (A) を推奨します。
 
 <Callout type="warn">
   **web と api を別の site (登録できるドメインが違う配置。例: `wiki.example.com` と `api.example.net`) に置くと、認可の画面での許可と取り消しが常に失敗します。** ChatGPT や Claude.ai だけでなく、CLI と iOS アプリのサインインも使えません。認可を始めたブラウザに結びつける cookie が、別の site への request には送られないためです。同じ site の中で origin を分けた配置 (例: `wiki.example.com` と `api.example.com`) では使えます。詳しくは [AI 連携](./ai-integrations) を参照してください。
+
+  別の site に置くと、二要素認証も有効にできません。production を HTTP で配信する場合 (`Secure` の cookie が保存されません) も同じです。すでに有効にした利用者がいる wiki をこうした構成へ移すと、その利用者はサインインできなくなります。移す前に、同じ site に寄せて HTTPS で配信してください。
 </Callout>
 
 動くのはブラウザの HTTP API 呼び出しです。web コンテナにブラウザ向けの api URL を起動時に
@@ -322,6 +364,24 @@ Caddy、無ければ依存ゼロの node フォールバック。ルーティン
   HTTP 専用で WS upgrade を転送できません)。
 
 dev では `CROWI_API_URL` も `NEXT_PUBLIC_*` も不要です。
+
+## パスキー
+
+パスキーは利用者が入力するアドレスに結び付くため、登録を始める前に次を決めてください。
+
+- **RP ID** は公開 Web URL のホスト名、**オリジン** はそのスキーム・ホスト名・ポートです。公開 Web URL は `AUTH_PUBLIC_WEB_URL` で、未設定なら `CLIENT_URL` (オリジンのみ) です。api が別のオリジンで応答する場合は `AUTH_PUBLIC_API_URL` を設定します。
+- web と api は、できるだけ **同じオリジン** にしてください。api を別オリジンにできるのは、cookie が届き CORS で許可される同一サイト内だけです。**web と api が別サイト (登録可能ドメインが異なる) の構成ではパスキーは使えません。** 同一オリジンか同一サイトにしてください。
+- ホストは **HTTPS で配信する DNS 名** に限ります。平文 HTTP は開発時の `localhost` だけが例外で、IP アドレスは使えません。イントラネットでは、実際に使うブラウザで名前解決と証明書の信頼を確認してください。
+
+### 公開 URL を変える前に
+
+1. api の起動ログ (`passkey availability`) の RP ID と、変更後のホスト名を比べます。違う場合、**以前のホストで登録したパスキーは誰もサインインに使えなくなります**。利用者に告知してください。
+2. ほかの入り方があることを確かめます。パスワードと確認コードか予備のコード、パスワード再設定のためのメール、外部サービスでのサインインです。
+3. すべてのレプリカを停止し、設定を変えて起動し、別のアドレスのパスキーを持つアカウント数の警告を起動ログで確認します。
+
+upstream (proxy の転送先) だけを変える場合は公開オリジンが変わらないので、パスキーは使い続けられます。同じホスト名で HTTPS のポートだけを変える場合は、信頼するオリジンを更新すれば使い続けられます。データベースを別のホスト名の環境に複製した場合は使えません。
+
+本番で HTTPS から平文 HTTP にすると、2 段階認証が有効な人は、パスワードと確認コード、予備のコード、パスワード再設定のいずれでもサインインを完了できなくなります。先に HTTPS を戻すか、[`crowi-admin mfa disable`](./admin) で第 2 要素を外してから、分かっているパスワードか動作するメールで復旧してください。2 段階認証を使っていないパスキーの利用者にも、パスワードかメールが必要です。
 
 ## ヘルスチェックと停止
 

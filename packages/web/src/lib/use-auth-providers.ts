@@ -1,10 +1,12 @@
 'use client';
 
-import { encodeProviderRouteSegment, ProviderRouteSegmentError } from './provider-route-codec';
 import * as m from '@paraglide/messages.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from './api-client';
+import { storeTokens } from './auth-token';
+import { authKeys } from './use-auth';
 import { errorMessage } from './error-message';
+import { encodeProviderRouteSegment, ProviderRouteSegmentError } from './provider-route-codec';
 
 /**
  * RFC-0014 phase 4 / React Query
@@ -53,21 +55,27 @@ export function useAuthProviders() {
   });
 }
 
-/** Provider slugs the signed-in user has connected. Slugs only — see the API's response schema. */
+/** A connected provider. `label` is missing once no plugin registers it. */
+export interface LinkedAuthProvider {
+  provider: string;
+  label?: string;
+}
+
+/** The signed-in user's connected providers, switched off ones included. */
 export function useLinkedAuthProviders() {
-  return useQuery<string[]>({
+  return useQuery<LinkedAuthProvider[]>({
     queryKey: authProviderKeys.linked(),
     queryFn: async () => {
       const response = await apiClient.auth.providers.identities.$get();
       if (response.status !== 200) throw new Error(m['me.linked_accounts.load_failed']());
       const body = await response.json();
-      return body.identities.map((identity) => identity.provider);
+      return body.identities;
     },
   });
 }
 
 export interface UnlinkAuthProviderError extends Error {
-  /** `PASSWORD_REQUIRED` / `FEDERATED_UNLINK_DISABLED` — the caller decides how to phrase each. */
+  /** `PASSWORD_REQUIRED` — the caller decides how to phrase it. */
   code?: string;
 }
 
@@ -131,7 +139,7 @@ export class ProviderLinkError extends Error {
  * reach a dot-only provider either, so this narrows nothing that used to
  * work — see the contract in `./provider-route-codec`).
  */
-function encodeProviderOrThrow(provider: string): string {
+export function encodeProviderOrThrow(provider: string): string {
   try {
     return encodeProviderRouteSegment(provider);
   } catch (err) {
@@ -178,12 +186,15 @@ async function sendOrNetworkError<R>(send: () => Promise<R>): Promise<R> {
  * other `apiFetch`-routed call keeps the default credentials mode
  * unchanged.
  */
-export function useStartProviderLink() {
+export function useStartProviderLink(continuePath?: string) {
   return useMutation<{ authorizationUrl: string }, ProviderLinkError, string>({
     mutationFn: async (provider: string) => {
       const segment = encodeProviderOrThrow(provider);
       const response = await sendOrNetworkError(() =>
-        apiClient.auth.providers[':name']['link-start'].$post({ param: { name: segment } }, { init: { credentials: 'include' } }),
+        apiClient.auth.providers[':name']['link-start'].$post(
+          { param: { name: segment }, json: continuePath ? { continuePath } : {} },
+          { init: { credentials: 'include' } },
+        ),
       );
       if (response.status !== 200) throw await toProviderLinkError(response);
       return response.json();
@@ -219,6 +230,12 @@ export function usePendingLinkCompletion(provider: string | null, code: string |
   });
 }
 
+/** `tokens` come only to a session limited to setting up a sign-in method, which they replace. */
+interface LinkedResult {
+  result: 'linked';
+  tokens?: { accessToken: string; refreshToken: string; expiresIn: number };
+}
+
 export interface CompleteProviderLinkInput {
   provider: string;
   code: string;
@@ -233,7 +250,7 @@ export interface CompleteProviderLinkInput {
  */
 export function useCompleteProviderLink() {
   const queryClient = useQueryClient();
-  return useMutation<{ result: 'linked' }, ProviderLinkError, CompleteProviderLinkInput>({
+  return useMutation<LinkedResult, ProviderLinkError, CompleteProviderLinkInput>({
     mutationFn: async ({ provider, code }) => {
       const segment = encodeProviderOrThrow(provider);
       const response = await sendOrNetworkError(() => apiClient.auth.providers[':name']['link-completions'][':code'].$post({ param: { name: segment, code } }));
@@ -241,8 +258,12 @@ export function useCompleteProviderLink() {
       return response.json();
     },
     retry: false,
-    onSuccess: () => {
+    onSuccess: ({ tokens }) => {
       queryClient.invalidateQueries({ queryKey: authProviderKeys.linked() });
+      // Only a session that could set up a sign-in method and nothing else gets an ordinary one to replace it.
+      if (!tokens) return;
+      storeTokens(tokens, tokens.expiresIn);
+      queryClient.invalidateQueries({ queryKey: authKeys.all });
     },
   });
 }

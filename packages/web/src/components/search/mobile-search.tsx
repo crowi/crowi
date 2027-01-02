@@ -50,7 +50,7 @@ export function MobileSearch() {
     return () => clearTimeout(id);
   }, [value, open]);
 
-  const searchQuery = useSearchPages({ q: debouncedQ });
+  const searchQuery = useSearchPages({ q: debouncedQ, preview: true });
   const recentsQuery = useRecentlyViewedPages({ enabled: open && debouncedQ.length === 0 });
 
   // Every close path (Esc, overlay click, the back arrow, a suggestion

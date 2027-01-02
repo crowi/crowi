@@ -3,21 +3,25 @@ import { Types } from 'mongoose';
 import type { UserDocument } from 'src/models/user';
 import { ImportEmailSetupRequiredError, ReservedIdentityError } from 'src/models/user';
 import { MailService, NoDeliverableRecipientsError } from 'src/service/mail';
+import { consumeBackupChallenge, consumeTotpChallenge } from 'src/service/mfa-challenge';
 import { issueAdminPasswordResetLink, mintPasswordResetUrl } from 'src/service/password-reset-link';
 import { provisionPendingRegistration } from 'src/services/auth-registration';
 import { collectionOf, makeUser } from 'src/test/authorization-fixtures';
 import { captureDebug } from 'src/test/capture-debug';
 import { captureWarnings } from 'src/test/capture-warnings';
 import { TestImportRun, uniqueName } from 'src/test/import-fixtures';
+import { challengeFixture, enrollTotpForTest } from 'src/test/mfa-fixtures';
 import { fakeAuthDriver, useAuthRegistry } from 'src/test/role-sync-fixtures';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
 import { createMailTokenUtil } from 'src/util/mail-token';
 import { isReservedImportEmail } from 'src/util/reserved-account-email';
+import { timeStepOf } from 'src/util/totp';
 import { toPageUser } from 'src/util/ts-rest-helpers';
 import request from 'supertest';
 
 const User = () => crowi.model('User');
+const PASSWORD_HASH = `$2b$10$${'a'.repeat(53)}`;
 const rows = () => User().collection;
 const activations = (userId: Types.ObjectId) => crowi.model('UserActivation').countDocuments({ userId });
 const audits = () => collectionOf('authorizationauditevents');
@@ -138,13 +142,11 @@ describe('the reserved import domain', () => {
     expect(resend.status).toBe(409);
     const invite = createMailTokenUtil().signMailToken({ purpose: 'invite', userId: invited._id.toString(), email: invited.email }).token;
     expect((await request(app).get('/api/invite/accept').query({ token: invite })).status).toBe(401);
-    const accepted = await new Promise<Error | null>((resolve) => invited.activateInvitedUser(uniqueName('acc'), 'n', 'Password!1', (err) => resolve(err)));
-    expect(accepted).toBeInstanceOf(ReservedIdentityError);
+    expect(await User().acceptInvitedUser({ userId: invited._id, username: uniqueName('acc'), name: 'n', passwordHash: 'h' }, new Date())).toBeNull();
     expect(await activations(invited._id)).toBe(0);
 
     const registered = await legacyReserved(1);
-    const activation = createMailTokenUtil().signMailToken({ purpose: 'activate', userId: registered._id.toString(), email: registered.email }).token;
-    expect((await request(app).post('/api/auth/activate').send({ token: activation })).status).toBe(401);
+    expect(await User().activateRegisteredUser({ userId: registered._id.toString(), email: registered.email, activationGeneration: 0 }, new Date())).toBeNull();
     expect(await activations(registered._id)).toBe(0);
 
     const active = await legacyReserved(2, { authVersion: 4 });
@@ -193,13 +195,37 @@ describe('a signed link or a self-service change naming a reserved address', () 
     expect((await rows().findOne({ _id: self.user._id }))?.email).toBe(self.user.email);
   });
 
-  it('sets no password for an older account', async () => {
+  it('issues no second-factor challenge and sets no password for an older account that has two-factor on', async () => {
     const legacy = await legacyReserved(2);
+    const { backupCodeHashes } = await enrollTotpForTest(crowi, legacy._id);
     const before = await rows().findOne({ _id: legacy._id });
     const token = createMailTokenUtil().signMailToken({ purpose: 'reset', userId: legacy._id.toString(), email: legacy.email, resetGeneration: 0 }).token;
     const res = await request(app).post('/api/auth/reset-password').send({ token, password: 'brand-new-pw' });
     expect(res.status).toBe(401);
     expect(await rows().findOne({ _id: legacy._id })).toEqual(before);
+
+    // The second factor of a reset started before the reservation cannot complete it either.
+    const challenge = await challengeFixture(crowi, legacy._id, { stagedPasswordHash: PASSWORD_HASH });
+    const consumed = await consumeTotpChallenge(crowi, {
+      userId: legacy._id,
+      tokenHash: challenge.tokenHash,
+      fenceVersion: challenge.fenceVersion,
+      matchedStep: timeStepOf(new Date()),
+      now: new Date(),
+      commit: { passwordHash: PASSWORD_HASH, emailConfirmedAt: new Date() },
+    });
+    // The reasons show that the challenge and its fences were still good.
+    expect(consumed).toEqual({ ok: false, reason: 'replay' });
+    const byBackupCode = await consumeBackupChallenge(crowi, {
+      userId: legacy._id,
+      tokenHash: challenge.tokenHash,
+      fenceVersion: challenge.fenceVersion,
+      backupCodeHash: backupCodeHashes[0],
+      now: new Date(),
+      commit: { passwordHash: PASSWORD_HASH, emailConfirmedAt: new Date() },
+    });
+    expect(byBackupCode).toEqual({ ok: false, reason: 'backup-code-mismatch' });
+    expect((await rows().findOne({ _id: legacy._id }))?.password).not.toBe(PASSWORD_HASH);
   });
 
   it('creates no administrator at installation', async () => {
@@ -312,7 +338,7 @@ describe('an imported person through the admin screens', () => {
     try {
       // Each operation once with the store refusing it, then once for real.
       for (const path of ['/status/active', '/status/suspended']) {
-        const failing = jest.spyOn(User().prototype, 'save').mockRejectedValueOnce(driverError());
+        const failing = jest.spyOn(User(), 'findOneAndUpdate').mockRejectedValueOnce(driverError());
         expect((await put(person, path)).status).toBeGreaterThanOrEqual(400);
         failing.mockRestore();
         expect((await put(person, path)).status).toBe(200);
@@ -341,7 +367,7 @@ describe('an imported person through the admin screens', () => {
       expect(JSON.stringify(transport.mock.calls)).not.toContain(person.name);
       warnings.push(...after);
 
-      jest.spyOn(User().prototype, 'save').mockRejectedValueOnce(driverError());
+      jest.spyOn(User(), 'findOneAndUpdate').mockRejectedValueOnce(driverError());
       await expect(call('statusDelete')()).resolves.toBeInstanceOf(Error);
       jest.spyOn(User().prototype, 'save').mockRejectedValueOnce(driverError());
       await expect(call('makeAdmin')()).resolves.toBeInstanceOf(Error);

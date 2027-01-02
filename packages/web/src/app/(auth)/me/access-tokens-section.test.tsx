@@ -11,12 +11,28 @@ const { useAccessTokens, useCreateAccessToken, useDeleteAccessToken, createMutat
   createMutateAsync: vi.fn(),
 }));
 
-vi.mock('@/lib/use-access-tokens', () => ({
+vi.mock('@/lib/use-auth', () => ({ useAuth: () => ({ user: { id: 'u1', email: 'taro@example.com' } }) }));
+vi.mock('@/components/recent-sign-in', () => ({
+  RecentSignIn: ({ onSignedIn, onCancel }: { onSignedIn: () => void; onCancel: () => void }) => (
+    <>
+      <button type="button" onClick={onSignedIn}>
+        sign-in-done
+      </button>
+      <button type="button" onClick={onCancel}>
+        sign-in-cancel
+      </button>
+    </>
+  ),
+}));
+
+vi.mock('@/lib/use-access-tokens', async () => ({
+  AccessTokenRecentAuthError: (await vi.importActual<typeof import('@/lib/use-access-tokens')>('@/lib/use-access-tokens')).AccessTokenRecentAuthError,
   useAccessTokens,
   useCreateAccessToken,
   useDeleteAccessToken,
 }));
 
+import { AccessTokenRecentAuthError } from '@/lib/use-access-tokens';
 import { AccessTokensSection } from './access-tokens-section';
 
 // Explicit permission scopes are covered by neither umbrella, so each is ticked on its own.
@@ -162,5 +178,38 @@ describe('AccessTokensSection scope picker', () => {
     await waitFor(() => expect(createMutateAsync).toHaveBeenCalledTimes(1));
     expect(createMutateAsync.mock.calls[0][0].scopes).toEqual(expect.arrayContaining(['read', 'roles:read']));
     expect(createMutateAsync.mock.calls[0][0].scopes).toHaveLength(2);
+  });
+});
+
+describe('AccessTokensSection recent sign-in', () => {
+  const prompt = () => screen.queryByText(m['me.access_tokens.sign_in_again']({ email: 'taro@example.com' }));
+
+  it('signs in again in the dialog and resends what was entered once', async () => {
+    createMutateAsync.mockRejectedValueOnce(new AccessTokenRecentAuthError());
+    openDialog();
+    click('write');
+    await create();
+    await waitFor(() => expect(prompt()).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: 'sign-in-done' }));
+
+    await waitFor(() => expect(screen.getByDisplayValue('crowi_pat_xxx')).toBeInTheDocument());
+    expect(createMutateAsync).toHaveBeenCalledTimes(2);
+    const [[first], [second]] = createMutateAsync.mock.calls;
+    expect([second.name, second.scopes]).toEqual(['my token', first.scopes]);
+    expect(first.scopes).toContain('write');
+  });
+
+  it('goes back to the filled form without sending when the sign-in is cancelled', async () => {
+    createMutateAsync.mockRejectedValueOnce(new AccessTokenRecentAuthError());
+    openDialog();
+    await create();
+    await waitFor(() => expect(prompt()).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: 'sign-in-cancel' }));
+
+    expect(prompt()).not.toBeInTheDocument();
+    expect(screen.getByLabelText('名前')).toHaveValue('my token');
+    expect(createMutateAsync).toHaveBeenCalledTimes(1);
   });
 });

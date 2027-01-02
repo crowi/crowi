@@ -9,6 +9,7 @@ import type {
   ListAdminUsersResponse,
   PendingUsersCountResponse,
   ResetPasswordResponse,
+  ResetTwoFactorResponse,
   UnlinkUserIdentityResponse,
   UpdateAdminUserEmailRequest,
 } from '@crowi/api-contract';
@@ -17,6 +18,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { usePathname } from 'next/navigation';
 import { useEffect } from 'react';
 import { apiClient } from './api-client';
+import { errorMessage } from './error-message';
 
 export interface UseAdminUsersParams {
   q?: string;
@@ -205,6 +207,45 @@ export function useResetAdminUserPassword() {
       });
       if (response.status === 200) return (await response.json()) as ResetPasswordResponse;
       return throwAdminUserError(response, m['admin.users.action.reset_password_failed']());
+    },
+  });
+}
+
+/**
+ * What came of removing a user's second factors. `unknown` means the request may or may not have taken effect
+ * (network failure, timeout or a server error), so nothing is claimed either way.
+ */
+export type ResetTwoFactorOutcome =
+  | { kind: 'done'; result: ResetTwoFactorResponse }
+  | { kind: 'recent-auth-required' }
+  | { kind: 'self' }
+  | { kind: 'not-found' }
+  | { kind: 'refused'; message: string }
+  | { kind: 'unknown' };
+
+async function resetTwoFactor({ id, reason }: { id: string; reason: string }): Promise<ResetTwoFactorOutcome> {
+  try {
+    const response = await apiClient.admin.users[':id']['reset-two-factor'].$post({ param: { id }, json: { reason } });
+    if (response.status === 200) return { kind: 'done', result: (await response.json()) as ResetTwoFactorResponse };
+    if (response.status >= 500) return { kind: 'unknown' };
+    const { code, message } = await readWireError(response);
+    if (code === 'PASSKEY_RECENT_AUTH_REQUIRED') return { kind: 'recent-auth-required' };
+    if (code === 'CANNOT_RESET_SELF') return { kind: 'self' };
+    if (response.status === 404) return { kind: 'not-found' };
+    return { kind: 'refused', message: errorMessage(code, message) };
+  } catch {
+    return { kind: 'unknown' };
+  }
+}
+
+export function useResetAdminUserTwoFactor() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: resetTwoFactor,
+    onSuccess: (outcome) => {
+      if (outcome.kind === 'done' || outcome.kind === 'not-found' || outcome.kind === 'unknown') {
+        void queryClient.invalidateQueries({ queryKey: adminUsersKeys.all });
+      }
     },
   });
 }

@@ -9,7 +9,10 @@ import { registerFederatedAuthRoutes } from 'src/hono/handlers/federated-auth';
 import type { UserDocument } from 'src/models/user';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
 import { TestImportRun } from 'src/test/import-fixtures';
+import { challengeFixture, enrollTotpForTest, totpCodeForTest } from 'src/test/mfa-fixtures';
+import { authenticator, createPasskeyUser, PASSKEY_ORIGIN, passkeyRows, registerPasskey, signInWithPasskey, usePublicWebUrl } from 'src/test/passkey-http';
 import { app, crowi } from 'src/test/setup';
+import { verifySecondFactor, withOrigin } from 'src/test/two-factor-http';
 import { createFederatedHandoffStore } from 'src/service/federated-handoff';
 import { buildHandoffCanonicalMessage, computeJwkThumbprint } from 'src/util/federated-auth-state';
 import { createJwtUtil } from 'src/util/jwt';
@@ -18,7 +21,6 @@ import { checkWsCredential } from 'src/util/ws-credential';
 import { createAuthRegistrationTerminal } from 'src/services/auth-registration';
 
 const PASSWORD = 'Password!1';
-const WEB_ORIGIN = 'https://wiki.example.com';
 
 describe('an imported person cannot sign in', () => {
   let configSnapshot: ConfigRow[];
@@ -30,10 +32,11 @@ describe('an imported person cannot sign in', () => {
 
   beforeAll(async () => {
     previousUrls = crowi.federatedAuthPublicUrls;
-    crowi.federatedAuthPublicUrls = { apiUrl: WEB_ORIGIN, webUrl: WEB_ORIGIN };
+    usePublicWebUrl(PASSKEY_ORIGIN);
     configSnapshot = await snapshotCrowiConfig(crowi);
     await crowi.model('Config').applicationInstall();
     await crowi.getConfigService().load();
+    jest.spyOn(crowi.getMailer(), 'sendPasskeyNotice').mockResolvedValue(undefined);
 
     const run = new TestImportRun(crowi);
     const step = run.person();
@@ -76,8 +79,8 @@ describe('an imported person cannot sign in', () => {
   const oauthToken = (body: Record<string, string>) => request(app).post('/api/oauth/token').type('form').send(body);
 
   it('with a password, even one planted on the row, or by registering its address', async () => {
-    const login = () => request(app).post('/api/auth/login').send({ email: imported.email, password: PASSWORD });
-    expectNoTokens(await login(), [401, 403]);
+    const login = () => withOrigin(request(app).post('/api/auth/login')).send({ email: imported.email, password: PASSWORD });
+    expectNoTokens(await login(), [401]);
     await plantPassword();
     expectNoTokens(await login(), [401, 403]);
     expect((await whileActive(login)).status).toBe(200);
@@ -91,11 +94,12 @@ describe('an imported person cannot sign in', () => {
 
   it('with a web session, a personal access token or an OAuth access token, over http or a socket', async () => {
     const jwtUtil = createJwtUtil(crowi);
-    const session = jwtUtil.generateTokens(await reload());
+    const session = jwtUtil.generateTokens(await reload(), { amr: ['pwd'], authTime: Math.floor(Date.now() / 1000) });
     const PersonalAccessToken = crowi.model('PersonalAccessToken');
     const { token, tokenHash } = PersonalAccessToken.generateToken();
     const pat = await PersonalAccessToken.create({ tokenHash, userId: imported._id, name: 'planted', scopes: ['profile:read', 'pages:read'] });
     const oauth = jwtUtil.signOauthAccessToken({
+      apiCredentialVersion: 1,
       user: imported as never,
       clientId: 'crowi-cli',
       scopes: ['profile:read', 'pages:read'],
@@ -115,7 +119,7 @@ describe('an imported person cannot sign in', () => {
     const sockets = [
       { kind: 'web' as const, authVersion: 0 },
       { kind: 'pat' as const, tokenId: pat._id.toString() },
-      { kind: 'oauth' as const, clientId: 'crowi-cli', expiresAt: now + 60 },
+      { kind: 'oauth' as const, clientId: 'crowi-cli', expiresAt: now + 60, apiCredentialVersion: 1 },
     ];
     const check = () => Promise.all(sockets.map((credential) => checkWsCredential(crowi, userId, credential, 'pages:read')));
     for (const result of await check()) expect(result).not.toBe('live');
@@ -138,6 +142,7 @@ describe('an imported person cannot sign in', () => {
       familyId: crypto.randomUUID(),
       expiresAt: new Date(Date.now() + 60_000),
       authorizedAt: new Date(),
+      apiCredentialVersion: 1,
     });
     const exchange = () => oauthToken({ grant_type: 'refresh_token', refresh_token: token, client_id: 'crowi-cli' });
     const res = await exchange();
@@ -160,6 +165,7 @@ describe('an imported person cannot sign in', () => {
         codeChallenge: crypto.createHash('sha256').update(verifier).digest('base64url'),
         codeChallengeMethod: 'S256',
         redirectUri,
+        apiCredentialVersion: 1,
         expiresAt: new Date(Date.now() + 60_000),
       });
       return oauthToken({ grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: redirectUri, client_id: 'crowi-cli' });
@@ -175,6 +181,7 @@ describe('an imported person cannot sign in', () => {
         grantedScopes: ['pages:read'],
         status: 'approved',
         userId: imported._id,
+        apiCredentialVersion: 1,
         interval: 5,
         expiresAt: new Date(Date.now() + 60_000),
       });
@@ -187,6 +194,37 @@ describe('an imported person cannot sign in', () => {
       expect(res.body.error).toBe('invalid_grant');
       expect((await whileActive(exchange)).status).toBe(200);
     }
+  });
+
+  it('with a second-factor challenge put on the row', async () => {
+    const { secret } = await enrollTotpForTest(crowi, imported._id);
+    const verify = async () => {
+      // A well-formed binding value, so the refusal is not about the cookie.
+      const bindingSecret = crypto.randomBytes(32).toString('base64url');
+      const challenge = await challengeFixture(crowi, imported._id, { bindingSecret });
+      return verifySecondFactor({ challengeToken: challenge.token, cookie: bindingSecret, code: await totpCodeForTest(secret, new Date()) });
+    };
+    expectNoTokens(await verify(), [401]);
+    const active = await whileActive(verify);
+    expect([active.status, typeof active.body.accessToken]).toEqual([200, 'string']);
+    await users().updateOne({ _id: imported._id }, { $unset: { mfa: '', mfaChallenges: '', mfaAttempts: '', lastUsedTotpStep: '' } });
+  });
+
+  it('with a passkey put on the row', async () => {
+    const donor = await createPasskeyUser('donor');
+    const { key } = await registerPasskey(donor.accessToken, authenticator());
+    const before = (await users().findOne({ _id: donor.id }))!;
+    const stored = (await passkeyRows(donor.id)).passkeys;
+    await users().updateOne({ _id: donor.id }, { $unset: { 'mfa.passkeys': '', 'mfa.passkeyUserHandle': '' } });
+    await users().updateOne({ _id: imported._id }, { $set: { 'mfa.passkeys': stored, 'mfa.passkeyUserHandle': before.mfa.passkeyUserHandle } });
+
+    // A passkey signs in only an account that also has a password.
+    await plantPassword();
+
+    const res = await signInWithPasskey(key, { counter: 1 });
+    expectNoTokens(res, [401]);
+    expect((await whileActive(() => signInWithPasskey(key, { counter: 2 }))).status).toBe(200);
+    await users().updateOne({ _id: imported._id }, { $unset: { mfa: '', password: '' } });
   });
 
   it('through an external provider, whether the identity is linked or the address is claimed', async () => {
@@ -222,7 +260,7 @@ describe('an imported person cannot sign in', () => {
         identityFence: { userId: imported._id.toString(), provider: 'fed-oauth2', providerUserId: 'handoff' },
         authVersion: 0,
       });
-      const message = new TextEncoder().encode(buildHandoffCanonicalMessage(WEB_ORIGIN, code));
+      const message = new TextEncoder().encode(buildHandoffCanonicalMessage(PASSKEY_ORIGIN, code));
       const signature = Buffer.from(await crypto.webcrypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, privateKey, message)).toString('base64url');
       const res = await handoffApp.request('/auth/handoff', {
         method: 'POST',
@@ -249,16 +287,16 @@ describe('an imported person cannot sign in', () => {
     const userId = imported._id.toString();
     const reset = mail.signMailToken({ purpose: 'reset', userId, email: imported.email, resetGeneration: 0 }).token;
     expect((await request(app).get('/api/auth/reset-password').query({ token: reset })).status).toBe(401);
-    const consumed = await request(app).post('/api/auth/reset-password').send({ token: reset, password: 'brand-new-pw' });
+    const consumed = await withOrigin(request(app).post('/api/auth/reset-password')).send({ token: reset, password: 'brand-new-pw' });
     expectNoTokens(consumed, [401]);
     expect(await users().findOne({ _id: imported._id })).not.toHaveProperty('password');
 
-    const activate = mail.signMailToken({ purpose: 'activate', userId, email: imported.email }).token;
+    const activate = mail.signMailToken({ purpose: 'activate', userId, email: imported.email, activationGeneration: 0 }).token;
     expect((await request(app).get('/api/auth/activate').query({ token: activate })).status).toBe(401);
-    expectNoTokens(await request(app).post('/api/auth/activate').send({ token: activate }), [401]);
+    expectNoTokens(await withOrigin(request(app).post('/api/auth/activate')).send({ token: activate }), [401]);
     const invite = mail.signMailToken({ purpose: 'invite', userId, email: imported.email }).token;
     expect((await request(app).get('/api/invite/accept').query({ token: invite })).status).toBe(401);
-    const accepted = await request(app).post('/api/invite/accept').send({
+    const accepted = await withOrigin(request(app).post('/api/invite/accept')).send({
       token: invite,
       username: 'imported-takeover',
       name: 'x',
@@ -277,7 +315,7 @@ describe('an imported person cannot sign in', () => {
       email: doc.email,
       resetGeneration: 0,
     }).token;
-    const consume = () => request(app).post('/api/auth/reset-password').send({ token, password: 'brand-new-pw' });
+    const consume = () => withOrigin(request(app).post('/api/auth/reset-password')).send({ token, password: 'brand-new-pw' });
     expectNoTokens(await consume(), [401]);
     expect((await whileActive(consume)).status).toBe(200);
     await users().updateOne({ _id: imported._id }, { $set: { email: imported.email }, $unset: { password: '' } });

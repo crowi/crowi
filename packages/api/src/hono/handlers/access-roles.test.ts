@@ -31,7 +31,7 @@ describe('Routes /api/access-roles (Hono)', () => {
   let plain: { _id: Types.ObjectId; token: string };
 
   const oauthToken = (user: { _id: Types.ObjectId }, scopes: string[]) =>
-    createJwtUtil(crowi).signOauthAccessToken({ user: user as never, scopes: scopes as never, clientId: 'crowi-cli' });
+    createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user: user as never, scopes: scopes as never, clientId: 'crowi-cli' });
 
   const get = async (path: string, token: string | null = admin.token): Promise<Call> => {
     const res = await hono.request(path, { method: 'GET', headers: token === null ? {} : authHeaders(token) });

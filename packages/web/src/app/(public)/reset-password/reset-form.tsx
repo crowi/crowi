@@ -8,12 +8,15 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { SignInMethodRequiredNotice } from '@/components/auth/sign-in-method-required-notice';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { FormErrorList } from '@/components/ui/form-error-list';
+import { TwoFactorCodeForm } from '@/components/two-factor/two-factor-code-form';
 import { apiClient } from '@/lib/api-client';
 import { errorMessage } from '@/lib/error-message';
+import type { TwoFactorChallenge } from '@/lib/auth-login';
 import { storeTokens } from '@/lib/auth-token';
-import { defaultLandingPath } from '@/lib/login-redirect';
+import { issuedSessionPath } from '@/lib/login-redirect';
 import * as m from '@paraglide/messages.js';
 
 export function ResetPasswordForm() {
@@ -25,6 +28,9 @@ export function ResetPasswordForm() {
   const [password, setPassword] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
+  const [challenge, setChallenge] = useState<TwoFactorChallenge | null>(null);
+  const [challengeExpired, setChallengeExpired] = useState(false);
+  const [methodRequired, setMethodRequired] = useState(false);
 
   // Preflight: detect a dead/expired link before the user types.
   useEffect(() => {
@@ -50,12 +56,21 @@ export function ResetPasswordForm() {
     if (!token) return;
     setIsSubmitting(true);
     setErrors([]);
+    setChallengeExpired(false);
     try {
       const res = await apiClient.auth['reset-password'].$post({ json: { token, password } });
       if (res.status === 200) {
         const body = await res.json();
-        storeTokens(body, body.expiresIn);
-        router.push(defaultLandingPath(body.user.username));
+        // No session is issued to an account that signs in with an external account or a passkey.
+        if (!('accessToken' in body)) {
+          setMethodRequired(true);
+        } else {
+          storeTokens(body, body.expiresIn);
+          router.push(issuedSessionPath(body.user.username, body.signInSetupRequired));
+        }
+      } else if (res.status === 202) {
+        const { methods, challengeToken, expiresIn } = await res.json();
+        setChallenge({ kind: 'two_factor_required', methods, challengeToken, expiresIn });
       } else {
         const body = await res.json();
         const error = 'error' in body ? body.error : undefined;
@@ -67,6 +82,37 @@ export function ResetPasswordForm() {
       setIsSubmitting(false);
     }
   };
+
+  const handleRestart = (reason: 'user' | 'expired') => {
+    setChallenge(null);
+    setChallengeExpired(reason === 'expired');
+    setPassword('');
+  };
+
+  if (methodRequired) {
+    return <SignInMethodRequiredNotice />;
+  }
+
+  if (challenge) {
+    return (
+      <Card className="shadow-2xl">
+        <CardHeader className="space-y-1">
+          <CardTitle className="text-xl text-center">{m['auth.reset.heading']()}</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <p className="text-muted-foreground mb-4 text-xs">{m['passkey.s40']()}</p>
+          <TwoFactorCodeForm
+            challengeToken={challenge.challengeToken}
+            methods={challenge.methods}
+            expiresIn={challenge.expiresIn}
+            onVerified={(username, signInSetupRequired) => router.push(issuedSessionPath(username, signInSetupRequired))}
+            onSignInMethodRequired={() => setMethodRequired(true)}
+            onRestart={handleRestart}
+          />
+        </CardContent>
+      </Card>
+    );
+  }
 
   if (tokenInvalid) {
     return (
@@ -93,6 +139,11 @@ export function ResetPasswordForm() {
         <CardTitle className="text-xl text-center">{m['auth.reset.heading']()}</CardTitle>
       </CardHeader>
       <CardContent>
+        {challengeExpired && (
+          <Alert className="mb-4">
+            <AlertDescription>{m['two_factor.expired_notice']()}</AlertDescription>
+          </Alert>
+        )}
         <FormErrorList errors={errors} />
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-2">
@@ -113,6 +164,7 @@ export function ResetPasswordForm() {
               />
             </div>
           </div>
+          <p className="text-muted-foreground text-xs">{m['passkey.s40']()}</p>
           <Button type="submit" className="w-full" size="lg" disabled={isSubmitting}>
             {isSubmitting ? m['auth.reset.submitting']() : m['auth.reset.submit']()}
           </Button>

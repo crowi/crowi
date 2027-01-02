@@ -22,6 +22,9 @@ export interface PersonCreationRow extends PersonRow {
   lang: string | null;
   theme: string | null;
   provenance: { runId: string; sourceRefDigest: string } | null;
+  apiCredentialVersion: number | null;
+  mfaFenceVersion: number | null;
+  activationGeneration: number | null;
   /** Names of fields that must be absent (or zero) on an imported person and are not. */
   unexpectedFields: readonly string[];
 }

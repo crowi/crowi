@@ -1,7 +1,9 @@
 process.env.WS_TOKEN_SECRET = process.env.WS_TOKEN_SECRET ?? 'test-ws-token-secret-base64-32bytes-=';
 
 import request from 'supertest';
+import { challengeFixture, enrollTotpForTest, totpCodeForTest } from 'src/test/mfa-fixtures';
 import { app, crowi, Fixture } from 'src/test/setup';
+import { userRow, verifySecondFactor } from 'src/test/two-factor-http';
 import type { UserDocument } from 'src/models/user';
 import { createJwtUtil } from 'src/util/jwt';
 import { createMailTokenUtil } from 'src/util/mail-token';
@@ -40,6 +42,51 @@ describe('Routes /api/auth/confirm-email-change (Hono)', () => {
       const res = await request(app).get('/api/auth/confirm-email-change').query({ token: 'nope' });
       expect(res.status).toBe(401);
       expect(res.body.error.code).toBe('INVALID_EMAIL_CHANGE_TOKEN');
+    });
+  });
+
+  describe('a confirmed change voids what was mailed to the old address', () => {
+    it('raises the reset and second-factor fences, so an earlier reset link and challenge fail', async () => {
+      const user = await createActiveUser('fence-old@example.com');
+      const resetToken = createMailTokenUtil().signMailToken({
+        purpose: 'reset',
+        userId: user._id.toString(),
+        email: user.email,
+        resetGeneration: user.passwordResetGeneration ?? 0,
+      }).token;
+      const { secret } = await enrollTotpForTest(crowi, user._id);
+      // A cookie-shaped binding, so the verify request reaches the fence check.
+      const challenge = await challengeFixture(crowi, user._id, { bindingSecret: 'b'.repeat(43) });
+      const before = await userRow(user._id);
+
+      const res = await request(app)
+        .post('/api/auth/confirm-email-change')
+        .set(jsonHeaders)
+        .send({ token: changeTokenFor(user, 'fence-new@example.com') });
+      expect(res.status).toBe(200);
+
+      const after = await userRow(user._id);
+      expect(after.passwordResetGeneration).toBe((before.passwordResetGeneration ?? 0) + 1);
+      expect(after.mfaFenceVersion).toBe((before.mfaFenceVersion ?? 0) + 1);
+      expect((await request(app).get('/api/auth/reset-password').query({ token: resetToken })).status).toBe(401);
+
+      const verified = await verifySecondFactor({
+        challengeToken: challenge.token,
+        cookie: challenge.bindingSecret,
+        code: await totpCodeForTest(secret, new Date()),
+      });
+      expect(verified.status).toBe(401);
+      expect(verified.body.error.code).toBe('TWO_FACTOR_INVALID');
+      // A voided challenge costs no attempt.
+      expect((await userRow(user._id)).mfaAttempts?.count ?? 0).toBe(0);
+      // Only the fence refused it: with the old value back, the same request passes.
+      await crowi.model('User').collection.updateOne({ _id: user._id }, { $inc: { mfaFenceVersion: -1 } });
+      const restored = await verifySecondFactor({
+        challengeToken: challenge.token,
+        cookie: challenge.bindingSecret,
+        code: await totpCodeForTest(secret, new Date()),
+      });
+      expect(restored.status).toBe(200);
     });
   });
 

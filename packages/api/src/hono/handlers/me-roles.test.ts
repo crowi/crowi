@@ -67,7 +67,8 @@ describe('GET /me/roles (Hono)', () => {
     const readers = await makeRole(crowi, 'readers');
     await joinRole(crowi, readers, erin._id);
     const doc = (await collectionOf('users').findOne({ _id: erin._id })) as never;
-    const tokenWith = (...scopes: string[]) => createJwtUtil(crowi).signOauthAccessToken({ user: doc, scopes: scopes as never, clientId: 'crowi-cli' });
+    const tokenWith = (...scopes: string[]) =>
+      createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user: doc, scopes: scopes as never, clientId: 'crowi-cli' });
 
     for (const token of [tokenWith(), tokenWith('profile:read')]) {
       const refused = await myRoles(token);

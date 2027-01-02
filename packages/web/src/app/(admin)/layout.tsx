@@ -154,7 +154,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           ここに到達した時点で admin 判定 (user.admin) は既に通過済み。 */}
       <PluginReadinessBanner isAdmin={user.admin === true} containerClassName="max-w-7xl mx-auto" />
 
-      <div className="max-w-7xl mx-auto px-4 py-8 grid grid-cols-1 gap-8 lg:grid-cols-[16rem_1fr]">
+      <div className="max-w-7xl mx-auto px-4 py-8 grid grid-cols-1 gap-8 lg:grid-cols-[16rem_minmax(0,1fr)]">
         <aside className="lg:sticky lg:top-8 lg:self-start">
           <AdminSidebar />
         </aside>

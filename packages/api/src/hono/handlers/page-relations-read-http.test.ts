@@ -32,7 +32,12 @@ describe('page relation reads over HTTP', () => {
   let privatePage: Types.ObjectId;
 
   const scoped = (tester: Tester, scopes: string[]) =>
-    createJwtUtil(crowi).signOauthAccessToken({ user: { _id: tester.user._id, email: tester.user.email }, scopes, clientId: 'page-relations-test' });
+    createJwtUtil(crowi).signOauthAccessToken({
+      apiCredentialVersion: 1,
+      user: { _id: tester.user._id, email: tester.user.email },
+      scopes,
+      clientId: 'page-relations-test',
+    });
   const get = (path: string, token: string, query: Record<string, string | number> = {}) => request(app).get(path).query(query).set(authHeaders(token));
 
   const ROUTES = [

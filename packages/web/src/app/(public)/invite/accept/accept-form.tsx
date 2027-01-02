@@ -7,12 +7,16 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { SignInMethodRequiredNotice } from '@/components/auth/sign-in-method-required-notice';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { FormErrorList } from '@/components/ui/form-error-list';
+import { TwoFactorCodeForm } from '@/components/two-factor/two-factor-code-form';
+import { TwoFactorExpiredNotice } from '@/components/two-factor/two-factor-expired-notice';
 import { apiClient } from '@/lib/api-client';
 import { errorMessage } from '@/lib/error-message';
+import type { TwoFactorChallenge } from '@/lib/auth-login';
 import { storeTokens } from '@/lib/auth-token';
-import { defaultLandingPath } from '@/lib/login-redirect';
+import { issuedSessionPath } from '@/lib/login-redirect';
 import * as m from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
 
@@ -26,6 +30,9 @@ export function AcceptInviteForm() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
   const [formData, setFormData] = useState({ username: '', name: '', password: '' });
+  const [challenge, setChallenge] = useState<TwoFactorChallenge | null>(null);
+  const [challengeExpired, setChallengeExpired] = useState(false);
+  const [methodRequired, setMethodRequired] = useState(false);
 
   // Preview the invite to show who it is for / detect a dead link early.
   useEffect(() => {
@@ -70,8 +77,16 @@ export function AcceptInviteForm() {
 
       if (response.status === 200) {
         const body = await response.json();
-        storeTokens(body, body.expiresIn);
-        router.push(defaultLandingPath(body.user.username));
+        // No session is issued to an account that signs in with an external account or a passkey.
+        if (!('accessToken' in body)) {
+          setMethodRequired(true);
+        } else {
+          storeTokens(body, body.expiresIn);
+          router.push(issuedSessionPath(body.user.username, body.signInSetupRequired));
+        }
+      } else if (response.status === 202) {
+        const { methods, challengeToken, expiresIn } = await response.json();
+        setChallenge({ kind: 'two_factor_required', methods, challengeToken, expiresIn });
       } else {
         const body = await response.json();
         const error = 'error' in body ? body.error : undefined;
@@ -83,6 +98,37 @@ export function AcceptInviteForm() {
       setIsSubmitting(false);
     }
   };
+
+  if (methodRequired) {
+    return <SignInMethodRequiredNotice />;
+  }
+
+  // The invitation is already accepted once the second factor is asked for,
+  // so there is no password step to return to.
+  if (challenge) {
+    return (
+      <Card className="shadow-2xl">
+        <CardHeader className="space-y-1">
+          <CardTitle className="text-xl text-center">{m['auth.invite_accept.heading']()}</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {challengeExpired ? (
+            <TwoFactorExpiredNotice />
+          ) : (
+            <TwoFactorCodeForm
+              challengeToken={challenge.challengeToken}
+              methods={challenge.methods}
+              expiresIn={challenge.expiresIn}
+              restart="signin"
+              onVerified={(username, signInSetupRequired) => router.push(issuedSessionPath(username, signInSetupRequired))}
+              onSignInMethodRequired={() => setMethodRequired(true)}
+              onRestart={() => setChallengeExpired(true)}
+            />
+          )}
+        </CardContent>
+      </Card>
+    );
+  }
 
   if (tokenInvalid) {
     return (

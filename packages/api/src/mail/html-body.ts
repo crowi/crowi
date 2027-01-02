@@ -57,6 +57,14 @@ const linkMail = (name: MailName, urlKey: string): string[] => [
   finePrint(`{{ t.${name}.ignoreNote }}`, '0 24px 16px'),
 ];
 
+/** A security notice: nothing to press, only what happened and what to do if it was someone else. */
+const noticeMail = (name: MailName): string[] => [
+  heading(`{{ t.${name}.heading }}`),
+  text(`{{ t.${name}.intro }}`, '0 24px 16px'),
+  divider('4px 24px'),
+  finePrint(`{{ t.${name}.ignoreNote }}`, '8px 24px 16px'),
+];
+
 const BODIES: Record<MailName, string[]> = {
   invite: linkMail('invite', 'inviteUrl'),
   activation: linkMail('activation', 'activationUrl'),
@@ -70,12 +78,11 @@ const BODIES: Record<MailName, string[]> = {
     button('{{ adminUsersUrl }}', '{{ t.adminApprovalPending.cta }}', '0 24px 20px'),
     linkFallback('{{ adminUsersUrl }}', '0 24px 16px'),
   ],
-  passwordChanged: [
-    heading('{{ t.passwordChanged.heading }}'),
-    text('{{ t.passwordChanged.intro }}', '0 24px 16px'),
-    divider('4px 24px'),
-    finePrint('{{ t.passwordChanged.ignoreNote }}', '8px 24px 16px'),
-  ],
+  passwordChanged: noticeMail('passwordChanged'),
+  passkeyAdded: noticeMail('passkeyAdded'),
+  passkeyRemoved: noticeMail('passkeyRemoved'),
+  twoFactorRemoved: noticeMail('twoFactorRemoved'),
+  twoFactorRemovedWithPasskeys: noticeMail('twoFactorRemovedWithPasskeys'),
   test: [heading('{{ t.test.heading }}'), text('{{ t.test.intro }}', '0 24px 24px')],
 };
 

@@ -1,6 +1,6 @@
 'use client';
 
-import type { RegistrationMode, SecuritySettings, UpdateSecuritySettingsRequest } from '@crowi/api-contract';
+import type { RegistrationMethods, RegistrationMode, SecuritySettings, UpdateSecuritySettingsRequest } from '@crowi/api-contract';
 import * as m from '@paraglide/messages.js';
 import { Save } from 'lucide-react';
 import { useState } from 'react';
@@ -9,7 +9,9 @@ import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
+import { formatLineList, parseLineList, sameList } from '@/lib/line-list';
 import { useUpdateAdminSecuritySettings } from '@/lib/use-admin-security';
+import { useAuthProviders } from '@/lib/use-auth-providers';
 
 /**
  * Display labels for the registrationMode enum.
@@ -25,58 +27,47 @@ const REGISTRATION_MODE_OPTIONS: { value: RegistrationMode; label: () => string;
   { value: 'Closed', label: () => m['admin.security.mode_closed_label'](), description: () => m['admin.security.mode_closed_description']() },
 ];
 
-/**
- * Convert the textarea string into the array shape expected by the API.
- *
- * Mirrors the legacy server-side `normalizeCRLFFilter` + `stringToArrayFilter`
- * logic at the client boundary: the API contract requires `string[]`, and we
- * own the textarea-to-array conversion. The server still defensively trims /
- * drops empty entries, but doing it here keeps the request body clean and
- * allows immediate UI echoing of the persisted shape.
- */
-const parseWhiteList = (raw: string): string[] => {
-  return raw
-    .replace(/\r\n/g, '\n')
-    .replace(/\r/g, '\n')
-    .split('\n')
-    .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0);
-};
-
-const formatWhiteList = (list: string[]): string => list.join('\n');
-
 type FormData = {
   registrationMode: RegistrationMode;
+  registrationMethods: RegistrationMethods;
   registrationWhiteListRaw: string;
 };
 
 const toFormData = (settings: SecuritySettings): FormData => ({
   registrationMode: settings.registrationMode,
-  registrationWhiteListRaw: formatWhiteList(settings.registrationWhiteList),
+  registrationMethods: settings.registrationMethods,
+  registrationWhiteListRaw: formatLineList(settings.registrationWhiteList),
 });
-
-const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((value, index) => value === b[index]);
 
 /** Only the fields that differ from the last-known server state are sent, as in the security form. */
 const buildChanges = (formData: FormData, baseline: FormData): UpdateSecuritySettingsRequest => {
   const changes: UpdateSecuritySettingsRequest = {};
   if (formData.registrationMode !== baseline.registrationMode) changes.registrationMode = formData.registrationMode;
-  const whiteList = parseWhiteList(formData.registrationWhiteListRaw);
-  if (!sameList(whiteList, parseWhiteList(baseline.registrationWhiteListRaw))) changes.registrationWhiteList = whiteList;
+  if (formData.registrationMethods !== baseline.registrationMethods) changes.registrationMethods = formData.registrationMethods;
+  const whiteList = parseLineList(formData.registrationWhiteListRaw);
+  if (!sameList(whiteList, parseLineList(baseline.registrationWhiteListRaw))) changes.registrationWhiteList = whiteList;
   return changes;
 };
 
 /** Who may create an account. Applies to sign-up with a password and to a first sign-in with an external account alike. */
-export function RegistrationForm({ settings }: { settings: SecuritySettings }) {
+export function RegistrationForm({ settings, adminsOnly = false }: { settings: SecuritySettings; adminsOnly?: boolean }) {
   const [formData, setFormData] = useState<FormData>(() => toFormData(settings));
   // The comparison source for "what changed"; replaced only by a successful save.
   const [baseline, setBaseline] = useState<FormData>(() => toFormData(settings));
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  // Limiting password sign-in changes this setting elsewhere on the page.
+  const [seenMethods, setSeenMethods] = useState(settings.registrationMethods);
+  if (seenMethods !== settings.registrationMethods) {
+    setSeenMethods(settings.registrationMethods);
+    setFormData((prev) => ({ ...prev, registrationMethods: settings.registrationMethods }));
+    setBaseline((prev) => ({ ...prev, registrationMethods: settings.registrationMethods }));
+  }
 
   const updateSettings = useUpdateAdminSecuritySettings();
   const isPending = updateSettings.isPending;
-  const changes = buildChanges(formData, baseline);
+  // While only administrators may use a password, the methods are not this form's to change.
+  const changes = buildChanges(adminsOnly ? { ...formData, registrationMethods: baseline.registrationMethods } : formData, baseline);
   const isDirty = Object.keys(changes).length > 0;
 
   const edit = (patch: Partial<FormData>) => {
@@ -102,6 +93,12 @@ export function RegistrationForm({ settings }: { settings: SecuritySettings }) {
       setError(err instanceof Error ? err.message : m['admin.auth.failed_to_save']());
     }
   };
+
+  // The public list is exactly the providers a visitor can use.
+  const { data: providers } = useAuthProviders();
+  const noneUsable = providers?.length === 0;
+  const someUsable = Boolean(providers?.length);
+  const openToAnyExternal = someUsable && formData.registrationMode === 'Open' && parseLineList(formData.registrationWhiteListRaw).length === 0;
 
   const currentModeOption = REGISTRATION_MODE_OPTIONS.find((option) => option.value === formData.registrationMode);
 
@@ -148,6 +145,40 @@ export function RegistrationForm({ settings }: { settings: SecuritySettings }) {
             <p id="registrationMode-help" className="text-xs text-muted-foreground">
               {currentModeOption.description()}
             </p>
+          )}
+        </div>
+
+        <div className="space-y-2">
+          <Label htmlFor="registrationMethods">{m['admin.auth.field_registration_methods']()}</Label>
+          <Select
+            value={adminsOnly ? 'external-only' : formData.registrationMethods}
+            onValueChange={(value: RegistrationMethods) => edit({ registrationMethods: value })}
+            name="registrationMethods"
+            disabled={isPending || adminsOnly}
+          >
+            <SelectTrigger id="registrationMethods" className="w-full text-left whitespace-normal data-[size=default]:h-auto data-[size=default]:min-h-9">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{m['admin.auth.registration_methods_all']()}</SelectItem>
+              <SelectItem value="external-only" disabled={!someUsable}>
+                {m['admin.auth.registration_methods_external']()}
+              </SelectItem>
+            </SelectContent>
+          </Select>
+          {adminsOnly && <p className="text-xs text-muted-foreground">{m['errors.password_sign_in_admins_only']()}</p>}
+          {noneUsable &&
+            (baseline.registrationMethods === 'external-only' ? (
+              <Alert variant="destructive">
+                <AlertDescription>{m['admin.auth.external_only_broken']()}</AlertDescription>
+              </Alert>
+            ) : (
+              <p className="text-xs text-muted-foreground">{m['admin.auth.external_only_unavailable']()}</p>
+            ))}
+          {openToAnyExternal && (
+            <Alert>
+              <AlertDescription>{m['admin.auth.open_to_any_external']()}</AlertDescription>
+            </Alert>
           )}
         </div>
 

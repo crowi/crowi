@@ -1,5 +1,6 @@
 import { z } from '@hono/zod-openapi';
 
+import { PasswordSignInScopeSchema } from './admin/password-sign-in';
 import { CapabilitySchema } from './app-capabilities';
 
 /**
@@ -47,7 +48,13 @@ import { CapabilitySchema } from './app-capabilities';
  * string (whose stored value is the historical `Resricted` typo) is never
  * surfaced. The API still enforces the real guard (403
  * `REGISTRATION_CLOSED` on `POST /auth/register`); this flag is a UX hint
- * the front-end may fail-open on.
+ * the front-end may fail-open on. It is also `false` when registration is
+ * limited to external accounts, because it means "show the email/password
+ * registration form".
+ *
+ * `registration` says which registration screen to show: `open` (email and
+ * password, or an external account), `external-only`, or `closed`
+ * (invite-only). It exposes neither the stored mode nor any provider state.
  *
  * `rendererStylesheets` (feature-renderer-plugin-boundary Phase 1) is the
  * boot-time CSS-asset manifest: API-relative absolute paths
@@ -83,6 +90,7 @@ export const AppInfoResponseSchema = z.object({
   apiVersion: z.string(),
   capabilities: z.array(CapabilitySchema),
   canSelfRegister: z.boolean(),
+  registration: z.enum(['open', 'external-only', 'closed']),
   rendererStylesheets: z.array(z.string()),
   artifactDelivery: z.object({ enabled: z.boolean(), origin: z.string().nullable() }),
   /**
@@ -90,6 +98,8 @@ export const AppInfoResponseSchema = z.object({
    * operator-run cutover, `model` (access policies) after it. The web shows the policy editor only under `model`.
    */
   authorityMode: z.enum(['legacy', 'model']),
+  /** Who may sign in with a password, so the sign-in and re-authentication screens can fold the password field. */
+  passwordSignIn: PasswordSignInScopeSchema,
   htmlSanitizationEnabled: z.boolean(),
 });
 export type AppInfoResponse = z.infer<typeof AppInfoResponseSchema>;

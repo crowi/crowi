@@ -29,7 +29,16 @@ export const TokenAuthResponseSchema = z.object({
     image: z.string().optional(),
     admin: z.boolean().optional(),
   }),
+  /** The session may only set up a sign-in method (external account or passkey) until it has one. */
+  signInSetupRequired: z.literal(true).optional(),
 });
+
+/** The operation succeeded, but this account signs in with an external account or a passkey: no session is issued. */
+export const SignInMethodRequiredResponseSchema = z.object({
+  user: TokenAuthResponseSchema.shape.user,
+  signInMethodRequired: z.literal(true),
+});
+export type SignInMethodRequiredResponse = z.infer<typeof SignInMethodRequiredResponseSchema>;
 
 export const RefreshTokenRequestSchema = z.object({
   refreshToken: z.string(),

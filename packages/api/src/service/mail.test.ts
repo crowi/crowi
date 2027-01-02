@@ -232,6 +232,41 @@ describe('MailService HTML templates', () => {
     expect(msg.subject.length).toBeGreaterThan(0);
   });
 
+  it.each([
+    ['added', undefined, 'A passkey was added'],
+    ['removed', 'en', 'A passkey was removed'],
+    ['added', 'ja', 'パスキーが追加されました'],
+    ['removed', 'ja', 'パスキーが削除されました'],
+  ] as const)('sends the %s passkey notice (%s)', async (action, lang, needle) => {
+    const sender = fakeSender();
+    const svc = new MailService(makeCrowi({ from: 'f@example.com', appTitle: 'W', mail: sender, rootDir: apiRoot }));
+    jest.spyOn(svc, 'brandVars').mockReturnValue({ appTitle: 'W', appUrl: 'https://w' });
+    await svc.sendPasskeyNotice('x@example.com', lang, action);
+    const msg = sender.sent[0];
+    expect(msg.html).toContain(needle);
+    expect(msg.text).toContain(needle);
+    expect(msg.subject).toContain('W');
+  });
+
+  it.each([
+    [false, 'en', 'Two-step verification was removed from your W account', 'An administrator removed every authenticator app', 'Your passkeys no longer work'],
+    [true, 'en', 'Two-step verification was removed from your W account', 'An administrator removed every authenticator app', 'Your passkeys no longer work'],
+    [false, 'ja', 'W の 2 段階認証が解除されました', '管理者が、あなたのアカウントの認証アプリ', '登録していたパスキーは使えなくなりました'],
+    [true, 'ja', 'W の 2 段階認証が解除されました', '管理者が、あなたのアカウントの認証アプリ', '登録していたパスキーは使えなくなりました'],
+  ])('sends the two-factor removal notice (passkeys removed: %s, %s)', async (passkeysRemoved, lang, subject, intro, note) => {
+    const sender = fakeSender();
+    const svc = new MailService(makeCrowi({ from: 'f@example.com', appTitle: 'W', mail: sender, rootDir: apiRoot }));
+    jest.spyOn(svc, 'brandVars').mockReturnValue({ appTitle: 'W', appUrl: 'https://w' });
+    await svc.sendTwoFactorRemovedNotice('x@example.com', lang, passkeysRemoved);
+    const msg = sender.sent[0];
+    expect(msg.subject).toBe(subject);
+    for (const body of [msg.html, msg.text]) {
+      expect(body).toContain(intro);
+      if (passkeysRemoved) expect(body).toContain(note);
+      else expect(body).not.toContain(note);
+    }
+  });
+
   it('embeds the link in the adminApprovalPending and emailChange templates', async () => {
     const sender = fakeSender();
     const svc = new MailService(makeCrowi({ from: 'f@example.com', appTitle: 'W', mail: sender, rootDir: apiRoot }));
@@ -312,6 +347,8 @@ describe('MailService HTML templates', () => {
       emailChange: 'confirmUrl',
       adminApprovalPending: 'adminUsersUrl',
       passwordChanged: null,
+      twoFactorRemoved: null,
+      twoFactorRemovedWithPasskeys: null,
       test: null,
     };
 

@@ -29,6 +29,8 @@ const BASE_SETTINGS: SecuritySettings = {
   registrationWhiteList: [],
   linkCardEnabled: true,
   htmlSanitizationEnabled: true,
+  trustedProxyCidrs: [],
+  registrationMethods: 'all',
 };
 
 afterEach(() => {
@@ -40,6 +42,7 @@ afterEach(() => {
 const linkCardSwitch = () => screen.getByRole('switch', { name: m['admin.security.field_link_card_label']() });
 const htmlSwitch = () => screen.getByRole('switch', { name: m['admin.security.field_html_sanitization_label']() });
 const submitButton = () => screen.getByRole('button', { name: m['admin.common.submit']() });
+const proxyInput = () => screen.getByRole('textbox', { name: m['admin.security.field_trusted_proxy_cidrs_label']() });
 const sentPayload = (call = 0) => mutateAsync.mock.calls[call][0] as UpdateSecuritySettingsRequest;
 
 describe('SecurityForm — linkCardEnabled Switch', () => {
@@ -119,7 +122,7 @@ describe('SecurityForm — htmlSanitizationEnabled Switch', () => {
 
   it('leaves the registration settings to the authentication page', () => {
     render(<SecurityForm settings={{ ...BASE_SETTINGS, registrationWhiteList: ['example.com'] }} />);
-    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.getAllByRole('textbox')).toEqual([proxyInput()]);
     expect(screen.queryByRole('combobox')).toBeNull();
   });
 
@@ -153,6 +156,7 @@ describe('SecurityForm — htmlSanitizationEnabled Switch', () => {
 
     expect(htmlSwitch()).toBeDisabled();
     expect(linkCardSwitch()).toBeDisabled();
+    expect(proxyInput()).toBeDisabled();
     expect(screen.getByRole('button', { name: m['admin.common.submit_pending']() })).toBeDisabled();
     fireEvent.submit(screen.getByRole('button', { name: m['admin.common.submit_pending']() }).closest('form') as HTMLFormElement);
     expect(mutateAsync).toHaveBeenCalledTimes(1);
@@ -163,6 +167,7 @@ describe('SecurityForm — htmlSanitizationEnabled Switch', () => {
     isPendingRef.value = false;
     rerender(<SecurityForm settings={BASE_SETTINGS} />);
     expect(htmlSwitch()).not.toBeDisabled();
+    expect(proxyInput()).not.toBeDisabled();
   });
 
   it('keeps the input and baseline after a failure, shows the error only, and re-sends the same changes', async () => {
@@ -181,5 +186,39 @@ describe('SecurityForm — htmlSanitizationEnabled Switch', () => {
     fireEvent.click(submitButton());
     await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
     expect(sentPayload(1)).toEqual({ htmlSanitizationEnabled: false });
+  });
+});
+
+describe('SecurityForm — trusted proxy CIDRs', () => {
+  it('shows the stored entries one per line, and treats a missing field from an older API as empty', () => {
+    render(<SecurityForm settings={{ ...BASE_SETTINGS, trustedProxyCidrs: ['10.0.0.0/8', '192.168.1.5'] }} />);
+    expect(proxyInput()).toHaveValue('10.0.0.0/8\n192.168.1.5');
+    cleanup();
+    const { trustedProxyCidrs: _omitted, ...legacy } = BASE_SETTINGS;
+    render(<SecurityForm settings={legacy as SecuritySettings} />);
+    expect(proxyInput()).toHaveValue('');
+    expect(submitButton()).toBeDisabled();
+  });
+
+  it('sends only the trimmed, non-empty lines of the changed field', async () => {
+    mutateAsync.mockResolvedValueOnce({ ...BASE_SETTINGS, trustedProxyCidrs: ['10.0.0.0/8'] });
+    render(<SecurityForm settings={BASE_SETTINGS} />);
+
+    fireEvent.change(proxyInput(), { target: { name: 'trustedProxyCidrsRaw', value: ' 10.0.0.0/8 \r\n\n' } });
+    fireEvent.click(submitButton());
+
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
+    expect(sentPayload()).toEqual({ trustedProxyCidrs: ['10.0.0.0/8'] });
+  });
+
+  it('shows the API validation error and keeps the input', async () => {
+    mutateAsync.mockRejectedValueOnce(new Error('trustedProxyCidrs: "nope" is not an IP address or CIDR range'));
+    render(<SecurityForm settings={BASE_SETTINGS} />);
+
+    fireEvent.change(proxyInput(), { target: { name: 'trustedProxyCidrsRaw', value: 'nope' } });
+    fireEvent.click(submitButton());
+
+    await waitFor(() => expect(screen.getByText(/is not an IP address or CIDR range/)).toBeTruthy());
+    expect(proxyInput()).toHaveValue('nope');
   });
 });

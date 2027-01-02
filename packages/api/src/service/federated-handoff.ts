@@ -89,6 +89,8 @@ export interface FederatedHandoffRecord {
   handoffJkt: string;
   /** Required — see `FederatedHandoffIdentityFence`. Every issuer knows the identity it resolved, so there is no "unfenced" code path to leave open. */
   identityFence: FederatedHandoffIdentityFence;
+  /** `User.authVersion` when the code was issued; `/handoff` refuses once it has moved. */
+  authVersion: number;
 }
 
 /**
@@ -157,6 +159,8 @@ function parseRecord(raw: string | null | undefined): FederatedHandoffRecord | n
   try {
     const parsed = JSON.parse(raw) as Partial<FederatedHandoffRecord>;
     if (typeof parsed.userId !== 'string' || typeof parsed.handoffJkt !== 'string') return null;
+    const { authVersion } = parsed;
+    if (typeof authVersion !== 'number' || !Number.isInteger(authVersion)) return null;
     // A record without a well-formed fence is treated as absent rather than
     // as "fence not required": failing open here would silently restore
     // exactly the unfenced token issuance phase 3 exists to close.
@@ -166,6 +170,7 @@ function parseRecord(raw: string | null | undefined): FederatedHandoffRecord | n
       userId: parsed.userId,
       handoffJkt: parsed.handoffJkt,
       identityFence: { userId: fence.userId, provider: fence.provider, providerUserId: fence.providerUserId },
+      authVersion,
     };
   } catch {
     return null;
@@ -250,7 +255,7 @@ function createInMemoryHandoffStore(): FederatedHandoffStore {
     async find(code) {
       const entry = store.get(hashCode(code));
       if (!entry || entry.expiresAt <= Date.now()) return null;
-      return { userId: entry.userId, handoffJkt: entry.handoffJkt, identityFence: entry.identityFence };
+      return { userId: entry.userId, handoffJkt: entry.handoffJkt, identityFence: entry.identityFence, authVersion: entry.authVersion };
     },
     async consumeVerified(code) {
       const key = hashCode(code);
@@ -259,7 +264,10 @@ function createInMemoryHandoffStore(): FederatedHandoffStore {
       if (!entry || entry.expiresAt <= Date.now()) return { ok: false, reason: 'not_found' };
       if (entry.consumedAt != null) return { ok: false, reason: 'already_consumed' };
       entry.consumedAt = Date.now();
-      return { ok: true, record: { userId: entry.userId, handoffJkt: entry.handoffJkt, identityFence: entry.identityFence } };
+      return {
+        ok: true,
+        record: { userId: entry.userId, handoffJkt: entry.handoffJkt, identityFence: entry.identityFence, authVersion: entry.authVersion },
+      };
     },
   };
 }

@@ -186,16 +186,23 @@ describe('V6: the search', () => {
     ['active', () => outsider],
     ['inactive', () => suspended],
     ['absent', () => null],
-  ] as const)('finds the page for its reader and not for an %s non-reader, without writing anything', async (kind, actor) => {
+  ] as const)('finds the page for its reader and not for an %s non-reader, without recording the search', async (kind, actor) => {
     const page = await seedPage('/imported/Alpha');
     const before = await snapshot();
-    const nonReader = actor();
-    await expect(verify(sampleOf(page, nonReader, kind === 'absent' ? 'active' : kind))).resolves.toEqual({
-      kind: 'ok',
-      count: 1,
-      sample: { pageId: page.id, readerId: hex(reader), nonReaderId: nonReader ? hex(nonReader) : null, nonReaderKind: kind },
-    });
+    const config = jest.requireActual<typeof import('src/util/admin-config')>('src/util/admin-config').getCrowiConfigNamespace(crowi);
+    config['search:recordingEnabled'] = true;
+    try {
+      const nonReader = actor();
+      await expect(verify(sampleOf(page, nonReader, kind === 'absent' ? 'active' : kind))).resolves.toEqual({
+        kind: 'ok',
+        count: 1,
+        sample: { pageId: page.id, readerId: hex(reader), nonReaderId: nonReader ? hex(nonReader) : null, nonReaderKind: kind },
+      });
+    } finally {
+      delete config['search:recordingEnabled'];
+    }
     await crowi.drainSideEffects();
+    expect(await crowi.model('SearchQueryRecord').countDocuments({})).toBe(0);
     expect(await snapshot()).toEqual(before);
   });
 

@@ -14,9 +14,12 @@ import {
   ListAuthProvidersResponseSchema,
   SyncRunRequestSchema,
   SyncRunResultSchema,
+  UpdateAuthProviderRequestSchema,
+  AuthProviderSchema,
 } from '../../schemas/admin/auth-providers';
 import {
   AdminRequiredErrorSchema,
+  ApiErrorSchema,
   AuthenticationRequiredErrorSchema,
   InternalServerErrorSchema,
   NotFoundErrorSchema,
@@ -41,6 +44,27 @@ export const listAuthProvidersRoute = createRoute({
   summary: 'List the registered OAuth 2.0 / OIDC sign-in providers',
   responses: {
     200: { description: 'Providers in name order', content: json(ListAuthProvidersResponseSchema) },
+    ...authResponses,
+  },
+});
+
+export const updateAuthProviderRoute = createRoute({
+  method: 'patch',
+  path: '/admin/auth/providers/{name}',
+  tags: ['admin.auth-providers'],
+  security: [{ bearerAuth: [] }],
+  summary: 'Switch a sign-in provider on or off',
+  description: 'Switching off keeps the client settings and the linked accounts, so switching on again restores sign-in.',
+  request: { params: AuthProviderNameParamSchema, body: { content: json(UpdateAuthProviderRequestSchema), required: true } },
+  responses: {
+    200: { description: 'The provider after the change', content: json(AuthProviderSchema) },
+    400: { description: 'VALIDATION_ERROR', content: json(ValidationErrorSchema) },
+    404: unknownProvider,
+    409: {
+      description:
+        'WOULD_LOCK_OUT_SELF (you could no longer sign in) or NO_USABLE_PROVIDER (registration is external-only and no provider would be left); nothing was saved',
+      content: json(ApiErrorSchema),
+    },
     ...authResponses,
   },
 });
@@ -77,6 +101,7 @@ export const createSyncRunRoute = createRoute({
 
 export const adminAuthProvidersRoutes = {
   listAuthProvidersRoute,
+  updateAuthProviderRoute,
   listExternalRolesRoute,
   createSyncRunRoute,
 };

@@ -35,7 +35,7 @@ The scope names are the ones in the catalog on [HTTP API](./api). The default lo
 | `get <path-or-id>` (alias `cat`) | Write a page body to stdout exactly as stored (a newline is added only if the body does not end with one) | `--revision <id>` | `pages:read` |
 | `toc <path-or-id>` | List a markdown page's headings, one line each: the anchorId, a tab, then `#`s for the depth and the heading text. Prints nothing for a page without headings; refuses an artifact page (exit `6`) | `--revision <id>` | `pages:read` |
 | `section <path-or-id> <anchor>` | Write one section of a markdown page to stdout: the heading whose anchorId `toc` listed, and everything under it up to the next heading of the same or a higher level. A missing anchor exits `4`, an artifact page `6` | `--revision <id>` | `pages:read` |
-| `ls [path]` | List the child pages under a path | `--format <mode>` / `--template <tpl>` | `pages:read` |
+| `ls [path]` | List the child pages under a path | `--recursive` / `--format <mode>` / `--template <tpl>` | `pages:read` |
 | `diff <path-or-id>` | Compare a page's latest body with a local file; prints a unified diff and exits `1` when they differ, ignoring trailing newlines | `-f, --file <path>` | `pages:read` |
 | `recent` | List recently updated pages, newest first | `--prefix <path>` / `--limit <n>` / `--offset <n>` / `--format <mode>` / `--template <tpl>` | `pages:read` |
 | `guidelines` | Print the wiki's page-organization guidelines (where and under what names pages go) as Markdown; `--json` emits `{ guidelines, source }` | `--json` | `pages:read` |
@@ -43,6 +43,7 @@ The scope names are the ones in the catalog on [HTTP API](./api). The default lo
 | `edit <path>` | Edit interactively in your editor (works on artifact pages too — opens an `.html` temp file) | `--editor <bin>` / `--force` | `pages:write` |
 | `update <path>` | Replace the body non-interactively | `-m, --message <text>` / `-f, --file <path>` / `--stdin` / `--force` / `--type <kind>` | `pages:write` |
 | `mv <old> <new>` | Move or rename a page | `--no-redirect` / `--recursive` / `--preview` / `--preview-token <token>` / `--strategy <strategy>` / `--confirm-scope-change <digest>` / `--confirm-destructive <digest>` / `--confirmation-reason <reason>` / `--idempotency-key <key>` | `pages:write` |
+| `batch-move [file]` | Move many pages at once by a mapping table (see [below](#batch-move)) | `--reverse <operationId>` / `--resume <file>` / `--preview` / `--print-table` / `--yes` | `pages:write` |
 | `rm <path>` | Delete a page | `--completely` / `--force` / `--preview` / `--preview-token <token>` / `--confirm-scope-change <digest>` / `--confirm-destructive <digest>` / `--confirmation-reason <reason>` / `--idempotency-key <key>` | `pages:write` |
 | `watch status <path-or-id>` | Show whether you watch a page | — | `pages:read` |
 | `watch subscribe <path-or-id>` | Start watching a page | — | `pages:write` |
@@ -108,9 +109,19 @@ The `--json` output of the commands that read pages states what **the credential
 
 The `--json` of `whoami` keeps its existing keys (`profile` / `endpoint` / `scope` / `user`) and adds `credential` (the `kind` and `scopes` the server authenticated). `scope` is the value saved in the profile, which may differ from the server's. An older server sends no `credential`, and the human output then reads `unknown (older server)`. Only the human output ends with a pointer to `crowi access me`.
 
+## ls
+
+`crowi ls [path]` lists the direct children of a path. With `--recursive` it lists every page under the path as a flat list in path order (`sort=path`), reading 100 pages at a time until `total` is reached. A trailing `/` is added to the path, matching is case-sensitive, and the page at the path with its trailing slash is included. Rows carry no page body; the table columns are `path`, `updatedAt`, `lastUpdateUser` and `backlinkCount`, and the default output is one path per line. `--json` prints `{ pages, total, appliedPathPrefix }`. The list is live, so a page saved or moved while it is read can be skipped. An empty path is refused with exit code `6`, and a server that does not confirm the prefix gives exit code `7`.
+
+```bash
+crowi ls /team/
+crowi ls --recursive /team
+crowi ls --recursive /team/ --json
+```
+
 ## recent
 
-`crowi recent [--prefix <path>] [--limit N] [--offset N]` lists the pages you can read as a flat list, most recently updated first. It needs no search query and no search plugin. A row is a page's current state, not an update event, so a page updated many times is still one row. The columns are `path`, `updatedAt` (UTC), `lastUpdateUser` (the last updater, not the creator) and `_id`.
+`crowi recent [--prefix <path>] [--limit N] [--offset N]` lists the pages you can read as a flat list, most recently updated first. It needs no search query and no search plugin. A row is a page's current state, not an update event, so a page updated many times is still one row. The columns are `path`, `updatedAt` (UTC), `lastUpdateUser` (the last updater, not the creator) and `_id`. With `--prefix`, `--format json` rows also include `backlinkCount` (backlinks from pages you can read).
 
 ```bash
 crowi recent
@@ -126,6 +137,39 @@ crowi recent --template '{{path}}\t{{updatedAt}}\t{{lastUpdateUser.username}}\t{
 - Rows carry no page body: `revision` in `--json` has no `body`, and `{{revision.body}}` in `--template` is empty. Read a body with `crowi get <path>`.
 - `--json` prints the server response unchanged. `--format template` without `--template` reads the same four fields from the raw page, so `lastUpdateUser` is a JSON object there; take the name with `{{lastUpdateUser.username}}`.
 - `--prefix` needs a server that supports `path_prefix`. If the response does not confirm the prefix, nothing is written to stdout and the command exits `7` with `server did not confirm literal prefix filtering; upgrade Crowi and retry`. Without `--prefix` (or with `--prefix /`) it works against older servers too.
+
+## batch-move
+
+Give exactly one of a mapping file (`-` reads standard input), `--reverse <operationId>` or `--resume <file>`. A guide with an example is in [Moving many pages at once](../guide/cli#moving-many-pages-at-once-batch-move).
+
+### Mapping file
+
+A file whose name ends in `.csv` is read as CSV, any other file as JSON. Standard input is JSON when its first character is `[` or `{`, otherwise CSV.
+
+- **CSV**: the first line names the columns. `source` and `to_path` are required; `include_descendants` and `create_redirect` are optional and take `true`, `false` or nothing (false). A `source` of 24 hexadecimal characters is a page ID, anything else a path. Quoted values may hold commas and newlines.
+- **JSON**: an array, or `{ "moves": [...] }`. Each row has exactly one of `page_id` or `from_path`, then `to_path`, and optionally `include_descendants` and `create_redirect`.
+
+A table has 1 to 100 rows. An invalid row or table is refused before anything is sent.
+
+### Flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--preview` | Show what the batch would do and stop. Not usable with `--resume` |
+| `--yes` | Do not ask for confirmation. Required when standard input is not a terminal and with `--json` |
+| `--reverse <operationId>` | Move a finished batch of yours back using its reverse table |
+| `--print-table` | With `--reverse`: print the current part of the table (at most 100 rows) as JSON to standard output and stop; notes go to standard error |
+| `--resume <file>` | Continue an unfinished batch from its resume file, with the same body and key, without asking |
+
+With `--json`, standard output carries only the final answer: the preview, the result, or `{ "outcome": "pending", ... }` when the batch stopped.
+
+### Resume file
+
+Before sending, the command writes `crowi-batch-move-<key>.json` to the working directory, readable only by you. It holds page paths and no credentials. It is removed when the batch has finished, has failed, or was refused before being accepted. Otherwise it is kept, and `--resume` continues from it against the same server. It holds only the part that was being run, so after resuming a `--reverse` run, run the `--reverse` command again for the remaining rows. When the server says the batch cannot be resumed, ask an administrator to repair it.
+
+### Exit codes of batch-move
+
+`0` done (or a preview without conflicts); `1` not finished, failed or declined at the question; `4` unknown operation ID, or nothing to move back; `5` the preview has conflicts, the pages changed since the reverse table was fetched, or more rows appeared during a `--reverse --yes` run; `6` invalid table, flags or resume file, or a missing `--yes`.
 
 ## Output formats
 
@@ -163,7 +207,7 @@ When the token lacks a scope, the `INSUFFICIENT_SCOPE` guidance appears (add `--
 | `4` | Target does not exist |
 | `5` | Edit conflict (`--force` overwrites) |
 | `6` | Invalid argument (also a rejected artifact write — `400` / `413` / `422` all map here) |
-| `7` | Server unavailable / feature disabled (also a failed `access apply` whose applied state could not be proven; also `recent --prefix` when the server could not confirm it applied the prefix) |
+| `7` | Server unavailable / feature disabled (also a failed `access apply` whose applied state could not be proven; also `recent --prefix` and `ls --recursive` when the server could not confirm it applied the prefix) |
 
 `access apply` is `0` only when the execution has completed (applied); pending and approval-required are `1`. A failed execution is decided by its reason code: a stale evaluation is `5`, a lost permission is `3`, a rejection you can fix by changing the proposal (including the approver losing MANAGE, or a rejection at execution time) is `6`, and a case where the applied state could not be proven (recovery-closed) is `7`. `access status` is `0` whenever it can read the proposal, even a failed or expired one.
 

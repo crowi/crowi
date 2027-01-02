@@ -10,6 +10,7 @@ import { registerAccess } from './commands/access';
 import { registerAccessPlan } from './commands/access-plan';
 import { registerAccessRestore } from './commands/access-restore';
 import { registerAttach } from './commands/attach';
+import { registerBatchMove } from './commands/batch-move';
 import { registerBookmark } from './commands/bookmark';
 import { registerComment } from './commands/comment';
 import { registerCompletion } from './commands/completion';
@@ -183,6 +184,7 @@ export function createProgram(): Command {
   registerEdit(program);
   registerUpdate(program);
   registerMv(program);
+  registerBatchMove(program);
   registerRm(program);
 
   // Phase 2 commands (Stage 6): gated behind their OAuth scopes / server

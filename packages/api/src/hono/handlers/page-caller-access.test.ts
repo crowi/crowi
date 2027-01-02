@@ -89,7 +89,7 @@ describe('caller access on page reads (GET /pages, /pages/list, /pages/children,
     return token;
   };
   const oauth = (user: Seeded, scopes: string[]) =>
-    createJwtUtil(crowi).signOauthAccessToken({ user: { _id: user.user._id, email: user.user.email }, scopes, clientId: 'crowi-cli' });
+    createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user: { _id: user.user._id, email: user.user.email }, scopes, clientId: 'crowi-cli' });
 
   const getById = (id: string, token: string) => request(app).get('/api/pages').query({ page_id: id }).set(authHeaders(token));
   const accessOf = async (id: string, token: string): Promise<PageCallerAccess | null> => {

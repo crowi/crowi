@@ -140,13 +140,13 @@ export async function resumeTrashCommand(crowi: Crowi, operation: PageHistoryOpe
  */
 export async function runJointTrashEffects(
   crowi: Crowi,
-  input: VacatedRevisionPath & { context: JointPageWriteContext; lineageAlreadyReset: boolean },
+  input: Omit<VacatedRevisionPath, 'pageId'> & { context: JointPageWriteContext; lineageAlreadyReset: boolean },
 ): Promise<'done' | 'conflict'> {
   const Page = crowi.model('Page');
   if (!input.lineageAlreadyReset && !(await resetJointLineage(crowi, input.context))) return 'conflict';
   Page.invalidateLiveCollabDoc(input.context.pageId, 'page-deleted');
   await crowi.model('Share').deleteByPageId(input.context.pageId);
-  await syncVacatedRevisionPaths(crowi, [input]);
+  await syncVacatedRevisionPaths(crowi, [{ pageId: input.context.pageId, fromPath: input.fromPath, toPath: input.toPath }]);
   return 'done';
 }
 

@@ -37,7 +37,7 @@ import { isDuplicateKeyError } from 'src/util/map-duplicate-key-error';
 const USE_PAGE_LIMIT = 100;
 
 /** Fields an imported person never has at creation; the counters below may be absent or zero. */
-const ABSENT_FIELDS = ['password', 'userId', 'googleId', 'githubId', 'image', 'introduction'] as const;
+const ABSENT_FIELDS = ['password', 'userId', 'googleId', 'githubId', 'image', 'introduction', 'mfaChallenges', 'mfaAttempts', 'lastUsedTotpStep'] as const;
 const ZERO_COUNTERS = ['authVersion', 'passwordResetGeneration', 'emailChangeGeneration'] as const;
 
 const iso = (value: unknown): string | null => (value instanceof Date && !Number.isNaN(value.getTime()) ? value.toISOString() : null);
@@ -56,7 +56,10 @@ function toPersonRow(raw: Record<string, unknown>): PersonRow {
 function toCreationRow(raw: Record<string, unknown>): PersonCreationRow {
   const unexpected: string[] = ABSENT_FIELDS.filter((field) => raw[field] != null);
   unexpected.push(...ZERO_COUNTERS.filter((field) => raw[field] != null && raw[field] !== 0));
+  const mfa = isRecord(raw.mfa) ? raw.mfa : {};
+  if (mfa.totp != null || mfa.passkeys != null || mfa.passkeyUserHandle != null) unexpected.push('mfa');
   const provenance = raw.importProvenance;
+  const number = (value: unknown): number | null => (typeof value === 'number' ? value : null);
   return {
     ...toPersonRow(raw),
     emailConfirmedAt: iso(raw.emailConfirmedAt),
@@ -64,6 +67,9 @@ function toCreationRow(raw: Record<string, unknown>): PersonCreationRow {
     lang: typeof raw.lang === 'string' ? raw.lang : null,
     theme: typeof raw.theme === 'string' ? raw.theme : null,
     provenance: isRecord(provenance) ? { runId: String(provenance.runId), sourceRefDigest: String(provenance.sourceRefDigest) } : null,
+    apiCredentialVersion: number(raw.apiCredentialVersion),
+    mfaFenceVersion: number(raw.mfaFenceVersion),
+    activationGeneration: number(raw.activationGeneration),
     unexpectedFields: unexpected,
   };
 }

@@ -69,6 +69,7 @@ import {
   runInvalidationObligation,
   runPolicyHeadStep,
 } from './authorization-operations';
+import { registerBatchMoveExtension } from './batch-move-operations';
 import {
   classifyMarkedPage,
   markerFenceMatches,
@@ -86,6 +87,7 @@ import {
   readPointerOperationFinal,
   readPreparedPolicySnapshotRef,
   releaseMarkerWithHistory,
+  releasesInPlace,
   retirePolicyChangedLinkClaims,
 } from './pointer-operation';
 import { readUnpublishedImportPageIds } from './hierarchy-creation';
@@ -138,6 +140,8 @@ export type RepairSettlement =
 
 /** The progress a repair operation keeps besides the common operation progress. */
 export interface RecoveryRepairProgress extends OperationProgress {
+  /** A close releasing this target's markers in place; kept because the claim clears the flag that allowed it. */
+  releasingTargetId?: string;
   targetOperationId?: string;
   repairPhase?: 'claimed' | 'domain' | 'obligations' | 'stopped';
   repairResolution?: RepairResolution;
@@ -645,9 +649,12 @@ async function classifyClose(crowi: Crowi, command: Extract<RecoveryRepairComman
   const target = await readTargetOperation(crowi, command.operationId);
   if (!target || target.state !== 'pending') return notExecutable(command, consequence, 'REPAIR_TARGET_MISSING', expected);
   if (target.kind === 'recovery-repair' || isImportOperation(target)) return notExecutable(command, consequence, 'REPAIR_MAINTENANCE_REQUIRED', expected);
-  if (await hasOwnMarkers(crowi, target._id)) return notExecutable(command, consequence, 'REPAIR_CHILD_PENDING', expected);
-  const gate = await readPointerOperationGate(crowi);
-  if (gate.operationId?.equals(target._id)) return notExecutable(command, consequence, 'REPAIR_CHILD_PENDING', expected);
+  registerBatchMoveExtension();
+  if (!releasesInPlace(target)) {
+    if (await hasOwnMarkers(crowi, target._id)) return notExecutable(command, consequence, 'REPAIR_CHILD_PENDING', expected);
+    const gate = await readPointerOperationGate(crowi);
+    if (gate.operationId?.equals(target._id)) return notExecutable(command, consequence, 'REPAIR_CHILD_PENDING', expected);
+  }
   if (await heldByLiveRepair(crowi, target, null)) return notExecutable(command, consequence, 'REPAIR_BUSY', expected);
   return { preview: executable(command, consequence, expected) };
 }
@@ -1539,7 +1546,7 @@ async function resumeOwnedOperation(repair: OperationHandle, deps: RepairMainten
  * correlation; this repair owns no marker, gate or child of its own, so it stops (a failure that may have changed
  * something) and keeps only its own audit and invalidation to finish. The next repair takes the target over.
  */
-async function park(
+export async function park(
   repair: OperationHandle,
   _deps: RepairMaintenanceDeps,
   token: string,

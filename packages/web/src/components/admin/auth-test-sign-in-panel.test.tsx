@@ -37,6 +37,10 @@ const provider: AuthProvider = {
   configured: true,
   syncsExternalRoles: true,
   directory: 'configured',
+  enabled: true,
+  linkedUsers: 0,
+  usersWithoutOtherSignIn: 0,
+  usersNeedingSetup: 0,
 };
 const ROLE_ID = 'a'.repeat(24);
 

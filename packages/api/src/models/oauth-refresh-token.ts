@@ -54,6 +54,8 @@ export interface OAuthRefreshTokenDocument extends Document {
   familyId?: string | null;
   /** Canonical MCP resource this chain is bound to; absent = unbound (general API). */
   resource?: string;
+  /** `User.apiCredentialVersion` the chain was checked against; absent reads as 1. */
+  apiCredentialVersion?: number;
 }
 
 export interface OAuthRefreshTokenModel extends Model<OAuthRefreshTokenDocument> {
@@ -141,6 +143,9 @@ export default (crowi: Crowi) => {
     resource: {
       type: String,
       required: false,
+    },
+    apiCredentialVersion: {
+      type: Number,
     },
   });
 

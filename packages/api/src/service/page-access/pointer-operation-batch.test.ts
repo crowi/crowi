@@ -275,6 +275,60 @@ describe('the batch path', () => {
     }
   });
 
+  it('stops between batches once the deadline has passed, with its lease given back, and finishes on the next drive', async () => {
+    const takeOver = async (operationId: Types.ObjectId) => {
+      const reclaimed = await operationsModule.reclaimAuthorizationOperation(crowi, operationId, 'batch-deadline');
+      if (reclaimed.kind !== 'ok') throw new Error(`not reclaimed: ${reclaimed.kind}`);
+      return reclaimed;
+    };
+    const hour = 60 * 60 * 1000;
+    /** Runs `then` once the first call of `name` has done its work. */
+    const after =
+      <M extends object>(module: M, name: keyof M) =>
+      (then: () => void): jest.SpyInstance => {
+        const original = module[name] as (...args: unknown[]) => Promise<unknown>;
+        const spy = jest.spyOn(module as Record<string, (...args: unknown[]) => Promise<unknown>>, name as string);
+        return spy.mockImplementation(async (...args) => {
+          const result = await original(...args);
+          then();
+          return result;
+        });
+      };
+    const stages = [
+      { passingTheDeadlineAfter: after(transitionModule, 'setPageAccessTransitionsBatch'), marked: 100 },
+      { passingTheDeadlineAfter: after(transitionModule, 'writePagesUnderAccessTransitionBatch'), marked: 102 },
+      { passingTheDeadlineAfter: after(eventModule, 'runMarkerReleaseEventBatch'), marked: 2 },
+    ];
+    for (const { passingTheDeadlineAfter, marked } of stages) {
+      const ids = await region(owner._id, 102);
+      const key = nextKey();
+      // The request itself dies before it marks anything, which leaves its operation to the drives below.
+      const died = jest.spyOn(transitionModule, 'setPageAccessTransitionsBatch').mockRejectedValueOnce(new Error('died'));
+      await expect(run(owner._id, ids[0], await putAction(owner._id), key)).rejects.toThrow('died');
+      died.mockRestore();
+      expect(await markerCount()).toBe(0);
+      await expire(key);
+      const operationId = (await operations().findOne({ idempotencyKey: key }))?._id as Types.ObjectId;
+
+      const first = await takeOver(operationId);
+      const realNow = Date.now;
+      const clock = jest.spyOn(Date, 'now');
+      const batch = passingTheDeadlineAfter(() => clock.mockImplementation(() => realNow() + 2 * hour));
+      try {
+        await dispatcher().dispatch(first.operation, first.token, { deadline: Date.now() + hour });
+      } finally {
+        clock.mockRestore();
+        batch.mockRestore();
+      }
+      expect(await markerCount()).toBe(marked);
+
+      const second = await takeOver(operationId);
+      await dispatcher().dispatch(second.operation, second.token);
+      expect(await markerCount()).toBe(0);
+      expect(await operations().findOne({ _id: operationId })).toMatchObject({ state: 'succeeded' });
+    }
+  });
+
   it('releases a Page the same way one at a time and as a batch, and leaves a Page whose tracking state moved', async () => {
     const root = await rootHead();
     const operationId = newId();

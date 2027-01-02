@@ -148,9 +148,9 @@ export async function createJointRedirectStub(
 ): Promise<boolean> {
   const Page = crowi.model('Page');
   const occupant = (await Page.findOne({ path: input.fromPath }).read('primary').exec()) as PageDocument | null;
-  if (occupant) return occupant._id.equals(input.stubId);
-  try {
-    await Page.createPage(input.fromPath, `redirect ${input.toPath}`, input.user as UserDocument | null, {
+  if (occupant && (!occupant._id.equals(input.stubId) || occupant.revision)) return occupant._id.equals(input.stubId);
+  const create = () =>
+    Page.createPage(input.fromPath, `redirect ${input.toPath}`, input.user as UserDocument | null, {
       creation: systemPageCreation('redirect-stub'),
       redirectTo: input.toPath,
       allowNonExistentUserPage: true,
@@ -161,10 +161,16 @@ export async function createJointRedirectStub(
         authorizationPath: input.authority === 'model' ? (input.sourceAuthorizationPath ?? input.fromPath) : input.fromPath,
       },
     });
+  try {
+    await create();
     return true;
   } catch {
     const readBack = (await Page.findById(input.stubId).read('primary').exec()) as PageDocument | null;
-    return readBack !== null && readBack.path === input.fromPath && readBack.redirectTo === input.toPath;
+    if (readBack === null || readBack.path !== input.fromPath || readBack.redirectTo !== input.toPath) return false;
+    // One more try gives a stub a stopped call inserted its first Revision. A stub without one is still this move's
+    // stub: failing here would leave the moved Page sealed with nothing that can resume it.
+    if (!readBack.revision) await create().catch(() => undefined);
+    return true;
   }
 }
 
@@ -172,27 +178,28 @@ export async function createJointRedirectStub(
  * RFC-0026: what a rename does to the Page once a joint path operation moved it under its own marker (the epoch moved
  * with the path in the same write): the reload prompt, and the display-only `revision.path` sync. Idempotent.
  */
-export async function runJointRenameEffects(crowi: Crowi, input: VacatedRevisionPath & { pageId: Types.ObjectId }): Promise<void> {
+export async function runJointRenameEffects(crowi: Crowi, input: VacatedRevisionPath): Promise<void> {
   crowi.model('Page').invalidateLiveCollabDoc(input.pageId, 'page-renamed');
   await syncVacatedRevisionPaths(crowi, [input]);
 }
 
-/** One moved Page's display path sync. `stubId`: the redirect stub the move leaves at `fromPath`. */
+/** One moved Page's display path sync. */
 export interface VacatedRevisionPath {
+  pageId: Types.ObjectId;
   fromPath: string;
   toPath: string;
-  stubId: Types.ObjectId;
 }
 
 /**
- * The display-only `revision.path` of moved Pages, in one write. The stub's own Revision already names the vacated path
- * and keeps it: a resume that finds the stub created must not carry it to the destination.
+ * The display-only `revision.path` of moved Pages, in one write. By Page too (an old Revision may name none): a resume,
+ * or a drive that lost its lease, may run this after a redirect stub or another Page has arrived at `fromPath`, whose
+ * Revisions keep the path they name.
  */
 export async function syncVacatedRevisionPaths(crowi: Crowi, moves: readonly VacatedRevisionPath[]): Promise<void> {
   if (moves.length === 0) return;
   await crowi.model('Revision').bulkWrite(
-    moves.map(({ fromPath, toPath, stubId }) => ({
-      updateMany: { filter: { path: fromPath, page: { $ne: stubId } }, update: { $set: { path: toPath } } },
+    moves.map(({ pageId, fromPath, toPath }) => ({
+      updateMany: { filter: { path: fromPath, page: { $in: [pageId, null] } }, update: { $set: { path: toPath } } },
     })),
     { ordered: false },
   );

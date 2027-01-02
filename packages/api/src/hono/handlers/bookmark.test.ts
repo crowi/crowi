@@ -639,7 +639,12 @@ describe('Routes /api/bookmarks (Hono)', () => {
 
     it('needs both bookmarks:read and pages:read, or the umbrella read scope', async () => {
       const sign = (scopes: string[]) =>
-        createJwtUtil(crowi).signOauthAccessToken({ user: { _id: new Types.ObjectId(userId) } as never, scopes: scopes as never, clientId: 'crowi-cli' });
+        createJwtUtil(crowi).signOauthAccessToken({
+          apiCredentialVersion: 1,
+          user: { _id: new Types.ObjectId(userId) } as never,
+          scopes: scopes as never,
+          clientId: 'crowi-cli',
+        });
       expect((await get({}, sign(['pages:read']))).status).toBe(403);
       expect((await get({}, sign(['bookmarks:read']))).status).toBe(403);
       expect((await get({}, sign(['bookmarks:read', 'pages:read']))).status).toBe(200);

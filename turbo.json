@@ -151,6 +151,15 @@
         "^build"
       ]
     },
+    "@crowi/cli#test": {
+      "dependsOn": [
+        "^build"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/crowi-site/content/docs/**"
+      ]
+    },
     "@crowi/import-contract#test": {
       "dependsOn": [
         "build",

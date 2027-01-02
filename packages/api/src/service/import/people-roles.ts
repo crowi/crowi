@@ -11,6 +11,7 @@ import type {
   PersonRow,
   RoleCreationEvidence,
 } from 'src/repository/import-people-roles-repository';
+import { INITIAL_API_CREDENTIAL_VERSION } from 'src/util/jwt';
 import { createLogger } from 'src/util/logger';
 import { importPlaceholderEmail } from 'src/util/reserved-account-email';
 import {
@@ -226,6 +227,9 @@ function judgePersonCreation(run: Run, step: PersonCreate, evidence: PersonCreat
     user.lang === 'en' &&
     user.theme === 'system' &&
     same(user.provenance, { runId: run.info.session.runId, sourceRefDigest: step.sourceRefDigest }) &&
+    user.apiCredentialVersion === INITIAL_API_CREDENTIAL_VERSION &&
+    user.mfaFenceVersion === 0 &&
+    user.activationGeneration === 0 &&
     user.unexpectedFields.length === 0;
   if (!expected || evidence.hasIdentity || evidence.hasActivation) return conflict('target-changed');
   if (evidence.audit && !auditMatches(evidence.audit, run, 'user.import', { userId: step.userId })) return conflict('audit-conflict');

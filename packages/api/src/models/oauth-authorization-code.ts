@@ -48,6 +48,8 @@ export interface OAuthAuthorizationCodeDocument extends Document {
   resource?: string;
   /** Token family minted at exchange; stamped by `consume`. */
   familyId?: string;
+  /** `User.apiCredentialVersion` at authorize time; absent reads as 1. */
+  apiCredentialVersion?: number;
 }
 
 export interface OAuthAuthorizationCodeModel extends Model<OAuthAuthorizationCodeDocument> {
@@ -128,6 +130,9 @@ export default (_crowi: Crowi) => {
     familyId: {
       type: String,
       required: false,
+    },
+    apiCredentialVersion: {
+      type: Number,
     },
   });
 

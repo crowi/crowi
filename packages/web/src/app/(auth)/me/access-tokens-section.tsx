@@ -20,8 +20,10 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { RecentSignIn } from '@/components/recent-sign-in';
 import { isScopeImplied, minimalScopes, uncheckScope } from '@/lib/access-token-scopes';
-import { useAccessTokens, useCreateAccessToken, useDeleteAccessToken } from '@/lib/use-access-tokens';
+import { AccessTokenRecentAuthError, useAccessTokens, useCreateAccessToken, useDeleteAccessToken } from '@/lib/use-access-tokens';
+import { useAuth } from '@/lib/use-auth';
 import * as m from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
 
@@ -68,6 +70,7 @@ export function AccessTokensSection() {
   const { data, isLoading, error: fetchError } = useAccessTokens();
   const createToken = useCreateAccessToken();
   const deleteToken = useDeleteAccessToken();
+  const { user } = useAuth();
 
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [name, setName] = useState('');
@@ -75,6 +78,8 @@ export function AccessTokensSection() {
   const [selectedScopes, setSelectedScopes] = useState<Set<string>>(defaultScopes);
   const [expiryPreset, setExpiryPreset] = useState<string>('90');
   const [formError, setFormError] = useState<string | null>(null);
+  // Set while the server asks for a fresh sign-in; the form above stays filled in. The account is fixed here.
+  const [signIn, setSignIn] = useState<{ ownerId: string; email: string } | null>(null);
 
   // The one-time plaintext, shown only immediately after creation.
   const [issuedToken, setIssuedToken] = useState<string | null>(null);
@@ -85,6 +90,7 @@ export function AccessTokensSection() {
     setSelectedScopes(defaultScopes());
     setExpiryPreset('90');
     setFormError(null);
+    setSignIn(null);
   };
 
   const toggleScope = (scope: string) => {
@@ -112,6 +118,11 @@ export function AccessTokensSection() {
       setIsDialogOpen(false);
       resetForm();
     } catch (err) {
+      if (err instanceof AccessTokenRecentAuthError && user) {
+        setSignIn({ ownerId: user.id, email: user.email ?? '' });
+        return;
+      }
+      setSignIn(null);
       setFormError(err instanceof Error ? err.message : m['me.access_tokens.error_create']());
     }
   };
@@ -185,67 +196,88 @@ export function AccessTokensSection() {
           <DialogContent className="max-h-[80vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>{m['me.access_tokens.create_dialog_title']()}</DialogTitle>
-              <DialogDescription>{m['me.access_tokens.create_dialog_lead']()}</DialogDescription>
+              <DialogDescription className="[overflow-wrap:anywhere]">
+                {signIn ? m['me.access_tokens.sign_in_again']({ email: signIn.email }) : m['me.access_tokens.create_dialog_lead']()}
+              </DialogDescription>
             </DialogHeader>
 
-            <div className="space-y-4">
-              {formError && (
-                <Alert variant="destructive">
-                  <AlertDescription>{formError}</AlertDescription>
-                </Alert>
-              )}
+            {signIn && (
+              <>
+                <p className="text-muted-foreground text-sm">{m['admin.users.two_factor.cannot_sign_in']()}</p>
+                <RecentSignIn
+                  ownerId={signIn.ownerId}
+                  currentEmail={signIn.email}
+                  onSignedIn={() => {
+                    setSignIn(null);
+                    void handleCreate();
+                  }}
+                  onCancel={() => setSignIn(null)}
+                />
+              </>
+            )}
 
-              <div className="space-y-2">
-                <Label htmlFor="pat-name">{m['me.access_tokens.name_label']()}</Label>
-                <Input id="pat-name" value={name} onChange={(e) => setName(e.target.value)} placeholder={m['me.access_tokens.name_placeholder']()} />
-              </div>
+            {!signIn && (
+              <div className="space-y-4">
+                {formError && (
+                  <Alert variant="destructive">
+                    <AlertDescription>{formError}</AlertDescription>
+                  </Alert>
+                )}
 
-              <div className="space-y-2">
-                <Label>{m['me.access_tokens.scopes_label']()}</Label>
-                <div className="grid gap-x-4 gap-y-2 rounded-md border p-3 sm:grid-cols-2">
-                  {ISSUABLE_SCOPES.map((scope) => {
-                    const implied = isScopeImplied(scope, selectedScopes);
-                    const hint = scopeHint(scope);
-                    return (
-                      <label key={scope} className={`flex items-start gap-2 text-sm ${implied ? 'text-muted-foreground' : ''}`}>
-                        <input
-                          type="checkbox"
-                          className="mt-0.5 size-4 shrink-0 rounded border-input"
-                          checked={implied || selectedScopes.has(scope)}
-                          disabled={implied}
-                          onChange={() => toggleScope(scope)}
-                        />
-                        <span className="min-w-0">
-                          <span className="block break-words font-mono">{scope}</span>
-                          {hint && <span className="block text-xs text-muted-foreground">{hint}</span>}
-                        </span>
-                      </label>
-                    );
-                  })}
+                <div className="space-y-2">
+                  <Label htmlFor="pat-name">{m['me.access_tokens.name_label']()}</Label>
+                  <Input id="pat-name" value={name} onChange={(e) => setName(e.target.value)} placeholder={m['me.access_tokens.name_placeholder']()} />
+                </div>
+
+                <div className="space-y-2">
+                  <Label>{m['me.access_tokens.scopes_label']()}</Label>
+                  <div className="grid gap-x-4 gap-y-2 rounded-md border p-3 sm:grid-cols-2">
+                    {ISSUABLE_SCOPES.map((scope) => {
+                      const implied = isScopeImplied(scope, selectedScopes);
+                      const hint = scopeHint(scope);
+                      return (
+                        <label key={scope} className={`flex items-start gap-2 text-sm ${implied ? 'text-muted-foreground' : ''}`}>
+                          <input
+                            type="checkbox"
+                            className="mt-0.5 size-4 shrink-0 rounded border-input"
+                            checked={implied || selectedScopes.has(scope)}
+                            disabled={implied}
+                            onChange={() => toggleScope(scope)}
+                          />
+                          <span className="min-w-0">
+                            <span className="block break-words font-mono">{scope}</span>
+                            {hint && <span className="block text-xs text-muted-foreground">{hint}</span>}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="pat-expiry">{m['me.access_tokens.expiry_label']()}</Label>
+                  <Select value={expiryPreset} onValueChange={setExpiryPreset}>
+                    <SelectTrigger id="pat-expiry">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="30">{m['me.access_tokens.expiry_30']()}</SelectItem>
+                      <SelectItem value="90">{m['me.access_tokens.expiry_90']()}</SelectItem>
+                      <SelectItem value="365">{m['me.access_tokens.expiry_365']()}</SelectItem>
+                      <SelectItem value="never">{m['me.access_tokens.expiry_never']()}</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
               </div>
+            )}
 
-              <div className="space-y-2">
-                <Label htmlFor="pat-expiry">{m['me.access_tokens.expiry_label']()}</Label>
-                <Select value={expiryPreset} onValueChange={setExpiryPreset}>
-                  <SelectTrigger id="pat-expiry">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="30">{m['me.access_tokens.expiry_30']()}</SelectItem>
-                    <SelectItem value="90">{m['me.access_tokens.expiry_90']()}</SelectItem>
-                    <SelectItem value="365">{m['me.access_tokens.expiry_365']()}</SelectItem>
-                    <SelectItem value="never">{m['me.access_tokens.expiry_never']()}</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-
-            <DialogFooter>
-              <Button type="button" onClick={handleCreate} disabled={createToken.isPending}>
-                {createToken.isPending ? m['me.access_tokens.creating']() : m['me.access_tokens.create_confirm']()}
-              </Button>
-            </DialogFooter>
+            {!signIn && (
+              <DialogFooter>
+                <Button type="button" onClick={handleCreate} disabled={createToken.isPending}>
+                  {createToken.isPending ? m['me.access_tokens.creating']() : m['me.access_tokens.create_confirm']()}
+                </Button>
+              </DialogFooter>
+            )}
           </DialogContent>
         </Dialog>
       </div>

@@ -196,6 +196,7 @@ describe('/api/pages/{pageId}/access/link-share', () => {
     await armOn('model');
     const pageId = await anchored(true);
     const token = createJwtUtil(crowi).signOauthAccessToken({
+      apiCredentialVersion: 1,
       user: { _id: manager._id } as never,
       scopes: ['pages:read', 'pages:write'] as never,
       clientId: 'crowi-cli',

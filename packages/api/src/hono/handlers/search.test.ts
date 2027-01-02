@@ -1,8 +1,11 @@
 import { Types } from 'mongoose';
 import request from 'supertest';
 import type { SearchDriver, SearchHits, SearchQuery, SearchableDoc } from '@crowi/plugin-api';
-import { app, crowi } from 'src/test/setup';
+import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
+import { app, crowi, responseBarrier } from 'src/test/setup';
 import { authHeaders, createTestUser, createPageViaApi } from 'src/test/test-helpers';
+import { SEARCH_RECORDING_ENABLED_KEY } from 'src/service/search-miss-recording';
+import { createJwtUtil } from 'src/util/jwt';
 import * as readAdapter from 'src/service/page-authorization-read';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import * as pageResponse from 'src/util/page-response';
@@ -857,6 +860,127 @@ describe('Routes /api/search (Hono)', () => {
         expect(ids).toContain(publicPage._id);
         expect(ids).toContain(restrictedPage._id);
       });
+    });
+  });
+
+  describe('Search recording', () => {
+    let snapshot: ConfigRow[];
+    const records = () => crowi.model('SearchQueryRecord').find().lean();
+    const enable = (value: boolean) => crowi.getConfigService().saveConfigValue('crowi', SEARCH_RECORDING_ENABLED_KEY, value);
+
+    beforeAll(async () => {
+      snapshot = await snapshotCrowiConfig(crowi);
+    });
+
+    beforeEach(async () => {
+      await enable(true);
+    });
+
+    afterEach(async () => {
+      await crowi.model('SearchQueryRecord').deleteMany({});
+    });
+
+    afterAll(async () => {
+      await restoreCrowiConfig(crowi, snapshot);
+    });
+
+    it('writes nothing while recording is off and answers the same', async () => {
+      await enable(false);
+      await withMockDriver(buildMockDriver(), async () => {
+        const res = await search(accessToken, { q: 'nothing' });
+        expect(res.status).toBe(200);
+        expect(res.body).toEqual({ meta: { total: 0, results: 0 }, data: [] });
+      });
+      expect(await records()).toHaveLength(0);
+    });
+
+    it('records a committed search with the result count of the response', async () => {
+      await withMockDriver(buildMockDriver(), async () => {
+        await search(accessToken, { q: 'Nothing Here' });
+      });
+      const rows = await records();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ query: 'Nothing Here', normalized: 'nothing here', resultCount: 0 });
+    });
+
+    it('records the count left after unreadable hits are dropped', async () => {
+      const driver = buildMockDriver({ total: 1, hits: [{ id: new Types.ObjectId().toString(), path: `${PATH_PREFIX}gone`, snippet: 'x' }] });
+      await withMockDriver(driver, async () => {
+        const res = await search(accessToken, { q: 'hidden' });
+        expect(res.body.meta.total).toBe(0);
+      });
+      expect((await records())[0]).toMatchObject({ resultCount: 0 });
+    });
+
+    it('records nothing for suggestions, later pages, filtered or blank searches', async () => {
+      await withMockDriver(buildMockDriver(), async () => {
+        for (const query of [
+          { q: 'a', preview: 'true' },
+          { q: 'a', preview: '1' },
+          { q: 'a', page: 2 },
+          { q: 'a', tree: '/team/' },
+          { q: 'a', type: 'user' },
+          { q: '   ' },
+        ]) {
+          expect((await search(accessToken, query)).status).toBe(200);
+        }
+      });
+      expect(await records()).toHaveLength(0);
+    });
+
+    it('records nothing when search is unavailable or fails', async () => {
+      await withMockDriver(null, async () => {
+        expect((await search(accessToken, { q: 'a' })).status).toBe(503);
+      });
+      const failing = buildMockDriver();
+      failing.query = async () => {
+        throw new Error('driver down');
+      };
+      await withMockDriver(failing, async () => {
+        expect((await search(accessToken, { q: 'a' })).status).toBe(500);
+      });
+      expect(await records()).toHaveLength(0);
+    });
+
+    it('tells the web, API, CLI clients apart', async () => {
+      const user = await crowi.model('User').findById(userId);
+      if (!user) throw new Error('missing user');
+      const webToken = createJwtUtil(crowi).generateTokens(user).accessToken;
+      const PersonalAccessToken = crowi.model('PersonalAccessToken');
+      const { token: patToken, tokenHash } = PersonalAccessToken.generateToken();
+      await PersonalAccessToken.create({ tokenHash, userId: user._id, name: 'search-record', scopes: ['pages:read'] });
+
+      await withMockDriver(buildMockDriver(), async () => {
+        await search(webToken, { q: 'from-web' });
+        await search(patToken, { q: 'from-api' });
+        await search(patToken, { q: 'from-cli' }).set('User-Agent', 'crowi-cli/2.4.0');
+      });
+
+      const bySource = Object.fromEntries((await records()).map((r) => [r.query, r.source]));
+      expect(bySource).toEqual({ 'from-web': 'web', 'from-api': 'api', 'from-cli': 'cli' });
+    });
+
+    it('answers without waiting for the record, and a failing insert changes nothing', async () => {
+      const model = crowi.model('SearchQueryRecord');
+      let fail: (error: Error) => void = () => {};
+      const pending = new Promise<never>((_resolve, reject) => {
+        fail = reject;
+      });
+      const spy = jest.spyOn(model, 'insertOne').mockImplementationOnce(() => pending as never);
+      responseBarrier.enabled = false;
+      try {
+        await withMockDriver(buildMockDriver({ total: 0, hits: [] }), async () => {
+          const res = await search(accessToken, { q: 'slow' });
+          expect(res.status).toBe(200);
+          expect(res.body.meta).toEqual({ total: 0, results: 0 });
+        });
+        expect(spy).toHaveBeenCalledTimes(1);
+      } finally {
+        responseBarrier.enabled = true;
+        fail(new Error('write failed'));
+        await crowi.drainSideEffects();
+        spy.mockRestore();
+      }
     });
   });
 });
