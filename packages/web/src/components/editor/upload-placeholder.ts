@@ -1,5 +1,11 @@
 import type { EditorView } from '@codemirror/view';
-import { UploadAttachmentErrorCodeSchema, UploadAttachmentErrorSchema } from '@crowi/api-contract';
+import {
+  attachmentMediaKind,
+  buildAttachmentMediaMarkdown,
+  canonicalUploadMime,
+  UploadAttachmentErrorCodeSchema,
+  UploadAttachmentErrorSchema,
+} from '@crowi/api-contract';
 import { acquireRefreshedToken, apiBaseUrl } from '@/lib/api-client';
 import { getAccessToken } from '@/lib/auth-token';
 import { notify } from '@/lib/notify';
@@ -366,16 +372,19 @@ export async function runUpload(view: EditorView, file: File, filename: string, 
   const uploadId = newUploadId();
   const displayName = sanitizeFilename(filename);
 
-  // Images are placed on their own line (see `ownLinePadding`); inline
-  // file links (`[name](url)`) are fine mid-sentence and get no padding.
+  // Images and playable media are placed on their own line (see `ownLinePadding`);
+  // inline file links (`[name](url)`) are fine mid-sentence and get no padding.
+  // The line is decided before sending, so only the browser's declared type is known here.
   const placeholder = buildPlaceholderText(uploadId, displayName, 0, isImage);
-  const { leading, trailing } = isImage ? ownLinePadding(view.state.doc.toString(), pos) : { leading: '', trailing: '' };
+  const ownLine = isImage || attachmentMediaKind(canonicalUploadMime(file.type)) !== null;
+  const { leading, trailing } = ownLine ? ownLinePadding(view.state.doc.toString(), pos) : { leading: '', trailing: '' };
   insertPlaceholder(view, pos, `${leading}${placeholder}${trailing}`);
   const onProgress = makeProgressUpdater(view, uploadId, displayName, isImage);
 
   try {
     const outcome = await uploadAttachment(file, filename, pageId, onProgress);
-    replacePlaceholder(view, uploadId, buildSuccessText(displayName, outcome.url, isImage));
+    const mediaKind = attachmentMediaKind(outcome.mimeType);
+    replacePlaceholder(view, uploadId, mediaKind ? buildAttachmentMediaMarkdown(mediaKind, outcome.url) : buildSuccessText(displayName, outcome.url, isImage));
   } catch (err) {
     // Remove the placeholder (and its own-line padding) and toast the
     // server-supplied reason. A failed upload — a transient storage

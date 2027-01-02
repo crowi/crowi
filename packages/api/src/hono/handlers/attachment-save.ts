@@ -17,7 +17,13 @@ import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
-import { type ArtifactWriteRejection, EMBEDDED_ARTIFACT_LINK_FRAGMENT, PAGE_OPERATION_REQUIREMENTS } from '@crowi/api-contract';
+import {
+  type ArtifactWriteRejection,
+  attachmentMediaKind,
+  buildAttachmentMediaMarkdown,
+  EMBEDDED_ARTIFACT_LINK_FRAGMENT,
+  PAGE_OPERATION_REQUIREMENTS,
+} from '@crowi/api-contract';
 import Debug from 'debug';
 import type { Types } from 'mongoose';
 
@@ -203,7 +209,8 @@ const MARKDOWN_LABEL_SPECIALS = /[\\[\]<>`*]/g;
 
 /**
  * The Markdown snippet the editor itself would insert for an attachment:
- * an image embed for `image/*`, a plain link otherwise. The relative
+ * an image embed for `image/*`, the `@[audio]` / `@[video]` embed for the
+ * playable audio and video formats, a plain link otherwise. The relative
  * `/api/attachments/<id>` URL is the form the attachment list's `inUse`
  * scan recognises, so placing the snippet in the body marks it in use.
  * The label is the original filename with the characters that would end or
@@ -213,6 +220,8 @@ const MARKDOWN_LABEL_SPECIALS = /[\\[\]<>`*]/g;
  * written as its own paragraph, into a frame.
  */
 export const buildAttachmentMarkdown = (input: { originalName: string; url: string; fileFormat: string; embeddedArtifact?: boolean }): string => {
+  const mediaKind = input.embeddedArtifact ? null : attachmentMediaKind(input.fileFormat);
+  if (mediaKind) return buildAttachmentMediaMarkdown(mediaKind, input.url);
   const label = input.originalName.replace(MARKDOWN_LABEL_SPECIALS, (ch) => `\\${ch}`);
   const link = `[${label}](${input.embeddedArtifact ? `${input.url}#${EMBEDDED_ARTIFACT_LINK_FRAGMENT}` : input.url})`;
   return input.fileFormat.startsWith('image/') ? `!${link}` : link;
