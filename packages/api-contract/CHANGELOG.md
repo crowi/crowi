@@ -1,5 +1,12 @@
 # @crowi/api-contract
 
+## 2.0.15
+
+### Patch Changes
+
+- 79990f9: Moving a page together with more than 4,096 pages below it now says that the limit was exceeded instead of blaming the destination path, and a move refused because of a page you may not move says so. The permission data list on the Access admin screen no longer shows an internal name, and "Redirected from" and the close button of dialogs follow the screen's language.
+- 7f9dbf7: Attaching a WAV file from Firefox or Safari, or a zip file from Windows, is no longer refused. A file declared under another name of an allowed type is stored under the usual name.
+
 ## 2.0.14
 
 No changes in this release.

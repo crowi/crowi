@@ -1,5 +1,11 @@
 # @crowi/plugin-api
 
+## 2.0.15
+
+### Patch Changes
+
+- f293180: Fixed pages staying hidden after an upgrade when Elasticsearch or OpenSearch briefly refused to update the index mapping. The server now tries again by itself, sends the mapping once instead of once per page, and logs the kind of failure.
+
 ## 2.0.14
 
 No changes in this release.
