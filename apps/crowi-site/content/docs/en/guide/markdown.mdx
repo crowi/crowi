@@ -162,8 +162,8 @@ Completion does not start in these cases:
 
 ### Embed tags `@[tag](url)`
 
-The `@[tag](url)` syntax invokes an embed. `card` is a built-in tag reserved
-by Crowi core itself; any other `tag` is provided by a renderer plugin. When
+The `@[tag](url)` syntax invokes an embed. `card`, `audio` and `video` are
+built-in tags of Crowi core; any other `tag` is provided by a renderer plugin. When
 no embed renderer is registered for `tag`, it is displayed as-is — `@`
 followed by a plain inline link.
 
@@ -201,6 +201,21 @@ always on (see "Markdown features built into core" in
   unified fallback card above.
 - The image is a direct link to the source site (no proxying or caching).
   See [Renderer plugins](../operations/renderers) for SSRF safeguard details.
+
+#### Audio and video `@[audio](url)` / `@[video](url)`
+
+Attached audio and video can be played inside the page body.
+
+```markdown
+@[audio](/api/attachments/<attachment id>)
+@[video](/api/attachments/<attachment id>)
+```
+
+- MP3 and WAV audio and MP4 and WebM video are supported. Adding one with the attach button, drag-and-drop or paste inserts it in this form. To have a plain link instead, rewrite it as `[filename](url)`.
+- Only attachment URLs work (`/api/attachments/<id>`, optionally ending in `/original`). A URL on another site is not played; it stays `@` followed by a link.
+- The saved page shows the file name and the browser's built-in player. Nothing plays automatically. Selecting the file name opens the attachment detail view.
+- The player is chosen by the attachment's real format. If the browser cannot play it, or the attachment is missing or you cannot see it, a link to the file and "Preview is not available for this file." are shown instead.
+- The editor's live preview does not play anything. It shows the file name and "Plays on the saved page."
 
 ### Inline URL expansion
 

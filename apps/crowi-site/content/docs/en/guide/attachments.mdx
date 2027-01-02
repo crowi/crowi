@@ -115,6 +115,8 @@ codec, the view says so and you can fetch the original with the "Download" butto
 Other formats such as QuickTime (MOV) or Ogg are not played in the detail view and
 are downloaded instead.
 
+The same four formats can also be played inside a page body; see [Audio and video in Markdown](./markdown#audio-and-video-audiourl--videourl). Attaching one from the editor inserts it in that form.
+
 ### Revalidation and byte ranges
 
 Attachment delivery (`/api/attachments/<id>`, `/original` and profile pictures)
@@ -218,8 +220,9 @@ Markdown syntax is inserted automatically at the cursor.
 Pasting a screenshot, an image copied from another app, or a file copied
 from your OS file manager uploads it automatically.
 
-- Images are inserted as `![filename](url)`, other files as
-  `[filename](url)` — the same image-vs-link rule drag-and-drop follows.
+- Images are inserted as `![filename](url)`, MP3 and WAV as `@[audio](url)`,
+  MP4 and WebM as `@[video](url)`, and other files as `[filename](url)` — the
+  same rule drag-and-drop follows.
 - A pasted image has no filename of its own, so one is auto-generated as
   `pasted-<timestamp>.<ext>` (e.g. `pasted-1717891234.png`). A file
   copied from the file manager keeps its own name.
@@ -241,9 +244,8 @@ Attachments button or drag-and-drop. Pasting a type not on the allow-list
 shows the same `Files of type <MIME type> cannot be uploaded.` toast the
 other routes show.
 
-Whether the result is embedded as an image or linked is decided purely
-by the file's type, independently of that allow-list: only images become
-`![…](…)`.
+Which notation is inserted is decided by the file's type, independently of
+that allow-list.
 
 > **Tip**: Copied *text* — including rich text carrying HTML formatting —
 > is not a file, so it is pasted as text, not uploaded. For what happens
@@ -256,8 +258,8 @@ by the file's type, independently of that allow-list: only images become
 Dragging a file over the editor highlights the drop target; dropping it
 starts the upload at the cursor position.
 
-- Images are inserted as `![filename](url)`, other files as
-  `[filename](url)`.
+- Images are inserted as `![filename](url)`, MP3 and WAV as `@[audio](url)`,
+  MP4 and WebM as `@[video](url)`, and other files as `[filename](url)`.
 - The progress-placeholder behaviour is the same as pasting.
 - Dropping multiple files at once processes them **serially**, in the
   order the OS reports them, with one placeholder per file.

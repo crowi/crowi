@@ -15,12 +15,14 @@ import {
   stripImageDisplayTransportProps,
 } from './image-display';
 import { authorFigureClassTokens, classNameTokens, LI_CLASSNAME, mergeListClassName, OL_CLASSNAME, UL_CLASSNAME } from './list-classnames';
+import { ATTACHMENT_MEDIA_ELEMENT } from './attachment-media-tag';
 import { EMBEDDED_ARTIFACT_PARAGRAPH } from './embedded-artifact-paragraph';
 import { type RenderMdastResult, renderMdastToReactResult } from './render-mdast';
 import { Button } from '@/components/ui/button';
 import { RendererPresentation, isDiagramPresentationReady, pickRendererPresentationAttrs } from '@/components/page-view/renderer-presentation';
 import * as m from '@paraglide/messages.js';
 import { replaceLinkCardPreviewPlaceholders } from './link-card-preview-placeholder';
+import { AttachmentMediaPreviewLabel } from '@/components/page-view/attachment-media-embed';
 import { PageContentBoundary } from '@/components/page-view/page-content-boundary';
 import { EmbeddedArtifactProvider, useEmbeddedArtifactParagraph } from '@/components/page-view/embedded-artifact-frame';
 
@@ -447,6 +449,7 @@ export const previewComponents = {
   hr: ({ className, ...props }: { className?: unknown }) => <hr className={mergeListClassName('my-10 border-foreground/10', className)} {...props} />,
   p: PreviewParagraph,
   [EMBEDDED_ARTIFACT_PARAGRAPH]: PreviewArtifactParagraph,
+  [ATTACHMENT_MEDIA_ELEMENT]: AttachmentMediaPreviewLabel,
   strong: ({ children, className, ...props }: ChildrenProps) => (
     <strong className={mergeListClassName('font-semibold text-foreground', className)} {...props}>
       {children}

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { createPageViaApi, updatePageViaApi, uploadAttachmentViaApi } from '../src/api';
+import { createPageViaApi, getPageBody, updatePageViaApi, uploadAttachmentViaApi } from '../src/api';
 import { expect, test } from '../src/fixtures';
 import { EditorPage } from '../src/pages/editor-page';
 
@@ -281,4 +281,41 @@ test('.docx and text/html upload identically via the attach button and via edito
       await expect(content).toContainText(`[${dropFileName}]`, { timeout: 15_000 });
     });
   }
+});
+
+test('a WAV dropped into the editor is inserted as @[audio] and plays on the saved page', async ({ userAPage }) => {
+  test.setTimeout(90_000);
+
+  const token = `e2eembed${Date.now()}`;
+  const pagePath = `/e2e/attachments/${token}`;
+  const pageId = await createPageViaApi(userAPage.context(), { path: pagePath, body: `# embed ${token}\n` });
+
+  const editor = new EditorPage(userAPage);
+  await editor.openSharedPage(pageId);
+  const content = userAPage.locator('.cm-content').first();
+  await content.click();
+  await userAPage.keyboard.press('ControlOrMeta+End');
+
+  const dataTransfer = await userAPage.evaluateHandle((base64) => {
+    const binary = atob(base64);
+    const buffer = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) buffer[i] = binary.charCodeAt(i);
+    const dt = new DataTransfer();
+    dt.items.add(new File([buffer], 'tone.wav', { type: 'audio/wav' }));
+    return dt;
+  }, buildWav(2).toString('base64'));
+  await content.dispatchEvent('drop', { dataTransfer });
+  await expect(content).toContainText(/@\[audio\]\(\/api\/attachments\/[0-9a-f]{24}\)/, { timeout: 15_000 });
+
+  await editor.clickSave();
+  await expect.poll(() => getPageBody(userAPage.context(), pageId), { timeout: 15_000 }).toContain('@[audio](');
+  await userAPage.goto(pagePath);
+
+  const player = userAPage.locator('audio');
+  await expect(player).toHaveAttribute('src', /\/api\/attachments\/[0-9a-f]{24}\/original$/);
+  await player.evaluate((el: HTMLAudioElement) => {
+    el.muted = true;
+    return el.play();
+  });
+  await expect.poll(() => player.evaluate((el: HTMLAudioElement) => el.currentTime), { timeout: 15_000 }).toBeGreaterThan(0);
 });
