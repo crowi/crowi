@@ -10,6 +10,7 @@ import * as artifactPolicy from 'src/artifact/policy';
 import { PageContentTypeConflictError } from 'src/models/page';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import * as deletionModule from 'src/service/page-history/deletion';
+import { scanUnsequencedRevisions } from 'src/service/page-history/repair';
 import { VALID_ARTIFACT_HTML, validArtifactHtml } from 'src/test/artifact-fixtures';
 import {
   accessKeyFor,
@@ -7513,6 +7514,68 @@ describe('Routes /api/pages (a Page that vanishes or a write that loses its answ
     for (const leaked of ['not authorized', 'crowi_test', '0123456789abcdef', 'MongoServerError', page._id]) {
       expect({ leaked, present: text.includes(leaked) }).toEqual({ leaked, present: false });
     }
+  });
+
+  describe('a write that loses to another save', () => {
+    const put = (body: Record<string, unknown>) => request(app).put('/api/pages').set(authHeaders(accessToken)).send(body);
+    // The repair scan gives every Revision left without a place in the history one, as `crowi-admin` does.
+    const historyOf = async (pageId: string) => {
+      await scanUnsequencedRevisions(crowi, { minAgeMs: 0 });
+      const res = await request(app).get(`/api/pages/${pageId}/history`).set(authHeaders(accessToken));
+      expect(res.status).toBe(200);
+      return res.body.entries.filter((entry: { type: string }) => entry.type === 'content_revision').map((entry: { revisionId: string }) => entry.revisionId);
+    };
+    const bodiesOf = async (pageId: string) => (await Revision.find({ page: new Types.ObjectId(pageId) }).sort({ _id: 1 })).map((row) => row.body);
+
+    it.each([
+      [
+        'before its base is checked again',
+        (other: () => Promise<void>) => {
+          const original = Revision.prepareRevision.bind(Revision);
+          jest.spyOn(Revision, 'prepareRevision').mockImplementationOnce((async (...args: unknown[]) => {
+            const prepared = await original(...args);
+            await other();
+            return prepared;
+          }) as never);
+        },
+      ],
+      [
+        'right before the pointer update',
+        (other: () => Promise<void>) => {
+          const original = Page.updateOne.bind(Page);
+          jest.spyOn(Page, 'updateOne').mockImplementationOnce(((...args: unknown[]) => ({
+            exec: async () => {
+              await other();
+              return original(...args).exec();
+            },
+          })) as never);
+        },
+      ],
+    ])('leaves no Revision of the refused body when the other save lands %s', async (_when, interrupt) => {
+      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}lost-race`, '# v1');
+      const before = await historyOf(page._id);
+      interrupt(async () => {
+        expect((await put({ page_id: page._id, body: '# the other save' })).status).toBe(200);
+      });
+
+      const res = await put({ page_id: page._id, body: '# refused' });
+
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe('PAGE_UPDATE_FAILED');
+      expect(await bodiesOf(page._id)).toEqual(['# v1', '# the other save']);
+      const current = await Page.findById(page._id).lean();
+      expect(await historyOf(page._id)).toEqual([String(current.revision), ...before]);
+    });
+
+    it('keeps the Revision when the answer of the pointer update is lost, because the update may have been applied', async () => {
+      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}lost-answer`, '# v1');
+      const failing = failNativeCalls('pages', 'updateOne', newDriverFailure());
+      const res = await put({ page_id: page._id, body: '# unknown' });
+      failing.restore();
+
+      expect(res.status).toBe(400);
+      expect(await bodiesOf(page._id)).toEqual(['# v1', '# unknown']);
+    });
   });
 
   it('maps deletion after the base was read to four hundred PAGE_REVERT_TO_REVISION_FAILED on revert', async () => {
