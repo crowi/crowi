@@ -1,6 +1,6 @@
 {
   "name": "@crowi/api",
-  "version": "2.1.0-rc.6",
+  "version": "2.1.0-rc.7",
   "main": "dist/app.js",
   "types": "dist/app.d.ts",
   "bin": {

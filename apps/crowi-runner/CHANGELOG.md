@@ -1,5 +1,22 @@
 # @crowi/runner-app
 
+## 2.0.1-rc.2
+
+### Patch Changes
+
+- Updated dependencies [0c45018]
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies [75ded56]
+- Updated dependencies [87370d7]
+  - @crowi/api@2.1.0-rc.7
+  - @crowi/plugin-renderer-mermaid@0.1.3-rc.0
+  - @crowi/plugin-search-elasticsearch@0.1.2-rc.0
+  - @crowi/plugin-search-opensearch@0.1.2-rc.0
+  - @crowi/admin-cli@2.1.0-rc.7
+  - @crowi/plugin-api@2.1.0-rc.7
+
 ## 2.0.1-rc.1
 
 ### Patch Changes
