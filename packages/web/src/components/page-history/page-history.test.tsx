@@ -285,4 +285,68 @@ describe('PageHistory merged timeline', () => {
 
     expect(fetchNextPage).toHaveBeenCalledOnce();
   });
+
+  describe('a page with a long history', () => {
+    const rows = (count: number) =>
+      Array.from({ length: count }, (_, index) => baseContentRow({ id: `content-${index}`, revisionId: `revision-${String(index).padStart(8, '0')}` }));
+    const loadMore = () => screen.queryByRole('button', { name: m['page_history.load_more']() });
+    const shownRevisions = () => screen.getAllByRole('link').length;
+
+    it('lists the newest 10 entries first and the rest of the loaded ones on request, without another fetch', () => {
+      const fetchNextPage = vi.fn();
+      mockHistory(rows(31), { fetchNextPage });
+      render(createElement(PageHistory, { pageId: 'page-1', pagePath: '/some/page' }), { wrapper: makeWrapper() });
+
+      expect(shownRevisions()).toBe(10);
+      expect(screen.getByRole('link', { name: '00000009' })).toBeDefined();
+      expect(screen.queryByRole('link', { name: '00000010' })).toBeNull();
+
+      fireEvent.click(loadMore() as HTMLElement);
+
+      expect(shownRevisions()).toBe(31);
+      expect(fetchNextPage).not.toHaveBeenCalled();
+      expect(loadMore()).toBeNull();
+    });
+
+    it('fetches older entries once every loaded one is listed', () => {
+      const fetchNextPage = vi.fn();
+      mockHistory(rows(50), { hasNextPage: true, fetchNextPage });
+      render(createElement(PageHistory, { pageId: 'page-1', pagePath: '/some/page' }), { wrapper: makeWrapper() });
+
+      fireEvent.click(loadMore() as HTMLElement);
+      expect(fetchNextPage).not.toHaveBeenCalled();
+      fireEvent.click(loadMore() as HTMLElement);
+      expect(fetchNextPage).toHaveBeenCalledOnce();
+    });
+
+    it('offers nothing more when exactly 10 entries exist', () => {
+      mockHistory(rows(10));
+      render(createElement(PageHistory, { pageId: 'page-1', pagePath: '/some/page' }), { wrapper: makeWrapper() });
+
+      expect(shownRevisions()).toBe(10);
+      expect(loadMore()).toBeNull();
+    });
+
+    it('compares the latest two revisions even when other events push the older one out of the first 10 entries', () => {
+      const events = Array.from({ length: 12 }, (_, index) => baseEventRow({ id: `event-${index}`, kind: 'visibility_changed' }));
+      mockHistory([
+        baseContentRow({ id: 'content-new', revisionId: 'revision-new' }),
+        ...events,
+        baseContentRow({ id: 'content-old', revisionId: 'revision-old' }),
+      ]);
+      render(createElement(PageHistory, { pageId: 'page-1', pagePath: '/some/page' }), { wrapper: makeWrapper() });
+
+      expect(shownRevisions()).toBe(1);
+      expect(screen.getByTestId('revision-diff')).toHaveTextContent('revision-old:revision-new');
+    });
+
+    it('goes back to 10 entries when another page is shown', () => {
+      mockHistory(rows(31));
+      const { rerender } = render(createElement(PageHistory, { pageId: 'page-1', pagePath: '/some/page' }), { wrapper: makeWrapper() });
+      fireEvent.click(loadMore() as HTMLElement);
+      rerender(createElement(PageHistory, { pageId: 'page-2', pagePath: '/other/page' }));
+
+      expect(shownRevisions()).toBe(10);
+    });
+  });
 });
