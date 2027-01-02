@@ -21,13 +21,11 @@ import { Button } from '@/components/ui/button';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { useAppInfo } from '@/lib/use-app-info';
 import { useMintEmbeddedArtifactUrl } from '@/lib/use-artifact-url';
+import { useNearViewport } from '@/lib/use-near-viewport';
 import { cn } from '@/lib/utils';
 
 /** How many frames one page view starts by itself; the rest wait for the reader. */
 export const EMBEDDED_ARTIFACT_AUTO_MOUNT_LIMIT = 8;
-
-/** A frame starts once it is this close to the viewport. */
-const PRELOAD_MARGIN = '300px';
 
 interface EmbeddedArtifactContextValue {
   pageId: string;
@@ -140,7 +138,8 @@ export function EmbeddedArtifactBlock({ attachmentId, title }: { attachmentId: s
   const { mutateAsync, reset } = useMintEmbeddedArtifactUrl();
 
   const [phase, setPhase] = useState<Phase>({ kind: 'waiting' });
-  const [near, setNear] = useState(false);
+  // A frame starts once it is this close to the viewport.
+  const near = useNearViewport(containerRef);
   const startedRef = useRef(false);
   const holdsAutoSlotRef = useRef(false);
   // A mint response applies only if no newer mint was started since.
@@ -153,25 +152,6 @@ export function EmbeddedArtifactBlock({ attachmentId, title }: { attachmentId: s
       autoMounts.delete(instanceId);
     };
   }, [autoMounts, instanceId]);
-
-  useEffect(() => {
-    const element = containerRef.current;
-    if (typeof IntersectionObserver === 'undefined' || !element) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- No way to observe proximity here, so start at once.
-      setNear(true);
-      return;
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (!entries.some((entry) => entry.isIntersecting)) return;
-        setNear(true);
-        observer.disconnect();
-      },
-      { rootMargin: PRELOAD_MARGIN },
-    );
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
 
   const run = useCallback(async () => {
     epochRef.current += 1;
