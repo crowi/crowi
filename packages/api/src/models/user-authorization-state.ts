@@ -3,15 +3,15 @@ import type Crowi from 'src/crowi';
 import { computeActionableManagers } from 'src/service/page-access/policy-bindings';
 import { isDuplicateKeyError } from 'src/util/map-duplicate-key-error';
 import {
-  type AuthorizationReadBudget,
   AuthorizationModelValidationError,
+  type AuthorizationReadBudget,
   applyReadBudget,
   ensureCollectionAndIndexes,
   guarded,
   isObjectId,
   isRecord,
-  readBudgetMaxTimeMs,
   RUNTIME_BRANDS,
+  readBudgetMaxTimeMs,
   sameStringList,
   sha256Hex,
 } from './authorization-model-support';
@@ -159,7 +159,15 @@ export type ManagerLossResult =
     };
 
 export type RoleIdsCasInput =
-  | { kind: 'add-only'; operationId: Types.ObjectId; userId: Types.ObjectId; expectedGeneration: number; next: readonly Types.ObjectId[] }
+  | {
+      kind: 'add-only';
+      operationId: Types.ObjectId;
+      userId: Types.ObjectId;
+      expectedGeneration: number;
+      next: readonly Types.ObjectId[];
+      /** The data import's planned time, stamped only when this write creates the actor row. */
+      executionAt?: Date;
+    }
   | {
       kind: 'remove';
       operationId: Types.ObjectId;
@@ -207,6 +215,17 @@ async function readRow(crowi: Crowi, userId: Types.ObjectId, budget?: Authorizat
 /** The actor's authoritative snapshot from the primary; a missing row reads as generation 0 with empty sets. */
 export async function readUserAuthorizationState(crowi: Crowi, userId: Types.ObjectId, budget?: AuthorizationReadBudget): Promise<UserAuthorizationSnapshot> {
   return guarded(MODULE, async () => snapshotFromRow(userId, await readRow(crowi, userId, budget)), budget);
+}
+
+/** The actor row from the primary with whether it exists, which the ordinary snapshot does not say. */
+export async function readImportActorState(
+  crowi: Crowi,
+  userId: Types.ObjectId,
+): Promise<Readonly<{ generation: number; roleIds: readonly Types.ObjectId[]; createdAt: Date | null }>> {
+  return guarded(MODULE, async () => {
+    const row = await readRow(crowi, userId);
+    return Object.freeze({ generation: row?.generation ?? 0, roleIds: Object.freeze([...(row?.roleIds ?? [])]), createdAt: row?.createdAt ?? null });
+  });
 }
 
 /** Whether any actor snapshot still lists `roleId`: the primary-pinned blocker behind Role deactivation. */
@@ -341,6 +360,7 @@ async function casSet(
   expectedGeneration: number,
   next: readonly Types.ObjectId[],
   operationId: Types.ObjectId | null,
+  executionAt?: Date,
 ): Promise<ActorCasResult> {
   const State = compileUserAuthorizationState(crowi);
   const stored = kind === 'roleIds' ? next : next.map((pageId) => ({ pageId }));
@@ -394,7 +414,7 @@ async function casSet(
         roleIds: kind === 'roleIds' ? stored : [],
         claims: kind === 'claims' ? stored : [],
         roleIdsReceipt: receipt,
-        createdAt: new Date(),
+        createdAt: executionAt ?? new Date(),
       });
       return accepted(1);
     } catch (err) {
@@ -486,7 +506,7 @@ export async function compareAndSetRoleIds(crowi: Crowi, input: RoleIdsCasInput)
         const nextHex = new Set(next.map(hex));
         if (!current.roleIds.every((id) => nextHex.has(hex(id)))) return { kind: 'rejected', reason: 'not-a-superset' };
       }
-      return casSet(crowi, 'roleIds', input.userId, input.expectedGeneration, next, input.operationId);
+      return casSet(crowi, 'roleIds', input.userId, input.expectedGeneration, next, input.operationId, input.executionAt);
     }
 
     const assessment = assessments.get(input.assessment);

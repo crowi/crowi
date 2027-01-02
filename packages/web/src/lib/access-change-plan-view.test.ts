@@ -160,6 +160,14 @@ describe('planConclusion (table C)', () => {
     const blocked = conclude({ approvable: false, impact: { blockers: [{ code: 'NO_ACTIONABLE_MANAGER', reason: 'transition', policyId: ID }] } });
     expect(blocked.rule).toBe('C-4');
     expect(blocked.lines).toContain(m['access_plan.blocker_transition']());
+    const owned = [
+      { code: 'ROLE_OWNED' as const, provider: 'discord' },
+      { code: 'ROLE_OWNERSHIP_CONFLICT' as const, providers: ['discord', 'other'] },
+    ];
+    expect(conclude({ approvable: false, impact: { blockers: owned } }).lines).toEqual([
+      m['access_plan.blocker_role_owned']({ provider: 'discord' }),
+      m['access_plan.blocker_role_ownership_conflict']({ providers: 'discord, other' }),
+    ]);
     expect(conclude({ diff: createDiff('x') }, { kind: 'role.create' })).toMatchObject({ rule: 'C-5', tone: 'success' });
     expect(conclude({ counts: { usersLosingRead: 2, usersGainingRead: 1 } })).toMatchObject({ rule: 'C-6', tone: 'warning' });
     expect(conclude({ counts: { usersLosingRead: 1 }, risk: { expands: true } })).toMatchObject({ rule: 'C-7', tone: 'danger' });

@@ -20,7 +20,8 @@ import { adminMailRoutes } from '@crowi/api-contract';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
-import { MailFromNotConfiguredError } from 'src/service/mail';
+import { MailFromNotConfiguredError, NoDeliverableRecipientsError } from 'src/service/mail';
+import { isReservedAccountEmail } from 'src/util/reserved-account-email';
 import { coerceString, getCrowiConfigNamespace } from 'src/util/admin-config';
 
 import type { CrowiRouteApp } from '../../app';
@@ -95,12 +96,22 @@ export const registerAdminMailRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
           return c.json({ error: { code: 'MAIL_TEST_FAILED' as const, message: 'No email address on the calling user' as const } }, 502);
         }
 
+        // An account left on a reserved address has nowhere to receive the test.
+        if (isReservedAccountEmail(user.email)) {
+          debug('sendTestMail refused: reserved address');
+          return c.json({ error: { code: 'MAIL_TEST_FAILED' as const, message: MAIL_TEST_FAILED_MESSAGE } }, 502);
+        }
+
         try {
           await crowi.getMailer().sendTest(user.email, user.lang);
         } catch (err) {
           if (err instanceof MailFromNotConfiguredError) {
             debug('sendTestMail failed: mail:from not configured');
             return c.json({ error: { code: 'MAIL_FROM_NOT_CONFIGURED' as const, message: MAIL_FROM_NOT_CONFIGURED_MESSAGE } }, 502);
+          }
+          if (err instanceof NoDeliverableRecipientsError) {
+            debug('sendTestMail failed: no deliverable recipient');
+            return c.json({ error: { code: 'MAIL_TEST_FAILED' as const, message: MAIL_TEST_FAILED_MESSAGE } }, 502);
           }
           // The full exception (stack trace plus any transport/SDK-specific
           // properties — e.g. nodemailer's `.code` / `.command` /

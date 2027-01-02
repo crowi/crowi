@@ -110,12 +110,15 @@ export const AUTHORIZATION_AUDIT_KINDS = [
   'link-claim.add',
   'link-claim.remove',
   'link-share.regenerate',
+  'user.import',
+  'page.import',
 ] as const;
 
 export const AuthorizationAuditEventSchema = z.object({
   id: ObjectIdHexSchema,
   at: z.string(),
-  actorId: ObjectIdHexSchema,
+  /** `null` only for a data import's own row, whose `detail` is `system-import`. */
+  actorId: ObjectIdHexSchema.nullable(),
   kind: z.enum(AUTHORIZATION_AUDIT_KINDS),
   target: z.object({
     roleId: ObjectIdHexSchema.optional(),

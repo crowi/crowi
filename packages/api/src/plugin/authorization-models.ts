@@ -1,12 +1,13 @@
 /**
- * The eight authorization models, plus two private records that sit behind the same boundary: the
- * administrators-only audit trail and the evidence of external-key writes. The eight hold who may read
- * and change every page; the two are not authority, but must not be readable or writable by a plugin
- * either. No plugin may be handed any of them through `ctx.model()` even when its `modelAccess` names
- * it. Kept as one constant, with the same shape as `credential-vault-models.ts`, so the runtime denial
- * and the first-party source gate share a single list.
- *
- * `RoleExternalKey` is deliberately absent: it confers no access and is an ordinary registered model.
+ * The eight authorization models, plus four records that sit behind the same boundary: the
+ * administrators-only audit trail, the evidence of external-key writes, the external-key mappings and the
+ * record of a data import run.
+ * The eight hold who may read and change every page. The audit trail and the write evidence are not
+ * authority, but must not be readable or writable by a plugin either. A mapping (`RoleExternalKey`)
+ * decides which Roles a provider's sign-in reports put a user into, so a plugin that could write one
+ * would bypass authorization. An import run (`ImportRun`) carries the claim that keeps two imports from writing
+ * at once, so a plugin that could write one would break that. No plugin may be handed any of the twelve through
+ * `ctx.model()` even when its `modelAccess` names it.
  */
 export const AUTHORIZATION_MODEL_NAMES: ReadonlySet<string> = new Set([
   'Role',
@@ -19,6 +20,8 @@ export const AUTHORIZATION_MODEL_NAMES: ReadonlySet<string> = new Set([
   'AuthorizationOperation',
   'AuthorizationAuditEvent',
   'RoleExternalKeyWriteState',
+  'RoleExternalKey',
+  'ImportRun',
 ]);
 
 export function isAuthorizationModel(name: string): boolean {

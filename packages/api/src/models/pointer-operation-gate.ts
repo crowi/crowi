@@ -2,7 +2,7 @@ import type { Model, Types } from 'mongoose';
 import { model, Schema } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { isDuplicateKeyError } from 'src/util/map-duplicate-key-error';
-import { ensureCollectionAndIndexes, guarded, isObjectId } from './authorization-model-support';
+import { AuthorizationModelValidationError, ensureCollectionAndIndexes, guarded, isObjectId } from './authorization-model-support';
 
 const MODULE = 'pointer-operation-gate';
 
@@ -64,6 +64,23 @@ export async function readPointerOperationGate(crowi: Crowi): Promise<PointerOpe
     const row = await compilePointerOperationGate(crowi).findOne({ _id: ROW_ID }).read('primary').lean<GateFields | null>().exec();
     if (!row) return Object.freeze({ epoch: 0, operationId: null });
     return Object.freeze({ epoch: typeof row.epoch === 'number' ? row.epoch : 0, operationId: isObjectId(row.operationId) ? row.operationId : null });
+  });
+}
+
+/** `readPointerOperationGate` for a data import: a damaged row is refused instead of read as the empty gate. */
+export async function readImportPointerGate(crowi: Crowi): Promise<PointerOperationGateState> {
+  return guarded(MODULE, async () => {
+    const row = await compilePointerOperationGate(crowi)
+      .findOne({ _id: ROW_ID })
+      .read('primary')
+      .lean<{ epoch?: unknown; operationId?: unknown } | null>()
+      .exec();
+    if (!row) return Object.freeze({ epoch: 0, operationId: null });
+    const { epoch, operationId } = row;
+    if (typeof epoch !== 'number' || !Number.isSafeInteger(epoch) || epoch < 0 || !(operationId === null || isObjectId(operationId))) {
+      throw new AuthorizationModelValidationError(MODULE, 'stored gate row is malformed');
+    }
+    return Object.freeze({ epoch, operationId });
   });
 }
 

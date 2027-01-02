@@ -2,7 +2,7 @@ import type { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { guarded, resolveLimit, SnapshotIntegrityError } from 'src/models/authorization-model-support';
 import { type LowercaseObjectIdHex, objectIdHex, principalKeyOf } from 'src/models/page-access-canonical';
-import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
+import { readCurrentPolicyGrants, readCurrentPolicyGrantsForHeads } from 'src/models/page-access-grant';
 import { readPolicyHeadsByPrincipals } from 'src/models/page-access-policy';
 import { PAGE_TRANSITIONAL_STATUSES } from 'src/models/page';
 import type { PagePermissionLevel } from 'src/models/page-permission-level';
@@ -11,11 +11,14 @@ import { countRoleMemberships, readRoleMemberships } from 'src/models/role-membe
 import { findActiveEveryoneManageWitness, hasRoleMembersPrimary } from 'src/models/user-authorization-state';
 import type { AuthorizationPageSnapshot } from 'src/service/page-authorization';
 import { authorizePagesRead } from 'src/service/page-authorization-read';
+import { type RoleOwnership, readRoleOwnership, readRoleOwnerships } from './role-ownership';
 
 const MODULE = 'admin-role-reads';
 
 const USAGE_PAGE_LIMIT = 100;
 const USAGE_PAGE_MAX = 200;
+const MANAGE_SCAN_PAGE = 100;
+const MANAGE_SCAN_PAGES_MAX = 10;
 
 /**
  * What an administrator sees about where one Role is used: the current policy heads that name it, one page
@@ -75,6 +78,31 @@ export async function readRoleUsagePages(
 }
 
 /**
+ * One page of the current policy heads naming the Role, each with the level it grants or why the head cannot be
+ * verified. No Page is read, so what an administrator may see of the anchors stays with the caller.
+ */
+export async function readRolePolicyUsePage(crowi: Crowi, input: { roleId: Types.ObjectId; after?: Types.ObjectId; limit: number }) {
+  const principalId = objectIdHex(input.roleId);
+  const page = await readPolicyHeadsByPrincipals(crowi, {
+    principalKeys: [principalKeyOf({ principalType: 'role', principalId })],
+    after: input.after,
+    limit: input.limit,
+  });
+  const items: { head: (typeof page.items)[number]; health: { level: PagePermissionLevel } | { code: string } }[] = [];
+  for (const head of page.items) {
+    try {
+      const grants = await readCurrentPolicyGrants(crowi, head);
+      const binding = grants.find((g) => g.principalType === 'role' && g.principalId === principalId);
+      items.push({ head, health: binding ? { level: binding.level } : { code: 'principal-mismatch' } });
+    } catch (err) {
+      if (!(err instanceof SnapshotIntegrityError) || err.code === 'scope-mismatch') throw err;
+      items.push({ head, health: { code: err.code } });
+    }
+  }
+  return { items, next: page.next };
+}
+
+/**
  * One page of the current policies that name an active Role (the protected `everyone` included), in policy
  * id order. A head that cannot be verified is reported as unhealthy with its code and the revision that was
  * captured, never as an empty usage. A scope pair that is not canonical cannot be captured at all and fails
@@ -91,20 +119,8 @@ export async function readAdminRoleUsage(
     return state.kind === 'missing' ? { kind: 'missing' } : { kind: 'inactive' };
   }
 
-  const principalId = objectIdHex(input.roleId);
-  const page = await readPolicyHeadsByPrincipals(crowi, { principalKeys: [principalKeyOf({ principalType: 'role', principalId })], after: input.after, limit });
-
-  const rows: { head: (typeof page.items)[number]; health: { level: PagePermissionLevel } | { code: string } }[] = [];
-  for (const head of page.items) {
-    try {
-      const grants = await readCurrentPolicyGrants(crowi, head);
-      const binding = grants.find((g) => g.principalType === 'role' && g.principalId === principalId);
-      rows.push({ head, health: binding ? { level: binding.level } : { code: 'principal-mismatch' } });
-    } catch (err) {
-      if (!(err instanceof SnapshotIntegrityError) || err.code === 'scope-mismatch') throw err;
-      rows.push({ head, health: { code: err.code } });
-    }
-  }
+  const page = await readRolePolicyUsePage(crowi, { roleId: input.roleId, after: input.after, limit });
+  const rows = page.items;
 
   const anchors = rows.map((row) => row.head.anchorPageId).filter((id): id is Types.ObjectId => id !== null);
   const pages = await readRoleUsagePages(crowi, anchors);
@@ -131,9 +147,39 @@ export async function readAdminRoleUsage(
   return { kind: 'ok', items: Object.freeze(items), next: page.next, members };
 }
 
+/**
+ * Whether any current policy gives the Role `manage`. A head that cannot be verified, or more policies than
+ * the scan covers, counts as yes: the answer decides how much a confirmation warns about.
+ */
+async function roleManagesAnyPolicy(crowi: Crowi, roleId: Types.ObjectId): Promise<boolean> {
+  const principalId = objectIdHex(roleId);
+  const principalKeys = [principalKeyOf({ principalType: 'role', principalId })];
+  let after: Types.ObjectId | undefined;
+  try {
+    for (let scanned = 0; scanned < MANAGE_SCAN_PAGES_MAX; scanned++) {
+      const page = await readPolicyHeadsByPrincipals(crowi, { principalKeys, after, limit: MANAGE_SCAN_PAGE });
+      for (const outcome of await readCurrentPolicyGrantsForHeads(crowi, page.items)) {
+        if (outcome.kind === 'invalid') return true;
+        if (outcome.bindings.some((g) => g.principalType === 'role' && g.principalId === principalId && g.level === 'manage')) return true;
+      }
+      if (!page.next) return false;
+      after = page.next;
+    }
+  } catch (err) {
+    if (!(err instanceof SnapshotIntegrityError)) throw err;
+  }
+  return true;
+}
+
+/** What an administrator is shown, and must echo, before a Role's first mapping to a role-syncing provider. */
+export async function readRoleMappingConfirmationFacts(crowi: Crowi, roleId: Types.ObjectId): Promise<{ memberCount: number; managesPolicy: boolean }> {
+  const [memberCount, managesPolicy] = await Promise.all([countRoleMemberships(crowi, roleId), roleManagesAnyPolicy(crowi, roleId)]);
+  return { memberCount, managesPolicy };
+}
+
 type ActiveRole = Awaited<ReturnType<typeof readActiveRoles>>['items'][number];
 
-const roleToWire = async (crowi: Crowi, role: ActiveRole) => ({
+const roleToWire = async (crowi: Crowi, role: ActiveRole, ownership: RoleOwnership) => ({
   id: objectIdHex(role._id),
   displayName: role.displayName,
   normalizedName: role.normalizedName,
@@ -144,12 +190,17 @@ const roleToWire = async (crowi: Crowi, role: ActiveRole) => ({
   protected: role.protected,
   status: 'active' as const,
   memberCount: await countRoleMemberships(crowi, role._id),
+  ownership: ownership.kind === 'conflicted' ? { kind: ownership.kind, providers: [...ownership.providers] } : ownership,
 });
 
-/** One page of active Roles in their wire shape, each with its display-only member count. */
+/** One page of active Roles in their wire shape, each with its display-only member count and its ownership. */
 export async function readAdminRoleList(crowi: Crowi, input: { after?: Types.ObjectId; limit: number }) {
   const page = await readActiveRoles(crowi, { after: input.after, limit: input.limit });
-  const items = await Promise.all(page.items.map((role) => roleToWire(crowi, role)));
+  const ownerships = await readRoleOwnerships(
+    crowi,
+    page.items.map((role) => role._id),
+  );
+  const items = await Promise.all(page.items.map((role) => roleToWire(crowi, role, ownerships.get(objectIdHex(role._id)) as RoleOwnership)));
   return { items, next: page.next ? objectIdHex(page.next) : null };
 }
 
@@ -159,7 +210,7 @@ export async function readAdminRole(
   roleId: Types.ObjectId,
 ): Promise<{ kind: 'ok'; role: Awaited<ReturnType<typeof roleToWire>> } | { kind: 'missing' } | { kind: 'inactive' }> {
   const [role] = (await readActiveRoles(crowi, { ids: [roleId] })).items;
-  if (role) return { kind: 'ok', role: await roleToWire(crowi, role) };
+  if (role) return { kind: 'ok', role: await roleToWire(crowi, role, await readRoleOwnership(crowi, role._id)) };
   return (await readRoleDeactivationState(crowi, roleId)).kind === 'missing' ? { kind: 'missing' } : { kind: 'inactive' };
 }
 

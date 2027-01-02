@@ -1719,6 +1719,7 @@ describe('Page', () => {
           'contentType',
           'contributors',
           'createdAt',
+          'dateKnown',
           'editVia',
           'format',
           'historyOperationId',

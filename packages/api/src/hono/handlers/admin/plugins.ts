@@ -59,6 +59,21 @@ const localizeFields = (
   });
 };
 
+/** The names of the auth drivers this plugin registered. */
+const authDriverNamesOf = (crowi: Crowi, pluginName: string): string[] =>
+  crowi
+    .getPlugins()
+    .auth.list()
+    .filter((entry) => entry.plugin === pluginName)
+    .map((entry) => entry.driverName);
+
+/**
+ * Drop an `externalRoles` annotation naming a driver the plugin did not register, so that a plugin cannot
+ * pull another plugin's role list into its own form.
+ */
+const keepOwnExternalRoles = (fields: SerializedPluginField[], ownDrivers: readonly string[]): SerializedPluginField[] =>
+  fields.map(({ externalRoles, ...field }) => (externalRoles && ownDrivers.includes(externalRoles.provider) ? { ...field, externalRoles } : field));
+
 const collectRegistrySlots = (plugin: CrowiPlugin): string[] => {
   const slots: string[] = [];
   if (plugin.registerStorage) slots.push('storage');
@@ -171,7 +186,8 @@ export const registerAdminPluginsRoutes = (app: CrowiRouteApp, crowi: Crowi) => 
         return c.json({ name: plugin.name, fields: [], values: {} }, 200);
       }
 
-      const fields = localizeFields(serializeConfigSchema(plugin.configSchema), plugin.configI18n, locale);
+      const serialized = keepOwnExternalRoles(serializeConfigSchema(plugin.configSchema), authDriverNamesOf(crowi, plugin.name));
+      const fields = localizeFields(serialized, plugin.configI18n, locale);
       const ns = readPluginNamespace(crowi, plugin.name);
       const values: Record<string, unknown> = {};
       for (const field of fields) {
@@ -264,11 +280,7 @@ export const registerAdminPluginsRoutes = (app: CrowiRouteApp, crowi: Crowi) => 
       const touchedGroups = atomicGroups.filter((group) => group.keys.some((key) => key in toWrite));
 
       if (touchedGroups.length > 0 && !body.confirmLinkedIdentities) {
-        const driverNames = crowi
-          .getPlugins()
-          .auth.list()
-          .filter((entry) => entry.plugin === plugin.name)
-          .map((entry) => entry.driverName);
+        const driverNames = authDriverNamesOf(crowi, plugin.name);
         const count = driverNames.length > 0 ? await crowi.model('UserIdentity').countDocuments({ provider: { $in: driverNames } }) : 0;
         if (count > 0) {
           return c.json(

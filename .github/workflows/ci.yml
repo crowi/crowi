@@ -445,11 +445,14 @@ jobs:
         # own, since it starts browsers and times out when it shares the CPU.
         # `--only`: the step above has built every dependency; without it turbo
         # would compile them all again into the cache directory tests use.
+        # The data import suites are CPU-bound and already use every core
+        # through jest's own workers, so they run one package at a time.
         run: |
-          s1=0; s2=0
-          pnpm turbo run test --only --output-logs=full --concurrency=3 --filter='!@crowi/api' --filter='!@crowi/web' --filter='!@crowi/plugin-renderer-mermaid' || s1=$?
-          pnpm turbo run test --only --output-logs=full --concurrency=1 --filter=@crowi/plugin-renderer-mermaid || s2=$?
-          exit $(( s1 || s2 ))
+          s1=0; s2=0; s3=0
+          pnpm turbo run test --only --output-logs=full --concurrency=3 --filter='!@crowi/api' --filter='!@crowi/web' --filter='!@crowi/plugin-renderer-mermaid' --filter='!@crowi/import-contract' --filter='!@crowi/plugin-import-*' || s1=$?
+          pnpm turbo run test --only --output-logs=full --concurrency=1 --filter=@crowi/import-contract --filter='@crowi/plugin-import-*' || s2=$?
+          pnpm turbo run test --only --output-logs=full --concurrency=1 --filter=@crowi/plugin-renderer-mermaid || s3=$?
+          exit $(( s1 || s2 || s3 ))
 
       - name: Run root scripts/ tests
         # Root `scripts/` isn't a turbo workspace package, so `turbo run

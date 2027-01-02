@@ -1,9 +1,10 @@
-import { markGeneratedHtml } from '@crowi/api-contract';
 import type { MentionResponse, TocEntryResponse, WikiLinkResponse } from '@crowi/api-contract';
+import { markGeneratedHtml } from '@crowi/api-contract';
+import { type CrowiMarkdownProcessor, createCrowiMarkdownProcessor } from '@crowi/import-contract';
 import type { RenderContext } from '@crowi/plugin-api';
 import type { Root } from 'mdast';
 import type { MongoCacheStorage } from './cache';
-import { buildCorePlugins, buildPluginDispatchPlugins, makePreviewCodeBlockDispatch } from './core';
+import { buildCoreMetadataPlugins, buildCorePlugins, buildPluginDispatchPlugins, makePreviewCodeBlockDispatch, type UnifiedTransformPlugin } from './core';
 import { makeEmojiUnifiedPlugin, type RemarkEmojiFn } from './core/emoji';
 import { type MentionUsernameResolver, makeMentionResolve } from './core/mention-resolve';
 import { collectRelativeLinks } from './core/relative-links';
@@ -71,7 +72,7 @@ export const createEmptyPipelineMetadata = (): PipelineMetadata => ({
  * Crowi instance.
  */
 export interface PipelineEsmDeps {
-  unified: () => UnifiedProcessor;
+  unified: () => CrowiMarkdownProcessor;
   remarkParse: unknown;
   remarkGfm: unknown;
   /**
@@ -153,12 +154,6 @@ export interface ShikiHighlighter {
   hasLang(lang: string): boolean;
 }
 
-interface UnifiedProcessor {
-  use(plugin: unknown, options?: unknown): UnifiedProcessor;
-  parse(input: string): Root;
-  runSync(tree: Root): Root;
-}
-
 /**
  * Loader for the ESM-only pipeline deps. Node 22 supports synchronous
  * `require()` of ESM modules natively (`--experimental-require-module`
@@ -174,6 +169,9 @@ interface UnifiedProcessor {
  * each test file boots a fresh `Crowi`.
  */
 export type LoadPipelineEsmDeps = () => Promise<PipelineEsmDeps>;
+
+/** The deps of the core transforms: everything but shiki. */
+export type CoreMetadataEsmDeps = Omit<PipelineEsmDeps, 'shikiHighlighter'>;
 
 // `createJiti` lets us synchronously `require()` ESM-only packages
 // (`unified`, `remark-*`, `mdast-*`, `github-slugger`) from CJS Express.
@@ -276,15 +274,24 @@ function toCrowiTokenStyle(variant: { color?: string; bgColor?: string; fontStyl
   };
 }
 
-export function createPipelineEsmDepsLoader(): LoadPipelineEsmDeps {
-  let cached: PipelineEsmDeps | null = null;
-  return async () => {
+type JitiInstance = ReturnType<typeof createJiti>;
+
+/** One jiti instance, created on first use. */
+function lazyJiti(): () => JitiInstance {
+  let jiti: JitiInstance | null = null;
+  return () => {
+    jiti ??= createJiti(__filename, { interopDefault: true });
+    return jiti;
+  };
+}
+
+function createCoreDepsLoader(getJiti: () => JitiInstance): () => CoreMetadataEsmDeps {
+  let cached: CoreMetadataEsmDeps | null = null;
+  return () => {
     if (cached) return cached;
-    // Sync `require`-of-ESM via jiti. Wrapped in async so the call
-    // site signature stays Promise<PipelineEsmDeps> (Phase 3 may go
-    // back to `await import()` once jest catches up to native ESM).
-    const jiti = createJiti(__filename, { interopDefault: true });
-    const unifiedMod = jiti('unified') as { unified: () => UnifiedProcessor };
+    // Sync `require`-of-ESM via jiti.
+    const jiti = getJiti();
+    const unifiedMod = jiti('unified') as { unified: () => CrowiMarkdownProcessor };
     const remarkParseMod = jiti('remark-parse') as { default: unknown };
     const remarkGfmMod = jiti('remark-gfm') as { default: unknown };
     // remark-breaks is ESM-only (`type: module`); like the rest of
@@ -303,6 +310,36 @@ export function createPipelineEsmDepsLoader(): LoadPipelineEsmDeps {
     const mdastToStringMod = jiti('mdast-util-to-string') as {
       toString: (node: unknown) => string;
     };
+    cached = {
+      unified: unifiedMod.unified,
+      remarkParse: remarkParseMod.default,
+      remarkGfm: remarkGfmMod.default,
+      remarkBreaks: remarkBreaksMod.default,
+      remarkFrontmatter: remarkFrontmatterMod.default,
+      remarkEmoji: remarkEmojiMod.default,
+      GithubSlugger: sluggerMod.default,
+      mdastToString: mdastToStringMod.toString,
+    };
+    return cached;
+  };
+}
+
+/** Loader for the core transforms' deps; it does not load shiki. */
+export function createCoreMetadataDepsLoader(): () => CoreMetadataEsmDeps {
+  return createCoreDepsLoader(lazyJiti());
+}
+
+export function createPipelineEsmDepsLoader(): LoadPipelineEsmDeps {
+  let cached: PipelineEsmDeps | null = null;
+  const getJiti = lazyJiti();
+  const loadCoreDeps = createCoreDepsLoader(getJiti);
+  return async () => {
+    if (cached) return cached;
+    // Wrapped in async so the call site signature stays
+    // Promise<PipelineEsmDeps> (Phase 3 may go back to `await import()`
+    // once jest catches up to native ESM).
+    const coreDeps = loadCoreDeps();
+    const jiti = getJiti();
     // shiki is ESM-only too; its bundled core entry exposes
     // `createHighlighter` (^1.x and ^2.x and ^4.x). We init once with
     // the dual (light + dark) theme + language set so per-block calls
@@ -342,19 +379,38 @@ export function createPipelineEsmDepsLoader(): LoadPipelineEsmDeps {
         return loadedLangs.has(lang);
       },
     };
-    cached = {
-      unified: unifiedMod.unified,
-      remarkParse: remarkParseMod.default,
-      remarkGfm: remarkGfmMod.default,
-      remarkBreaks: remarkBreaksMod.default,
-      remarkFrontmatter: remarkFrontmatterMod.default,
-      remarkEmoji: remarkEmojiMod.default,
-      GithubSlugger: sluggerMod.default,
-      mdastToString: mdastToStringMod.toString,
-      shikiHighlighter,
-    };
+    cached = { ...coreDeps, shikiHighlighter };
     return cached;
   };
+}
+
+function buildCoreProcessor(deps: CoreMetadataEsmDeps, metadata: PipelineMetadata, plugins: readonly UnifiedTransformPlugin[]): CrowiMarkdownProcessor {
+  let processor = createCrowiMarkdownProcessor(deps);
+  // Each transform plugin is `(metadata) => (tree) => void`. unified's
+  // `use(plugin, options)` invokes the plugin once with `options` and
+  // gets back the actual transformer.
+  for (const plugin of plugins) {
+    processor = processor.use(plugin as never, metadata);
+  }
+  return processor;
+}
+
+// Creating the loader loads nothing; the first non-empty body does.
+const loadCoreMetadataDeps = createCoreMetadataDepsLoader();
+
+/**
+ * The metadata a normal save collects for `body`, from the core transforms
+ * only: no DB, network, plugin, cache or syntax highlighting, and no tree.
+ */
+export function runCoreMetadata(body: string): PipelineMetadata {
+  const metadata = createEmptyPipelineMetadata();
+  if (!body) return metadata;
+
+  const deps = loadCoreMetadataDeps();
+  const processor = buildCoreProcessor(deps, metadata, buildCoreMetadataPlugins(deps, body));
+  const tree = processor.runSync(processor.parse(body)) as Root;
+  collectRelativeLinks(tree, metadata);
+  return metadata;
 }
 
 /**
@@ -410,31 +466,22 @@ export async function runPipeline(
   }
 
   const deps = await loadDeps();
-  const { unified, remarkParse, remarkGfm, remarkBreaks, remarkEmoji, remarkFrontmatter } = deps;
+  const { remarkBreaks, remarkEmoji } = deps;
 
-  // Build the processor with parser + GFM tweaks first, then layer
+  // The parser definition is shared with the data import
+  // (`@crowi/import-contract`). Build the processor with it first, then layer
   // the core 4 transform plugins (headings → wikilinks → mentions →
   // code-block-languages) bound to the metadata bag, and finally
   // every external plugin from the registry in registration order.
   //
-  // `remarkFrontmatter` is a PARSER extension (feature-renderer-frontmatter
-  // §D-2), so it must run immediately after `remarkGfm`, before any core
+  // Its `remarkFrontmatter` is a PARSER extension (feature-renderer-frontmatter
+  // §D-2) applied immediately after `remarkGfm`, before any core
   // transform sees the tree — otherwise a document-leading `---` block
   // parses as a `thematicBreak` + paragraph like any other, and
   // `makeFrontmatterPlugin` (the first core plugin below) would never see
   // a `yaml` node to replace. Only `['yaml']` is enabled — TOML (`+++`) is
   // out of scope.
-  let processor = unified()
-    .use(remarkParse)
-    .use(remarkGfm)
-    .use(remarkFrontmatter as never, ['yaml']);
-
-  // Each transform plugin is `(metadata) => (tree) => void`. unified's
-  // `use(plugin, options)` invokes the plugin once with `options` and
-  // gets back the actual transformer.
-  for (const plugin of buildCorePlugins(deps, body)) {
-    processor = processor.use(plugin as never, metadata);
-  }
+  let processor = buildCoreProcessor(deps, metadata, buildCorePlugins(deps, body));
 
   // GFM-compatible single-newline → `<br>` (Crowi default). Runs
   // after the core 4 so heading slugs were computed against pristine

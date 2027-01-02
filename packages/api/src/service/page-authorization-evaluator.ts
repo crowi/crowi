@@ -12,6 +12,8 @@ import {
 import { type CanonicalPageAccessBinding, FOLLOWS_DEFAULT_KEY, objectIdHex as hex, type PrincipalKey, principalKeyOf } from 'src/models/page-access-canonical';
 import { readCurrentPolicyGrants, readCurrentPolicyGrantsForHeads } from 'src/models/page-access-grant';
 import { type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope, readPolicyHeadsByPrincipals } from 'src/models/page-access-policy';
+import { readSnapshotManifest } from 'src/models/page-access-snapshot-manifest';
+import { buildLifecycleClause, buildModelReadFilterFromSets, chunked, isHiddenByLifecycle } from 'src/models/page-list-read-filter';
 import { compareLevel, type PagePermissionLevel } from 'src/models/page-permission-level';
 import {
   DECISION_PAGE_FIELDS,
@@ -22,9 +24,12 @@ import {
   normalizeDecisionPageEvidence,
 } from 'src/models/page-read-evidence';
 import { isTransitionalPageStatus } from 'src/models/page-visibility';
-import { buildLifecycleClause, buildModelReadFilterFromSets, chunked, isHiddenByLifecycle } from 'src/models/page-list-read-filter';
 import { readAllActiveRoles, readEveryoneRole } from 'src/models/role';
-import { readUserAuthorizationState, type UserAuthorizationSnapshot } from 'src/models/user-authorization-state';
+import { readImportRoleMemberships } from 'src/models/role-membership';
+import { findActiveUserIdsPrimary } from 'src/models/user';
+import { readUserAuthorizationState, readUserAuthorizationStatesByIds, type UserAuthorizationSnapshot } from 'src/models/user-authorization-state';
+import { type ImportStepContext, readImportStepContext } from 'src/service/import/authority';
+import type { ImportPageAccessCoverage, PlannedPageCreation } from 'src/service/import/page-publication';
 import { getCutoverSnapshot } from './page-access/cutover-state';
 import { composeWithDefault, followsDefaultOwnerOf, isFollowsDefaultHead } from './page-access/default-overlay';
 import { evaluateBindingLevel } from './page-access/effective-binding-level';
@@ -32,7 +37,7 @@ import { readVerifiedBindings, rememberVerifiedBindings } from './page-access/ve
 import type { AccessScope, Decision, PageDecisionOptions, ReadLifecycle } from './page-authorization';
 import type { PageOperationEligibility } from './page-caller-access';
 
-export { normalizeDecisionPageEvidence, buildLifecycleClause, isHiddenByLifecycle };
+export { buildLifecycleClause, isHiddenByLifecycle, normalizeDecisionPageEvidence };
 
 /**
  * The model authority's semantics: which Pages an actor may read at a level under the RFC-0026
@@ -1085,4 +1090,162 @@ export function decideModelPolicyLevel(handle: ModelAccessHandle, bindings: read
   const effective = effectiveLevel(data, bindings, null);
   if (compareLevel(effective, 'read') < 0) return 'deny-hidden';
   return compareLevel(effective, level) >= 0 ? 'allow' : 'deny-forbidden';
+}
+
+// ---------------------------------------------------------------------------------------------
+// The readers of an imported Page
+// ---------------------------------------------------------------------------------------------
+
+export type ImportedPageAccess = { kind: 'verified' } | { kind: 'mismatch' | 'unavailable'; code: string };
+
+type ImportedAccessPass = ImportedPageAccess & { fingerprint?: string };
+
+const USER_PAGE = 100;
+
+const differs = (code: string): ImportedAccessPass => ({ kind: 'mismatch', code });
+const unreadable = (code: string): ImportedAccessPass => ({ kind: 'unavailable', code });
+const sortedText = (values: readonly string[]): string => JSON.stringify([...values].sort());
+
+/** The status each of these accounts has now, among the two a projection can name. */
+async function readProjectableStatusesPrimary(crowi: Crowi, userIds: readonly Types.ObjectId[]): Promise<Map<string, number>> {
+  return guarded('user', async () => {
+    const User = crowi.model('User');
+    const rows = await User.find({ _id: { $in: [...userIds] }, status: { $in: [User.STATUS_ACTIVE, User.STATUS_SUSPENDED] } })
+      .select('_id status')
+      .read('primary')
+      .lean<{ _id: Types.ObjectId; status: number }[]>()
+      .exec();
+    return new Map(rows.map((row) => [hex(row._id), row.status]));
+  });
+}
+
+/** Whether the accounts that are active now are exactly the ones the projection covers as active: none is left to chance. */
+export async function coversActiveAccounts(crowi: Crowi, coverage: ImportPageAccessCoverage): Promise<boolean> {
+  const covered = new Set(coverage.principals.filter((principal) => principal.mode === 'active').map((principal) => principal.userId));
+  let after: Types.ObjectId | undefined;
+  let seen = 0;
+  for (;;) {
+    const ids = await findActiveUserIdsPrimary(crowi, { after, limit: USER_PAGE });
+    for (const id of ids) if (!covered.has(hex(id))) return false;
+    seen += ids.length;
+    if (ids.length < USER_PAGE) break;
+    after = ids[ids.length - 1];
+  }
+  return seen === covered.size;
+}
+
+async function importedAccessPass(
+  crowi: Crowi,
+  step: PlannedPageCreation,
+  coverage: ImportPageAccessCoverage,
+  phase: 'before-publication' | 'published',
+): Promise<ImportedAccessPass> {
+  const pageId = new Types.ObjectId(step.page.pageId);
+  const pageHex = hex(pageId);
+  const everyone = await readEveryoneRole(crowi);
+  if (!everyone || everyone.membership !== 'implicit-all' || !everyone.protected || everyone.normalizedName !== 'everyone')
+    return unreadable('everyone-invalid');
+  const everyoneHex = hex(everyone._id);
+  const evidence = await loadRawPageVersionEvidence(crowi, pageId);
+  if (!evidence) return differs('page-missing');
+
+  const own = step.policy.kind === 'own' ? step.policy.allocation : null;
+  let head: PolicySnapshotHead | null;
+  if (phase === 'before-publication') {
+    head = own
+      ? await readPolicyByScope(crowi, { kind: 'page', anchorPageId: pageId })
+      : await readCurrentPolicy(crowi, new Types.ObjectId(step.parentScope.policyId));
+  } else {
+    // The pointer, lifecycle and read evidence a reader's decision rests on.
+    // No account's own draft counts here: the Page's id stands for an actor who created nothing.
+    const nobody = pageId;
+    if (isHiddenByLifecycle(evidence, nobody, 'live') || !isReadEvidenceValid(evidence) || evidence.accessPolicyTransition !== null)
+      return differs('page-state');
+    if (!evidence.effectiveAccessPolicyId) return differs('page-pointer');
+    head = await readCurrentPolicy(crowi, evidence.effectiveAccessPolicyId);
+    if (own ? !head?.anchorPageId?.equals(pageId) : hex(evidence.effectiveAccessPolicyId) !== step.parentScope.policyId) return differs('page-pointer');
+  }
+  if (!head || head.headRevision === null || hex(head._id) !== (own ? own.policyId : step.parentScope.policyId)) return differs('policy-head');
+  const manifest = await readSnapshotManifest(crowi, { policyId: head._id, policyRevision: head.headRevision });
+  if (manifest?.state !== 'complete') return unreadable('manifest-incomplete');
+  if (manifest.bindingDigest !== coverage.policyDigest) return differs('policy-digest');
+  let bindings: readonly CanonicalPageAccessBinding[];
+  try {
+    bindings = await readCurrentPolicyGrants(crowi, head);
+  } catch (err) {
+    if (err instanceof SnapshotIntegrityError) return unreadable(err.code);
+    throw err;
+  }
+
+  if (evaluateBindingLevel({ userId: null, roleIds: new Set([everyoneHex]), claimPageIds: new Set<string>() }, bindings, pageHex) !== coverage.everyoneLevel) {
+    return differs('everyone-level');
+  }
+
+  const boundRoles = bindings.filter((b) => b.principalType === 'role' && b.principalId !== everyoneHex).map((b) => b.principalId);
+  const fingerprint: unknown[] = [hex(head._id), head.headRevision, head.authorizationEpoch, everyoneHex];
+  // An account whose state names a Role outside the plan's is refused before its Roles are looked at.
+  const plannedRoleIds = [...new Set(coverage.principals.flatMap((principal) => principal.expectedRoleIds))].map((id) => new Types.ObjectId(id));
+  const activeRoles = new Set((await readAllActiveRoles(crowi, plannedRoleIds)).map((role) => hex(role._id)));
+  const User = crowi.model('User');
+  for (let start = 0; start < coverage.principals.length; start += USER_PAGE) {
+    const block = coverage.principals.slice(start, start + USER_PAGE);
+    const userIds = block.map((principal) => new Types.ObjectId(principal.userId));
+    const statuses = await readProjectableStatusesPrimary(crowi, userIds);
+    const states = await readUserAuthorizationStatesByIds(crowi, userIds);
+    const relationRoleIds = [...new Set([...states.flatMap((state) => state.roleIds.map(hex)), ...boundRoles])];
+    const relations = new Map(
+      (await readImportRoleMemberships(crowi, { userIds, roleIds: relationRoleIds.map((id) => new Types.ObjectId(id)) })).map((row) => [
+        `${hex(row.roleId)}:${hex(row.userId)}`,
+        row,
+      ]),
+    );
+    for (const [index, principal] of block.entries()) {
+      if (statuses.get(principal.userId) !== (principal.mode === 'active' ? User.STATUS_ACTIVE : User.STATUS_SUSPENDED)) return differs('principal-status');
+      const state = states[index]!;
+      const roleIds = state.roleIds.map(hex);
+      if (state.generation !== principal.expectedGeneration || sortedText(roleIds) !== sortedText(principal.expectedRoleIds)) return differs('principal-state');
+      if (state.claims.some((claim) => hex(claim.pageId) === pageHex)) return differs('principal-claim');
+      for (const roleHex of new Set([...roleIds, ...boundRoles])) {
+        const relation = relations.get(`${roleHex}:${principal.userId}`);
+        const member = roleIds.includes(roleHex);
+        if (member ? !relation?.present || relation.actorGeneration < 0 || relation.actorGeneration > state.generation : relation?.present) {
+          return differs('principal-relation');
+        }
+      }
+      // A suspended person is judged as they would be once active again: an exact binding still overrides their Roles.
+      const level = evaluateBindingLevel(
+        { userId: principal.userId, roleIds: new Set([...roleIds.filter((id) => activeRoles.has(id)), everyoneHex]), claimPageIds: new Set() },
+        bindings,
+        pageHex,
+      );
+      if (level !== principal.expectedLevel) return differs('principal-level');
+      fingerprint.push([principal.userId, state.generation, [...roleIds].sort(), level]);
+    }
+  }
+
+  if (!(await coversActiveAccounts(crowi, coverage))) return differs('principal-uncovered');
+  return { kind: 'verified', fingerprint: JSON.stringify(fingerprint) };
+}
+
+/**
+ * Whether the policy an imported Page is, or is about to be, published under gives exactly the levels the plan projected
+ * to every account and to `everyone`, decided on actual primary rows. Read-only; it mints no access handle and treats
+ * neither the creator nor an administrator specially.
+ */
+export async function verifyImportedPageAccess(
+  crowi: Crowi,
+  context: ImportStepContext,
+  coverage: ImportPageAccessCoverage,
+  phase: 'before-publication' | 'published',
+): Promise<ImportedPageAccess> {
+  const { step } = readImportStepContext(context);
+  if (step.kind !== 'page.create') return { kind: 'unavailable', code: 'step' };
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    const first = await importedAccessPass(crowi, step, coverage, phase);
+    if (first.kind !== 'verified') return { kind: first.kind, code: first.code };
+    const second = await importedAccessPass(crowi, step, coverage, phase);
+    if (second.kind !== 'verified') return { kind: second.kind, code: second.code };
+    if (first.fingerprint === second.fingerprint) return { kind: 'verified' };
+  }
+  return { kind: 'unavailable', code: 'unstable' };
 }

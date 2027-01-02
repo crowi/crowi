@@ -126,6 +126,8 @@ function blockerText(blocker: AccessChangeBlocker): string {
   if (!('code' in blocker)) return m['access_plan.blocker_restore']();
   if (blocker.code === 'IMPACT_INCOMPLETE') return m['access_plan.blocker_impact_incomplete']();
   if (blocker.code === 'NO_CHANGES') return m['access_plan.blocker_no_changes']();
+  if (blocker.code === 'ROLE_OWNED') return m['access_plan.blocker_role_owned']({ provider: blocker.provider });
+  if (blocker.code === 'ROLE_OWNERSHIP_CONFLICT') return m['access_plan.blocker_role_ownership_conflict']({ providers: blocker.providers.join(', ') });
   if (blocker.reason === 'already-managerless') return m['access_plan.blocker_already_managerless']();
   if (blocker.reason === 'no-exact-user-manager') return m['access_plan.blocker_no_exact_user_manager']();
   return m['access_plan.blocker_transition']();

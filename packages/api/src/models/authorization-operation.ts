@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { Model, Types } from 'mongoose';
 import { model, mongo, Schema } from 'mongoose';
 import type Crowi from 'src/crowi';
+import { assertLiveImportStep, type ImportStepContext } from 'src/service/import/authority';
 import { isDuplicateKeyError } from 'src/util/map-duplicate-key-error';
 import {
   AuthorizationModelOperationalError,
@@ -188,6 +189,8 @@ export type BeginAuthorizationOperationInput = Pick<
 > & {
   owner: LeaseOwnerIdentity;
   repairCorrelation?: RepairCorrelation;
+  /** Data import only: the operation id and creation time fixed by the accepted plan, honoured under a live step context. */
+  importStep?: { context: ImportStepContext; operationId: Types.ObjectId; createdAt: Date };
 };
 
 export type BeginAuthorizationOperationRowResult =
@@ -234,6 +237,12 @@ export async function beginAuthorizationOperationRow(crowi: Crowi, input: BeginA
   const violation = validateEnvelopeField(input.intent);
   if (violation) throw new AuthorizationModelValidationError(MODULE, violation);
 
+  const planned = input.importStep;
+  if (planned) {
+    assertLiveImportStep(planned.context);
+    if (!isObjectId(planned.operationId) || Number.isNaN(planned.createdAt.getTime())) throw new AuthorizationModelValidationError(MODULE, 'import-step');
+  }
+
   return guarded(MODULE, async () => {
     const collection = compileAuthorizationOperation(crowi).collection;
     const identity = { actorKey: input.actorKey, command: input.command, idempotencyKey: input.idempotencyKey };
@@ -247,6 +256,7 @@ export async function beginAuthorizationOperationRow(crowi: Crowi, input: BeginA
           identity,
           {
             $setOnInsert: {
+              ...(planned ? { _id: planned.operationId } : {}),
               kind: input.kind,
               state: 'pending',
               ...identity,
@@ -259,7 +269,7 @@ export async function beginAuthorizationOperationRow(crowi: Crowi, input: BeginA
               // Expired sentinel: the real expiry is stamped from the database clock right below, so the
               // application clock never decides when this lease lapses.
               lease: { owner: input.owner, until: new Date(0), token },
-              createdAt: now,
+              createdAt: planned?.createdAt ?? now,
               updatedAt: now,
               finishedAt: null,
             },
@@ -279,6 +289,9 @@ export async function beginAuthorizationOperationRow(crowi: Crowi, input: BeginA
       }
 
       const winner = await collection.findOne(identity, { readPreference: 'primary' });
+      // A planned id held under another identity, or this identity under another id, is never adopted.
+      if (planned && (winner ? !winner._id.equals(planned.operationId) : await collection.findOne({ _id: planned.operationId }, { readPreference: 'primary' })))
+        return { kind: 'idempotency-conflict' as const };
       if (winner) {
         if (winner.requestFingerprint !== input.requestFingerprint) return { kind: 'idempotency-conflict' as const };
         // A repair's child must find its own correlation on the row it names; an ordinary resend of a row a repair

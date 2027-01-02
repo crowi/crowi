@@ -40,7 +40,8 @@ export type PageWriteSiteKey =
   | 'util/dedup-users.ts#reassignPageUserReferences'
   | 'service/page-access/legacy-access-backfill.ts#writeMigratedPageAccess'
   | 'service/page-access/hierarchy-creation.ts#publishHierarchyCreation'
-  | 'service/page-history/deletion.ts#deletePageWithMode';
+  | 'service/page-history/deletion.ts#deletePageWithMode'
+  | 'repository/mongoose/import-ordered-history-repository.ts#moveImportedRevisionPointer';
 
 /**
  * The key of the plugin metadata writer. It is not a profile row: its one field is derived from the plugin's opaque
@@ -187,5 +188,9 @@ export const PAGE_WRITE_SITE_PROFILES = {
   // The hard delete of one exact row: by its id with both transitions pinned (null, or the joint operation's own marker).
   'service/page-history/deletion.ts#deletePageWithMode': {
     deleteOne: 'exact-identity',
+  },
+  // A data import's later version: the pointer and the attribution of that version, never the epoch or the Yjs fields.
+  'repository/mongoose/import-ordered-history-repository.ts#moveImportedRevisionPointer': {
+    $set: ['revision', 'contentType', 'lastUpdateUser', 'updatedAt'],
   },
 } as const satisfies Record<PageWriteSiteKey, PageWriteSiteProfile>;

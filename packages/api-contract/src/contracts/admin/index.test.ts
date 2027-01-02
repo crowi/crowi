@@ -25,6 +25,8 @@ import { adminAiIntegrationsRoutes } from './ai-integrations';
 import { adminAppRoutes } from './app';
 import { adminArtifactRoutes } from './artifact';
 import { adminAuthRoutes } from './auth';
+import { adminAuthProvidersRoutes } from './auth-providers';
+import { adminAuthTestSignInRoutes } from './auth-test-sign-in';
 import { adminMailRoutes } from './mail';
 import { adminPageDeletionRoutes } from './page-deletion';
 import { adminPluginsRoutes } from './plugins';
@@ -39,6 +41,8 @@ const allAdminRoutes = [
   ...Object.entries(adminAppRoutes),
   ...Object.entries(adminArtifactRoutes),
   ...Object.entries(adminAuthRoutes),
+  ...Object.entries(adminAuthProvidersRoutes),
+  ...Object.entries(adminAuthTestSignInRoutes),
   ...Object.entries(adminSecurityRoutes),
   ...Object.entries(adminMailRoutes),
   ...Object.entries(adminPageDeletionRoutes),

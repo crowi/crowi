@@ -7,6 +7,8 @@ Crowi takes authentication providers as plugins. Enabling `@crowi/plugin-google`
 
 Google is not special-cased. Everything protocol-shaped — OIDC discovery, state / PKCE / nonce, the token exchange, ID token verification — lives in Crowi itself, and the plugin supplies only three Google-specific things: where to discover, which scopes to ask for, and what to call the button. A plugin for any other OIDC provider works the same way.
 
+Letting the members of a Discord server sign in is covered in [Signing in with Discord](./discord).
+
 ## Required environment variables
 
 The redirect URI for external sign-in is built from a **configured public URL, never from the request's `Host` header**. So Crowi needs to know the public origin of the web app — from `AUTH_PUBLIC_WEB_URL`, or from `CLIENT_URL`, which it falls back to — plus `AUTH_PUBLIC_API_URL` when the API answers on a different origin. Their rows are in [Environment variables](../reference/env).
@@ -75,6 +77,10 @@ The admin user list marks a linked account with an icon on its row, and the row 
 Three cases are refused, each with `409`: **unlinking your own identity**, **an instance with password sign-in disabled**, and **unlinking an active user with no password while [mail](./mail) is not configured**.
 
 **The email address on a linked account cannot be changed by an administrator either.** A different address is refused with `409 EMAIL_LOCKED_BY_FEDERATED_IDENTITY`. A linked account can sign in from outside crowi, so swapping the address would redirect the confirmation link — the account's recovery channel — away from its owner. The same lock applies in the user's own settings, for the same reason (see [User pages and profile](../guide/profile)).
+
+## Test sign-in
+
+"Test sign-in" on a plugin's settings screen (**Plugins → the plugin**) lets an administrator sign in with their own account to check the setup. It uses the same authorization request as a real sign-in, so a mistake in the redirect URI, the client credentials or the scopes shows up before anyone actually signs in. It resolves no user, issues no session and creates no account, and only the administrator who started it can read the result, for 10 minutes. It can be started only when the provider is configured, and works with every `oauth2` and `oidc` provider. For how to read the result, see [External role sync](./external-role-sync#test-sign-in).
 
 ## Troubleshooting
 

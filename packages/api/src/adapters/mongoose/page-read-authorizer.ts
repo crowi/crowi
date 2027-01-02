@@ -7,7 +7,6 @@ import {
   classifyPageReadError,
   type PageMutationReadScope,
   type PageReadAuthorizer,
-  type PageReadInput,
   type PageViewReadInput,
   type PageViewReadScope,
   type ReadPageViewCallerAccess,
@@ -26,8 +25,9 @@ export type PageReadAuthorizers = Readonly<{
 }>;
 
 /**
- * The decision, populate and error mapping all stay in the Page model's direct reads (`findPageByIdAndGrantedUser` for
- * a related read, `locatePageForRead` / `authorizeLocatedPageRead` for a view); this only classifies what they throw.
+ * The decision, populate and error mapping all stay in the Page model's direct reads (`authorizePageReadById` for a
+ * related read, `findPageByIdAndGrantedUser` for a like, `locatePageForRead` / `authorizeLocatedPageRead` for a view);
+ * this only classifies what they throw.
  */
 export const createPageReadAuthorizer = (
   crowi: Crowi,
@@ -36,12 +36,9 @@ export const createPageReadAuthorizer = (
 ): PageReadAuthorizers => {
   const Page = crowi.model('Page');
 
-  const readAuthorizedPageById = ({ pageId, actorId, deniedRead }: PageReadInput) =>
-    Page.findPageByIdAndGrantedUser(pageId, { _id: new Types.ObjectId(actorId) }, deniedRead === undefined ? {} : { deniedRead });
-
-  const authorizeRelated: PageReadAuthorizer = async (input) => {
+  const authorizeRelated: PageReadAuthorizer = async ({ pageId, actorId, deniedRead }) => {
     try {
-      const page = await readAuthorizedPageById(input);
+      const page = await Page.authorizePageReadById(pageId, { _id: new Types.ObjectId(actorId) }, deniedRead === undefined ? {} : { deniedRead });
       return { kind: 'allowed', pageId: page._id.toHexString() };
     } catch (err) {
       const refusal = classifyPageReadError(err);
@@ -52,7 +49,8 @@ export const createPageReadAuthorizer = (
 
   const authorizeMutation: PageReadAuthorizer<PageMutationReadScope> = async (input) => {
     try {
-      const page = await readAuthorizedPageById({ pageId: input.pageId, actorId: input.actorId });
+      // Populated, unlike the related read: the mutation storage builds its response from this Page.
+      const page = await Page.findPageByIdAndGrantedUser(input.pageId, { _id: new Types.ObjectId(input.actorId) }, {});
       const scope = Object.freeze({ kind: 'allowed' as const, pageId: page._id.toHexString(), purpose: 'relation-write' as const });
       mutationStorage.remember(scope, page);
       return scope;

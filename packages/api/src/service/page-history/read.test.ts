@@ -1,7 +1,10 @@
 import { Types } from 'mongoose';
+import request from 'supertest';
 import { STATUS_PUBLISHED } from 'src/models/page';
 import { pushRevisionForTest } from 'src/test/page-write-helpers';
-import { crowi, Fixture } from 'src/test/setup';
+import { TestImportRun } from 'src/test/import-fixtures';
+import { app, crowi, Fixture } from 'src/test/setup';
+import { authHeaders, createTestUser } from 'src/test/test-helpers';
 import { decodeCursor, PageHistoryCorruptionError, projectPendingEntry, readPageHistory } from './read';
 
 /**
@@ -142,6 +145,55 @@ describe('service/page-history/read (RFC-0021 Phase 3)', () => {
 
       expect(result.entries.filter((e) => e.id === String(exact._id))).toHaveLength(0);
       expect(repairSide).toBe(1);
+    });
+  });
+
+  describe('unknown dates', () => {
+    test('keeps number order, date cursors and event order, and sends dateKnown only on the rows stored as unknown', async () => {
+      const page = await createReadyPage('/history-read/date-unknown');
+      const sequenced = await addEvent(page, 'visibility_changed', { fromGrant: 1, toGrant: 2 });
+      // Numbered rows whose dates predate the tracking boundary, plus unnumbered ones.
+      const numbered = await Revision.create({
+        path: page.path,
+        page: page._id,
+        body: 'n',
+        author: user._id,
+        createdAt: new Date(1000),
+        historySequence: 3,
+        dateKnown: false,
+      });
+      await Page.updateOne({ _id: page._id }, { $set: { historySequence: 3 } });
+      const unsequenced = await Revision.create({ path: page.path, page: page._id, body: 'u', author: user._id, createdAt: new Date(500), dateKnown: false });
+      const known = await Revision.create({ path: page.path, page: page._id, body: 'k', author: user._id, createdAt: new Date(400) });
+      // At or after the boundary without a number: hidden until repair numbers it.
+      await Revision.create({
+        path: page.path,
+        page: page._id,
+        body: 'pending-repair',
+        author: user._id,
+        createdAt: new Date(Date.now() + 1000),
+        dateKnown: false,
+      });
+
+      const entries: Array<{ id: string; dateKnown?: false }> = [];
+      let cursor = null as ReturnType<typeof decodeCursor> | null;
+      for (let step = 0; step < 10; step++) {
+        const result = await read(page, 2, cursor);
+        entries.push(...(result.entries as Array<{ id: string; dateKnown?: false }>));
+        if (result.nextCursor == null) break;
+        cursor = decodeCursor(result.nextCursor, String(page._id));
+      }
+
+      const current = (await Page.findById(page._id)).revision;
+      expect(entries.map((entry) => entry.id)).toEqual([
+        String(numbered._id),
+        String(sequenced._id),
+        String(current),
+        String(unsequenced._id),
+        String(known._id),
+      ]);
+      expect(entries.filter((entry) => entry.dateKnown === false).map((entry) => entry.id)).toEqual([String(numbered._id), String(unsequenced._id)]);
+      expect(entries.filter((entry) => 'dateKnown' in entry)).toHaveLength(2);
     });
   });
 
@@ -288,6 +340,24 @@ describe('service/page-history/read (RFC-0021 Phase 3)', () => {
       const restored = (await readActors()).find((actor) => actor?._id === String(other._id));
       expect(restored).toMatchObject({ name: other.name });
       expect(restored).not.toHaveProperty('deleted');
+    });
+
+    test('an imported, suspended actor is named on the timeline without the placeholder address, and the page ACL still applies', async () => {
+      const run = new TestImportRun(crowi);
+      const step = run.person({ name: 'Imported Author' });
+      await run.run(step);
+      const page = await createReadyPage('/history-read/imported-actor');
+      await addEvent(page, 'visibility_changed', { fromGrant: 1, toGrant: 2 }, new Types.ObjectId(step.userId));
+
+      const event = (await read(page)).entries.find((entry) => entry.type === 'page_event');
+      expect(event?.actor).toMatchObject({ _id: step.userId, name: 'Imported Author', username: step.username, email: '' });
+      expect(event?.actor).not.toHaveProperty('deleted');
+
+      await Page.updateOne({ _id: page._id }, { $set: { grant: Page.GRANT_OWNER, grantedUsers: [user._id] } });
+      const reader = await createTestUser({ name: 'Outsider', username: 'history-outsider', email: 'history-outsider@example.com' });
+      const res = await request(app).get(`/api/pages/${page._id}/history`).set(authHeaders(reader.accessToken));
+      expect(res.status).toBe(404);
+      expect(JSON.stringify(res.body)).not.toContain('Imported Author');
     });
 
     test('AC-12: actors and content attribution resolve in one query, not one per row', async () => {

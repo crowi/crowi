@@ -480,4 +480,66 @@ describe('events/mention-dispatch (RFC-0002 Phase 8)', () => {
     const userReads = ops.filter((op) => op.collection === 'users' && JSON.stringify(op.args[0]).includes('username'));
     expect(userReads).toHaveLength(1);
   });
+
+  describe('previous revision in record order', () => {
+    async function seedOrdered(rows: Array<{ historySequence?: number; minutesAgo: number; mentions: string[] }>) {
+      const authorId = new ObjectId();
+      const aliceId = new ObjectId();
+      const bobId = new ObjectId();
+      await Fixture.generate('User', [
+        { _id: authorId, username: 'author', email: faker.internet.email(), status: User.STATUS_ACTIVE },
+        { _id: aliceId, username: 'alice', email: faker.internet.email(), status: User.STATUS_ACTIVE },
+        { _id: bobId, username: 'bob', email: faker.internet.email(), status: User.STATUS_ACTIVE },
+      ]);
+      const path = `${PATH_PREFIX}record-order-${Date.now()}`;
+      const [page] = await Fixture.generate('Page', [{ _id: new ObjectId(), path, grant: 1, creator: authorId }]);
+      const revisions = await Fixture.generate(
+        'Revision',
+        rows.map((row) => ({
+          _id: new ObjectId(),
+          path,
+          page: page._id,
+          body: ' ',
+          author: authorId,
+          createdAt: new Date(Date.now() - row.minutesAgo * 60_000),
+          ...(row.historySequence === undefined ? {} : { historySequence: row.historySequence }),
+          meta: { mentions: row.mentions.map((u) => ({ username: u })) },
+        })),
+      );
+      page.revision = revisions[revisions.length - 1]._id;
+      await page.save();
+      const count = (userId: mongoose.Types.ObjectId) => Notification.countDocuments({ user: userId, action: 'MENTION' });
+      return { page, authorId, count: async () => ({ alice: await count(aliceId), bob: await count(bobId) }) };
+    }
+
+    it('compares with the revision numbered before the current one, not the newest date', async () => {
+      const { page, authorId, count } = await seedOrdered([
+        { historySequence: 1, minutesAgo: 1, mentions: ['bob'] },
+        { historySequence: 2, minutesAgo: 60, mentions: ['alice'] },
+        { historySequence: 3, minutesAgo: 120, mentions: ['alice', 'bob'] },
+      ]);
+      await dispatchMentions(crowi, page, { _id: authorId });
+      expect(await count()).toEqual({ alice: 0, bob: 1 });
+    });
+
+    it('notifies no one on a re-dispatch without a new body', async () => {
+      const { page, authorId, count } = await seedOrdered([
+        { historySequence: 1, minutesAgo: 1, mentions: [] },
+        { historySequence: 2, minutesAgo: 60, mentions: ['alice'] },
+        { historySequence: 3, minutesAgo: 120, mentions: ['alice'] },
+      ]);
+      await dispatchMentions(crowi, page, { _id: authorId });
+      expect(await count()).toEqual({ alice: 0, bob: 0 });
+    });
+
+    it('falls back to date order when no revision is numbered', async () => {
+      const { page, authorId, count } = await seedOrdered([
+        { minutesAgo: 60, mentions: ['bob'] },
+        { minutesAgo: 30, mentions: ['alice'] },
+        { minutesAgo: 1, mentions: ['alice', 'bob'] },
+      ]);
+      await dispatchMentions(crowi, page, { _id: authorId });
+      expect(await count()).toEqual({ alice: 0, bob: 1 });
+    });
+  });
 });

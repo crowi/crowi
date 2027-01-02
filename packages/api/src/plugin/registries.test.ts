@@ -1,0 +1,45 @@
+import type { AuthDriver } from '@crowi/plugin-api';
+
+import { EXTERNAL_KEY_PROVIDER } from 'src/service/page-access/admin-operations';
+
+import { DriverRegistry, makeAuthScope } from './registries';
+
+const driver: AuthDriver = {
+  kind: 'oauth2',
+  buttonLabel: 'OAuth2',
+  authorizeUrl: 'https://idp.example.com/authorize',
+  tokenUrl: 'https://idp.example.com/token',
+  scopes: [],
+  getClientConfig: () => null,
+  fetchProfile: async () => ({ ok: false, reason: 'n/a' }),
+};
+const roleSyncingDriver: AuthDriver = { ...driver, syncsExternalRoles: true };
+
+const accepted = ['discord', '0', 'a-b', 'a'.repeat(50)];
+const refused = ['Discord', 'a'.repeat(51), '', '-discord', 'dis_cord', 'discord.example'];
+
+function setup() {
+  const registry = new DriverRegistry<AuthDriver>('auth');
+  return { registry, scope: makeAuthScope(registry, 'test-plugin') };
+}
+
+describe('makeAuthScope — role-syncing driver names', () => {
+  it.each(refused)('refuses a role-syncing driver named %j', (name) => {
+    const { registry, scope } = setup();
+    expect(() => scope.register(name, roleSyncingDriver)).toThrow(`Plugin 'test-plugin' tried to register auth driver '${name}'`);
+    expect(registry.has(name)).toBe(false);
+  });
+
+  it.each(accepted)('registers a role-syncing driver named %j, which an external-key mapping also accepts', (name) => {
+    const { registry, scope } = setup();
+    scope.register(name, roleSyncingDriver);
+    expect(registry.get(name)).toBe(roleSyncingDriver);
+    expect(name).toMatch(EXTERNAL_KEY_PROVIDER);
+  });
+
+  it.each(refused)('leaves the name %j of a driver without role sync unchecked', (name) => {
+    const { registry, scope } = setup();
+    scope.register(name, driver);
+    expect(registry.get(name)).toBe(driver);
+  });
+});

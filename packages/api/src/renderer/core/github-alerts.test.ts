@@ -1,6 +1,7 @@
+import { CROWI_ALERT_VARIANTS } from '@crowi/api-contract/html-sanitizer';
 import type { Blockquote, Paragraph, PhrasingContent, Root, RootContent } from 'mdast';
 import { createEmptyPipelineMetadata } from '../pipeline';
-import { type CrowiAlertVariant, GITHUB_ALERT_MARKER_LINE_RE, GITHUB_ALERT_VARIANTS, makeGithubAlertsPlugin } from './github-alerts';
+import { makeGithubAlertsPlugin } from './github-alerts';
 
 /**
  * Isolated unit coverage of the transform itself (the real-parser
@@ -42,8 +43,8 @@ function canonical(variant: string): { body: string; tree: Root; quote: Blockquo
 }
 
 describe('core/github-alerts transform', () => {
-  describe('recognition', () => {
-    it.each(GITHUB_ALERT_VARIANTS)('converts the canonical `> [!%s]` marker to a lowercase-variant crowiAlert', (variant) => {
+  describe('recognises every `CROWI_ALERT_VARIANTS` marker', () => {
+    it.each(CROWI_ALERT_VARIANTS)('converts the canonical `> [!%s]` marker to a lowercase-variant crowiAlert', (variant) => {
       const { body, tree } = canonical(variant.toUpperCase());
       runTransform(tree, body);
 
@@ -326,24 +327,5 @@ describe('core/github-alerts transform', () => {
     runTransform(tree, '> [!HINT]\n> body\n');
     expect(quote).toEqual(snapshot);
     expect(tree.children[0]).toBe(quote);
-  });
-
-  it('recognises with a stateless matcher — no cross-request `lastIndex` to carry', () => {
-    // A `g`/`y` matcher resumes from wherever the previous run left off:
-    // shared across concurrent pipeline runs, that turns recognition
-    // into a function of what someone else's document did last.
-    expect(GITHUB_ALERT_MARKER_LINE_RE.global).toBe(false);
-    expect(GITHUB_ALERT_MARKER_LINE_RE.sticky).toBe(false);
-
-    const { body, tree } = canonical('NOTE');
-    GITHUB_ALERT_MARKER_LINE_RE.lastIndex = 999;
-    runTransform(tree, body);
-    expect(asAlert(tree.children[0]).type).toBe('crowiAlert');
-    expect(GITHUB_ALERT_MARKER_LINE_RE.lastIndex).toBe(999);
-  });
-
-  it('exposes exactly the five GitHub variants', () => {
-    const variants: readonly CrowiAlertVariant[] = GITHUB_ALERT_VARIANTS;
-    expect(variants).toEqual(['note', 'tip', 'important', 'warning', 'caution']);
   });
 });

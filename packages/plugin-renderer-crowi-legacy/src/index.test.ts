@@ -1,5 +1,7 @@
-import type { Heading, Paragraph, Root } from 'mdast';
+import { renderMdastToHast, sanitizeWebHast } from '@crowi/api-contract/html-sanitizer';
+import { createCrowiProfileProcessor, enumerateBodyDestinations } from '@crowi/import-contract';
 import type { PluginLogger, RendererRegistry, RenderPhase } from '@crowi/plugin-api';
+import type { Heading, Paragraph, Root } from 'mdast';
 import crowiLegacyPlugin, { remarkFixV1Headings } from './index';
 
 /**
@@ -167,5 +169,46 @@ describe('@crowi/plugin-renderer-crowi-legacy', () => {
       const out = run(tree);
       expect(out.children[0].type).toBe('paragraph');
     });
+  });
+});
+
+/** The data import lists a body's destinations with and without this transform. */
+describe('destinations the data import relies on', () => {
+  const body = '##hoge [a](/a) ![i](/i.png)\n[r]: /r\n\n###x <a href="/h">h</a> <img src="/s.png">\nrest [b](/b) <http://c.example>';
+
+  const parse = () => createCrowiProfileProcessor('core').parse(body);
+  const markdownUrls = (tree: unknown): string[] => {
+    const urls: string[] = [];
+    const visit = (node: { type: string; url?: string; children?: unknown[] }): void => {
+      if (node.url !== undefined) urls.push(`${node.type} ${node.url}`);
+      for (const child of node.children ?? []) visit(child as never);
+    };
+    visit(tree as never);
+    return urls.sort();
+  };
+
+  it('keeps the set of Markdown destinations', () => {
+    const tree = parse();
+    const before = markdownUrls(tree);
+    remarkFixV1Headings()(tree as Root);
+    expect(tree.children.some((child) => child.type === 'heading')).toBe(true);
+    expect(markdownUrls(tree)).toEqual(before);
+  });
+
+  it('shows the raw HTML destinations the listing has', () => {
+    const tree = parse();
+    remarkFixV1Headings()(tree as Root);
+    const result = sanitizeWebHast(renderMdastToHast(tree) as never, { policy: 'strict', slotNonce: '0'.repeat(32) });
+    const urls: string[] = [];
+    const visit = (node: { tagName?: string; properties?: Record<string, unknown>; children?: unknown[] }): void => {
+      for (const name of ['href', 'src']) if (node.properties?.[name] !== undefined) urls.push(String(node.properties[name]));
+      for (const child of node.children ?? []) visit(child as never);
+    };
+    visit(result.tree as never);
+    const listed = enumerateBodyDestinations(body)
+      .filter((destination) => destination.kind.startsWith('html-'))
+      .map((destination) => destination.address);
+    expect(listed).toEqual(['/h', '/s.png']);
+    expect(urls).toEqual(expect.arrayContaining(listed));
   });
 });

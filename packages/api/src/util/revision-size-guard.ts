@@ -1,4 +1,5 @@
-import { AST_INPUT_LIMIT_BYTES, SIDECAR_KEYS } from '@crowi/api-contract';
+import { AST_INPUT_LIMIT_BYTES, type RevisionMetaShape, SIDECAR_KEYS } from '@crowi/api-contract';
+import { mongo } from 'mongoose';
 
 /**
  * RFC-0023 §10 — the save-time revision size guard.
@@ -26,6 +27,16 @@ import { AST_INPUT_LIMIT_BYTES, SIDECAR_KEYS } from '@crowi/api-contract';
 export const REVISION_BSON_BUDGET_BYTES = 15 * 1024 * 1024;
 /** Fixed allowance for BSON framing, key names, remaining scalar fields and UTF-8/BSON encoding drift. */
 export const REVISION_FIXED_HEADROOM_BYTES = 1 * 1024 * 1024;
+
+/**
+ * Whether a body and its meta fit the whole-document budget on their own,
+ * before any AST. Measured as BSON so the per-element keys of the meta
+ * arrays count too.
+ */
+export function validateRevisionBodyMetaBudget(body: string, meta: RevisionMetaShape): { withinBudget: boolean; bytes: number } {
+  const bytes = mongo.BSON.calculateObjectSize({ body, meta }) + REVISION_FIXED_HEADROOM_BYTES;
+  return { withinBudget: bytes <= REVISION_BSON_BUDGET_BYTES, bytes };
+}
 
 export interface RevisionAstBudgetInput {
   /** The freshly rendered AST (serializeMdast output). May be mutated in place by stripping sidecars. */

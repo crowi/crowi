@@ -1,8 +1,9 @@
 import type { Model } from 'mongoose';
 import { model, Schema, Types } from 'mongoose';
 import type Crowi from 'src/crowi';
-import { AuthorizationModelValidationError, ensureCollectionAndIndexes, guarded, isObjectId, resolveLimit } from './authorization-model-support';
+import { assertLiveImportStep, type ImportStepContext, SYSTEM_IMPORT_AUDIT_DETAIL } from 'src/service/import/authority';
 import { type AuthorizationAuditProposal, isAuthorizationAuditProposal } from './authorization-audit-proposal';
+import { AuthorizationModelValidationError, ensureCollectionAndIndexes, guarded, isObjectId, resolveLimit } from './authorization-model-support';
 
 const MODULE = 'authorization-audit-event';
 
@@ -38,6 +39,8 @@ const AUTHORIZATION_AUDIT_KINDS = [
   'link-claim.add',
   'link-claim.remove',
   'link-share.regenerate',
+  'user.import',
+  'page.import',
 ] as const;
 
 export type AuthorizationAuditKind = (typeof AUTHORIZATION_AUDIT_KINDS)[number];
@@ -58,7 +61,8 @@ type AuditTargetInput = Partial<Record<TargetIdKey, Types.ObjectId>> & { provide
 
 interface AuditFields {
   at: Date;
-  actorId: Types.ObjectId;
+  /** `null` only with `detail: 'system-import'`. */
+  actorId: Types.ObjectId | null;
   kind: AuthorizationAuditKind;
   target: AuditTarget;
   operationId: string;
@@ -72,7 +76,7 @@ type AuditRow = AuditFields & { _id: Types.ObjectId };
 const auditSchema = new Schema<AuditFields>(
   {
     at: { type: Date, required: true },
-    actorId: { type: Schema.Types.ObjectId, required: true },
+    actorId: { type: Schema.Types.ObjectId, default: null },
     kind: { type: String, enum: AUTHORIZATION_AUDIT_KINDS, required: true },
     target: {
       roleId: { type: Schema.Types.ObjectId },
@@ -112,7 +116,7 @@ export async function ensureAuthorizationAuditEventIndexes(crowi: Crowi): Promis
 export type AuthorizationAuditEventEntry = Readonly<{
   id: Types.ObjectId;
   at: Date;
-  actorId: Types.ObjectId;
+  actorId: Types.ObjectId | null;
   kind: AuthorizationAuditKind;
   target: Readonly<AuditTargetInput>;
   operationId: string;
@@ -124,7 +128,7 @@ export type AuthorizationAuditEventEntry = Readonly<{
 export interface AppendAuthorizationAuditEventInput {
   operationId: string;
   at: Date;
-  actorId: Types.ObjectId;
+  actorId: Types.ObjectId | null;
   kind: AuthorizationAuditKind;
   target: AuditTargetInput;
   outcome: AuthorizationAuditOutcome;
@@ -135,13 +139,44 @@ export interface AppendAuthorizationAuditEventInput {
 const OPERATION_ID = /^[0-9a-f]{24}$/;
 const DETAIL = /^[a-z0-9-]{1,64}$/;
 
-function validateAppend(entry: AppendAuthorizationAuditEventInput): void {
+/** A null actor is accepted only for the row the live import step itself must leave. */
+function isOwnImportRow(entry: AppendAuthorizationAuditEventInput, context: ImportStepContext | undefined): boolean {
+  if (!context || entry.detail !== SYSTEM_IMPORT_AUDIT_DETAIL) return false;
+  const { step, session } = assertLiveImportStep(context);
+  if (entry.at.toISOString() !== session.executionAt || entry.outcome !== 'succeeded') return false;
+  const target = Object.entries(entry.target ?? {}).filter(([, value]) => value !== undefined);
+  const targetIs = (expected: Record<string, string>) =>
+    target.length === Object.keys(expected).length && target.every(([key, value]) => isObjectId(value) && expected[key] === value.toHexString());
+  switch (step.kind) {
+    case 'person.create':
+      return entry.kind === 'user.import' && entry.operationId === step.auditOperationId && targetIs({ userId: step.userId });
+    case 'role.create':
+      return entry.kind === 'role.create' && entry.operationId === step.operationId && targetIs({ roleId: step.roleId });
+    case 'membership.add':
+      return entry.kind === 'membership.add' && entry.operationId === step.operationId && targetIs({ roleId: step.roleId, userId: step.userId });
+    case 'page.create': {
+      const own = step.policy.kind === 'own' ? step.policy.allocation : null;
+      return (
+        entry.kind === 'page.import' &&
+        entry.operationId === (own ? own.operationId : step.page.creationId) &&
+        targetIs({ pageId: step.page.pageId, policyId: own ? own.policyId : step.parentScope.policyId })
+      );
+    }
+    default:
+      return false;
+  }
+}
+
+function validateAppend(entry: AppendAuthorizationAuditEventInput, context?: ImportStepContext): void {
   const reject = (reason: string): never => {
     throw new AuthorizationModelValidationError(MODULE, reason);
   };
   if (typeof entry?.operationId !== 'string' || !OPERATION_ID.test(entry.operationId)) reject('operationId');
   if (!(entry.at instanceof Date) || Number.isNaN(entry.at.getTime())) reject('at');
-  if (!isObjectId(entry.actorId)) reject('actorId');
+  if (entry.actorId === null ? !isOwnImportRow(entry, context) : !isObjectId(entry.actorId)) reject('actorId');
+  if (entry.actorId !== null && (entry.detail === SYSTEM_IMPORT_AUDIT_DETAIL || entry.kind === 'user.import' || entry.kind === 'page.import')) {
+    reject('detail');
+  }
   if (!(AUTHORIZATION_AUDIT_KINDS as readonly string[]).includes(entry.kind)) reject('kind');
   if (!['succeeded', 'failed', 'refused'].includes(entry.outcome)) reject('outcome');
   if (entry.detail !== undefined && (typeof entry.detail !== 'string' || !DETAIL.test(entry.detail))) reject('detail');
@@ -162,8 +197,12 @@ function validateAppend(entry: AppendAuthorizationAuditEventInput): void {
  * Append the audit row for one operation. The operation id is the row's identity: a second append for
  * the same operation (a resumed operation after a crash) finds the first row and writes nothing.
  */
-export async function appendAuthorizationAuditEvent(crowi: Crowi, entry: AppendAuthorizationAuditEventInput): Promise<'appended' | 'existing'> {
-  validateAppend(entry);
+export async function appendAuthorizationAuditEvent(
+  crowi: Crowi,
+  entry: AppendAuthorizationAuditEventInput,
+  importContext?: ImportStepContext,
+): Promise<'appended' | 'existing'> {
+  validateAppend(entry, importContext);
   const target: Record<string, unknown> = {};
   for (const key of [...TARGET_ID_KEYS, 'provider'] as const) {
     if (entry.target[key] !== undefined) target[key] = entry.target[key];
@@ -245,7 +284,7 @@ const toEntry = (row: AuditRow): AuthorizationAuditEventEntry => {
   return Object.freeze({
     id: row._id,
     at: row.at,
-    actorId: row.actorId,
+    actorId: row.actorId ?? null,
     kind: row.kind,
     target: Object.freeze(target),
     operationId: row.operationId,

@@ -14,6 +14,7 @@ import type Crowi from 'src/crowi';
 import type { UserDocument } from 'src/models/user';
 import { createJwtUtil } from 'src/util/jwt';
 import { createMailTokenUtil } from 'src/util/mail-token';
+import { isReservedAccountEmail } from 'src/util/reserved-account-email';
 
 import type { CrowiRouteApp } from '../app';
 
@@ -35,17 +36,26 @@ export const registerActivationRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
     .openapi(activationRoutes.validateActivationTokenRoute, async (c) => {
       const { token } = c.req.valid('query');
       const payload = mailTokenUtil.verifyMailToken(token, 'activate');
-      if (!payload) {
+      if (!payload || isReservedAccountEmail(payload.email)) {
         return c.json(INVALID_TOKEN_BODY, 401);
       }
-      return c.json({ ok: true as const }, 200);
+      try {
+        const user = await User.findById(payload.userId);
+        if (!user || isReservedAccountEmail(user.email)) {
+          return c.json(INVALID_TOKEN_BODY, 401);
+        }
+        return c.json({ ok: true as const }, 200);
+      } catch (error) {
+        debug('activation token validation error:', error);
+        return c.json(INTERNAL_ERROR_BODY, 500);
+      }
     })
     .openapi(activationRoutes.activateAccountRoute, async (c) => {
       const { token } = c.req.valid('json');
 
       try {
         const payload = mailTokenUtil.verifyMailToken(token, 'activate');
-        if (!payload) {
+        if (!payload || isReservedAccountEmail(payload.email)) {
           return c.json(INVALID_TOKEN_BODY, 401);
         }
 
@@ -53,6 +63,8 @@ export const registerActivationRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         if (!user) {
           return c.json(USER_NO_LONGER_EXISTS_BODY, 404);
         }
+        // Before the already-completed answer, the second-factor challenge or a session.
+        if (isReservedAccountEmail(user.email)) return c.json(INVALID_TOKEN_BODY, 401);
 
         // An activation link is an email-confirmation credential, NOT a
         // login credential. It is only good for the REGISTERED → ACTIVE

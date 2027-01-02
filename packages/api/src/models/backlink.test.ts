@@ -5,6 +5,7 @@ import { createMongooseBacklinkRepository } from 'src/repository/mongoose/backli
 import type { BacklinkReadRow } from 'src/repository/backlink-repository';
 import type { PageListReadScope } from 'src/service/page-list-read-scope';
 import { readPageListScope } from 'src/service/page-authorization-read';
+import { renamePageCommand } from 'src/service/page-history/commands/rename';
 import { seedStoredArtifactPage } from 'src/test/artifact-fixtures';
 import {
   type BacklinkContractScenario,
@@ -163,21 +164,6 @@ describe('Backlink', () => {
       expect(await Backlink.countDocuments({})).toBe(1);
     });
 
-    // The test above exercises the real rebuild, but `Page.find({})` is unsorted
-    // and MongoDB guarantees no natural order, so it cannot by itself prove the
-    // revision-less Page was reached. Pin the exclusion at the query instead:
-    // the scan must never hand a revision-less Page to the lookup.
-    test('excludes revision-less Pages from the scan rather than relying on scan order', async () => {
-      const findSpy = jest.spyOn(Page, 'find');
-      try {
-        await Backlink.createByAllPages();
-        expect(findSpy).toHaveBeenCalled();
-        expect(findSpy.mock.calls[0][0]).toEqual({ revision: { $exists: true, $ne: null } });
-      } finally {
-        findSpy.mockRestore();
-      }
-    });
-
     test('does not delete existing backlinks when link resolution throws (resolve-before-delete ordering)', async () => {
       // The property the ordering fix buys: a throw during resolution must
       // leave the previous rows in place. Before the fix `deleteMany` ran
@@ -190,8 +176,7 @@ describe('Backlink', () => {
       const deleteSpy = jest.spyOn(Backlink, 'deleteMany');
       const realFind = Page.find.bind(Page);
       let findCalls = 0;
-      // Call 1 is the page scan; every later call comes from
-      // `convertLinksToPageIds`, i.e. the resolution phase.
+      // Call 1 is the page scan; every later call comes from `computeBacklinkTargets`, i.e. the resolution phase.
       const findSpy = jest.spyOn(Page, 'find').mockImplementation((...args) => {
         findCalls += 1;
         if (findCalls === 1) return realFind(...args);
@@ -199,13 +184,271 @@ describe('Backlink', () => {
       });
 
       try {
-        await expect(Backlink.createByAllPages()).rejects.toThrow('simulated resolution failure');
+        await expect(Backlink.createByAllPages()).rejects.toMatchObject({ code: 'backlink-read-failed' });
         expect(deleteSpy).not.toHaveBeenCalled();
         expect(await Backlink.countDocuments({})).toBe(1);
       } finally {
         findSpy.mockRestore();
         deleteSpy.mockRestore();
       }
+    });
+  });
+
+  describe('.rebuildAllPages', () => {
+    const { ObjectId } = mongoose.Types;
+
+    beforeEach(async () => {
+      await crowi.drainSideEffects();
+      await Promise.all([Page.deleteMany({}), Revision.deleteMany({}), Backlink.deleteMany({})]);
+    });
+
+    const create = (path: string, body: string) => Page.createPage(path, body, user, { creation: creationFor(user) });
+
+    /** A Page and its current Revision written natively, so no save side effect registers anything. */
+    const insertPage = async (path: string, body: unknown, over: { page?: object; revision?: object } = {}) => {
+      const pageId = new ObjectId();
+      const revisionId = new ObjectId();
+      await Page.collection.insertOne({ _id: pageId, path, status: 'published', grant: 1, redirectTo: null, revision: revisionId, ...over.page });
+      await Revision.collection.insertOne({ _id: revisionId, page: pageId, path, body, ...over.revision });
+      return { _id: pageId, revisionId, path };
+    };
+
+    const edges = async () => {
+      const rows = await Backlink.find({}).lean();
+      return rows.map((row) => `${row.fromPage}>${row.page}@${row.fromRevision}`).sort();
+    };
+
+    const staleRow = (fromPage: unknown, to: unknown = new ObjectId()) => Backlink.create({ page: to, fromPage, fromRevision: new ObjectId() });
+
+    const rebuild = (options: object = {}) => Backlink.rebuildAllPages({ dryRun: false, ...options });
+
+    test('AC-1: rebuilds the same link set a save registers, excluding self-links and duplicates', async () => {
+      const byPath = await create('/R/by-path', '# t');
+      const relative = await create('/R/sub/relative', '# t');
+      const spaced = await create('/R/my page', '# t');
+      const byId = await create('/R/by-id', '# t');
+      const absolute = await create('/R/absolute', '# t');
+      const body = [
+        `</R/by-path> </R/by-path> [a](/R/by-path)`,
+        '[r](relative)',
+        '[s](/R/my page)',
+        `${crowi.baseUrl}/${byId._id}`,
+        `${crowi.baseUrl}/R/absolute`,
+        '</R/sub/source>',
+      ].join('\n\n');
+      await create('/R/sub/source', body);
+      await create('/R/sub/twin', body);
+      await crowi.drainSideEffects();
+      const saved = await edges();
+      await Backlink.deleteMany({});
+
+      const summary = await rebuild();
+
+      expect(await edges()).toEqual(saved);
+      const source = await Page.findOne({ path: '/R/sub/source' });
+      const targets = (await Backlink.find({ fromPage: source._id })).map((row) => String(row.page)).sort();
+      expect(targets).toEqual([byPath, relative, spaced, byId, absolute].map((page) => String(page._id)).sort());
+      expect(summary).toMatchObject({ backlinksWritten: saved.length, backlinksExpected: saved.length, interrupted: false });
+    });
+
+    test('AC-1: the Page cursor crosses a batch boundary', async () => {
+      await insertPage('/R/target', '# t');
+      await Promise.all(Array.from({ length: 101 }, (_, i) => insertPage(`/R/many-${i}`, '</R/target>')));
+
+      const summary = await rebuild();
+
+      expect(summary).toMatchObject({ pagesScanned: 102, backlinksWritten: 101 });
+      expect(await Backlink.countDocuments({})).toBe(101);
+    });
+
+    test('AC-2: revision-less, artifact, empty, legacy, redirect stub and orphan sources', async () => {
+      const target = await insertPage('/R/target', '# t');
+      const legacy = await insertPage('/R/legacy', '</R/target>');
+      await Revision.collection.updateOne({ _id: legacy.revisionId }, { $unset: { page: '' } });
+      const artifact = await insertPage('/R/artifact', '</R/target>', { revision: { contentType: 'artifact' } });
+      const empty = await insertPage('/R/empty', '');
+      const revisionless = await insertPage('/R/revisionless', '</R/target>', { page: { revision: null } });
+      const stub = await insertPage('/R/stub', '</R/target>', { page: { redirectTo: '/R/target' } });
+      const orphan = new ObjectId();
+      for (const id of [artifact._id, empty._id, revisionless._id, stub._id, orphan]) await staleRow(id, target._id);
+
+      const dry = await rebuild({ dryRun: true });
+      expect(dry).toMatchObject({ backlinksExpected: 1, backlinksWritten: 0, orphanRows: 1 });
+      expect(await Backlink.countDocuments({})).toBe(5);
+
+      const summary = await rebuild();
+
+      expect(summary).toMatchObject({ backlinksWritten: 1, orphanRows: 1 });
+      expect(await edges()).toEqual([`${legacy._id}>${target._id}@${legacy.revisionId}`]);
+    });
+
+    test('AC-2: the redirect stub a rename leaves behind links to nothing', async () => {
+      const page = await create('/R/before', '# t');
+      const outcome = await renamePageCommand(crowi, {
+        page: await Page.findById(page._id),
+        fromPath: '/R/before',
+        toPath: '/R/after',
+        fromStatus: page.status ?? null,
+        fromStatusPresent: page.status != null,
+        operationId: 'backlink-rebuild-rename',
+        actor: user._id,
+        user,
+        source: 'web',
+        createRedirectPage: true,
+      });
+      expect(outcome.redirectCreated).toBe(true);
+      await crowi.drainSideEffects();
+      const stub = await Page.findOne({ path: '/R/before' });
+      expect(stub.redirectTo).toBe('/R/after');
+      await staleRow(stub._id);
+
+      await rebuild();
+
+      expect(await Backlink.countDocuments({ fromPage: stub._id })).toBe(0);
+    });
+
+    test.each([
+      ['a Revision naming another Page', '# t', { page: new ObjectId() }],
+      ['a stage naming another Page', '# t', { authorizationStage: { id: new ObjectId(), pageId: new ObjectId(), accessVectorDigest: 'd' } }],
+      ['a numeric body', 42, {}],
+    ])('AC-2: stops with a fixed error on %s and keeps the rows', async (_label, body, revision) => {
+      const source = await insertPage('/R/bad', body, { revision });
+      await staleRow(source._id);
+      const before = await edges();
+
+      await expect(rebuild()).rejects.toMatchObject({
+        code: 'backlink-read-failed',
+        pageId: String(source._id),
+        message: `backlink-read-failed (page ${source._id})`,
+      });
+      expect(await edges()).toEqual(before);
+    });
+
+    test('AC-3: a failed insert keeps the old rows, other sources are untouched, and a re-run converges without duplicates', async () => {
+      const target = await insertPage('/R/target', '# t');
+      const other = await insertPage('/R/other', '</R/target>');
+      const source = await insertPage('/R/source', '</R/target> </R/other>');
+      await Backlink.create({ page: target._id, fromPage: source._id, fromRevision: source.revisionId });
+      await Backlink.create({ page: target._id, fromPage: source._id, fromRevision: source.revisionId });
+      await Backlink.create({ page: new ObjectId(), fromPage: source._id, fromRevision: new ObjectId() });
+      const sourceRows = () => Backlink.find({ fromPage: source._id }).sort({ _id: 1 });
+      const before = (await sourceRows()).map((row) => String(row._id));
+
+      const realInsert = Backlink.insertMany.bind(Backlink);
+      const insertSpy = jest.spyOn(Backlink, 'insertMany').mockImplementation((docs: any) => {
+        if (String(docs[0].fromPage) === String(source._id)) return Promise.reject(new Error('simulated insert failure'));
+        return realInsert(docs) as any;
+      });
+      try {
+        await expect(rebuild()).rejects.toMatchObject({ code: 'backlink-write-failed', pageId: String(source._id) });
+      } finally {
+        insertSpy.mockRestore();
+      }
+      expect((await sourceRows()).map((row) => String(row._id))).toEqual(before);
+      expect(await Backlink.countDocuments({ fromPage: other._id })).toBe(1);
+
+      await rebuild();
+      await rebuild();
+
+      const rows = await sourceRows();
+      expect(rows.map((row) => String(row.page)).sort()).toEqual([String(target._id), String(other._id)].sort());
+      // The oldest of the identical rows is the one kept.
+      expect(String(rows[0]._id)).toBe(before[0]);
+      expect(await Backlink.countDocuments({ fromPage: other._id })).toBe(1);
+    });
+
+    test('AC-3: a source over the record limit is rejected and keeps its rows', async () => {
+      const sourceId = new ObjectId();
+      await staleRow(sourceId);
+      const before = await edges();
+      const targets = Array.from({ length: 100_001 }, () => new ObjectId());
+
+      await expect(Backlink.replaceSourceBacklinks(sourceId, new ObjectId(), targets)).rejects.toMatchObject({
+        code: 'backlink-limit',
+        pageId: String(sourceId),
+      });
+      expect(await edges()).toEqual(before);
+    });
+
+    test('AC-4: stops at a Page boundary and reports only what completed', async () => {
+      await insertPage('/R/target', '# t');
+      await insertPage('/R/a', '</R/target>');
+      await insertPage('/R/b', '</R/target>');
+      let scanned = 0;
+
+      const summary = await rebuild({ shouldStop: () => scanned >= 2, onProgress: (event) => (scanned = event.pagesScanned) });
+
+      expect(summary).toMatchObject({ pagesScanned: 2, backlinksWritten: 1, interrupted: true });
+      expect(await Backlink.countDocuments({})).toBe(1);
+    });
+
+    describe('AC-5: a source that moves during the rebuild', () => {
+      const moveDuringCompute = (times: number, move: () => Promise<unknown>) => {
+        const real = Backlink.computeBacklinkTargets.bind(Backlink);
+        let moved = 0;
+        return jest.spyOn(Backlink, 'computeBacklinkTargets').mockImplementation(async (input: any) => {
+          const targets = await real(input);
+          if (input.path.startsWith('/R/source') && moved < times) {
+            moved += 1;
+            await move();
+          }
+          return targets;
+        });
+      };
+
+      test('is retried once from its latest state', async () => {
+        const first = await insertPage('/R/first', '# t');
+        const second = await insertPage('/R/second', '# t');
+        const source = await insertPage('/R/source', '</R/first>');
+        const next = new ObjectId();
+        await Revision.collection.insertOne({ _id: next, page: source._id, path: source.path, body: '</R/second>' });
+        const spy = moveDuringCompute(1, () => Page.collection.updateOne({ _id: source._id }, { $set: { revision: next } }));
+        try {
+          await rebuild();
+        } finally {
+          spy.mockRestore();
+        }
+
+        expect(await edges()).toEqual([`${source._id}>${second._id}@${next}`]);
+        expect(await Backlink.countDocuments({ page: first._id })).toBe(0);
+      });
+
+      test('stops when it moves twice', async () => {
+        const source = await insertPage('/R/source', '# t');
+        let n = 0;
+        const spy = moveDuringCompute(2, () => Page.collection.updateOne({ _id: source._id }, { $set: { path: `/R/source-${(n += 1)}` } }));
+        try {
+          await expect(rebuild()).rejects.toMatchObject({ code: 'backlink-source-changed', pageId: String(source._id) });
+        } finally {
+          spy.mockRestore();
+        }
+      });
+
+      test('leaves the rows of a source that disappeared to the orphan pass', async () => {
+        const target = await insertPage('/R/target', '# t');
+        const source = await insertPage('/R/source', '</R/target>');
+        await staleRow(source._id, target._id);
+        const spy = moveDuringCompute(1, () => Page.collection.deleteOne({ _id: source._id }));
+        try {
+          expect(await rebuild()).toMatchObject({ orphanRows: 1, backlinksWritten: 0 });
+        } finally {
+          spy.mockRestore();
+        }
+        expect(await Backlink.countDocuments({})).toBe(0);
+      });
+
+      test('keeps a rebuilt row readable through the backlink reader', async () => {
+        const target = await create('/R/target', '# t');
+        const source = await create('/R/source', '</R/target>');
+        await crowi.drainSideEffects();
+        await Backlink.deleteMany({});
+
+        await rebuild();
+
+        const scope = await readPageListScope(crowi, user._id, 'any');
+        const found = await Backlink.findByPageId(target._id, 10, 0, pageListScopeToViewer(scope));
+        expect(found.map((row) => String(row.fromPage._id))).toEqual([String(source._id)]);
+      });
     });
   });
 
@@ -461,7 +704,7 @@ describe('Backlink', () => {
       const before = await waitForBacklinks(Backlink, { fromPage: source._id }, 1);
       expect(before).toHaveLength(1);
 
-      const removeSpy = jest.spyOn(Backlink, 'removeBySavedPage');
+      const deleteSpy = jest.spyOn(Backlink, 'deleteMany');
       const findSpy = jest.spyOn(Page, 'find').mockImplementationOnce(() => {
         throw new Error('simulated extraction failure');
       });
@@ -470,13 +713,13 @@ describe('Backlink', () => {
         const reloaded = await Page.findById(source._id).populate('revision');
         await expect(Backlink.createBySavedPage(reloaded)).rejects.toThrow('simulated extraction failure');
 
-        expect(removeSpy).not.toHaveBeenCalled();
+        expect(deleteSpy).not.toHaveBeenCalled();
         const after = await Backlink.find({ fromPage: source._id });
         expect(after).toHaveLength(1);
         expect(after[0].page.toString()).toBe(target._id.toString());
       } finally {
         findSpy.mockRestore();
-        removeSpy.mockRestore();
+        deleteSpy.mockRestore();
       }
     });
 
@@ -694,6 +937,7 @@ describe('Backlink', () => {
         await Backlink.createIndexes();
         const keys = (await Backlink.collection.indexes()).map((index) => index.key);
         expect(keys).toContainEqual({ page: 1, updatedAt: -1, _id: -1 });
+        expect(keys).toContainEqual({ fromPage: 1, _id: 1 });
         expect((await pages().indexes()).map((index) => index.name)).toContain('_id_');
         expect((await revisions().indexes()).map((index) => index.name)).toContain('_id_');
       });

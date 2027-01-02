@@ -56,6 +56,7 @@ import { anchorCandidatePaths, anchorCovers, isTopPagePath } from './anchor-reso
 import { composeWithDefault, followsDefaultOwnerOf, isFollowsDefaultHead } from './default-overlay';
 import { type BindingActor, evaluateBindingLevel } from './effective-binding-level';
 import { type BindingValidationErrorCode, checkPageAccessBindingShapes, MAX_BINDINGS_PER_POLICY, type UnvalidatedBinding } from './policy-bindings';
+import { ownershipRefusal, type RoleOwnership, readRoleOwnership } from './role-ownership';
 import { isPreviousOwnersPage, isUserHomePagePath, resolveUserHomeOwner, withOwnerBinding } from './user-home-access';
 
 /**
@@ -246,6 +247,8 @@ export interface AccessChangeEvidence {
   target: EvidenceTarget | null;
   targetRole: EvidenceRole | null;
   targetUser: { user: EvidenceUser; status: number; active: boolean } | null;
+  /** Who manages the members of the target Role, for a membership command. */
+  targetRoleOwnership: RoleOwnership | null;
   policies: EvidencePolicy[];
   /** The affected real Pages, by pageId. */
   pages: EvidencePage[];
@@ -878,6 +881,14 @@ const blockerSort = (a: AccessChangeBlocker, b: AccessChangeBlocker): number => 
   return x < y ? -1 : x > y ? 1 : 0;
 };
 
+/** What the execution of the plan would refuse, since a plan is carried out as an administrator and never as a sync. */
+function ownershipBlockers(ownership: RoleOwnership | null): AccessChangeBlocker[] {
+  const refusal = ownership && ownershipRefusal(ownership, null);
+  if (refusal?.code === 'role-owned') return [{ code: 'ROLE_OWNED', provider: refusal.details.provider }];
+  if (refusal?.code === 'role-ownership-conflict') return [{ code: 'ROLE_OWNERSHIP_CONFLICT', providers: refusal.details.providers }];
+  return [];
+}
+
 /** The evaluation as a pure function of evidence. `null` when the evidence does not describe a usable target. */
 export function computeAccessChangeEvaluation(evidence: AccessChangeEvidence, intent: AccessChangeIntent, evaluatedAt: Date): AccessChangeEvaluation | null {
   const diff = buildAccessChangeDiff(evidence, intent);
@@ -898,7 +909,7 @@ export function computeAccessChangeEvaluation(evidence: AccessChangeEvidence, in
   const blockers: AccessChangeBlocker[] = [];
   if (tripped) blockers.push({ code: 'IMPACT_INCOMPLETE', limit: tripped });
   if (!scenario.hasChanges) blockers.push({ code: 'NO_CHANGES' });
-  blockers.push(...guard.violations);
+  blockers.push(...guard.violations, ...ownershipBlockers(evidence.targetRoleOwnership));
   blockers.sort(blockerSort);
 
   let linkChange: LinkShareChange = 'unchanged';
@@ -1109,6 +1120,7 @@ const emptyEvidence = (input: CaptureInput): AccessChangeEvidence => {
     target: null,
     targetRole: null,
     targetUser: null,
+    targetRoleOwnership: null,
     policies: [],
     pages: [],
     users: null,
@@ -1470,6 +1482,7 @@ async function captureRoleStages(
   if (intent.kind === 'role.update') return { kind: 'ok', evidence: finishEvidence(ev) };
 
   if (intent.kind === 'membership.add' || intent.kind === 'membership.remove') {
+    ev.targetRoleOwnership = await readRoleOwnership(crowi, roleId);
     const userId = new Types.ObjectId(intent.userId);
     const row = await readUserRowPrimary(crowi, userId);
     if (!row) return { kind: 'not-found' };

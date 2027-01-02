@@ -19,8 +19,8 @@ import { defineRebuild, type RebuildTask } from '../rebuild-runner';
  *
  * `search` and `storage-copy` port the previously top-level `search rebuild` /
  * `storage copy` commands (their core logic stays in `util/`, unchanged);
- * `renderer` and `backlink` are skeletons whose `run*` helpers throw a clear
- * "not implemented" error (no legacy implementation to port).
+ * `renderer` is a skeleton whose `run*` helper throws a clear "not
+ * implemented" error (no legacy implementation to port).
  */
 
 export const searchRebuild: RebuildTask = defineRebuild({
@@ -121,9 +121,17 @@ export function rendererRebuild(opts: RendererTaskOptions): RebuildTask {
 
 export const backlinkRebuild: RebuildTask = defineRebuild({
   id: 'backlink',
-  description: 'Rebuild the backlink index across all pages. (not implemented)',
-  async run(ctx) {
-    const summary = await runBacklinkRebuild(ctx.crowi);
+  description: 'Rebuild the backlink index across all pages.',
+  async run(ctx, runner) {
+    const summary = await runBacklinkRebuild(ctx.crowi, {
+      dryRun: ctx.dryRun,
+      shouldStop: () => runner.aborted,
+      onProgress: ({ stage, pagesScanned }) => {
+        if (stage === 'pages') ctx.progress.increment();
+        // The CLI prints labels only.
+        ctx.progress.setLabel(stage === 'pages' ? `backlink pages ${pagesScanned}` : 'backlink orphan rows');
+      },
+    });
     return { ...summary };
   },
 });

@@ -98,6 +98,21 @@ describe('GET /api/installer (Hono)', () => {
       expect(res.body).toEqual({ status: 'error', message: 'Application is already installed' });
     });
 
+    it('creates no account, activation or install flag for an address the data import reserves (200 status=error)', async () => {
+      await Config.deleteMany({ ns: 'crowi' });
+      const users = await User.countDocuments();
+      const activations = await crowi.model('UserActivation').countDocuments();
+
+      const res = await request(app)
+        .post('/api/installer/createAdmin')
+        .send({ registerForm: { name: 'Reserved', username: 'installer-reserved', email: 'root@import.invalid', password: 'Password!1' } });
+
+      expect([res.status, res.body.status]).toEqual([200, 'error']);
+      expect(await User.countDocuments()).toBe(users);
+      expect(await crowi.model('UserActivation').countDocuments()).toBe(activations);
+      expect(await Config.countDocuments({ ns: 'crowi' })).toBe(0);
+    });
+
     it('creates the admin user and refreshes the install flag on success', async () => {
       // Start from the un-installed state to exercise the happy path.
       await Config.deleteMany({ ns: 'crowi' });

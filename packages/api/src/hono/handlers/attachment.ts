@@ -80,7 +80,6 @@ import {
   listAttachmentsRoute,
   PAGE_OPERATION_REQUIREMENTS,
   removeAttachmentRoute,
-  canonicalUploadMime,
   UPLOAD_ALLOWED_MIME,
   type UploadAttachmentErrorCode,
   type UserPublic,
@@ -98,13 +97,16 @@ import type { PageDocument } from 'src/models/page';
 import { isCanonicalPointerRow, requireRevisionReaderSnapshot, revisionReachabilityClause } from 'src/service/page-access/revision-reachability';
 import { authorizeRevisionPage } from 'src/service/page-authorization-read';
 import { isRawAttachmentDeliveryPath } from 'src/util/attachment-http';
+import { checkAttachmentUpload, resolveEffectiveUploadMimeFor, UPLOAD_EXT_TO_MIME } from 'src/util/attachment-upload-policy';
 import FileUploader from 'src/util/file-uploader';
 import { isPopulatedRevision } from 'src/util/page-response';
 import { createRateLimiter } from 'src/util/rate-limit';
 import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
+import { REVISION_HISTORY_SORT } from 'src/util/revision-order';
 import {
   isValidObjectId,
   loadGrantedPage,
+  loadReadablePageRow,
   type PopulatedUserPublic,
   resolveUserPublic,
   toISOStringOrNull,
@@ -132,31 +134,6 @@ import {
 const debug = Debug('crowi:hono:handlers:attachment');
 
 /**
- * The single SIZE limit for every attachment upload route (attach button /
- * editor paste / editor drag-and-drop alike), independent of route or
- * client-declared intent.
- *
- * `registerAttachmentRoutes` resolves it once, from `crowi.getEnv()`
- * (`util/upload-limit.ts#resolveUploadMaxBytes`) — deliberately NOT at this
- * module's top level: `app.ts` imports this module (transitively, via
- * `src/crowi`) before it calls `dotenv.config()`, so a module-load-time
- * `process.env` read would always see the value from BEFORE `.env` was
- * loaded in production. Resolving inside `registerAttachmentRoutes` (called
- * from `crowi.start()`, well after `dotenv.config()` has run) reads the
- * real value. `crowi.getEnv()` rather than `process.env` directly so a test
- * harness that constructs `Crowi` with its own merged env object is
- * honoured too.
- *
- * The MIME check is intent-independent: `paste` / `dnd` / the general
- * `addAttachment` route all check the same `UPLOAD_ALLOWED_MIME` allow-list
- * (see that constant's doc comment in `@crowi/api-contract` for why). The
- * size cap is intent-independent too.
- */
-const UPLOAD_MIME_SET = new Set<string>(UPLOAD_ALLOWED_MIME);
-
-export const isUploadAllowedMime = (mimeType: string): boolean => UPLOAD_MIME_SET.has(mimeType);
-
-/**
  * Profile pictures (`me.ts`'s `POST /me/picture`) get their own, narrower
  * policy instead of the general
  * `UPLOAD_ALLOWED_MIME` allow-list: a finite list of image types (derived
@@ -175,87 +152,8 @@ export const PROFILE_PICTURE_MAX_BYTES = 5 * 1024 * 1024;
 // literals.
 export const PROFILE_PICTURE_ALLOWED_MIME: readonly string[] = UPLOAD_ALLOWED_MIME.filter((mime) => mime.startsWith('image/'));
 
-/** The multipart default when a client sends no `Content-Type` for a part at all. */
-const DEFAULT_UPLOAD_MIME = 'application/octet-stream';
-
 /**
- * feature-attachment-mime-fallback — extension → MIME used ONLY to backfill
- * an upload's declared type when the client didn't send one. A Web `File`
- * cannot distinguish "no `Content-Type` was sent" from an explicit
- * declaration of `application/octet-stream` (both surface as
- * `file.type === ''` → `DEFAULT_UPLOAD_MIME` at `persistUploadToTmp`'s call
- * site), so `resolveEffectiveUploadMime` treats that default value as
- * "undeclared" and fills it in from the filename. MCP / curl / third-party
- * scripts routinely skip declaring a `Content-Type`, which used to store and
- * serve e.g. an uploaded `pixel.png` as a plain download.
- *
- * Deliberately NOT shared with `attachment-stream.ts`'s `KEY_EXT_TO_MIME` /
- * `INLINE_SAFE_MIME`. Those answer a different, intentionally narrow
- * question — which STORED types may be served *inline* — as part of the
- * attachment XSS boundary (see that file's doc comments). This table answers
- * "what kind of file is this" and is meant to grow as new upload types are
- * allow-listed; sharing it would let a future addition here silently widen
- * what may be delivered inline.
- *
- * Initial entries mirror `packages/cli/src/lib/media-type.ts`'s
- * `EXT_TO_MEDIA_TYPE` (not shared code — the CLI is a separate package with
- * its own reasons to declare a type). Keep in sync manually if either grows.
- *
- * Exported as the `extensionHints` field of `GET /attachments/upload-policy`,
- * and consumed by `me.ts` (see `resolveEffectiveUploadMime` below) so
- * profile-picture uploads resolve an undeclared type the same way. Still not
- * shared with `KEY_EXT_TO_MIME` / `INLINE_SAFE_MIME` for the reason above.
- */
-export const UPLOAD_EXT_TO_MIME: Record<string, string> = {
-  // Raster images — the types attachment delivery will serve inline.
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  gif: 'image/gif',
-  webp: 'image/webp',
-  bmp: 'image/bmp',
-  avif: 'image/avif',
-  apng: 'image/apng',
-  ico: 'image/x-icon',
-  svg: 'image/svg+xml',
-  // Documents / text.
-  pdf: 'application/pdf',
-  txt: 'text/plain',
-  md: 'text/markdown',
-  markdown: 'text/markdown',
-  csv: 'text/csv',
-  json: 'application/json',
-  xml: 'application/xml',
-  html: 'text/html',
-  htm: 'text/html',
-  // Office.
-  doc: 'application/msword',
-  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  xls: 'application/vnd.ms-excel',
-  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  ppt: 'application/vnd.ms-powerpoint',
-  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-  // Archives.
-  zip: 'application/zip',
-  gz: 'application/gzip',
-  tar: 'application/x-tar',
-  // Audio / video.
-  mp3: 'audio/mpeg',
-  wav: 'audio/wav',
-  mp4: 'video/mp4',
-  webm: 'video/webm',
-  mov: 'video/quicktime',
-};
-
-/**
- * Resolve the effective upload MIME for `file`: the client's declared
- * `file.type` (under its canonical name, see `UPLOAD_MIME_ALIASES`) when it
- * is anything other than `DEFAULT_UPLOAD_MIME`, otherwise
- * a best-effort guess from `file.name`'s last extension. An unknown/absent
- * extension — or a filename ending in a bare dot — still resolves to
- * `DEFAULT_UPLOAD_MIME`, exactly as before this helper existed: this only
- * replaces a wrong default with a better one, it never changes what may be
- * uploaded or how a stored attachment is delivered.
+ * `resolveEffectiveUploadMimeFor` for a parsed `File`.
  *
  * Exported so `me.ts`'s profile-picture upload resolves the same effective
  * MIME (an undeclared `file.type` no longer defeats the picture-type gate
@@ -263,24 +161,7 @@ export const UPLOAD_EXT_TO_MIME: Record<string, string> = {
  */
 export const resolveEffectiveUploadMime = (file: File): string => resolveEffectiveUploadMimeFor(file.name || '', file.type);
 
-/**
- * The string form of `resolveEffectiveUploadMime`, for a caller that has a
- * filename and a declared type but no `File` (the signed-URL begin route,
- * which resolves the MIME before any bytes exist).
- */
-export const resolveEffectiveUploadMimeFor = (name: string, declaredType: string): string => {
-  const declared = declaredType || DEFAULT_UPLOAD_MIME;
-  if (declared !== DEFAULT_UPLOAD_MIME) return canonicalUploadMime(declared);
-
-  const dot = name.lastIndexOf('.');
-  if (dot < 1 || dot === name.length - 1) return DEFAULT_UPLOAD_MIME;
-  const ext = name.slice(dot + 1).toLowerCase();
-  // `Object.hasOwn`, not a plain lookup: the map inherits from
-  // `Object.prototype`, so a filename like `foo.constructor` would
-  // otherwise resolve to a function and be declared as the MIME type — same
-  // safe-lookup posture as the CLI's `mediaTypeForFilename`.
-  return Object.hasOwn(UPLOAD_EXT_TO_MIME, ext) ? UPLOAD_EXT_TO_MIME[ext] : DEFAULT_UPLOAD_MIME;
-};
+export { UPLOAD_EXT_TO_MIME };
 
 /** Shared rejection wording — every route uses the exact same phrase (feature-attachment-upload-policy AC "拒否時のエラーコードと文言が全経路で統一されている"). */
 export const disallowedMimeMessage = (mimeType: string): string => `Files of type ${mimeType} cannot be uploaded.`;
@@ -495,10 +376,13 @@ export const registerAttachmentRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const Page = crowi.model('Page');
   const fileUploader = FileUploader(crowi);
 
-  // Resolved here (not at module load, see the doc comment above
-  // `UPLOAD_MIME_SET`) so `.env`-file operators actually take effect in
-  // production. Read once per `registerAttachmentRoutes` call (once per
-  // process in production) and closed over by every handler below.
+  // The single SIZE limit for every attachment upload route (attach button /
+  // editor paste / editor drag-and-drop alike), independent of route or
+  // client-declared intent. Resolved here — deliberately NOT at module top
+  // level: `app.ts` imports this module (transitively, via `src/crowi`) before
+  // it calls `dotenv.config()`, so a module-load-time read would miss `.env`
+  // in production. `crowi.getEnv()` rather than `process.env` so a test harness
+  // that constructs `Crowi` with its own merged env object is honoured too.
   const uploadMaxBytes = resolveUploadMaxBytes(crowi.getEnv().CROWI_UPLOAD_MAX_BYTES);
 
   // One shared upload limiter per process.
@@ -584,7 +468,7 @@ export const registerAttachmentRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         try {
           const Revision = crowi.model('Revision');
 
-          // All revisions, newest first, one at a time: only the referenced ids outlive each body. `renderedAst`
+          // All revisions, newest first in record order, one at a time: only the referenced ids outlive each body. `renderedAst`
           // is deliberately excluded — heavy and the scan only needs raw body. DC-5
           // (`feature-revision-page-ref`): query by the immutable `page` id
           // (already resolved above via the grant check), not the mutable
@@ -594,15 +478,15 @@ export const registerAttachmentRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
           // that page's revision metadata here.
           requireRevisionReaderSnapshot(crowi);
           const revisions = Revision.find({ $and: [{ page: evidence.pageId }, revisionReachabilityClause(evidence)] })
-            .select('_id body createdAt author contentType')
-            .sort({ createdAt: -1, _id: -1 })
+            .select('_id body createdAt dateKnown author contentType')
+            .sort(REVISION_HISTORY_SORT)
             .read('primary')
             .cursor();
 
           const latestRevisionId = evidence.revision ? evidence.revision.toHexString() : null;
 
           let latestIds: Set<string> = new Set();
-          const referencedByPast = new Map<string, Array<{ revisionId: string; createdAt: string; authorId: string | null }>>();
+          const referencedByPast = new Map<string, Array<{ revisionId: string; createdAt: string; dateKnown?: false; authorId: string | null }>>();
 
           for await (const revision of revisions) {
             // RFC-0020 §1 — an artifact Revision's body is opaque HTML,
@@ -621,6 +505,7 @@ export const registerAttachmentRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
               list.push({
                 revisionId: revision._id.toString(),
                 createdAt: toISOStringOrNull(revision.createdAt) ?? new Date(0).toISOString(),
+                ...(revision.dateKnown === false ? { dateKnown: false as const } : {}),
                 authorId: revision.author ? String(revision.author) : null,
               });
               referencedByPast.set(id, list);
@@ -653,7 +538,7 @@ export const registerAttachmentRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
           const latest: AttachmentSchema[] = [];
           const past: Array<{
             attachment: AttachmentSchema;
-            referencingRevisions: Array<{ revisionId: string; createdAt: string; author: UserPublic }>;
+            referencingRevisions: Array<{ revisionId: string; createdAt: string; dateKnown?: false; author: UserPublic }>;
           }> = [];
 
           for (const att of attachments) {
@@ -668,6 +553,7 @@ export const registerAttachmentRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
               referencingRevisions: refs.map((r) => ({
                 revisionId: r.revisionId,
                 createdAt: r.createdAt,
+                ...(r.dateKnown === false ? { dateKnown: false as const } : {}),
                 author: authorResponse(r.authorId ? (authorById.get(r.authorId) ?? null) : null),
               })),
             });
@@ -771,9 +657,11 @@ export const registerAttachmentRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
           return c.json(errorBody('FILE_MISSING', 'No file provided'), 400);
         }
 
+        const check = checkAttachmentUpload({ name: file.name || '', declared: file.type }, file.size, uploadMaxBytes);
+
         // Re-check the ACTUAL parsed size, not just the (spoofable smaller)
         // `Content-Length` header above.
-        if (file.size > uploadMaxBytes) {
+        if (!check.sizeAllowed) {
           return c.json(errorBody('FILE_TOO_LARGE', `File exceeds the ${uploadMaxBytes}-byte upload limit`), 413);
         }
 
@@ -783,13 +671,12 @@ export const registerAttachmentRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         // being rejected via drag-and-drop. Apply the same
         // `UPLOAD_ALLOWED_MIME` allow-list here so all three affordances
         // (attach button / paste / dnd) agree.
-        // feature-attachment-mime-fallback — resolve the same effective MIME
-        // the tmp-persist step below will independently compute for `file`
-        // (pure/deterministic, so both calls agree), so the allow-list
-        // decision and the value that ends up in `Attachment.fileFormat`
-        // never diverge.
-        const declaredType = resolveEffectiveUploadMime(file);
-        if (!isUploadAllowedMime(declaredType)) {
+        // feature-attachment-mime-fallback — the tmp-persist step below
+        // resolves the same effective MIME for `file` on its own
+        // (pure/deterministic, so both agree), so the allow-list decision and
+        // the value that ends up in `Attachment.fileFormat` never diverge.
+        const declaredType = check.effectiveMime;
+        if (!check.mimeAllowed) {
           return c.json(errorBody('DISALLOWED_MIME', disallowedMimeMessage(declaredType)), 415);
         }
 
@@ -880,18 +767,20 @@ export const registerAttachmentRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
           return c.json(uploadErrorBody('no_permission', 'A valid pageId is required.'), 400);
         }
 
+        const check = checkAttachmentUpload({ name: file.name || '', declared: file.type }, file.size, uploadMaxBytes);
+
         // The ACTUAL parsed size, checked against the single unified limit
         // regardless of intent (Content-Length can be spoofed smaller than
         // the real body — see the precheck above for the larger-body case).
-        if (file.size > uploadMaxBytes) {
+        if (!check.sizeAllowed) {
           return c.json(uploadErrorBody('too_large', 'The file is too large to upload.', { maxBytes: uploadMaxBytes }), 413);
         }
-        // feature-attachment-mime-fallback — same helper as `addAttachment` /
+        // feature-attachment-mime-fallback — same resolution as `addAttachment` /
         // `persistUploadToTmp`: an undeclared type is backfilled from the
         // filename so the allow-list check, the stored `fileFormat`, and the
         // response `mimeType` all agree.
-        const fileType = resolveEffectiveUploadMime(file);
-        if (!isUploadAllowedMime(fileType)) {
+        const fileType = check.effectiveMime;
+        if (!check.mimeAllowed) {
           // `DISALLOWED_MIME`, not the endpoint's usual lowercase
           // `disallowed_type` — a MIME-type rejection is required to carry
           // the SAME code and message as `addAttachment`'s 415 (cross-route
@@ -963,7 +852,7 @@ export const registerAttachmentRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
           return c.json(ATTACHMENT_NOT_FOUND_BODY, 404);
         }
 
-        const grant = await loadGrantedPage(Page, attachment.page.toString(), user);
+        const grant = await loadReadablePageRow(Page, attachment.page.toString(), user);
         if ('error' in grant) {
           // Collapse INVALID_PAGE_ID + PAGE_NOT_FOUND alike to 404 —
           // the page id comes from the persisted attachment, and a

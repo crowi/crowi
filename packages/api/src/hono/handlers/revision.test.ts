@@ -205,6 +205,8 @@ describe('Routes /api/pages/.../revisions (Hono)', () => {
         author: savedByUser._id,
         savedBy: savedByUser._id,
         contributors: [peerUser._id],
+        // Numbered above the first save, as an accepted save numbers it.
+        historySequence: 2,
       });
 
       const res = await request(app).get(`/api/pages/${pageId}/revisions`).set(authHeaders(accessToken));
@@ -239,6 +241,8 @@ describe('Routes /api/pages/.../revisions (Hono)', () => {
         author: gone.user._id,
         savedBy: gone.user._id,
         contributors: [gone.user._id, new Types.ObjectId()],
+        // Numbered above the first save, as an accepted save numbers it.
+        historySequence: 2,
       });
       await User.collection.updateOne({ _id: gone.user._id }, { $set: { status: User.STATUS_DELETED } });
 
@@ -1091,6 +1095,50 @@ describe('Routes /api/pages/revisions — detail and by-ids contract (Hono)', ()
     expect(res.status).toBe(200);
     const tied = [String(ids[0]), String(ids[1])].sort().reverse();
     expect(res.body.revisions.map((row: { _id: string }) => row._id)).toEqual([...tied, String(ids[2])]);
+  });
+
+  it('orders the list and the batch by record number, not by date, across pages', async () => {
+    const { pageId, ids } = await seedPage('record-order', [
+      { author: owner._id, historySequence: 1, createdAt: at(9) },
+      { author: owner._id, historySequence: 2, createdAt: at(9) },
+      { author: owner._id, historySequence: 3, createdAt: at(1) },
+    ]);
+    const [one, two, three] = ids.map(String);
+    const first = await get(`/api/pages/${pageId}/revisions?limit=2`);
+    const second = await get(`/api/pages/${pageId}/revisions?limit=2&offset=2`);
+    expect([...first.body.revisions, ...second.body.revisions].map((row: { _id: string }) => row._id)).toEqual([three, two, one]);
+    expect(first.body.pager).toEqual({ prev: null, next: 2, offset: 0 });
+    expect(second.body.pager).toEqual({ prev: 0, next: null, offset: 2 });
+    const batch = await get(`/api/pages/revisions?ids=${[one, three, two, one].join(',')}`);
+    expect(batch.body.revisions.map((row: { _id: string }) => row._id)).toEqual([three, two, one]);
+  });
+
+  it('sends dateKnown only for a stored false, on the list, batch and single reads', async () => {
+    const { pageId, ids } = await seedPage('date-known', [
+      { author: owner._id },
+      { author: owner._id, dateKnown: true },
+      { author: owner._id, dateKnown: false },
+    ]);
+    const [absent, explicit, unknown] = ids.map(String);
+    const list = (await get(`/api/pages/${pageId}/revisions`)).body.revisions;
+    const batch = (await get(`/api/pages/revisions?ids=${ids.join(',')}`)).body.revisions;
+    const singles = await Promise.all(ids.map(async (id) => (await get(`/api/pages/revisions/${id}`)).body.revision));
+    // Unnumbered rows only: the list stays newest date first.
+    expect(list.map((row: { _id: string }) => row._id)).toEqual([unknown, explicit, absent]);
+    for (const rows of [list, batch, singles]) {
+      const byId = new Map<string, Record<string, unknown>>(rows.map((row: { _id: string }) => [row._id, row]));
+      expect(byId.get(unknown)).toMatchObject({ dateKnown: false, createdAt: at(3).toISOString() });
+      for (const id of [absent, explicit]) expect(byId.get(id)).not.toHaveProperty('dateKnown');
+    }
+  });
+
+  it('keeps a hidden revision hidden even when its date is unknown', async () => {
+    const { ids, pageId } = await seedPage('hidden-unknown', [{ author: owner._id, dateKnown: false }]);
+    const someoneElse = new Types.ObjectId();
+    await crowi.model('Page').collection.updateOne({ _id: pageId }, { $set: { grant: 4, creator: someoneElse, grantedUsers: [someoneElse] } });
+    const res = await get(`/api/pages/revisions/${ids[0]}`);
+    expect(res.status).toBe(404);
+    expect(JSON.stringify(res.body)).not.toContain('dateKnown');
   });
 
   it('answers missing or mixed ids atomically', async () => {

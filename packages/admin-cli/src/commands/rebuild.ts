@@ -16,7 +16,7 @@ import type { Command } from 'commander';
  *   - `rebuild search`                          ← ported from the old top-level `search rebuild`
  *   - `rebuild storage copy`                    ← ported from the old top-level `storage copy`
  *   - `rebuild renderer`                        ← new; util/rebuild-renderer.ts skeleton (TODO)
- *   - `rebuild backlink`                        ← new; util/rebuild-backlink.ts skeleton (TODO)
+ *   - `rebuild backlink`                        ← per-Page Backlink rebuild (util/rebuild-backlink.ts)
  *   - `rebuild search-work`                     ← the per-page search work queue: inspect / --retry / --repair
  *   - `rebuild attachment-display-derivatives`  ← feature-image-derivative-optimization Phase 3
  *                                                  (generate / --repair-missing / --gc modes,
@@ -109,7 +109,7 @@ function loadApi(): { Crowi: ApiCrowiCtor; createRebuildCliApi: CreateRebuildCli
  * explicitly — a fn that merely sets `process.exitCode = 2` would be clobbered
  * by the `process.exit(0)` in `withRebuildApi`.
  *
- * Fatal failures (init failed, or a task threw — e.g. renderer/backlink NOT_YET)
+ * Fatal failures (init failed, or a task threw — e.g. renderer NOT_YET)
  * are exit 1 and handled in `withRebuildApi`; they never reach here.
  */
 export function rebuildExitCode(outcome: RebuildOutcome): number {
@@ -130,6 +130,12 @@ export function rebuildExitCode(outcome: RebuildOutcome): number {
  * SIGINT".
  */
 export function attachmentDisplayDerivativesExitCode(outcome: RebuildOutcome): number {
+  if (outcome.interrupted) return 130;
+  return rebuildExitCode(outcome);
+}
+
+/** An interrupted `rebuild backlink` needs a re-run, so it exits 130 like the other interruptible target. */
+export function backlinkRebuildExitCode(outcome: RebuildOutcome): number {
   if (outcome.interrupted) return 130;
   return rebuildExitCode(outcome);
 }
@@ -278,6 +284,7 @@ export function registerRebuild(program: Command): void {
       await withRebuildApi(async (api) => {
         const outcome = await api.rebuildBacklink({ dryRun: opts.dryRun, progress: liveProgress() });
         printOutcome('backlink', outcome);
+        return backlinkRebuildExitCode(outcome);
       });
     });
 
@@ -402,7 +409,7 @@ function liveProgress(): RebuildProgress {
 }
 
 /** Print the final summary block, including each stat key the task returned. */
-function printOutcome(target: string, outcome: RebuildOutcome): void {
+export function printOutcome(target: string, outcome: RebuildOutcome): void {
   console.log('');
   console.log('--- summary ---');
   console.log(`target:   ${target}`);

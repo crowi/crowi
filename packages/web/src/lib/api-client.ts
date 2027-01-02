@@ -255,9 +255,19 @@ function authRequiredResponse(): Response {
  * (`api-client.test.ts`) — `apiClient` itself only exposes the typed
  * resource tree, not this wrapper.
  */
-export const apiFetch: typeof fetch = async (input, init) => {
+export const apiFetch: typeof fetch = (input, init) => authenticatedFetch(input, init, API_TIMEOUT_MS);
+
+/** {@link apiFetch} for a route that may legitimately answer later than the default timeout. Pass it as the call's `fetch` option. */
+export const apiFetchWithTimeout =
+  (timeoutMs: number): typeof fetch =>
+  (input, init) =>
+    authenticatedFetch(input, init, timeoutMs);
+
+type FetchArgs = Parameters<typeof fetch>;
+
+const authenticatedFetch = async (input: FetchArgs[0], init: FetchArgs[1], timeoutMs: number): Promise<Response> => {
   try {
-    return await fetchWithSession(input, init);
+    return await fetchWithSession(input, init, timeoutMs);
   } catch (error) {
     // Always a 5xx: callers drop the session on a 4xx from the auth endpoints.
     if (error instanceof RefreshUnavailableError) {
@@ -267,7 +277,7 @@ export const apiFetch: typeof fetch = async (input, init) => {
   }
 };
 
-const fetchWithSession: typeof fetch = async (input, init) => {
+const fetchWithSession = async (input: FetchArgs[0], init: FetchArgs[1], timeoutMs: number): Promise<Response> => {
   // `apiClient` is created with a RELATIVE base (`/api`). Resolve
   // through `resolveApiUrl` here — at call time, after the root layout's
   // inline env script has set `window.__ENV` — so a cross-origin
@@ -331,7 +341,7 @@ const fetchWithSession: typeof fetch = async (input, init) => {
     headers.set('authorization', `Bearer ${accessToken}`);
   }
 
-  let response = await fetchWithTimeout(target, { ...init, headers }, API_TIMEOUT_MS);
+  let response = await fetchWithTimeout(target, { ...init, headers }, timeoutMs);
 
   // Don't try to refresh when the failed call *is* the refresh endpoint —
   // doing so would recurse once `/auth/refresh` lands on Hono (Phase 4). Also
@@ -348,7 +358,7 @@ const fetchWithSession: typeof fetch = async (input, init) => {
         headers.set('authorization', `Bearer ${newAccessToken}`);
         // Fresh timeout for the retried request (a new AbortController per
         // attempt so the first attempt's timer can't cancel the retry).
-        response = await fetchWithTimeout(target, { ...init, headers }, API_TIMEOUT_MS);
+        response = await fetchWithTimeout(target, { ...init, headers }, timeoutMs);
       }
     }
   }

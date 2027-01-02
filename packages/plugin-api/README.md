@@ -37,6 +37,86 @@ export default myPlugin;
 prefix for this plugin's config rows (`plugin:<name>:*`) and per-page
 metadata (`page.metadata['<name>']`).
 
+### A source importer (`importer`)
+
+A plugin becomes a source for data import by declaring `importer`. It needs no `register*` hook. The import preparation in `@crowi/import-contract` calls `check`, then `read`, and writes what `read` sends to a bundle directory. It does not open a target Crowi, and nothing of the target reaches the plugin. The server never calls `check` or `read`.
+
+The SDK exports the types. The error classes are runtime values of `@crowi/import-contract`, so an adapter that throws them declares that package in its own `dependencies`. `importer` is new in Crowi 2.2, so declare `"@crowi/plugin-api": "^2.2.0"` as the peer dependency floor.
+
+This example reads an empty synthetic dataset:
+
+```ts
+import { ImportCheckpointInvalidError } from '@crowi/import-contract';
+import type { CrowiPlugin, ImportCapabilities, ImportCapability, ImportCheckpointState } from '@crowi/plugin-api';
+
+const capabilities: ImportCapabilities = {
+  pages: { permissions: 'absent', history: 'unavailable' },
+  attachments: { permissions: 'absent' },
+  consistency: { snapshot: 'point-in-time', basis: ['the dataset is a constant of the adapter'] },
+  checkpoint: 'resumable',
+};
+
+const exampleImporter: ImportCapability = {
+  sourceKind: 'example',
+  adapter: { name: '@crowi/example', version: '1' },
+  contractVersions: ['1.0'],
+  inputs: ['directory'],
+
+  check: async (_request) => ({
+    source: { instance: 'example-instance', dataset: 'empty' },
+    capabilities,
+    diagnostics: [],
+  }),
+
+  read: async (request, sink) => {
+    const identity = 'empty-dataset-v1';
+    if (request.checkpoint) {
+      const state = request.checkpoint.state as unknown as ImportCheckpointState;
+      if (state.identity !== identity) throw new ImportCheckpointInvalidError();
+    } else {
+      sink.diagnostic({
+        kind: 'diagnostic',
+        id: 'example:empty',
+        code: 'import.example.empty_dataset',
+        severity: 'info',
+        message: 'The dataset has no pages.',
+        information: 'none',
+        subject: 'other',
+        scope: 'selection',
+        disposition: 'info',
+        decisionScope: 'none',
+      });
+      await sink.checkpoint({
+        identity,
+        cursor: null,
+        completedScope: { pages: 0 },
+        claims: { capabilities, gaps: [], zeroWork: true },
+      });
+    }
+    return { capabilities, gaps: [], zeroWork: true };
+  },
+};
+
+const plugin: CrowiPlugin = {
+  name: '@example/crowi-plugin-source',
+  version: '0.1.0',
+  importer: exampleImporter,
+};
+
+export default plugin;
+```
+
+What the adapter is responsible for:
+
+- `adapter.name` is a stable name of the package (the npm name is recommended). `adapter.version` identifies the reading implementation and its checkpoints, independently of the package version.
+- Loading the package runs its module top level, and nothing else. Do not depend on anything a `register*` hook or `onInstall` sets up: take what you need from `input`, `selection` and `credentials`. The package is trusted code; this interface does not sandbox it.
+- Ask for a secret with `request.credentials(name)`, and await it before you call the sink. Never put a secret in the selection, a record, a diagnostic, checkpoint state or a log. Strip user information and authentication parameters from URLs, download signed attachment URLs as bytes, and do not keep tokens or cookies. The core refuses a value that holds a credential it supplied, but it cannot recognise a secret you obtained yourself or one you transformed.
+- Await every `record`, `blob` and `checkpoint` before the next call. A reader that does not await its sends breaks the contract: the run fails, and if the late call arrives while the bundle is being sealed, the bundle may have to be extracted again into a new directory.
+- Send a blob before the attachment record that uses its descriptor. Stream it; do not read all pages or attachments into memory, and bound your own concurrent fetches.
+- Stop when `request.signal` aborts, and close your connections and files in `finally`.
+- Report what you could not read with a diagnostic, and a fixed failure with `new ImportSourceFailureError(code)`. Never present a failed read as an empty or complete result.
+- Declare `checkpoint: 'resumable'` only if you can tell that the source, the principal, the scope and the data behind a cursor are unchanged. Keep `identity`, `cursor`, `completedScope` and `claims` in the state, verify `identity` before the first output, and throw `ImportCheckpointInvalidError` when you cannot continue. After a resume, do not send again what the checkpoint already covers, and return claims for the whole selection, not only for what was left. If you cannot do this, declare `checkpoint: 'none'`.
+
 ### Optional storage reads (`openRead`)
 
 A `StorageDriver` may also implement `openRead(key)` to let core answer

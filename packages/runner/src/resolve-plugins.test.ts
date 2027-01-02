@@ -121,3 +121,49 @@ describe('resolvePlugins — ABSORBED_CORE_PLUGIN_NAMES top-level seed shim', ()
     expect(warnSpy).not.toHaveBeenCalled();
   });
 });
+
+describe('resolvePlugins — a plugin with an importer', () => {
+  let tmpDir: string;
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'crowi-runner-importer-'));
+    await writeJson(path.join(tmpDir, 'package.json'), { name: 'fake-runner-project', version: '0.0.0' });
+    for (const name of IMPLICIT_DEFAULT_PLUGINS) {
+      await writeFakePlugin(tmpDir, name);
+    }
+  });
+
+  afterEach(async () => {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  it('installed importer descriptor executes module top level but no hooks', async () => {
+    const calls = path.join(tmpDir, 'calls.log');
+    const pkgDir = path.join(tmpDir, 'node_modules', 'importer-plugin');
+    await writeJson(path.join(pkgDir, 'package.json'), { name: 'importer-plugin', version: '0.0.0', main: 'index.js' });
+    const hooks = ['registerStorage', 'registerHooks', 'registerRoutes', 'onInstall', 'onUninstall', 'reconfigure'];
+    await fs.writeFile(
+      path.join(pkgDir, 'index.js'),
+      `const fs = require('node:fs');
+const mark = (name) => () => fs.appendFileSync(${JSON.stringify(calls)}, name + '\\n');
+mark('module')();
+module.exports = { default: {
+  name: 'importer-plugin',
+  version: '0.0.0',
+  requires: ['importer-base'],
+  importer: { sourceKind: 'fake', adapter: { name: 'fake', version: '1' }, contractVersions: ['1.0'], inputs: ['api'], check: mark('check'), read: mark('read') },
+  ${hooks.map((hook) => `${hook}: mark('${hook}'),`).join('\n  ')}
+} };
+`,
+    );
+    await writeFakePlugin(tmpDir, 'importer-base');
+    await writeJson(path.join(tmpDir, 'crowi.config.json'), { plugins: ['importer-plugin'] });
+
+    const result = await resolvePlugins(tmpDir);
+
+    const loaded = result.plugins.find((p) => p.name === 'importer-plugin');
+    expect(loaded?.importer?.sourceKind).toBe('fake');
+    expect(result.plugins.some((p) => p.name === 'importer-base')).toBe(true);
+    expect(await fs.readFile(calls, 'utf8')).toBe('module\n');
+  });
+});

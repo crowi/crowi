@@ -31,9 +31,11 @@
  *    unlink can invalidate (spec design decision 4).
  */
 
+import type { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { isDisabledPasswordAuth } from 'src/models/config';
 import type { UserDocument } from 'src/models/user';
+import { syncExternalRoles } from 'src/service/page-access/external-role-sync';
 import { isDuplicateKeyError } from 'src/util/map-duplicate-key-error';
 
 /**
@@ -183,8 +185,16 @@ export type UnlinkFederatedIdentityOutcome = { kind: 'unlinked' } | { kind: 'not
  * Read the identity before removing anything: its `providerUserId` is what
  * keys the registration journal, and the caller only knows
  * `(userId, provider)`.
+ *
+ * A removal also takes the user out of the Roles a role-syncing provider owns, recorded as done by
+ * `options.actorId` (default: the user). The unlink stands whatever that sync manages to do.
  */
-export async function removeIdentityAndJournal(crowi: Crowi, user: UserDocument, provider: string): Promise<{ removed: boolean }> {
+export async function removeIdentityAndJournal(
+  crowi: Crowi,
+  user: UserDocument,
+  provider: string,
+  options: { actorId?: Types.ObjectId } = {},
+): Promise<{ removed: boolean }> {
   const UserIdentity = crowi.model('UserIdentity');
 
   const identity = await UserIdentity.findOne({ userId: user._id, provider });
@@ -215,7 +225,18 @@ export async function removeIdentityAndJournal(crowi: Crowi, user: UserDocument,
   await crowi.model('PendingAuthRegistration').deleteOne({ provider, providerUserId: identity.providerUserId });
 
   const result = await UserIdentity.deleteOne({ _id: identity._id });
-  return { removed: result.deletedCount === 1 };
+  const removed = result.deletedCount === 1;
+  if (removed) {
+    await syncExternalRoles(crowi, {
+      provider,
+      userId: user._id,
+      actorId: options.actorId ?? user._id,
+      reported: [],
+      // The identity's own id: linking and unlinking again is a new event, not a replay of this one.
+      scope: { kind: 'unlink', identityId: String(identity._id) },
+    });
+  }
+  return { removed };
 }
 
 /**

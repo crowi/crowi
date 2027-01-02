@@ -210,6 +210,17 @@ describe('Routes POST /api/attachments/upload (Hono editor upload)', () => {
       expect(res.body.details?.maxBytes).toBe(UPLOAD_MAX_BYTES_DEFAULT);
     });
 
+    it('a disallowed type that is also over the limit is answered 413 too_large: size is judged first', async () => {
+      const page = await createPageViaApi(ownerToken, `${PATH_PREFIX}toolarge-bad-mime`, '# upload target');
+      const res = await request(app)
+        .post('/api/attachments/upload')
+        .set(authHeaders(ownerToken))
+        .field('pageId', page._id)
+        .attach('file', Buffer.alloc(UPLOAD_MAX_BYTES_DEFAULT + 1, 0), { filename: 'huge.exe', contentType: 'application/x-msdownload' });
+      expect(res.status).toBe(413);
+      expect(res.body.error).toBe('too_large');
+    });
+
     it('AC-6: a bogus/unknown intent value no longer 400s — it is simply ignored', async () => {
       const page = await createPageViaApi(ownerToken, `${PATH_PREFIX}bogus-intent`, '# upload target');
       const res = await request(app)

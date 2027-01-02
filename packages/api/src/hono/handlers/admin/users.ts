@@ -19,12 +19,13 @@ import Debug from 'debug';
 import { hasLinkedFederatedIdentity, removeIdentityAndJournal } from 'src/auth/auth-provider-linking';
 import type Crowi from 'src/crowi';
 import { isDisabledPasswordAuth } from 'src/models/config';
-import type { UserDocument, UserModel } from 'src/models/user';
+import { ImportEmailSetupRequiredError, requiresImportEmailSetup, type UserDocument, type UserModel } from 'src/models/user';
 import { appendAdminActionAudit } from 'src/service/admin-action-audit';
 import { issueAdminPasswordResetLink } from 'src/service/password-reset-link';
 import { drainUserActivation } from 'src/services/auth-registration';
 import { createPager, MAX_PAGE_LIST } from 'src/util/admin-pager';
 import { isDuplicateKeyError } from 'src/util/map-duplicate-key-error';
+import { isReservedAccountEmail, RESERVED_ACCOUNT_EMAIL_MESSAGE } from 'src/util/reserved-account-email';
 import { isValidObjectId, toAdminUserPublic } from 'src/util/ts-rest-helpers';
 
 import type { CrowiRouteApp } from '../../app';
@@ -92,6 +93,10 @@ const clientUrlNotConfiguredBody = {
 const cannotResetSelfBody = {
   error: { code: 'CANNOT_RESET_SELF' as const, message: 'Change your own password in your personal settings' as const },
 } as const;
+const reservedEmailConflictBody = { error: { code: 'CONFLICT' as const, message: RESERVED_ACCOUNT_EMAIL_MESSAGE } } as const;
+const importEmailSetupConflictBody = {
+  error: { code: 'CONFLICT' as const, message: 'Set a real email address before activating this imported user' },
+} as const;
 const mailDeliveryFailedBody = {
   error: { code: 'MAIL_DELIVERY_FAILED' as const, message: 'The password reset mail could not be sent' as const },
 } as const;
@@ -152,8 +157,8 @@ export const registerAdminUsersRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
     if (!issued) return { kind: 'inactive' as const };
     try {
       await crowi.getMailer().sendAdminPasswordResetLink(issued.user.email, issued.user.lang, issued.url);
-    } catch (err) {
-      debug('failed to send the admin password-reset mail: %O', err);
+    } catch {
+      debug('failed to send the admin password-reset mail: userId=%s', userId);
       return { kind: 'mail-failed' as const };
     }
     return { kind: 'mailed' as const, user: issued.user };
@@ -211,6 +216,8 @@ export const registerAdminUsersRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
               ...toAdminUserPublic(doc),
               linkedProviders: providersByUserId.get(doc._id.toString()) ?? [],
               home: homeByUserId.get(doc._id.toString()) ?? { state: 'none' as const, code: null },
+              ...(doc.importProvenance ? { imported: true as const } : {}),
+              ...(requiresImportEmailSetup(doc) ? { hasPlaceholderEmail: true as const } : {}),
             })),
             pager,
           },
@@ -302,8 +309,8 @@ export const registerAdminUsersRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         if (!user) return c.json(userNotFoundBody, 404);
         const updated = await promisifyMethod<UserDocument>((cb) => user.makeAdmin(cb));
         return c.json({ user: toAdminUserPublic(updated) }, 200);
-      } catch (err) {
-        debug('makeAdmin error: %s', (err as Error).message);
+      } catch {
+        debug('makeAdmin failed: userId=%s', id);
         return c.json(INTERNAL_ERROR_BODY, 500);
       }
     })
@@ -315,8 +322,8 @@ export const registerAdminUsersRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         if (!user) return c.json(userNotFoundBody, 404);
         const updated = await promisifyMethod<UserDocument>((cb) => user.removeFromAdmin(cb));
         return c.json({ user: toAdminUserPublic(updated) }, 200);
-      } catch (err) {
-        debug('removeFromAdmin error: %s', (err as Error).message);
+      } catch {
+        debug('removeFromAdmin failed: userId=%s', id);
         return c.json(INTERNAL_ERROR_BODY, 500);
       }
     })
@@ -329,7 +336,8 @@ export const registerAdminUsersRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         const updated = await promisifyMethod<UserDocument>((cb) => user.statusActivate(cb));
         return c.json({ user: toAdminUserPublic(updated) }, 200);
       } catch (err) {
-        debug('activateUser error: %s', (err as Error).message);
+        if (err instanceof ImportEmailSetupRequiredError) return c.json(importEmailSetupConflictBody, 409);
+        debug('activateUser failed: userId=%s', id);
         return c.json(INTERNAL_ERROR_BODY, 500);
       }
     })
@@ -341,8 +349,8 @@ export const registerAdminUsersRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         if (!user) return c.json(userNotFoundBody, 404);
         const updated = await promisifyMethod<UserDocument>((cb) => user.statusSuspend(cb));
         return c.json({ user: toAdminUserPublic(updated) }, 200);
-      } catch (err) {
-        debug('suspendUser error: %s', (err as Error).message);
+      } catch {
+        debug('suspendUser failed: userId=%s', id);
         return c.json(INTERNAL_ERROR_BODY, 500);
       }
     })
@@ -357,6 +365,8 @@ export const registerAdminUsersRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         if (!crowi.getMailer().isConfigured()) return c.json(mailNotConfiguredBody, 409);
         if (!crowi.getBaseUrl()) return c.json(clientUrlNotConfiguredBody, 409);
         if (exists.status !== User.STATUS_ACTIVE) return c.json(notActiveResetConflictBody, 409);
+        // Before the record, the generations and the credentials move.
+        if (isReservedAccountEmail(exists.email)) return c.json(reservedEmailConflictBody, 409);
 
         // Recorded before the user is touched: a reset that cannot be recorded does not happen.
         await appendAdminActionAudit(crowi, { actorId: c.get('user')._id, kind: 'user.password-reset', target: { userId: exists._id } });
@@ -365,8 +375,8 @@ export const registerAdminUsersRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         if (outcome.kind === 'inactive') return c.json(notActiveResetConflictBody, 409);
         if (outcome.kind === 'mail-failed') return c.json(mailDeliveryFailedBody, 502);
         return c.json({ user: toAdminUserPublic(outcome.user) }, 200);
-      } catch (err) {
-        debug('resetPassword error: %s', (err as Error).message);
+      } catch {
+        debug('resetPassword failed: userId=%s', id);
         return c.json(INTERNAL_ERROR_BODY, 500);
       }
     })
@@ -381,14 +391,15 @@ export const registerAdminUsersRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         // i.e. one still in STATUS_INVITED (never accepted). Anyone who has
         // accepted (or was never invited) has no invite to re-send.
         if (user.status !== User.STATUS_INVITED) return c.json(notInvitedResendConflictBody, 409);
+        if (isReservedAccountEmail(user.email)) return c.json(reservedEmailConflictBody, 409);
         // sendInvitationMail issues a fresh stateless invite token and sends
         // the invitation email; it throws on a send failure, which we surface
         // as a 500 (the resend's whole purpose is delivery, so unlike the
         // batch invite a failure must not be swallowed here).
         await User.sendInvitationMail(user);
         return c.json({ user: toAdminUserPublic(user) }, 200);
-      } catch (err) {
-        debug('resendInvite error: %s', (err as Error).message);
+      } catch {
+        debug('resendInvite failed: userId=%s', id);
         return c.json(INTERNAL_ERROR_BODY, 500);
       }
     })
@@ -396,6 +407,8 @@ export const registerAdminUsersRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
       const { id } = c.req.valid('param');
       const body = c.req.valid('json');
       if (!isValidObjectId(id)) return c.json(invalidIdBody(id), 400);
+      // Before the lookup, the audit row and the change, and for a resubmitted current value too.
+      if (isReservedAccountEmail(body.email)) return c.json(reservedEmailConflictBody, 409);
       try {
         const [user, duplicate] = (await Promise.all([User.findById(id).exec(), User.findUserByEmail(body.email)])) as [
           UserDocument | null,
@@ -427,7 +440,7 @@ export const registerAdminUsersRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         // The findUserByEmail pre-check can be raced; the unique index is the
         // final defence. Surface its E11000 as the same 409 conflict.
         if (isDuplicateKeyError(err)) return c.json(emailConflictBody, 409);
-        debug('updateUserEmail error: %s', (err as Error).message);
+        debug('updateUserEmail failed: userId=%s', id);
         return c.json(INTERNAL_ERROR_BODY, 500);
       }
     })
@@ -470,7 +483,7 @@ export const registerAdminUsersRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
 
         // Same removal steps as the self-service unlink (shared helper), so
         // the f4143f14 journal-row fix protects this path too.
-        await removeIdentityAndJournal(crowi, user, provider);
+        await removeIdentityAndJournal(crowi, user, provider, { actorId: operatingUser._id });
 
         // After the removal: signing the user out also cuts a session opened through the removed identity,
         // which could otherwise set a password without knowing an old one.

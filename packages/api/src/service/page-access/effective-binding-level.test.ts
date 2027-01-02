@@ -32,6 +32,11 @@ describe('evaluateBindingLevel', () => {
     expect(evaluateBindingLevel(actor(), [role(roleLevel as Exclude<PagePermissionLevel, 'none'>), user(exact)], null)).toBe(exact);
   });
 
+  it('a subject that names no User matches no exact binding and takes the Role maximum', () => {
+    const bindings = [role('edit'), user('none'), user('manage', OTHER)];
+    expect(evaluateBindingLevel(actor({ userId: null }), bindings, null)).toBe('edit');
+  });
+
   it("AC-08: another user's exact binding does not apply", () => {
     expect(evaluateBindingLevel(actor(), [role('edit'), user('none', OTHER)], null)).toBe('edit');
   });

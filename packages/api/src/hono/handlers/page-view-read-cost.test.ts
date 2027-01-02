@@ -77,7 +77,7 @@ describe('GET /api/pages: database reads per page view', () => {
       const res = await request(app).get('/api/pages').query(query).set(authHeaders(reader.accessToken));
       expect(res.status).toBe(200);
       expect(res.body.page.revision.body).toBe(query.revision_id ? 'body' : 'second');
-      return { access: res.body.page.access, resolutions, total: capture.records.length };
+      return { access: res.body.page.access, revision: res.body.page.revision, resolutions, total: capture.records.length };
     } finally {
       jest.restoreAllMocks();
       capture.restore();
@@ -90,20 +90,34 @@ describe('GET /api/pages: database reads per page view', () => {
     return cutover.withCutoverSnapshot(crowi, { mode: 'model' }, fn);
   };
 
+  /** Stores `dateKnown` on a revision row through the driver, and removes it again. */
+  const markDateKnown = async (revisionId: unknown, dateKnown: boolean) => {
+    const filter = { _id: new Types.ObjectId(String(revisionId)) };
+    await collectionOf('revisions').updateOne(filter, { $set: { dateKnown } });
+    return () => collectionOf('revisions').updateOne(filter, { $unset: { dateKnown: '' } });
+  };
+
   // Total logical reads of one GET before the snapshot is reused: 36 cold, 34 warm (model); 8 (legacy, frozen); 23 (compare).
   it('model authority: the one resolution reads 15 rows cold and 13 once its bindings are verified', async () => {
-    await asModel(async () => {
-      for (const query of queries()) {
-        clearVerifiedBindingsForTests(crowi);
-        const cold = await measurePageRead(query);
-        const warm = await measurePageRead(query);
-        expect(cold.access).toMatchObject({ authorityMode: 'model', effectiveLevel: 'read' });
-        expect({ query, reads: cold.resolutions.map((r) => r.reads) }).toEqual({ query, reads: [15] });
-        expect({ query, reads: warm.resolutions.map((r) => r.reads) }).toEqual({ query, reads: [13] });
-        expect(cold.total).toBeLessThanOrEqual(23);
-        expect(warm.total).toBeLessThanOrEqual(21);
-      }
-    });
+    // An earlier version with an unknown date costs nothing more, and only that version says so.
+    const restore = await markDateKnown(firstRevision, false);
+    try {
+      await asModel(async () => {
+        for (const query of queries()) {
+          clearVerifiedBindingsForTests(crowi);
+          const cold = await measurePageRead(query);
+          const warm = await measurePageRead(query);
+          expect(cold.access).toMatchObject({ authorityMode: 'model', effectiveLevel: 'read' });
+          expect({ query, reads: cold.resolutions.map((r) => r.reads) }).toEqual({ query, reads: [15] });
+          expect({ query, reads: warm.resolutions.map((r) => r.reads) }).toEqual({ query, reads: [13] });
+          expect(cold.total).toBeLessThanOrEqual(23);
+          expect(warm.total).toBeLessThanOrEqual(21);
+          expect({ query, dateKnown: cold.revision.dateKnown }).toEqual({ query, dateKnown: query.revision_id ? false : undefined });
+        }
+      });
+    } finally {
+      await restore();
+    }
   });
 
   it('model authority with the Page model closed: an id, a path and an earlier version are still served, with the same reads', async () => {
@@ -251,6 +265,15 @@ describe('GET /api/pages: database reads per page view', () => {
       'frozen',
       'compare',
     ] as const)('%s authority: a path or root listing costs the same reads for 1 row and for 10', async (mode) => {
+      // The current revision of one listed child is unknown-dated, another says `true`, and so is the portal's earlier version.
+      const childRevision = async (index: number) =>
+        (await collectionOf('pages').findOne({ path: `${LIST_PATH}child-${String(index).padStart(2, '0')}` }))?.revision;
+      const unknownRevision = String(await childRevision(0));
+      const restores = [
+        await markDateKnown(unknownRevision, false),
+        await markDateKnown(await childRevision(1), true),
+        await markDateKnown(listPortalFirstRevision, false),
+      ];
       const run = async () => {
         for (const variant of Object.keys(variants) as Variant[]) {
           const budget = BUDGETS[mode][variant];
@@ -263,6 +286,14 @@ describe('GET /api/pages: database reads per page view', () => {
             const { body } = cold;
             expect({ variant, rows: body.pages.length }).toEqual({ variant, rows: limit });
             if (variant !== 'root') {
+              expect(body.portalPage.revision.dateKnown).toBe(variant === 'pathAtRevision' ? false : undefined);
+              if (limit === ROWS) {
+                const revisions = body.pages.map((row: { revision: Record<string, unknown> }) => row.revision);
+                const unknown = revisions.find((revision: Record<string, unknown>) => revision._id === unknownRevision);
+                expect(unknown).toMatchObject({ dateKnown: false, createdAt: expect.any(String) });
+                expect(revisions.filter((revision: Record<string, unknown>) => 'dateKnown' in revision)).toHaveLength(1);
+                for (const omitted of ['body', 'meta', 'renderedAst']) expect(unknown).not.toHaveProperty(omitted);
+              }
               expect(body.total).toBe(ROWS);
               expect(body.portalPage.revision.body).toBe(variant === 'pathAtRevision' ? 'body' : 'second');
               expect(body.portalPage.access).toEqual(mode === 'model' ? expect.objectContaining({ authorityMode: 'model' }) : null);
@@ -282,8 +313,12 @@ describe('GET /api/pages: database reads per page view', () => {
           for (const [key, ceiling] of Object.entries(ROW_READ_CEILING)) expect(one.cold.byModelOp[key] ?? 0).toBeLessThanOrEqual(ceiling);
         }
       };
-      if (mode === 'model') await asModel(run);
-      else await cutover.withCutoverSnapshot(crowi, { mode }, run);
+      try {
+        if (mode === 'model') await asModel(run);
+        else await cutover.withCutoverSnapshot(crowi, { mode }, run);
+      } finally {
+        for (const restore of restores) await restore();
+      }
     });
   });
   describe('GET /api/user/:username and GET /api/pages/list?user=: database reads per profile and creator listing', () => {

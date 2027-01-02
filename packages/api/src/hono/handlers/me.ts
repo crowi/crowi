@@ -284,7 +284,7 @@ export const registerMeRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
           void mailer
             .send({ to: email, htmlTemplate: 'emailChange', lang: user.lang, vars: { ...mailer.brandVars(), confirmUrl, newEmail: email } })
             // Best-effort: the address simply stays unchanged on failure.
-            .catch((err) => debug('failed to send email-change confirmation:', err));
+            .catch(() => debug('failed to send email-change confirmation: userId=%s', user._id));
         }
 
         const userWithSecrets = await user.populateSecrets();
@@ -528,7 +528,7 @@ export const registerMeRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         void crowi
           .getMailer()
           .sendPasswordChangedNotice(updated.email, updated.lang)
-          .catch((mailErr) => debug('failed to send password-changed notice:', mailErr));
+          .catch(() => debug('failed to send password-changed notice: userId=%s', updated._id));
 
         // The revocation above also invalidated the caller's own token, so
         // hand back a pair minted under the new generation — otherwise the

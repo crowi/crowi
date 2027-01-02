@@ -95,7 +95,7 @@ describe('page comment list over HTTP', () => {
     try {
       const refused = await list({ page_id: hexOf(privatePage) }, stranger.accessToken);
       const absent = await list({ page_id: hexOf(new Types.ObjectId()) }, stranger.accessToken);
-      jest.spyOn(crowi.model('Page'), 'findPageByIdAndGrantedUser').mockRejectedValueOnce(new Error('authorization store down'));
+      jest.spyOn(crowi.model('Page'), 'authorizePageReadById').mockRejectedValueOnce(new Error('authorization store down'));
       const failed = await list({ page_id: hexOf(publicPage) }, author.accessToken);
       for (const res of [refused, absent, failed]) expect([res.status, res.body]).toEqual([404, NOT_FOUND]);
       expect(capture.records.filter((record) => record.model === 'Comment')).toEqual([]);
@@ -207,8 +207,8 @@ describe('page comment list over HTTP', () => {
       const Page = crowi.model('Page');
       const capture = captureQueries();
       let boundary = 0;
-      const original = Page.findPageByIdAndGrantedUser.bind(Page);
-      jest.spyOn(Page, 'findPageByIdAndGrantedUser').mockImplementation((async (...args: Parameters<typeof original>) => {
+      const original = Page.authorizePageReadById.bind(Page);
+      jest.spyOn(Page, 'authorizePageReadById').mockImplementation((async (...args: Parameters<typeof original>) => {
         try {
           return await original(...args);
         } finally {

@@ -63,6 +63,8 @@ export const PageHistoryContentRowSchema = z
     ...rowBase,
     type: z.literal('content_revision'),
     revisionId: z.string(),
+    /** Present (`false`) only when the real save date is unknown and `occurredAt` is a substitute. */
+    dateKnown: z.literal(false).optional(),
     savedBy: PageUserSchema.nullable().optional(),
     contributors: z.array(PageUserSchema).optional(),
     editVia: z.enum(['web', 'oauth', 'pat']).optional(),

@@ -16,6 +16,7 @@ import { readSnapshotManifest } from 'src/models/page-access-snapshot-manifest';
 import type { PagePermissionLevel } from 'src/models/page-permission-level';
 import { readActiveRoles } from 'src/models/role';
 import { readUserAuthorizationState } from 'src/models/user-authorization-state';
+import { assertLiveImportStep, ImportAuthorityError, type ImportStepContext } from 'src/service/import/authority';
 import {
   type AccessContext,
   type AccessVector,
@@ -73,7 +74,7 @@ declare const protectedWriteBaseBrand: unique symbol;
  */
 export type ProtectedWriteBaseEvidence = { readonly [protectedWriteBaseBrand]: true };
 
-export type ProtectedWriteBaseKind = 'user' | 'maintenance' | 'creation' | 'creation-publication';
+export type ProtectedWriteBaseKind = 'user' | 'maintenance' | 'creation' | 'creation-publication' | 'import-revision';
 
 /** The fields an inserted Page was created with; its seed is pinned to exactly these. */
 export type CreationRowIdentity = Readonly<{
@@ -555,6 +556,34 @@ export async function revalidateMaintenancePageWrite(crowi: Crowi, base: Protect
 }
 
 // ---------------------------------------------------------------------------------------------
+// A data import's later version
+// ---------------------------------------------------------------------------------------------
+
+/** Begin the pointer move of one planned later version: only the live step of that Page's append gets a base. */
+export async function beginImportedRevisionWrite(crowi: Crowi, context: ImportStepContext, pageId: Types.ObjectId): Promise<BeginMaintenancePageWriteResult> {
+  const { step } = assertLiveImportStep(context);
+  if (step.kind !== 'revision.append' || step.pageId !== pageId.toHexString()) throw new ImportAuthorityError();
+  const snapshot = await loadSnapshot(crowi, pageId);
+  if (snapshot === null) return { kind: 'not-found' };
+  if (snapshot === 'malformed') return { kind: 'malformed' };
+  return { kind: 'ok', page: pageInputOf(snapshot.evidence), base: mintBase('import-revision', snapshot) };
+}
+
+/** The maintenance re-read and predicate, further pinned to where the plan says the Page stands. */
+export async function revalidateImportedRevisionWrite(
+  crowi: Crowi,
+  base: ProtectedWriteBaseEvidence,
+  pins: Readonly<Record<string, unknown>>,
+): Promise<ProtectedPageWriteValidation> {
+  const state = baseState(base);
+  if (state.kind !== 'import-revision') throw new ProtectedPageWriteInputError();
+  const final = await loadEvidence(crowi, state.pageId);
+  if (final === null || final === 'malformed') return { kind: 'conflict', reason: 'content-base-changed' };
+  if (contentBaseMoved(final, state)) return { kind: 'conflict', reason: 'content-base-changed' };
+  return { kind: 'ok', predicate: { ...maintenancePageWritePredicate(final, base), ...pins }, pageEvidence: final, base };
+}
+
+// ---------------------------------------------------------------------------------------------
 // The seed of a just-inserted Page
 // ---------------------------------------------------------------------------------------------
 
@@ -823,6 +852,21 @@ export type CreationPublicationValidation =
   | { kind: 'denied' }
   | { kind: 'conflict'; reason: 'content-base-changed' };
 
+/** An import's publication also pins the step that owns the receipt and the seed it staged; nothing else adds a condition. */
+function importReceiptPredicate(identity: CreationPublicationIdentity): Record<string, unknown> {
+  const owner = identity.receipt.importOwner;
+  if (!owner) return {};
+  return {
+    'creationReceipt.importOwner.runId': owner.runId,
+    'creationReceipt.importOwner.stepIndex': owner.stepIndex,
+    'creationReceipt.importOwner.planDigest': owner.planDigest,
+    'creationReceipt.importOwner.creationKey': owner.creationKey,
+    'creationReceipt.importOwner.valuesDigest': owner.valuesDigest,
+    'creationReceipt.seedRevisionId': identity.seedRevisionId,
+    'creationReceipt.seedStageId': identity.seedStageId,
+  };
+}
+
 /**
  * The publication's filter pins only what C-2(e) names: the id, the creation's marker id, kind and fence, the
  * captured generation, a prepared receipt of this creation and the absence of a content pointer — never a
@@ -854,6 +898,7 @@ export async function revalidateCreationPublicationWrite(crowi: Crowi, input: Re
     accessGeneration: identity.generation,
     'creationReceipt.creationId': identity.creationId,
     'creationReceipt.state': 'prepared',
+    ...importReceiptPredicate(identity),
   };
   return { kind: 'ok', predicate, base: input.base };
 }
@@ -1029,6 +1074,7 @@ const COMMAND_BASE_KINDS: Readonly<Record<PageContentCommandId, readonly Protect
   'push-revision': ['user'],
   'update-page': ['user', 'maintenance'],
   'maintenance-rewrite': ['maintenance'],
+  'import-revision-append': ['import-revision'],
 };
 
 export async function commitProtectedPageUpdate(_crowi: Crowi, input: CommitProtectedPageUpdateInput): Promise<void> {
@@ -1061,7 +1107,13 @@ export async function commitProtectedPageUpdate(_crowi: Crowi, input: CommitProt
 // ---------------------------------------------------------------------------------------------
 
 /** Optional on a Revision: absent means a committed (or legacy) row. Written only once the staging arm is active. */
-export type RevisionAuthorizationStage = { id: Types.ObjectId; pageId: Types.ObjectId; accessVectorDigest: string };
+export type RevisionAuthorizationStage = {
+  id: Types.ObjectId;
+  pageId: Types.ObjectId;
+  accessVectorDigest: string;
+  /** The creation this seed belongs to, on a data import's seed only: a sweep never publishes or removes such a stage. */
+  importCreationId?: Types.ObjectId;
+};
 
 /** One attempt's fixed identities: a retry reuses them, so an accepted write is found again instead of duplicated. */
 export type RevisionStageAttemptIdentity = Readonly<{ stageId: Types.ObjectId; revisionId: Types.ObjectId }>;

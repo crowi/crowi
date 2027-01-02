@@ -4,7 +4,7 @@ import type { Command } from 'commander';
 import { authedFetch, CliError, EXIT } from '../lib/http';
 import type { Profile } from '../lib/config';
 import type { GlobalOptions } from '../cli';
-import { render } from '../lib/output';
+import { info, render } from '../lib/output';
 import { toPageQuery } from '../lib/page-ref';
 import { requireProfile } from './_shared';
 
@@ -29,6 +29,7 @@ interface GetPageResponse {
       body?: string;
       author?: unknown;
       createdAt?: string;
+      dateKnown?: false;
       contentType?: string;
     };
   };
@@ -89,6 +90,8 @@ function printPage(body: GetPageResponse, _profile: Profile, globals: GlobalOpti
   // is only the current-kind hint, read here as a fallback for a response
   // with no populated revision.
   const contentType = page.revision?.contentType ?? page.contentType;
+  const dateUnknown = page.revision?.dateKnown === false;
+  if (dateUnknown && !globals.json) info('Date unknown', globals);
   render(
     {
       path: page.path,
@@ -97,6 +100,7 @@ function printPage(body: GetPageResponse, _profile: Profile, globals: GlobalOpti
       updatedAt: page.updatedAt,
       contentType,
       access: page.access,
+      ...(dateUnknown ? { dateKnown: false, createdAt: page.revision?.createdAt } : {}),
       body: text,
     },
     // Human mode: the body alone, so `crowi get <path> > file.md` round-trips.

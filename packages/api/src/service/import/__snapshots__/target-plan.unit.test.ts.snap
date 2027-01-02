@@ -1,0 +1,131 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`target plan: report text (AC-21) prints the decisions-missing example in both languages: en 1`] = `
+"The import plan is not ready: some things need your decision. Nothing has been written.
+
+What is known (destination /imported)
+  3 pages (1 portal), 5 revisions, 1 attachment
+  2 users, 1 role, unknown memberships
+
+Effect on your existing wiki
+  None found so far
+
+To decide
+  28 links whose target is unknown: 28 on /imported/Guide (Guide)
+    "unresolvedLinks": "text" turns the links into text
+  1 revision without text: 1 on /imported/FAQ (FAQ)
+    "emptyBodies": "note" adds a note to the empty revisions
+  Add this to the mapping file and plan again (if it already has "accept", add these entries to it)
+  "accept": {"unresolvedLinks":"text","emptyBodies":"note"}
+
+See the --json report for every item with its link text and place."
+`;
+
+exports[`target plan: report text (AC-21) prints the decisions-missing example in both languages: ja 1`] = `
+"取り込む計画はまだできていません。決めることがあります。何も書き込んでいません。
+
+分かっていること (取り込み先 /imported)
+  ページ 3 (うちポータル 1)、バージョン 5、添付 1
+  ユーザー 2、ロール 1、所属 未定
+
+既にある wiki への影響
+  今分かっている範囲では、ありません
+
+決めること
+  つなぎ先が分からないリンク 28 件: /imported/Guide (Guide) に 28 件
+    "unresolvedLinks": "text" で、リンクを文字にします
+  本文が空のバージョン 1 件: /imported/FAQ (FAQ) に 1 件
+    "emptyBodies": "note" で、空のバージョンに説明を入れます
+  対応付けファイルに次を足して、もう一度計画してください (すでに "accept" があるときは、中身を足してください)
+  "accept": {"unresolvedLinks":"text","emptyBodies":"note"}
+
+1 件ずつの一覧 (リンクの文字と場所) は --json の報告で確かめられます。"
+`;
+
+exports[`target plan: report text (AC-21) prints the ready example in both languages: en 1`] = `
+"The import plan is ready. Nothing has been written yet.
+
+What is created (destination /imported)
+  3 pages (1 portal), 5 revisions, 1 attachment
+  2 users, 1 role, 2 memberships
+  Uses 1 existing user and 1 existing role. 1 membership already exists
+
+Effect on your existing wiki
+  People who may gain access to existing pages (1)
+    aya: can edit /handbook/ (role Editors)
+
+Who can read
+  Imported with access that differs from the source (1)
+    attachment access is replaced (1 item): attachment of /imported/Guide (Guide)
+      Source: everyone cannot read, the role Editors can read
+      After import: everyone can read
+
+Filled in or lost
+  2 links with no known target become text: /imported/Guide (Guide) and /imported/FAQ (FAQ)
+  A note is added to 1 empty revision: /imported/FAQ (FAQ)
+  Renamed or moved (1)
+    /imported/Old → /imported/import-0123456789abcdef (Guide, duplicate page name)
+
+See the --json report for every item.
+To import exactly this, give the SHA-256 below.
+Plan SHA-256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+`;
+
+exports[`target plan: report text (AC-21) prints the ready example in both languages: ja 1`] = `
+"取り込む計画ができました。まだ何も書き込んでいません。
+
+作るもの (取り込み先 /imported)
+  ページ 3 (うちポータル 1)、バージョン 5、添付 1
+  ユーザー 2、ロール 1、所属 2
+  今ある wiki のユーザー 1、ロール 1 をそのまま使います。所属 1 はすでにあります
+
+既にある wiki への影響
+  今あるページで権限が増える可能性がある人 (1 件)
+    aya: /handbook/ で編集できる (ロール Editors)
+
+読める人
+  元の閲覧範囲と違う形で取り込むもの (1 件)
+    添付の権限を置き換える (1 件): /imported/Guide (Guide) の添付
+      元の範囲: 全員は読めない、ロール Editors は読める
+      取り込み後: 全員は読める
+
+補うもの・失われるもの
+  行き先の分からないリンク 2 件を文字にします: /imported/Guide (Guide) と /imported/FAQ (FAQ)
+  本文が空のバージョン 1 件には説明を入れます: /imported/FAQ (FAQ)
+  名前か置き場所を変えるもの (1 件)
+    /imported/Old → /imported/import-0123456789abcdef (Guide、同じ名前のページがあるため)
+
+1 件ずつの一覧は --json の報告で確かめられます。
+この内容で取り込むときは、次の SHA-256 を指定します。
+計画の SHA-256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+`;
+
+exports[`target plan: report text (AC-21) prints the target-unusable example in both languages: en 1`] = `
+"This wiki cannot receive the import right now. Nothing has been written.
+
+What is known (destination /imported)
+  Source: 3 pages, 5 revisions, 1 attachment
+  What would be created, and the effect on your existing wiki, are not known yet
+
+To fix
+  There are already pages at the destination. Change "prefix" in the mapping file to a path with no pages (example: "prefix": "/imported-new")
+    Affected (1): /imported/FAQ
+  Unfinished permission changes: 1. Have an administrator stop the wiki for maintenance and resolve them with the recovery procedure
+
+You can keep your mapping file as it is. No new plan was made."
+`;
+
+exports[`target plan: report text (AC-21) prints the target-unusable example in both languages: ja 1`] = `
+"この wiki には、今は取り込めません。何も書き込んでいません。
+
+分かっていること (取り込み先 /imported)
+  取り込み元: ページ 3、バージョン 5、添付 1
+  作る数と、既にある wiki への影響は、まだ分かりません
+
+直すこと
+  取り込み先に、すでにページがあります。対応付けファイルの "prefix" を、まだページの無い階層に変えてください (例: "prefix": "/imported-new")
+    対象 (1 件): /imported/FAQ
+  終わっていない権限の変更が 1 件あります。管理者が wiki を保守停止して、権限の復旧手順で解消してください
+
+今の対応付けファイルは、そのまま使えます。新しい計画は作っていません。"
+`;

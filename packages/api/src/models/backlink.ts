@@ -1,12 +1,13 @@
 import Crowi from 'src/crowi';
 import { Types, Document, Model, Schema, model } from 'mongoose';
 import Debug from 'debug';
-import LinkDetector, { decodeLinkPath, stripFragmentAndQuery } from 'src/util/link-detector';
-import { resolveRelativeHref } from '@crowi/api-contract';
+import LinkDetector, { decodeMetaLinkPaths } from 'src/util/link-detector';
 import { isCanonicalPointerRow } from 'src/service/page-access/revision-reachability';
 import { listReadableBacklinks } from 'src/repository/mongoose/backlink-repository';
 import type { PageViewer } from 'src/service/page-authorization-read';
-import { PageDocument } from './page';
+import { BacklinkRebuildError, type BacklinkRebuildOptions, type BacklinkRebuildSummary } from 'src/util/rebuild-backlink';
+import { chunked } from './page-list-read-filter';
+import type { RevisionDocument } from './revision';
 import type { UserDocument } from './user';
 
 export interface BacklinkDocument extends Document {
@@ -33,31 +34,52 @@ export interface BacklinkModel extends Model<BacklinkDocument> {
   createByParameters(parameters: any): Promise<BacklinkDocument>;
   createBySavedPage(savedPage: any): Promise<BacklinkDocument[]>;
   createByAllPages(): Promise<BacklinkDocument[][]>;
+  computeBacklinkTargets(source: BacklinkSource): Promise<Types.ObjectId[]>;
+  replaceSourceBacklinks(
+    sourceId: Types.ObjectId,
+    revisionId: Types.ObjectId | null,
+    targets: readonly Types.ObjectId[],
+  ): Promise<{ rows: BacklinkDocument[]; written: number }>;
+  rebuildAllPages(options: BacklinkRebuildOptions, onPageRows?: (rows: BacklinkDocument[]) => void): Promise<BacklinkRebuildSummary>;
 }
 
-/**
- * Page paths of the links the renderer recorded on `revision.meta`, which the
- * body regexps cannot see.
- *
- * `rawSpaceLinks` (`renderer/core/raw-space-links.ts`) keeps each destination
- * verbatim, so an entry can carry a literal `+` or `%XX` alongside the raw
- * space; decode it exactly as the regex extraction does
- * (`stripFragmentAndQuery` then `decodeLinkPath`). `relativeLinks` resolve
- * against `pagePath`, the same way the page view resolves a click. A link that
- * cannot be decoded is dropped on its own, so it never takes down the rest.
- */
-function decodeMetaLinkPaths(meta: { rawSpaceLinks?: string[]; relativeLinks?: string[] } | undefined, pagePath: string): string[] {
-  const paths: string[] = [];
-  for (const url of meta?.rawSpaceLinks ?? []) {
-    const decoded = decodeLinkPath(stripFragmentAndQuery(url));
-    if (decoded !== null) paths.push(decoded);
-  }
-  for (const url of meta?.relativeLinks ?? []) {
-    const resolved = resolveRelativeHref(pagePath, url);
-    if (resolved !== null) paths.push(resolved.path);
-  }
-  return paths;
-}
+/** A source Page and the Revision its links are extracted from. */
+export type BacklinkSource = {
+  _id: Types.ObjectId;
+  path: string;
+  revision: { _id: Types.ObjectId; body: string; meta?: RevisionDocument['meta']; contentType?: RevisionDocument['contentType'] };
+};
+
+const PAGE_BATCH = 100;
+const ROW_BATCH = 200;
+// Budget for what replacing one source holds in memory: its old row ids plus its desired targets.
+const MAX_SOURCE_ENTRIES = 100_000;
+const MAX_SOURCE_BYTES = 64 * 1024 * 1024;
+const ENTRY_BYTES = 128;
+
+/** Runs one database step of a replacement, so a caller can name a failure as a read or a write. */
+type BacklinkIo = <T>(kind: 'read' | 'write', run: () => PromiseLike<T>) => Promise<T>;
+
+const rawIo: BacklinkIo = async (_kind, run) => run();
+
+const rebuildIo =
+  (pageId: string | null): BacklinkIo =>
+  async (kind, run) => {
+    try {
+      return await run();
+    } catch (err) {
+      if (err instanceof BacklinkRebuildError) throw err;
+      throw new BacklinkRebuildError(kind === 'read' ? 'backlink-read-failed' : 'backlink-write-failed', pageId);
+    }
+  };
+
+/** The fields of a source Page a rebuild of its rows depends on. */
+type SourceState = { _id: Types.ObjectId; path: string; revision?: Types.ObjectId | null; redirectTo?: unknown };
+
+const SOURCE_PROJECTION = '_id path revision redirectTo';
+
+const isSameSource = (a: SourceState, b: SourceState): boolean =>
+  a.path === b.path && String(a.revision ?? '') === String(b.revision ?? '') && String(a.redirectTo ?? '') === String(b.redirectTo ?? '');
 
 export default (crowi: Crowi) => {
   const debug = Debug('crowi:models:backlink');
@@ -126,174 +148,257 @@ export default (crowi: Crowi) => {
   };
 
   /**
-   * Resolve a batch of `{ paths, objectIds }` link references to the existing
-   * Page IDs they point to, in **two** Mongo round-trips total (one $in per
-   * field) regardless of how many links the page contains.
-   *
-   * The old per-link `Page.isExistByPath` / `Page.isExistById` loop did
-   * 2K round-trips for K links — measurable latency on link-heavy pages.
+   * The Pages one source links to: the body regexps plus the links recorded on `revision.meta`, resolved with `$in` batches
+   * so the round-trips grow with the number of batches, not links. Self-links, duplicates and missing targets are dropped.
    */
-  const convertLinksToPageIds = async (page, { paths, objectIds }) => {
+  backlinkSchema.statics.computeBacklinkTargets = async function (source: BacklinkSource) {
+    // RFC-0020 §1 — artifact HTML must never reach `linkDetector.search`. Missing kind = legacy Markdown.
+    if (source.revision.contentType === 'artifact') return [];
+
     const Page = crowi.model('Page');
+    const links = linkDetector.search(source.revision.body);
+    // A save that keeps the existing revision (rename among them) may find no `meta` on it, so those links only return once
+    // the body is saved again.
+    const paths: string[] = Array.from(new Set([...links.paths, ...decodeMetaLinkPaths(source.revision.meta, source.path)]));
+    const objectIds: string[] = Array.from(new Set(links.objectIds));
 
-    const [byPath, byId] = await Promise.all([
-      paths.length > 0 ? Page.find({ path: { $in: paths } }).select('_id') : Promise.resolve([]),
-      objectIds.length > 0 ? Page.find({ _id: { $in: objectIds } }).select('_id') : Promise.resolve([]),
-    ]);
-
-    const ownId = page._id.toString();
+    const ownId = source._id.toString();
     const seen = new Set<string>();
-    const ids: Types.ObjectId[] = [];
+    const targets: Types.ObjectId[] = [];
+    const filters = [
+      ...chunked(paths, ROW_BATCH).map((batch) => ({ path: { $in: batch } })),
+      ...chunked(objectIds, ROW_BATCH).map((batch) => ({ _id: { $in: batch } })),
+    ];
+    for (const filter of filters) {
+      for (const doc of await Page.find(filter).select('_id').read('primary')) {
+        const id = doc._id.toString();
+        if (id === ownId || seen.has(id)) continue;
+        seen.add(id);
+        targets.push(doc._id);
+      }
+    }
+    return targets;
+  };
 
-    for (const doc of [...byPath, ...byId]) {
-      const idStr = doc._id.toString();
-      if (idStr === ownId || seen.has(idStr)) continue;
-      seen.add(idStr);
-      ids.push(doc._id);
+  /** Read the source's current rows and split them into the ones to keep and the ones to delete. Changes nothing. */
+  const planReplacement = async (sourceId: Types.ObjectId, revisionId: Types.ObjectId | null, targets: readonly Types.ObjectId[], io: BacklinkIo) => {
+    let entries = 0;
+    let bytes = 0;
+    const charge = (id: string) => {
+      entries += 1;
+      bytes += ENTRY_BYTES * 2 + Buffer.byteLength(id) * 2;
+      if (entries > MAX_SOURCE_ENTRIES || bytes > MAX_SOURCE_BYTES) throw new BacklinkRebuildError('backlink-limit', sourceId.toString());
+    };
+
+    const desired = new Map<string, Types.ObjectId>();
+    for (const target of targets) {
+      const key = target.toString();
+      if (desired.has(key)) continue;
+      charge(key);
+      desired.set(key, target);
     }
 
-    return ids;
+    const kept = new Map<string, Types.ObjectId>();
+    const stale: Types.ObjectId[] = [];
+    await io('read', async () => {
+      const rows = Backlink.find({ fromPage: sourceId })
+        .sort({ _id: 1 })
+        .select('_id page fromRevision')
+        .read('primary')
+        .lean()
+        .cursor({ batchSize: ROW_BATCH });
+      for await (const row of rows) {
+        charge(String(row._id));
+        const key = String(row.page);
+        // Ascending `_id`, so the smallest of several identical rows is the one kept.
+        if (desired.has(key) && !kept.has(key) && revisionId !== null && String(row.fromRevision) === revisionId.toString()) kept.set(key, row._id);
+        else stale.push(row._id);
+      }
+    });
+    return { desired, kept, stale };
+  };
+
+  /**
+   * Swap one source's rows: the desired rows are written and confirmed before the unneeded ones are deleted, so readers see
+   * old and new rows overlap rather than none. Not atomic across documents.
+   */
+  const replaceRows = async (sourceId: Types.ObjectId, revisionId: Types.ObjectId | null, targets: readonly Types.ObjectId[], io: BacklinkIo) => {
+    const { desired, kept, stale } = await planReplacement(sourceId, revisionId, targets, io);
+    const now = new Date();
+
+    for (const batch of chunked([...kept.values()], ROW_BATCH)) {
+      await io('write', () => Backlink.updateMany({ _id: { $in: batch } }, { $set: { updatedAt: now } }).exec());
+    }
+    const missing = [...desired].filter(([key]) => !kept.has(key)).map(([, target]) => target);
+    for (const batch of chunked(missing, ROW_BATCH)) {
+      await io('write', () => Backlink.insertMany(batch.map((page) => ({ page, fromPage: sourceId, fromRevision: revisionId, updatedAt: now }))));
+    }
+
+    const readBack = async () => {
+      const rows: BacklinkDocument[] = [];
+      for (const batch of chunked([...desired.values()], ROW_BATCH)) {
+        rows.push(...(await io('read', () => Backlink.find({ fromPage: sourceId, fromRevision: revisionId, page: { $in: batch } }).read('primary'))));
+      }
+      return rows;
+    };
+    const failWrite = () => new BacklinkRebuildError('backlink-write-failed', sourceId.toString());
+
+    if (stale.length > 0) {
+      const present = new Set((await readBack()).map((row) => String(row.page)));
+      if (present.size !== desired.size) throw failWrite();
+      for (const batch of chunked(stale, ROW_BATCH)) {
+        await io('write', () => Backlink.deleteMany({ _id: { $in: batch }, fromPage: sourceId }).exec());
+      }
+    }
+
+    const rows = await readBack();
+    if (rows.length !== desired.size || new Set(rows.map((row) => String(row.page))).size !== desired.size) throw failWrite();
+    return { rows, written: rows.length };
+  };
+
+  backlinkSchema.statics.replaceSourceBacklinks = function (sourceId: Types.ObjectId, revisionId: Types.ObjectId | null, targets: readonly Types.ObjectId[]) {
+    return replaceRows(sourceId, revisionId, targets, rebuildIo(sourceId.toString()));
   };
 
   backlinkSchema.statics.createBySavedPage = async function (savedPage) {
-    if (!(savedPage.revision && savedPage.revision.body)) {
+    if (typeof savedPage.revision?.body !== 'string') {
       throw new Error('no revision/body in savedPage');
     }
 
-    // RFC-0020 §1 — artifact HTML must never reach `linkDetector.search`.
-    // The saved Revision's own kind decides (missing = legacy Markdown);
-    // an artifact save just clears whatever fromPage backlinks existed
-    // (e.g. from a prior Markdown revision at this page) rather than
-    // creating new ones.
-    if (savedPage.revision.contentType === 'artifact') {
-      await Backlink.removeBySavedPage(savedPage);
-      return [];
-    }
-
-    const body = savedPage.revision.body;
-
-    // Extract-before-delete: run `linkDetector.search` / `convertLinksToPageIds`
-    // (which can throw on malformed input, e.g. a stray `/a%`) before
-    // touching any existing Backlink docs. Previously `removeBySavedPage`
-    // ran first, so a single malformed link would wipe out this page's
-    // backlinks with nothing to replace them — the caller
-    // (events/page.ts's registerBacklinks) only logs the exception, it
-    // doesn't restore what was deleted. This guarantees exactly one thing:
-    // a throw here leaves pre-existing Backlink docs untouched. It does
-    // NOT make the delete+insert pair itself atomic — an `insertMany`
-    // failure after a successful `removeBySavedPage`, or a concurrent save
-    // racing this one, can still leave stale/missing backlinks (pre-existing,
-    // out of scope — see spec's non-goals).
-    const links = linkDetector.search(body);
-    // Merge in the links recorded on `revision.meta`. Runs before
-    // `removeBySavedPage` too, same extract-before-delete guarantee.
-    //
-    // One asymmetry worth knowing before trusting "behaviour unchanged":
-    // this does NOT always run against a freshly built revision. A body save
-    // does, so `meta` is always present there. Other emitters of `update`
-    // (rename among them) re-run it against the page's existing revision,
-    // which may carry no `meta` — so a re-registration can lose those
-    // backlinks until the body is next saved.
-    const paths = Array.from(new Set([...links.paths, ...decodeMetaLinkPaths(savedPage.revision.meta, savedPage.path)]));
-    const ids = await convertLinksToPageIds(savedPage, { paths, objectIds: links.objectIds });
-
-    await Backlink.removeBySavedPage(savedPage);
-
-    if (ids.length === 0) {
-      debug('No backlinks to save');
-      return [];
-    }
-
-    // Single batched write instead of N×Backlink.create()
-    const now = new Date();
-    const backlinks = await Backlink.insertMany(
-      ids.map((id) => ({
-        page: id,
-        fromPage: savedPage._id,
-        fromRevision: savedPage.revision._id,
-        updatedAt: now,
-      })),
-    );
-
-    debug('All backlinks saved (%d)', backlinks.length);
-    return backlinks;
+    // Extraction and resolution finish before any row is touched, so a throw there leaves the previous rows in place.
+    const targets = await Backlink.computeBacklinkTargets({ _id: savedPage._id, path: savedPage.path, revision: savedPage.revision });
+    const { rows } = await replaceRows(savedPage._id, savedPage.revision._id, targets, rawIo);
+    debug('All backlinks saved (%d)', rows.length);
+    return rows;
   };
 
-  // Rebuilds from the same candidates a save uses: the body regexps plus the
-  // links recorded on `revision.meta` (`rawSpaceLinks` / `relativeLinks`). A
-  // revision written before those fields existed contributes only what the
-  // regexps match.
-  backlinkSchema.statics.createByAllPages = async function () {
+  backlinkSchema.statics.rebuildAllPages = async function (options: BacklinkRebuildOptions, onPageRows?: (rows: BacklinkDocument[]) => void) {
     const Page = crowi.model('Page');
     const Revision = crowi.model('Revision');
+    const scanIo = rebuildIo(null);
+    const summary: BacklinkRebuildSummary = {
+      pagesScanned: 0,
+      backlinksWritten: 0,
+      backlinksExpected: 0,
+      orphanRows: 0,
+      interrupted: false,
+    };
+    const stopRequested = () => {
+      if (options.shouldStop?.()) summary.interrupted = true;
+      return summary.interrupted;
+    };
 
-    // `Page.createPage` persists the Page before creating its Revision and has
-    // no compensating delete, so a Page whose `revision` was never set survives
-    // indefinitely. Excluding those here keeps them out of the lookup below —
-    // they carry no body, so they can contribute no links either way.
-    const pages = await Page.find({ revision: { $exists: true, $ne: null } })
-      .select('_id revision path')
-      .read('primary');
-    const latestRevisionIds = pages.map(({ revision }) => revision);
+    // The Page reads stay inline rather than behind a wrapper: the Revision read registry traces each Revision id back to a
+    // Page query in this function. So failures are named here, and the writes name their own.
+    let currentPageId: string | null = null;
+    try {
+      const lastPage = await Page.findOne({}).sort({ _id: -1 }).select('_id').read('primary').lean();
+      let after: Types.ObjectId | null = null;
+      while (lastPage && !stopRequested()) {
+        const range: Record<string, unknown> = after ? { $gt: after, $lte: lastPage._id } : { $lte: lastPage._id };
+        const pages = (await Page.find({ _id: range })
+          .sort({ _id: 1 })
+          .limit(PAGE_BATCH)
+          .select(SOURCE_PROJECTION)
+          .read('primary')
+          .lean()) as unknown as SourceState[];
+        if (pages.length === 0) break;
+        after = pages[pages.length - 1]._id;
 
-    // RFC-0020 §1 — exclude artifact Revisions from full-rebuild candidacy:
-    // artifact HTML must never be matched against the link regexes or
-    // handed to `linkDetector.search` below. Missing kind (legacy) stays
-    // eligible.
-    const candidates = await Revision.find({ _id: { $in: latestRevisionIds }, contentType: { $ne: 'artifact' } })
-      .and({
-        $or: [
-          { body: linkDetector.getLinkRegexp() },
-          { body: linkDetector.getPathRegexps()[0] },
-          { body: linkDetector.getPathRegexps()[1] },
-          { 'meta.relativeLinks.0': { $exists: true } },
-          { 'meta.rawSpaceLinks.0': { $exists: true } },
-        ],
-      } as any)
-      .read('primary');
-    // R-B: only the Revision a Page's own pointer leads to is rebuilt from, never one naming another Page; a staged one only when its stage names that Page.
-    const revisions = candidates.filter((revision) => {
-      const owner = pages.find(({ revision: pointer }) => pointer?.toString() === revision._id.toString());
-      const raw = revision.toObject({ depopulate: true }) as { _id: Types.ObjectId; page?: unknown; authorizationStage?: unknown };
-      return owner !== undefined && isCanonicalPointerRow(raw, owner._id);
+        for (const scanned of pages) {
+          if (stopRequested()) break;
+          const pageId = scanned._id.toString();
+          currentPageId = pageId;
+          const io = rebuildIo(pageId);
+
+          let source: SourceState | null = scanned;
+          // A save running beside the rebuild can move the source; one retry from its latest state, then stop.
+          for (let attempt = 1; source !== null; attempt += 1) {
+            if (attempt > 2) throw new BacklinkRebuildError('backlink-source-changed', pageId);
+            const state: SourceState = source;
+            let revisionId: Types.ObjectId | null = null;
+            let targets: Types.ObjectId[] = [];
+
+            if (state.revision && typeof state.redirectTo !== 'string') {
+              // R-B: only the Revision the Page's own pointer leads to. Lean, so a non-string body is not cast to a String.
+              const revision = await Revision.findById(state.revision).select('body meta contentType page authorizationStage').read('primary').lean();
+              const usable =
+                revision !== null && isCanonicalPointerRow(revision, state._id) && (revision.contentType === 'artifact' || typeof revision.body === 'string');
+              if (!usable) {
+                source = (await Page.findById(state._id).select(SOURCE_PROJECTION).read('primary').lean()) as unknown as SourceState | null;
+                if (source !== null && isSameSource(source, state)) throw new BacklinkRebuildError('backlink-read-failed', pageId);
+                continue;
+              }
+              revisionId = state.revision;
+              targets = await Backlink.computeBacklinkTargets({ _id: state._id, path: state.path, revision });
+            }
+
+            source = (await Page.findById(state._id).select(SOURCE_PROJECTION).read('primary').lean()) as unknown as SourceState | null;
+            if (source === null || !isSameSource(source, state)) continue;
+
+            let rows: BacklinkDocument[] = [];
+            if (options.dryRun) {
+              await planReplacement(state._id, revisionId, targets, io);
+            } else {
+              rows = (await replaceRows(state._id, revisionId, targets, io)).rows;
+              source = (await Page.findById(state._id).select(SOURCE_PROJECTION).read('primary').lean()) as unknown as SourceState | null;
+              if (source === null || !isSameSource(source, state)) continue;
+            }
+
+            summary.backlinksExpected += targets.length;
+            summary.backlinksWritten += rows.length;
+            onPageRows?.(rows);
+            break;
+          }
+
+          summary.pagesScanned += 1;
+          options.onProgress?.({ stage: 'pages', pagesScanned: summary.pagesScanned });
+          currentPageId = null;
+        }
+      }
+    } catch (err) {
+      if (err instanceof BacklinkRebuildError) throw err;
+      throw new BacklinkRebuildError('backlink-read-failed', currentPageId);
+    }
+
+    // Rows whose source Page is gone; no source above ever visits them.
+    const lastRow = summary.interrupted ? null : await scanIo('read', () => Backlink.findOne({}).sort({ _id: -1 }).select('_id').read('primary').lean());
+    let afterRow: Types.ObjectId | null = null;
+    while (lastRow && !stopRequested()) {
+      options.onProgress?.({ stage: 'orphans', pagesScanned: summary.pagesScanned });
+      const range: Record<string, Types.ObjectId> = afterRow ? { $gt: afterRow, $lte: lastRow._id } : { $lte: lastRow._id };
+      const rows = await scanIo('read', () => Backlink.find({ _id: range }).sort({ _id: 1 }).limit(ROW_BATCH).select('_id fromPage').read('primary').lean());
+      if (rows.length === 0) break;
+      afterRow = rows[rows.length - 1]._id;
+
+      const sourceIds = rows.map((row) => row.fromPage).filter(Boolean);
+      const existing = await scanIo('read', () =>
+        Page.find({ _id: { $in: sourceIds } })
+          .select('_id')
+          .read('primary')
+          .lean(),
+      );
+      const existingIds = new Set(existing.map((page) => String(page._id)));
+      const orphans = rows.filter((row) => !existingIds.has(String(row.fromPage))).map((row) => row._id);
+      if (orphans.length === 0) continue;
+      if (options.dryRun) {
+        summary.orphanRows += orphans.length;
+      } else {
+        const result = await scanIo('write', () => Backlink.deleteMany({ _id: { $in: orphans } }).exec());
+        summary.orphanRows += result.deletedCount ?? 0;
+      }
+    }
+
+    return summary;
+  };
+
+  // Kept for plugin-facing callers: the rows of each source Page that has any. The CLI collects nothing.
+  backlinkSchema.statics.createByAllPages = async function () {
+    const collected: BacklinkDocument[][] = [];
+    await Backlink.rebuildAllPages({ dryRun: false }, (rows) => {
+      if (rows.length > 0) collected.push(rows);
     });
-
-    // Resolve every link BEFORE discarding the existing rows. This is a full
-    // drop-and-rebuild, so anything that throws between the delete and the
-    // inserts leaves the instance with no backlinks at all and no way back —
-    // this command IS the documented recovery path, so a failed run must not
-    // end worse than it started.
-    const prepared = await Promise.all(
-      revisions.map(async ({ _id: revisionId, body, meta }) => {
-        const page = pages.find(({ revision }) => revision?.toString() === revisionId.toString()) as PageDocument | undefined;
-        if (!page) return null;
-
-        const links = linkDetector.search(body);
-        const paths = Array.from(new Set([...links.paths, ...decodeMetaLinkPaths(meta, page.path)]));
-        return { pageId: page._id, revisionId, ids: await convertLinksToPageIds(page, { paths, objectIds: links.objectIds }) };
-      }),
-    );
-
-    await Backlink.deleteMany({});
-
-    const now = new Date();
-    return Promise.all(
-      prepared.map(async (entry) => {
-        if (entry === null || entry.ids.length === 0) return [];
-
-        const backlinks = await Backlink.insertMany(
-          entry.ids.map((id) => ({
-            page: id,
-            fromPage: entry.pageId,
-            fromRevision: entry.revisionId,
-            updatedAt: now,
-          })),
-        );
-
-        debug('All backlinks saved (%d)', backlinks.length);
-        return backlinks;
-      }),
-    );
+    return collected;
   };
 
   const Backlink = model<BacklinkDocument, BacklinkModel>('BackLink', backlinkSchema);

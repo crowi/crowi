@@ -1,5 +1,5 @@
-import { Types } from 'mongoose';
 import { randomUUID } from 'node:crypto';
+import { Types } from 'mongoose';
 import Crowi from 'src/crowi';
 import type { HistoryTrackingState, PendingHistoryEntry } from 'src/models/page';
 import { acquirePageWriteSite } from 'src/models/page-write-site';
@@ -142,11 +142,68 @@ async function selfHealDrainOwnEntry(crowi: Crowi, pageId: Types.ObjectId, ownEn
   return false;
 }
 
+type ImportReservation = Readonly<{ entryId: Types.ObjectId; operationId: string; occurredAt: Date; expectedSequence?: number }>;
+
+/**
+ * A data import's later version: one claim, no retry. It never drains another writer's entry and never skips a
+ * number, so a Page that is not exactly where the plan left it is left as it is for the caller to judge.
+ */
+async function allocateReservedSequence(
+  crowi: Crowi,
+  pageId: Types.ObjectId,
+  revisionId: Types.ObjectId,
+  reservation: ImportReservation & { expectedSequence: number },
+): Promise<ContentSequenceOutcome> {
+  const { entryId, operationId, occurredAt, expectedSequence } = reservation;
+  const refused: ContentSequenceOutcome = { allocated: false, reason: 'not-eligible' };
+  if (!Number.isSafeInteger(expectedSequence) || expectedSequence < 2) return refused;
+  if ((await alreadySequenced(crowi, revisionId)) !== null) return refused;
+  const page = await crowi.model('Page').findById(pageId).select('historySequence historyTracking pendingHistoryEntry revision').exec();
+  if (
+    page == null ||
+    readHistoryTrackingState(page) !== 'ready' ||
+    String(page.revision) !== String(revisionId) ||
+    page.historySequence !== expectedSequence - 1 ||
+    page.pendingHistoryEntry != null
+  ) {
+    return refused;
+  }
+  const claimed = await allocateWriter.findOneAndUpdate(
+    crowi,
+    { _id: pageId, 'historyTracking.state': 'ready', historySequence: expectedSequence - 1, pendingHistoryEntry: null, revision: revisionId },
+    {
+      $set: {
+        historySequence: expectedSequence,
+        pendingHistoryEntry: { entryId, type: 'content_revision', revisionId, sequence: expectedSequence, occurredAt, operationId },
+      },
+    },
+    { returnDocument: 'after' },
+  );
+  if (claimed == null) return { allocated: false, reason: 'contended' };
+  let materialized = true;
+  try {
+    await materializePendingEntry(crowi, pageId);
+  } catch {
+    // The entry stays in the outbox for the next run.
+    materialized = false;
+  }
+  return { allocated: true, sequence: expectedSequence, materialized, alreadySequenced: false };
+}
+
 export async function allocateContentSequence(
   crowi: Crowi,
   pageId: Types.ObjectId,
   revisionId: Types.ObjectId,
-  options?: { maxClaimAttempts?: number; maxDrainAssists?: number; promotionOnly?: boolean },
+  options?: {
+    maxClaimAttempts?: number;
+    maxDrainAssists?: number;
+    promotionOnly?: boolean;
+    /**
+     * The ids and time of a data import's entry, fixed beforehand. Without `expectedSequence` (the seed) such a call
+     * only ever promotes; with it (a later version) it takes exactly that number for exactly this pointer or nothing.
+     */
+    importReservation?: ImportReservation;
+  },
 ): Promise<ContentSequenceOutcome> {
   try {
     // Resolved INSIDE the try: reading these off `options` is the only work
@@ -161,7 +218,11 @@ export async function allocateContentSequence(
     // now-STALE pointer it read — ordering a Revision behind one it actually
     // precedes. `promotionOnly` closes that off by refusing the "next
     // sequence on an already-ready Page" branch entirely for this call.
-    const promotionOnly = options?.promotionOnly ?? false;
+    const reservation = options?.importReservation;
+    if (reservation?.expectedSequence !== undefined) {
+      return await allocateReservedSequence(crowi, pageId, revisionId, { ...reservation, expectedSequence: reservation.expectedSequence });
+    }
+    const promotionOnly = reservation !== undefined || (options?.promotionOnly ?? false);
 
     const Page = crowi.model('Page');
 
@@ -261,13 +322,13 @@ export async function allocateContentSequence(
       }
       claimAttemptsUsed += 1;
 
-      const occurredAt = new Date();
+      const occurredAt = reservation?.occurredAt ?? new Date();
       // §D-11 — an opaque id generated fresh every attempt. No
       // `PageHistoryOperation` row is ever created for it (out of scope);
       // it exists only as the future correlation id Phase 2's command
       // cutover will use to group a content row with its metadata sibling.
-      const operationId = randomUUID();
-      const entryId = new Types.ObjectId();
+      const operationId = reservation?.operationId ?? randomUUID();
+      const entryId = reservation?.entryId ?? new Types.ObjectId();
 
       // §D-4 — both branches are a single `findOneAndUpdate` (never
       // `updateOne`): a match means "our filter's snapshot was still true

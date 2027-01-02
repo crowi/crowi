@@ -2,6 +2,7 @@ process.env.WS_TOKEN_SECRET = process.env.WS_TOKEN_SECRET ?? 'test-ws-token-secr
 
 import crypto from 'node:crypto';
 import type { FederatedProfileTerminalResult } from 'src/auth/federated-profile-terminal';
+import * as externalRoleSync from 'src/service/page-access/external-role-sync';
 import { createAuthRegistrationTerminal } from 'src/services/auth-registration';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
 import { app, crowi } from 'src/test/setup';
@@ -228,6 +229,58 @@ describe('Routes /api/auth/federated-registration (Hono)', () => {
 
       const res = await request(app).get(`/api/auth/federated-registration/${secondToken}`);
       expect(res.status).toBe(200);
+    });
+  });
+
+  describe('external role sync on completion', () => {
+    const submit = async (name: string, externalRoles: string[] | undefined) => {
+      const email = `${name}@example.com`;
+      await User().deleteMany({ $or: [{ email }, { username: name }] });
+      const result = await createAuthRegistrationTerminal(crowi).resolve({
+        provider: 'fedreg-roles',
+        profile: { providerUserId: `${name}-sub`, email, externalRoles },
+        providerLabel: 'Roles',
+        handoffJkt: TEST_HANDOFF_JKT,
+      });
+      const res = await request(app)
+        .post(`/api/auth/federated-registration/${tokenOf(result)}`)
+        .set(jsonHeaders)
+        .send({ username: name });
+      const row = await PendingAuthRegistration().findOne({ provider: 'fedreg-roles', providerUserId: `${name}-sub` });
+      return { res, row, user: await User().findOne({ email }) };
+    };
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it('syncs an activated registration from the stored report, and only when there is one', async () => {
+      const syncSpy = jest.spyOn(externalRoleSync, 'syncExternalRoles');
+      const { res, row, user } = await submit(`fedreg-roles-active-${Date.now()}`, ['role-1']);
+
+      expect(res.body.status).toBe('active');
+      expect(syncSpy).toHaveBeenCalledTimes(1);
+      expect(syncSpy.mock.calls[0][1]).toEqual({
+        provider: 'fedreg-roles',
+        userId: user?._id,
+        actorId: user?._id,
+        reported: ['role-1'],
+        scope: { kind: 'registration', registrationId: String(row?._id) },
+      });
+
+      syncSpy.mockClear();
+      expect((await submit(`fedreg-roles-silent-${Date.now()}`, undefined)).res.body.status).toBe('active');
+      expect(syncSpy).not.toHaveBeenCalled();
+    });
+
+    it('syncs nothing for a registration that waits for approval', async () => {
+      await setRegistrationMode(Config().SECURITY_REGISTRATION_MODE_RESTRICTED);
+      const syncSpy = jest.spyOn(externalRoleSync, 'syncExternalRoles');
+
+      const { res } = await submit(`fedreg-roles-approval-${Date.now()}`, ['role-1']);
+
+      expect(res.body.status).toBe('approval_required');
+      expect(syncSpy).not.toHaveBeenCalled();
     });
   });
 

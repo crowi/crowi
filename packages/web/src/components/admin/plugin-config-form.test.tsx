@@ -14,7 +14,8 @@ import { makeApiResponse } from '@/lib/test-utils/mocks';
 // the one "real mutation" test below (AC-7) can delegate to it instead of
 // the isPending-simulating mock — its pending state then comes from an
 // actual `useMutation`, not a hand-rolled effect.
-const { useUpdateAdminPluginConfig, mutateAsync, realUseUpdateAdminPluginConfig, updateConfigPut } = vi.hoisted(() => ({
+const { useUpdateAdminPluginConfig, mutateAsync, realUseUpdateAdminPluginConfig, updateConfigPut, useExternalRoles } = vi.hoisted(() => ({
+  useExternalRoles: vi.fn(),
   useUpdateAdminPluginConfig: vi.fn(),
   mutateAsync: vi.fn(),
   realUseUpdateAdminPluginConfig: { current: null as unknown },
@@ -24,6 +25,10 @@ vi.mock('@/lib/use-admin-plugins', async () => {
   const actual = await vi.importActual<typeof import('@/lib/use-admin-plugins')>('@/lib/use-admin-plugins');
   realUseUpdateAdminPluginConfig.current = actual.useUpdateAdminPluginConfig;
   return { ...actual, useUpdateAdminPluginConfig };
+});
+vi.mock('@/lib/use-admin-auth-providers', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/use-admin-auth-providers')>('@/lib/use-admin-auth-providers');
+  return { ...actual, useExternalRoles };
 });
 // Only the wire layer underneath the real hook is mocked here (mirrors
 // `use-admin-plugins.test.tsx`'s own `vi.mock('./api-client', ...)`
@@ -304,6 +309,91 @@ describe('PluginConfigForm — verification notice (feature-plugin-config-live-v
     await waitFor(() => expect(screen.getByText('@crowi/plugin-synth-auth-test: 接続を確認しました')).toBeInTheDocument());
     // The save button reads `dirty` too — also proves the baseline moved.
     expect(screen.getByRole('button', { name: '変更を保存' })).toBeDisabled();
+  });
+});
+
+describe('PluginConfigForm — one-per-line list input', () => {
+  function makeListConfig(items: string[]): PluginConfigResponse {
+    return {
+      name: '@crowi/plugin-synth-auth-test',
+      fields: [{ name: 'items', kind: 'string-array', optional: false }],
+      values: { items },
+    };
+  }
+
+  it('keeps the new empty line while typing and sends the trimmed, non-empty lines', async () => {
+    mutateAsync.mockResolvedValueOnce({ ok: true, hotReloaded: true, reconfigureFailed: false });
+
+    render(<PluginConfigForm config={makeListConfig([])} />);
+    const textarea = screen.getByLabelText('items');
+    for (const value of ['A', 'A\n', 'A\nB', ' A \nB\n\n']) {
+      fireEvent.change(textarea, { target: { value } });
+      expect(textarea).toHaveValue(value);
+    }
+    fireEvent.click(screen.getByRole('button', { name: '変更を保存' }));
+
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledWith({ values: { items: ['A', 'B'] } }));
+    // The raw text stays as typed after the save, and it is not an unsaved change.
+    await waitFor(() => expect(screen.getByRole('button', { name: '変更を保存' })).toBeDisabled());
+    expect(textarea).toHaveValue(' A \nB\n\n');
+  });
+
+  it('does not count a whitespace-only difference from the saved list as an unsaved change', () => {
+    render(<PluginConfigForm config={makeListConfig(['A'])} />);
+    const textarea = screen.getByLabelText('items');
+    expect(textarea).toHaveValue('A');
+
+    fireEvent.change(textarea, { target: { value: ' A \n' } });
+
+    expect(textarea).toHaveValue(' A \n');
+    expect(screen.getByRole('button', { name: '変更を保存' })).toBeDisabled();
+  });
+});
+
+describe('PluginConfigForm — external role ID fields (feature-discord-sync-now AC-21)', () => {
+  const config: PluginConfigResponse = {
+    name: '@crowi/plugin-synth-auth-test',
+    fields: [
+      { name: 'requiredRoleIds', kind: 'string-array', optional: false, externalRoles: { provider: 'synth' } },
+      { name: 'items', kind: 'string-array', optional: false },
+    ],
+    values: { requiredRoleIds: ['111'], items: [] },
+  };
+
+  it('renders only the annotated list as a role picker and saves the picked IDs as an array', async () => {
+    useExternalRoles.mockReturnValue({
+      data: {
+        status: 'ok',
+        roles: [
+          { id: '111', name: 'Admins' },
+          { id: '222', name: 'Members' },
+        ],
+      },
+      isError: false,
+    });
+    mutateAsync.mockResolvedValueOnce({ ok: true, hotReloaded: true, reconfigureFailed: false });
+
+    render(<PluginConfigForm config={config} />);
+    expect(useExternalRoles).toHaveBeenCalledWith('synth', { enabled: true });
+    expect(screen.getByRole('checkbox', { name: 'Admins' })).toBeChecked();
+    expect(screen.getByLabelText('items').tagName).toBe('TEXTAREA');
+    expect(screen.getAllByRole('textbox')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: '変更を保存' })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Members' }));
+    fireEvent.click(screen.getByRole('button', { name: '変更を保存' }));
+
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledWith({ values: { requiredRoleIds: ['111', '222'], items: [] } }));
+  });
+
+  it('keeps the line break typed into the textarea shown when the roles cannot be listed', () => {
+    useExternalRoles.mockReturnValue({ data: { status: 'unavailable', reason: 'not-configured' }, isError: false });
+
+    render(<PluginConfigForm config={config} />);
+    const textarea = screen.getByLabelText('requiredRoleIds');
+    fireEvent.change(textarea, { target: { value: 'A\n' } });
+
+    expect(textarea).toHaveValue('A\n');
   });
 });
 

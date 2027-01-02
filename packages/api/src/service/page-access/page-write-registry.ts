@@ -22,7 +22,9 @@ export type PageWriteOwnerLeaf =
   | 'feature-rbac-phase4-hierarchy-operations'
   | 'feature-rbac-phase5-realtime-revocation'
   | 'feature-rbac-phase5-recovery-repair'
-  | 'feature-rbac-phase6-migration-and-cutover';
+  | 'feature-rbac-phase6-migration-and-cutover'
+  | 'feature-import-page-publication'
+  | 'feature-import-ordered-history';
 
 export type PageWriteSiteKind = 'terminal' | 'model-handout' | 'site-writer' | 'access-path';
 export type PageWriteReceiverKind = 'model' | 'document' | 'native-collection';
@@ -68,6 +70,8 @@ const PHASE4: PageWriteOwnerLeaf = 'feature-rbac-phase4-hierarchy-operations';
 const PHASE5: PageWriteOwnerLeaf = 'feature-rbac-phase5-realtime-revocation';
 const PHASE5_REPAIR: PageWriteOwnerLeaf = 'feature-rbac-phase5-recovery-repair';
 const PHASE6: PageWriteOwnerLeaf = 'feature-rbac-phase6-migration-and-cutover';
+const IMPORT_PUBLICATION: PageWriteOwnerLeaf = 'feature-import-page-publication';
+const IMPORT_HISTORY: PageWriteOwnerLeaf = 'feature-import-ordered-history';
 
 type Writer = Pick<PageWriteSite, 'key' | 'file' | 'symbol' | 'operation' | 'closure'> & { readonly writesPinnedFields: boolean };
 
@@ -441,6 +445,21 @@ export const PAGE_WRITE_SITES: readonly PageWriteSite[] = [
     'exact-identity deleteOne: one ObjectId _id and historyTransition null, with accessPolicyTransition null (arm off) or the owned marker id / fence / kind and generation (a joint path delete, also pinned to the sealed path, redirect target, pointer and content base); every collection cleaned after the delete was adopted',
     { ownerLeaf: PHASE6, interlocked: true },
   ),
+  terminal({
+    key: 'packages/api/src/models/page.ts#prepareImportedPageCreation:create',
+    file: 'packages/api/src/models/page.ts',
+    symbol: 'prepareImportedPageCreation',
+    operation: 'create',
+    receiverKind: 'model',
+    operators: null,
+    fields: null,
+    writesPinnedFields: true,
+    reachability: 'maintenance',
+    ownerLeaf: IMPORT_PUBLICATION,
+    closure: "a data import's insert at its internal path under its own creation marker with the plan's ids, published by the creation-publication site writer",
+    landed: true,
+    interlocked: true,
+  }),
   siteWriter(
     'service/page-access/hierarchy-operations.ts#markRedirectStub',
     true,
@@ -744,6 +763,13 @@ export const PAGE_WRITE_SITES: readonly PageWriteSite[] = [
     'migration-page-access: per-row $set { effectiveAccessPolicyId, authorizationPath, accessGeneration } pinned to the captured raw ACL, pointer, generation, both transitions null and the receipt; only before the model-authority arm',
     { ownerLeaf: PHASE6, reachability: 'maintenance', interlocked: true },
   ),
+  // ---- a data import's later versions ----
+  siteWriter(
+    'repository/mongoose/import-ordered-history-repository.ts#moveImportedRevisionPointer',
+    false,
+    'the exact $set of one planned version, pinned to the previous pointer, the receipt, the history counter, an empty outbox and both transitions null',
+    { ownerLeaf: IMPORT_HISTORY, reachability: 'maintenance', interlocked: true },
+  ),
   {
     key: "packages/api/src/plugin/plugin-context.ts#PluginContext.model('Page')",
     kind: 'access-path',
@@ -792,7 +818,7 @@ export const PAGE_WRITE_SITES: readonly PageWriteSite[] = [
 // Commands
 // ---------------------------------------------------------------------------------------------
 
-export type PageContentCommandId = 'push-revision' | 'update-page' | 'maintenance-rewrite';
+export type PageContentCommandId = 'push-revision' | 'update-page' | 'maintenance-rewrite' | 'import-revision-append';
 
 /**
  * The exact `$set` keys each content command may write: `always` on every write, `timestamped`
@@ -809,6 +835,8 @@ export const PAGE_CONTENT_COMMAND_PROFILES = {
     always: ['revision', 'currentRevision', 'contentType', 'yjsState', 'yjsCheckpointAt', 'collabLifecycleVersion'],
     timestamped: [],
   },
+  // An imported version keeps its own author and date, so they are always written.
+  'import-revision-append': { always: ['revision', 'contentType', 'lastUpdateUser', 'updatedAt'], timestamped: [] },
 } as const satisfies Record<PageContentCommandId, { readonly always: readonly string[]; readonly timestamped: readonly string[] }>;
 
 /**
@@ -1002,6 +1030,27 @@ export const PAGE_WRITE_COMMANDS: readonly PageWriteCommand[] = [
     effects: ['page-update-event', 'sequence-allocation'],
     shape:
       'arm off / redirect stub: insert with redirectTo and the marker-null seed; page-marker-producers: internal-path insert under the creation marker, then the creation-publication $set (PAGE_CREATION_PUBLICATION_PROFILE)',
+  },
+  {
+    id: 'import-page-create',
+    sites: ['packages/api/src/models/page.ts#prepareImportedPageCreation:create', 'service/page-access/hierarchy-creation.ts#publishHierarchyCreation'],
+    staticName: null,
+    ownerLeaf: IMPORT_PUBLICATION,
+    landed: true,
+    liveness: 'live',
+    effects: ['sequence-allocation'],
+    shape:
+      'internal-path insert under the creation marker, then the creation-publication $set (PAGE_CREATION_PUBLICATION_PROFILE); the publication takes no content sequence, which the import numbers itself',
+  },
+  {
+    id: 'import-revision-append',
+    sites: ['repository/mongoose/import-ordered-history-repository.ts#moveImportedRevisionPointer'],
+    staticName: null,
+    ownerLeaf: IMPORT_HISTORY,
+    landed: true,
+    liveness: 'live',
+    effects: ['sequence-allocation'],
+    shape: '$set { revision, contentType, lastUpdateUser, updatedAt } from the planned version; the number is allocated afterwards',
   },
   {
     id: 'create-draft',

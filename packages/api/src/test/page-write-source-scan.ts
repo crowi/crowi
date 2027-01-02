@@ -1054,6 +1054,7 @@ const ARRAY_ITERATION_METHODS = new Set(['forEach', 'map', 'flatMap', 'filter', 
 const PAGE_READ_HELPERS = new Set([
   'packages/api/src/service/page-authorization-evaluator.ts#loadRawPageVersionEvidence',
   'packages/api/src/util/ts-rest-helpers.ts#loadGrantedPage',
+  'packages/api/src/util/ts-rest-helpers.ts#loadReadablePageRow',
   'packages/api/src/util/rebuild-rendered-ast.ts#collectPrefilteredTargets',
 ]);
 

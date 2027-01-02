@@ -34,6 +34,7 @@ import { USER_UNIQUE_COLLATION, type UserDocument, type UserModel } from 'src/mo
 import type { UserIdentityModel } from 'src/models/user-identity';
 import { systemPageCreation } from 'src/service/page-authorization-write';
 import { isDuplicateKeyError, mapDuplicateKeyError } from 'src/util/map-duplicate-key-error';
+import { isReservedAccountEmail } from 'src/util/reserved-account-email';
 
 /**
  * Where a user's home Page stands after one attempt (S-1 / S-2). `done` only for a real, live, seeded Page at the
@@ -221,11 +222,18 @@ export function createAuthRegistrationTerminal(crowi: Crowi): FederatedProfileTe
       // email rather than a possibly-changed IdP claim; every other path
       // uses the profile's own verified email).
       const issueGrant = async (email: string): Promise<FederatedProfileTerminalResult> => {
+        // Before any grant, whether it starts afresh or revives an earlier row.
+        if (isReservedAccountEmail(email)) return { kind: 'redirect_error', code: 'email_not_allowed' };
         const token = await PendingAuthRegistration.issueRegistrationGrant({
           provider,
           providerUserId: profile.providerUserId,
           providerLabel,
-          profile: { email, name: profile.name, imageUrl: profile.imageUrl },
+          profile: {
+            email,
+            name: profile.name,
+            imageUrl: profile.imageUrl,
+            ...(profile.externalRoles ? { externalRoles: [...profile.externalRoles] } : {}),
+          },
           handoffJkt,
         });
         return { kind: 'registration', token };
@@ -372,6 +380,8 @@ export type ProvisionPendingRegistrationOutcome =
       handoffJkt: string;
       /** RFC-0014 phase 3 (AC-7) — the identity this registration just created, pinned into the handoff so an unlink before redemption revokes the pending code. */
       identity: { provider: string; providerUserId: string };
+      /** The journal row's id and the external role report its last callback stored, for the caller to sync from. */
+      registration: { id: string; externalRoles?: readonly string[] };
     }
   | { kind: 'approval_required' };
 
@@ -465,6 +475,8 @@ async function provisionClaimedRow(
 
   const parsedUsername = UsernameSchema.safeParse(username);
   if (!parsedUsername.success) return { kind: 'invalid_username' };
+  // Before a user id is reserved, also for a grant issued earlier.
+  if (isReservedAccountEmail(row.profile.email)) return { kind: 'conflict', field: 'email' };
 
   let userId = row.userId;
   if (!userId) {
@@ -703,7 +715,14 @@ async function provisionClaimedRow(
   // AC-4/AC-8: never mint tokens here — the caller (`federated-registration.ts`)
   // issues a Phase 1 sender-constrained handoff code instead, redeemed via
   // the existing `POST /auth/handoff` (see that handler's comment for why).
-  return { kind: 'active', user: reloaded, handoffJkt: row.handoffJkt, identity: { provider: row.provider, providerUserId: row.providerUserId } };
+  const { externalRoles } = row.profile;
+  return {
+    kind: 'active',
+    user: reloaded,
+    handoffJkt: row.handoffJkt,
+    identity: { provider: row.provider, providerUserId: row.providerUserId },
+    registration: { id: row._id.toHexString(), ...(externalRoles ? { externalRoles: [...externalRoles] } : {}) },
+  };
 }
 
 /** "24h from now" — the expiry every terminal state (ACTIVE / APPROVAL_PENDING / CANCELLED) is set to. Exported so `hono/handlers/federated-registration.ts`'s own CANCELLED write computes the same value rather than re-deriving it from `TERMINAL_TTL_MS`. */
@@ -718,6 +737,7 @@ async function createUserForRegistration(
   username: string,
   lang: 'en' | 'ja',
 ): Promise<{ kind: 'ok' } | { kind: 'conflict'; field: 'username' | 'email' }> {
+  if (isReservedAccountEmail(row.profile.email)) return { kind: 'conflict', field: 'email' };
   const existingById = await User.findById(userId);
   if (existingById) {
     // Already created by a prior (crashed or concurrent) attempt against

@@ -62,9 +62,9 @@ export interface InstallPageWriteBoundaryOptions {
  *
  * A like, an unlike, a watch change and a recorded view write the Like, Watcher, Seen and Activity collections, never the
  * Page collection, so they have no entry in the sanctioned commands. What they need of the Page model is on this list:
- * the by-id authorized read (`findPageByIdAndGrantedUser` and its `locatePageForRead` / `authorizeLocatedPageRead` /
- * `completeLocatedPageRead` steps), the primary existence count (all a recorded view needs besides the read), and
- * `populatePageData`.
+ * the by-id authorized reads (`authorizePageReadById`, and `findPageByIdAndGrantedUser` and its `locatePageForRead` /
+ * `authorizeLocatedPageRead` / `completeLocatedPageRead` steps), the primary existence count (all a recorded view needs
+ * besides the read), and `populatePageData`.
  *
  * A comment post or delete needs only the read `findById` (the status and path it compares), the by-id authorized read
  * `findPageByIdAndGrantedUser`, and the sanctioned `updateCommentCount` command derived from the write ledger that every
@@ -115,6 +115,7 @@ export const PAGE_MODEL_READ_STATICS: ReadonlySet<string> = new Set([
   'completeLocatedPageRead',
   'locateListPortalForRead',
   'findPageByIdAndGrantedUser',
+  'authorizePageReadById',
   'findPageByIdForReentry',
   'findPage',
   'findPageByPath',

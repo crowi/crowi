@@ -15,7 +15,7 @@ import {
 } from 'src/models/page-access-canonical';
 import { countGrantsForHead, readCurrentPolicyGrants, readSnapshotGrants, SnapshotIntegrityError, upsertSnapshotGrants } from 'src/models/page-access-grant';
 import { type PolicyScopeInput, type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
-import { claimSnapshotManifest, completeSnapshotManifest } from 'src/models/page-access-snapshot-manifest';
+import { claimSnapshotManifest, completeSnapshotManifest, type SnapshotManifestConflictReason } from 'src/models/page-access-snapshot-manifest';
 import { compareLevel, isPagePermissionLevel, type PagePermissionLevel } from 'src/models/page-permission-level';
 import { readActiveRoles, readAllActiveRoles, readEveryoneRole } from 'src/models/role';
 import { findActiveUserIdsPrimary } from 'src/models/user';
@@ -95,7 +95,7 @@ export type SystemSnapshotScope = { kind: 'root' } | { kind: 'page'; anchorPageI
 export type CreateSnapshotResult =
   | { kind: 'complete'; ref: CompletePolicySnapshotRef }
   | { kind: 'destructive-confirmation-required'; digest: CanonicalBindingDigest; reason: PageDestructiveReason }
-  | { kind: 'conflict'; reason: 'different-owner' | 'different-digest' | 'not-writing' | 'null-owner-no-resume' };
+  | { kind: 'conflict'; reason: SnapshotManifestConflictReason };
 
 /** A binding as a caller supplies it, before any of it has been checked. */
 export interface UnvalidatedBinding {
@@ -414,6 +414,8 @@ export interface CreateSnapshotInput {
   bindings: ValidatedPageAccessBindings;
   scope: SnapshotScope;
   confirmation: SnapshotConfirmation;
+  /** The physical `_id` of the snapshot manifest; the server assigns one when absent. */
+  manifestId?: Types.ObjectId;
   /** Publish as a "follows the default" snapshot: `bindings` must be the owner's `manage` alone. */
   followsDefault?: boolean;
 }
@@ -529,6 +531,7 @@ export async function createSnapshot(crowi: Crowi, input: CreateSnapshotInput): 
     digest: canonical.digest,
     principalKeys: canonical.principalKeys,
     bindingCount: canonical.sorted.length,
+    manifestId: input.manifestId,
   });
   if (claimed.kind === 'conflict') return { kind: 'conflict', reason: claimed.reason };
 
