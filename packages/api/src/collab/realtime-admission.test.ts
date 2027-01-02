@@ -1,8 +1,8 @@
-import net from 'node:net';
 import { Types } from 'mongoose';
 import { collectionOf, makeUser, newId } from 'src/test/authorization-fixtures';
 import { openClient, type RealtimeHarness, spawnRealtimeHarness, type TestClient, until } from 'src/test/realtime-harness-client';
 import { REDIS_SMOKE_URLS, redisSmokeReachable, withRedisClient } from 'src/test/redis-smoke';
+import { startRedisRelay } from 'src/test/redis-tcp-relay';
 import { crowi } from 'src/test/setup';
 import * as Y from 'yjs';
 
@@ -39,52 +39,6 @@ const syncFrame = (documentName: string, syncType: 0 | 1 | 2, payload: Uint8Arra
   const name = new TextEncoder().encode(documentName);
   const MESSAGE_TYPE_SYNC = 0;
   return new Uint8Array([...varUint(name.length), ...name, MESSAGE_TYPE_SYNC, syncType, ...varUint(payload.length), ...payload]);
-};
-
-/** A TCP relay in front of the test Redis, so a test can take Redis away from one engine and give it back. */
-const startRedisRelay = async (target: string) => {
-  const { hostname, port } = new URL(target);
-  const sockets = new Set<net.Socket>();
-  let down = false;
-  let refused = 0;
-  const server = net.createServer((inbound) => {
-    inbound.on('error', () => undefined);
-    if (down) {
-      refused += 1;
-      inbound.destroy();
-      return;
-    }
-    const outbound = net.connect(Number(port), hostname);
-    outbound.on('error', () => undefined);
-    for (const socket of [inbound, outbound]) {
-      sockets.add(socket);
-      socket.on('close', () => {
-        sockets.delete(socket);
-        inbound.destroy();
-        outbound.destroy();
-      });
-    }
-    inbound.pipe(outbound).pipe(inbound);
-  });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const drop = () => {
-    for (const socket of sockets) socket.destroy();
-  };
-  return {
-    url: `redis://127.0.0.1:${(server.address() as net.AddressInfo).port}`,
-    refused: () => refused,
-    cut() {
-      down = true;
-      drop();
-    },
-    restore() {
-      down = false;
-    },
-    async close() {
-      drop();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    },
-  };
 };
 
 describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)', () => {

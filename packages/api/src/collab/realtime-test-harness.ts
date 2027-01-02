@@ -34,6 +34,7 @@ import { WebSocketServer, type WebSocket as WsWebSocket } from 'ws';
 import { createCollabAuthorizationAdapter } from './authorization';
 import { buildCollabRedisExtension } from './extension-redis';
 import { createCollabPersistenceAdapter } from './persistence';
+import { createFuzzSupport } from './realtime-fuzz-test-support';
 
 interface FaultPoint {
   fail: number;
@@ -146,7 +147,8 @@ async function main(): Promise<void> {
     },
   };
   const realPersistence = createCollabPersistenceAdapter(crowi);
-  const persistence: CollabPersistencePort = wrapPort('persistence', realPersistence);
+  const fuzz = createFuzzSupport(crowi);
+  const persistence: CollabPersistencePort = fuzz.observe(wrapPort('persistence', realPersistence));
 
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const collab = require('@crowi/collab') as typeof import('@crowi/collab');
@@ -339,6 +341,7 @@ async function main(): Promise<void> {
       await engine.shutdown();
       return null;
     },
+    ...fuzz.ops(engine, instances, (document) => docEpochs.documentEpoch(document), realPersistence),
   };
 
   const rl = readline.createInterface({ input: process.stdin });
@@ -373,6 +376,7 @@ async function main(): Promise<void> {
       hocuspocus.closeConnections();
       hocuspocus.flushPendingStores();
       await new Promise((resolve) => setTimeout(resolve, 100));
+      for (const ws of wss.clients) ws.terminate();
       await engine.shutdown();
       await hocuspocus.hooks('onDestroy', { instance: hocuspocus });
     } catch {

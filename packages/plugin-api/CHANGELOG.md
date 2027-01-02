@@ -30,6 +30,12 @@ No changes in this release.
 
 - 669321c: Attachments are re-fetched far more cheaply. Images and files now carry an ETag and are revalidated against the current page permission on every request, so a browser that already has the file gets a body-less 304, and PDFs, video, audio and resumed downloads can fetch just the bytes they need with Range requests. MP4, WebM, MP3 and WAV attachments play (and seek) in the attachment detail view, with the original download always available. Local and AWS S3 storage support this; GCS and external storage plugins keep delivering the whole file. External storage plugins can opt in through the new optional `StorageDriver.openRead`. Reverse proxies must not compress raw attachment responses (the Caddy and nginx examples are updated).
 
+## 2.0.15
+
+### Patch Changes
+
+- f293180: Fixed pages staying hidden after an upgrade when Elasticsearch or OpenSearch briefly refused to update the index mapping. The server now tries again by itself, sends the mapping once instead of once per page, and logs the kind of failure.
+
 ## 2.0.14
 
 No changes in this release.
