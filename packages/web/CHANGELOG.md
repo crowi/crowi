@@ -1,5 +1,22 @@
 # @crowi/web
 
+## 2.1.0-rc.7
+
+### Minor Changes
+
+- 0c45018: Attached MP3 and WAV audio and MP4 and WebM video can now be played inside a page body, written as `@[audio](url)` or `@[video](url)`. Adding such a file from the editor, or through the MCP signed-URL upload, writes that notation. The editor's attach button no longer refuses files over 5 MB; it now follows the server's upload limit, as drag-and-drop and paste already did.
+
+### Patch Changes
+
+- 960648e: URLs in a comment are now links. A page of the same wiki opens in the same tab, and any other address opens in a new one, as in a page body.
+- 079e5f8: Losing access to a page while editing it no longer hides what you typed: the dialog now offers the unsaved text to copy or download, also when access was lost while you were offline. The dialog and the read-only banner say what happened in plain words instead of an internal reason code.
+- 079e5f8: Notifications on the edit screen appear above the bottom bar, so they no longer cover the Save and settings buttons.
+- 91a147b: Fixed: on a phone, the title and notice above an HTML artifact embedded in a page were squeezed into a narrow column beside the buttons. The buttons now go below them.
+- 75ded56: Includes everything released in 2.0.15. Editing together on deployments with several servers is more reliable: a page's old text no longer mixes into a new one, unsaved edits survive when one server goes down, and a save goes through after someone on another server has saved. The editor opens with the page's text while Redis is unreachable. Attaching a WAV file from Firefox or Safari, or a zip file from Windows, is no longer refused, Mermaid diagrams keep their styles, and pages no longer stay hidden after an upgrade when the search server briefly refused the index mapping.
+- 2b8e3a2: The page history lists the newest 10 entries first, so the diff stays in view on pages that are updated often. "Load more history" shows the rest.
+- Updated dependencies [0c45018]
+  - @crowi/api-contract@2.1.0-rc.7
+
 ## 2.1.0-rc.6
 
 ### Patch Changes

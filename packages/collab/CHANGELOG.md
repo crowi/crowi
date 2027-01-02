@@ -1,5 +1,13 @@
 # @crowi/collab
 
+## 0.2.0-rc.3
+
+### Patch Changes
+
+- 75ded56: Includes everything released in 2.0.15. Editing together on deployments with several servers is more reliable: a page's old text no longer mixes into a new one, unsaved edits survive when one server goes down, and a save goes through after someone on another server has saved. The editor opens with the page's text while Redis is unreachable. Attaching a WAV file from Firefox or Safari, or a zip file from Windows, is no longer refused, Mermaid diagrams keep their styles, and pages no longer stay hidden after an upgrade when the search server briefly refused the index mapping.
+- Updated dependencies [0c45018]
+  - @crowi/api-contract@2.1.0-rc.7
+
 ## 0.2.0-rc.2
 
 ### Patch Changes

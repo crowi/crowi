@@ -1,5 +1,12 @@
 # @crowi/plugin-search-opensearch
 
+## 0.1.2-rc.0
+
+### Patch Changes
+
+- Carry the changes released in 0.1.1-rc.0 over 0.1.1.
+- @crowi/plugin-api@2.1.0-rc.7
+
 ## 0.1.1-rc.0
 
 ### Patch Changes

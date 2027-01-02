@@ -1,5 +1,21 @@
 # @crowi/api
 
+## 2.1.0-rc.7
+
+### Minor Changes
+
+- 0c45018: Attached MP3 and WAV audio and MP4 and WebM video can now be played inside a page body, written as `@[audio](url)` or `@[video](url)`. Adding such a file from the editor, or through the MCP signed-URL upload, writes that notation. The editor's attach button no longer refuses files over 5 MB; it now follows the server's upload limit, as drag-and-drop and paste already did.
+
+### Patch Changes
+
+- 75ded56: Includes everything released in 2.0.15. Editing together on deployments with several servers is more reliable: a page's old text no longer mixes into a new one, unsaved edits survive when one server goes down, and a save goes through after someone on another server has saved. The editor opens with the page's text while Redis is unreachable. Attaching a WAV file from Firefox or Safari, or a zip file from Windows, is no longer refused, Mermaid diagrams keep their styles, and pages no longer stay hidden after an upgrade when the search server briefly refused the index mapping.
+- 87370d7: An update from the API, the CLI or an AI tool that is refused because someone else saved first no longer leaves its text stored as a revision, which a page history repair could later list as if it had been saved.
+- Updated dependencies [0c45018]
+- Updated dependencies [75ded56]
+  - @crowi/api-contract@2.1.0-rc.7
+  - @crowi/collab@0.2.0-rc.3
+  - @crowi/plugin-api@2.1.0-rc.7
+
 ## 2.1.0-rc.6
 
 ### Patch Changes
