@@ -37,6 +37,7 @@ import { defaultDraftBody, pageDisplayName, pagePathToHref } from '@/lib/page-pa
 import { SessionReauthProvider, useEditorRegistered } from '@/lib/session-reauth-context';
 import { useAppInfo, useLinkCardEnabled } from '@/lib/use-app-info';
 import { useAuth } from '@/lib/use-auth';
+import { useBottomBarHeight } from '@/lib/use-bottom-bar-height';
 import type { CollabStatus } from '@/lib/use-collab-document';
 import {
   captureRecoveryBeforeDispose,
@@ -80,6 +81,16 @@ const COLLAB_RECOVERY_TOAST_ID = 'collab-recovery';
 
 function isSameCopy(a: RecoveryCopyRef | null, b: RecoveryCopyRef): boolean {
   return a !== null && a.text === b.text && a.savedAt === b.savedAt;
+}
+
+/** How this user lost the editor while it was open. `readonly`: a reconnect was only given reading, for a reason the server does not say. */
+type EditingLost = 'revoked' | 'unavailable' | 'readonly';
+
+function readonlyBannerText(session: Pick<CollabSession, 'stopped' | 'status'>, editingLost: EditingLost | null): string {
+  if (editingLost === 'revoked') return m['edit.readonly_banner_revoked']();
+  if (session.stopped) return m['edit.readonly_banner_stopped']();
+  if (session.status === 'auth-failed') return m['edit.readonly_banner_offline']();
+  return m['edit.readonly_banner']();
 }
 
 type EditMode = { kind: 'update'; pageId: string } | { kind: 'create'; path: string } | { kind: 'invalid' };
@@ -361,14 +372,19 @@ function EditorShell({
   const embeddedArtifactPage = pageId ? { pageId, pagePath } : undefined;
   // A body-save problem wins over a visibility problem; the grant error is shown only while the body has nothing to say.
   const shownFeedback: Feedback | null = feedback ?? (grantControl?.error != null ? { kind: 'error', message: grantControl.error } : null);
+  // The live document saw no typing itself, but a reconnect brought this user's unsaved text back into it.
+  const holdsReturnedEditsRef = useRef(false);
   const captureRef = useRef<(pageId: string, text: string) => { kept: boolean }>(captureRecoveryBeforeDispose);
   // Every exchange of a document this user typed into (with unsaved edits) keeps its full text, whatever the provider
   // says about acknowledgements. A copy that turns out to equal the text the next session syncs to is dropped then
   // (`settleAgainstSynced`), so an ordinary reconnect takes no slot. When both slots are taken the capture is refused,
   // the document stays alive (`holdExchange`), and it is offered again once a slot frees.
   const onBeforeDispose = useCallback((disposedPageId: string, text: string, _reason: string, info: { locallyEdited: boolean }) => {
-    if (!realtimeDirtyRef.current || !info.locallyEdited) return;
-    return captureRef.current(disposedPageId, text).kept;
+    if (!realtimeDirtyRef.current || !(info.locallyEdited || holdsReturnedEditsRef.current)) return;
+    const { kept } = captureRef.current(disposedPageId, text);
+    // The next document starts empty: nothing of it may be captured before it syncs.
+    if (kept) holdsReturnedEditsRef.current = false;
+    return kept;
   }, []);
   // Unsaved-changes tracking (realtime-save flavour). Declared here so
   // the session, the recovery buffer and the save handlers below can read/reset it; the
@@ -410,6 +426,7 @@ function EditorShell({
   // editors) because the dialog needs the same lifetime as the
   // session — the moment the user reloads, both vanish together.
   const [forceReload, setForceReload] = useState<{ open: boolean; reason?: string }>({ open: false });
+  const [editingLost, setEditingLost] = useState<EditingLost | null>(null);
 
   const [unsavedDialogOpen, setUnsavedDialogOpen] = useState(false);
 
@@ -479,10 +496,12 @@ function EditorShell({
   // kept text, instead of letting the editor look as if it were still saving.
   const sessionStopped = session.stopped;
   useEffect(() => {
-    if (sessionStopped !== 'epoch-changed' && sessionStopped !== 'revoked') return;
+    // A force-reload message opens the dialog itself, with the reason it carries.
+    if (sessionStopped === null || sessionStopped === 'force-reload') return;
     // The stop is an external event (the server closed the socket); opening the dialog is its UI.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setForceReload({ open: true, reason: sessionStopped });
+    if (sessionStopped !== 'epoch-changed') setEditingLost(sessionStopped);
   }, [sessionStopped]);
 
   // Shared realtime-save handler. On success: clear dirty, toast, navigate.
@@ -636,6 +655,14 @@ function EditorShell({
     if (!realtimePageId) return;
     const prev = prevStatusRef.current;
     const next = session.status;
+    if (sessionStopped) {
+      // The connection was closed for good: "changes will sync when reconnected" would be untrue, and the dialog says
+      // what happened.
+      prevStatusRef.current = next;
+      toastStateRef.current = { interrupted: false };
+      toast.dismiss(COLLAB_STATUS_TOAST_ID);
+      return;
+    }
     if (next === prev) return;
     prevStatusRef.current = next;
     const { state, toast: action } = reduceCollabStatusToast(toastStateRef.current, prev, next);
@@ -661,7 +688,7 @@ function EditorShell({
       case 'none':
         break;
     }
-  }, [realtimePageId, session.status, snapshotIfDirty]);
+  }, [realtimePageId, session.status, sessionStopped, snapshotIfDirty]);
 
   // D2 — terminal escalation. When the bounded auth-failed recovery budget
   // is spent (`authRecoveryExhausted`), the wsToken keeps getting rejected
@@ -734,14 +761,29 @@ function EditorShell({
   }, [realtimePageId]);
   // Once per document, at its first sync: kept copies equal to what it synced to are dropped (nothing to recover).
   const settledYTextRef = useRef<Y.Text | null>(null);
+  const hasBeenEditableRef = useRef(false);
+  const hasPendingCopy = recovery.pending !== null;
   useEffect(() => {
     if (!useRealtimeSave || !session.synced || !session.yText) return;
+    if (!session.readonly) hasBeenEditableRef.current = true;
+    else if (hasBeenEditableRef.current) {
+      // The server holding the same text does not help someone who can no longer save it: the copy stays, and is
+      // offered for copy or download, because restoring into a readonly session would go nowhere.
+      if (!hasPendingCopy) return;
+      // The readonly reconnect is an external event; opening the dialog is its UI.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setEditingLost((current) => current ?? 'readonly');
+      setForceReload((current) => (current.open ? current : { open: true, reason: 'readonly' }));
+      return;
+    }
     if (settledYTextRef.current === session.yText) return;
     settledYTextRef.current = session.yText;
-    recovery.settleAgainstSynced(session.yText.toString());
-  }, [useRealtimeSave, session.synced, session.yText, recovery]);
+    const syncedText = session.yText.toString();
+    holdsReturnedEditsRef.current = realtimeDirtyRef.current && recovery.pendingCopies.some((copy) => copy.text === syncedText);
+    recovery.settleAgainstSynced(syncedText);
+  }, [useRealtimeSave, session.synced, session.yText, session.readonly, hasPendingCopy, recovery]);
   useEffect(() => {
-    if (!useRealtimeSave) return;
+    if (!useRealtimeSave || editingLost) return;
     const snapshot = recovery.recoverable;
     if (!snapshot || isSameCopy(recoveryPromptedRef.current, snapshot)) return;
     const pendingCopy = snapshot.retention === 'until-resolved';
@@ -828,7 +870,7 @@ function EditorShell({
         onClick: () => (snapshot.retention === 'until-resolved' ? recovery.resolve(snapshot) : recovery.dismiss(snapshot)),
       },
     });
-  }, [useRealtimeSave, session.synced, session.yText, recovery, recoveryPromptRound]);
+  }, [useRealtimeSave, editingLost, session.synced, session.yText, recovery, recoveryPromptRound]);
 
   // Two editor refs because wide (md+ grid) and narrow (Tabs) each mount
   // their own `MarkdownEditor` — both panels live in the DOM at all
@@ -852,6 +894,8 @@ function EditorShell({
   // snapshot returns the narrow default) and avoids the "setState in
   // effect" cascading-render lint warning.
   const isWide = useWideViewport();
+  const bottomBarRef = useRef<HTMLDivElement>(null);
+  useBottomBarHeight(bottomBarRef);
 
   // editor→preview survives the collab editor's view recreation because
   // `useScrollSync` listens on `document` (capture phase) and matches the
@@ -1035,45 +1079,49 @@ function EditorShell({
         </Tabs>
       </main>
 
-      {readonly && (
-        <div className="bg-amber-50 dark:bg-amber-950/40 border-t border-amber-200 dark:border-amber-900 px-4 py-2 text-sm text-amber-900 dark:text-amber-200 md:px-6">
-          {m['edit.readonly_banner']()}
-        </div>
-      )}
+      <div ref={bottomBarRef} className="shrink-0">
+        {readonly && (
+          <div className="bg-amber-50 dark:bg-amber-950/40 border-t border-amber-200 dark:border-amber-900 px-4 py-2 text-sm text-amber-900 dark:text-amber-200 md:px-6">
+            {readonlyBannerText(session, editingLost)}
+          </div>
+        )}
 
-      <footer className="bg-background z-10 flex shrink-0 items-center justify-between gap-2 border-t px-4 py-3 md:px-6">
-        <div className="flex items-center gap-3">
-          <AttachmentInsertButton pageId={pageId} onInsert={insertAtCursor} onError={onAttachError} />
-          {/* Phase 8 — subtle same-paragraph indicator next to the
+        <footer className="bg-background z-10 flex shrink-0 items-center justify-between gap-2 border-t px-4 py-3 md:px-6">
+          <div className="flex items-center gap-3">
+            <AttachmentInsertButton pageId={pageId} onInsert={insertAtCursor} onError={onAttachError} />
+            {/* Phase 8 — subtle same-paragraph indicator next to the
               attach button so it shares the footer's secondary-action
               column. Renders null when no peer overlap, so the layout
               collapses cleanly in the common case. */}
-          {realtimePageId && <CollabSameBlockWarning awareness={session.awareness} yText={session.yText} localClientId={session.awareness?.clientID ?? null} />}
-        </div>
-        <div className="flex items-center gap-2">
-          {/* Page settings drawer (visibility + future per-page settings),
+            {realtimePageId && (
+              <CollabSameBlockWarning awareness={session.awareness} yText={session.yText} localClientId={session.awareness?.clientID ?? null} />
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            {/* Page settings drawer (visibility + future per-page settings),
               sits immediately left of Save. */}
-          <EditorSettingsDrawer pageId={pageId} pagePath={pagePath} grantControl={grantControl} />
-          {useRealtimeSave ? (
-            <Button
-              variant="default"
-              onClick={() => runRealtimeSave(false)}
-              // §2 — also gate on `synced`: a connected-but-not-yet-synced
-              // session must not save (the doc may be empty / stale).
-              disabled={collabSave.isSaving || readonly || session.status !== 'connected' || !session.synced}
-              type="button"
-            >
-              {collabSave.isSaving ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Save className="mr-1 h-4 w-4" />}
-              {m['edit.save']()}
-            </Button>
-          ) : (
-            <Button variant="default" onClick={onSave} disabled={isSaving || readonly} type="button">
-              {isSaving ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Save className="mr-1 h-4 w-4" />}
-              {m['edit.save']()}
-            </Button>
-          )}
-        </div>
-      </footer>
+            <EditorSettingsDrawer pageId={pageId} pagePath={pagePath} grantControl={grantControl} />
+            {useRealtimeSave ? (
+              <Button
+                variant="default"
+                onClick={() => runRealtimeSave(false)}
+                // §2 — also gate on `synced`: a connected-but-not-yet-synced
+                // session must not save (the doc may be empty / stale).
+                disabled={collabSave.isSaving || readonly || session.status !== 'connected' || !session.synced}
+                type="button"
+              >
+                {collabSave.isSaving ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Save className="mr-1 h-4 w-4" />}
+                {m['edit.save']()}
+              </Button>
+            ) : (
+              <Button variant="default" onClick={onSave} disabled={isSaving || readonly} type="button">
+                {isSaving ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Save className="mr-1 h-4 w-4" />}
+                {m['edit.save']()}
+              </Button>
+            )}
+          </div>
+        </footer>
+      </div>
 
       <UnsavedChangesDialog
         open={unsavedDialogOpen}

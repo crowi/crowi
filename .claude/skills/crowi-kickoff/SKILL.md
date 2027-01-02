@@ -123,7 +123,7 @@ LINE=$(bash .claude/scripts/release-line.sh spec ".feature-state/specs/<id>.md")
 ```
 
 - 値は `release-line.sh lines` が出すもののどれか。それ以外 (typo など) は helper が exit 2 で拒むので、そのまま中止して報告する。
-- 2.0 が凍結されている間、新しい feature の spec は `release_line: dev-2.1` を持つ前提。**`release_line` の無い feature の spec (`id` が `feature-` で始まり、fix・UI の改善・セキュリティの修正ではないもの) は、main で切ってよいかをユーザーに確かめてから main で kickoff する。** fix・UI の改善・セキュリティの修正は main に行くので、確かめずに main で進める。
+- 2.0 が凍結されている間、新しい feature の spec は `release_line: dev-2.1` を持つ前提。**`release_line` の無い feature の spec (`id` が `feature-` で始まり、fix・セキュリティの修正・既存の画面の小さな改善ではないもの) は、main で切ってよいかをユーザーに確かめてから main で kickoff する。** fix・セキュリティの修正は main に行くので、確かめずに main で進める。既存の画面の小さな改善など、fix でない改善は main で切らない。次の minor のライン (いまは dev-2.1) に入れるので、`release_line` が無ければ planner に書いてもらってから kickoff する。
 - 直列チェーンでは spec ごとにラインを決める。ラインの異なる spec が混ざっていても、各 spec はそれぞれのラインで kickoff される。
 - 以下の手順で「`<line>`」と書いたところは、この `LINE` の値を指す。
 

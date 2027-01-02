@@ -2,6 +2,7 @@
 
 import { useTheme } from 'next-themes';
 import { Toaster as SonnerToaster, type ToasterProps } from 'sonner';
+import { aboveBottomBar } from '@/lib/use-bottom-bar-height';
 
 /**
  * Thin shadcn-style wrapper around `sonner`'s `<Toaster />`. Used by
@@ -9,7 +10,8 @@ import { Toaster as SonnerToaster, type ToasterProps } from 'sonner';
  * notifications (offline / reconnected / auth-failed).
  *
  * Position + theme defaults match Crowi's UI conventions:
- *   - bottom-right: out of the way of header/sidebar interactions
+ *   - bottom-right: out of the way of header/sidebar interactions, and
+ *     above the bottom bar of a screen that has one (the editor)
  *   - rich colours: distinguishes error / success at a glance
  *   - close button: lets users dismiss the persistent "offline" toast
  *     once they've seen it
@@ -23,5 +25,15 @@ import { Toaster as SonnerToaster, type ToasterProps } from 'sonner';
  */
 export function Toaster(props: ToasterProps) {
   const { theme } = useTheme();
-  return <SonnerToaster theme={theme as ToasterProps['theme']} position="bottom-right" richColors closeButton {...props} />;
+  return (
+    <SonnerToaster
+      theme={theme as ToasterProps['theme']}
+      position="bottom-right"
+      offset={{ bottom: aboveBottomBar('24px') }}
+      mobileOffset={{ bottom: aboveBottomBar('16px') }}
+      richColors
+      closeButton
+      {...props}
+    />
+  );
 }
