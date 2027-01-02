@@ -16,6 +16,9 @@ export interface UseYjsTokenOptions {
   getConnectionStatus?: () => CollabStatus;
 }
 
+/** The server has no such page for this user: it was deleted, or they may no longer view it. */
+export class PageUnavailableError extends Error {}
+
 /**
  * Fetch the short-lived wsToken JWT that the Hocuspocus client presents
  * on connect.
@@ -91,7 +94,7 @@ export function useYjsToken(pageId: string | null | undefined, options?: UseYjsT
           body && typeof body === 'object' && 'error' in body && body.error && typeof body.error === 'object' && 'message' in body.error
             ? String(body.error.message)
             : 'Failed to issue wsToken';
-        throw new Error(message);
+        throw response.status === 404 ? new PageUnavailableError(message) : new Error(message);
       }
       return response.json();
     },
@@ -109,6 +112,6 @@ export function useYjsToken(pageId: string | null | undefined, options?: UseYjsT
     // staleness-driven background refetch to rebuild the provider). Recovery
     // refetches go through explicit `invalidateQueries` / `refetch`.
     staleTime: Infinity,
-    retry: 3,
+    retry: (failureCount, error) => !(error instanceof PageUnavailableError) && failureCount < 3,
   });
 }

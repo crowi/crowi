@@ -238,6 +238,28 @@ describe('useCollabDocument', () => {
       expect(onBeforeDispose).toHaveBeenCalledWith('page-1', 'typed just before the close', reason, { locallyEdited: true });
     });
 
+    it('a refused reconnect to a page that is gone stops and captures; while still connected it does nothing', () => {
+      const onBeforeDispose = vi.fn();
+      const { result, rerender } = renderHook(
+        ({ pageUnavailable }) => useCollabDocument({ pageId: 'page-1', wsToken: 'jwt.old', onBeforeDispose, pageUnavailable }),
+        {
+          initialProps: { pageUnavailable: false },
+        },
+      );
+      act(() => {
+        providerInstances[0].config.onSynced?.({ state: true });
+        providerInstances[0].document.getText('content').insert(0, 'typed offline');
+      });
+      rerender({ pageUnavailable: true });
+      expect(result.current.stopped).toBeNull();
+      act(() => {
+        providerInstances[0].config.onAuthenticationFailed?.();
+      });
+      expect(result.current.stopped).toBe('unavailable');
+      expect(onBeforeDispose).toHaveBeenCalledTimes(1);
+      expect(onBeforeDispose).toHaveBeenCalledWith('page-1', 'typed offline', 'unavailable', { locallyEdited: true });
+    });
+
     it('a normal close neither stops nor captures', () => {
       const onBeforeDispose = vi.fn();
       const { result } = renderHook(() => useCollabDocument({ pageId: 'page-1', wsToken: 'jwt.old', onBeforeDispose }));

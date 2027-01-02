@@ -40,7 +40,7 @@ vi.mock('./token-refresh-notifier', () => ({
   notifyTokenRefreshed: () => undefined,
 }));
 
-import { useYjsToken } from './use-yjs-token';
+import { PageUnavailableError, useYjsToken } from './use-yjs-token';
 import { act } from '@testing-library/react';
 
 beforeEach(() => {
@@ -109,6 +109,16 @@ describe('useYjsToken', () => {
     // The hook lifts `error.message` from the response body; on a 500
     // with a `{ error: { message } }` envelope it uses that verbatim.
     expect((result.current.error as Error).message).toBe('upstream blew up');
+  });
+
+  it('a 404 is reported as a page that is gone, without retrying', async () => {
+    getYjsToken.mockResolvedValue(errorResponse(404, { error: { message: 'Page not found' } }));
+
+    const { result } = renderHook(() => useYjsToken('page-1'), { wrapper: makeWrapper() });
+
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(result.current.error).toBeInstanceOf(PageUnavailableError);
+    expect(getYjsToken).toHaveBeenCalledTimes(1);
   });
 
   it('H7: a silent access-token refresh does NOT refetch the wsToken while the cached one is still valid', async () => {

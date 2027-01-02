@@ -18,6 +18,9 @@ import { usePageHistory } from '@/lib/use-page-history';
 import { PageEventRow } from './page-event-row';
 import { RevisionDiff } from './revision-diff';
 
+// The diff sits below the list, so a long list would push it off the screen.
+const INITIAL_ENTRY_COUNT = 10;
+
 interface PageHistoryProps {
   pageId: string;
   pagePath: string;
@@ -56,10 +59,12 @@ export function PageHistory({ pageId, pagePath }: PageHistoryProps) {
   const [selectedTo, setSelectedTo] = useState<string | null>(null);
   const [selectionPageId, setSelectionPageId] = useState(pageId);
   const [defaultPairInitialized, setDefaultPairInitialized] = useState(false);
+  const [listExpanded, setListExpanded] = useState(false);
 
   if (selectionPageId !== pageId) {
     setSelectionPageId(pageId);
     setDefaultPairInitialized(false);
+    setListExpanded(false);
     setSelectedFrom(null);
     setSelectedTo(null);
   } else if (!defaultPairInitialized && contentRows.length >= 2) {
@@ -74,6 +79,13 @@ export function PageHistory({ pageId, pagePath }: PageHistoryProps) {
   const selectedToRow = selectedTo ? contentRows.find((row) => row.id === selectedTo) : null;
   const fromIndex = selectedFrom ? (contentIndexById.get(selectedFrom) ?? -1) : -1;
   const toIndex = selectedTo ? (contentIndexById.get(selectedTo) ?? -1) : -1;
+
+  const shownEntries = listExpanded ? entries : entries.slice(0, INITIAL_ENTRY_COUNT);
+  const hasUnlistedEntries = shownEntries.length < entries.length;
+  const showMore = () => {
+    setListExpanded(true);
+    if (!hasUnlistedEntries) fetchNextPage();
+  };
 
   return (
     <div className="space-y-6">
@@ -137,7 +149,7 @@ export function PageHistory({ pageId, pagePath }: PageHistoryProps) {
                 </tr>
               </thead>
               <tbody>
-                {entries.map((entry, entryIndex) => {
+                {shownEntries.map((entry, entryIndex) => {
                   const boundary = entryIndex === trackingBoundaryIndex && (
                     <tr className="border-t bg-muted/40">
                       <td colSpan={5} className="px-3 py-2 text-center text-xs font-medium text-muted-foreground">
@@ -233,9 +245,9 @@ export function PageHistory({ pageId, pagePath }: PageHistoryProps) {
             </table>
           </div>
 
-          {hasNextPage && (
+          {(hasUnlistedEntries || hasNextPage) && (
             <div className="flex items-center justify-end mt-3">
-              <Button variant="outline" onClick={() => fetchNextPage()} disabled={isFetchingNextPage} type="button" size="sm">
+              <Button variant="outline" onClick={showMore} disabled={isFetchingNextPage} type="button" size="sm">
                 {isFetchingNextPage ? m['page_history.loading_more']() : m['page_history.load_more']()}
               </Button>
             </div>

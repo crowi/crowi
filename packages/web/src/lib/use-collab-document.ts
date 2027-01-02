@@ -85,7 +85,7 @@ export interface CollabUserField {
  * to a new lifecycle epoch), `'revoked'` (close 4403 — read or edit was lost), `'force-reload'` (the server's
  * `crowi:force-reload` message). The session stays readonly until a fresh token rebuilds the provider.
  */
-export type CollabStopReason = 'epoch-changed' | 'revoked' | 'force-reload';
+export type CollabStopReason = 'epoch-changed' | 'revoked' | 'force-reload' | 'unavailable';
 
 export interface BeforeDocumentDisposeInfo {
   /** This document saw a local edit (typing, a restore). */
@@ -119,6 +119,11 @@ interface UseCollabDocumentOptions {
    * have nowhere to be kept. Once it answers `false` again, the waiting token is used.
    */
   holdExchange?: (pageId: string) => boolean;
+  /**
+   * The server answered that there is no such page for this user. Once the connection is refused as well, no new token
+   * will come to rebuild the session, so it is stopped as `'unavailable'`.
+   */
+  pageUnavailable?: boolean;
 }
 
 /**
@@ -223,7 +228,7 @@ interface UseCollabDocumentResult {
  *     hook out to multiple listeners (Save flow + force-reload dialog)
  */
 export function useCollabDocument(options: UseCollabDocumentOptions): UseCollabDocumentResult {
-  const { pageId, wsToken: issuedToken, initialReadonly = false, onBeforeDispose, holdExchange } = options;
+  const { pageId, wsToken: issuedToken, initialReadonly = false, onBeforeDispose, holdExchange, pageUnavailable = false } = options;
   const onBeforeDisposeRef = useRef(onBeforeDispose);
   useEffect(() => {
     onBeforeDisposeRef.current = onBeforeDispose;
@@ -302,6 +307,11 @@ export function useCollabDocument(options: UseCollabDocumentOptions): UseCollabD
     if (stopped && uncapturedText && !wantsHold) captureCurrentRef.current?.(stopped);
   }, [stopped, uncapturedText, wantsHold]);
 
+  const stopCurrentRef = useRef<((reason: CollabStopReason) => void) | null>(null);
+  useEffect(() => {
+    if (pageUnavailable && status === 'auth-failed') stopCurrentRef.current?.('unavailable');
+  }, [pageUnavailable, status]);
+
   useEffect(() => {
     if (!pageId || !wsToken) return;
 
@@ -349,6 +359,7 @@ export function useCollabDocument(options: UseCollabDocumentOptions): UseCollabD
       // Do not reconnect with the token the server just refused; the session rebuilds on a fresh one.
       provider?.disconnect();
     };
+    stopCurrentRef.current = stop;
 
     provider = new HocuspocusProvider({
       url,
@@ -465,6 +476,7 @@ export function useCollabDocument(options: UseCollabDocumentOptions): UseCollabD
       setAuthReadonly(false);
       setUnkeptEdits(false);
       if (captureCurrentRef.current === capture) captureCurrentRef.current = null;
+      if (stopCurrentRef.current === stop) stopCurrentRef.current = null;
     };
   }, [pageId, wsToken]);
 

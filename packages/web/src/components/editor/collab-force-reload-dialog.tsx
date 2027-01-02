@@ -16,10 +16,9 @@ import { useState } from 'react';
 interface CollabForceReloadDialogProps {
   open: boolean;
   /**
-   * Optional human-readable reason forwarded by the server in the
-   * `crowi:force-reload` stateless message. Typically `'admin-edit'`
-   * or `'yjs-state-corrupted'` — surfaced verbatim in the description
-   * since the server controls the wording.
+   * Why the session ended: the code of a `crowi:force-reload` message, a
+   * `CollabStopReason`, or `'readonly'`. It picks the wording and is never
+   * shown; an unknown code reads as "the page was changed".
    */
   reason?: string;
   /**
@@ -51,6 +50,17 @@ interface CollabForceReloadDialogProps {
   /** Override the download for tests. */
   onDownload?: (text: string) => void;
 }
+
+const CHANGED_MESSAGE = { title: m['collab.stopped_changed_title'], description: m['collab.stopped_changed_description'] };
+
+/** What to tell the user for each reason that says more than "the page was changed". The code itself is never shown. */
+const REASON_MESSAGES: ReadonlyMap<string, typeof CHANGED_MESSAGE> = new Map([
+  ['page-renamed', { title: m['collab.stopped_renamed_title'], description: m['collab.stopped_renamed_description'] }],
+  ['page-deleted', { title: m['collab.stopped_deleted_title'], description: m['collab.stopped_deleted_description'] }],
+  ['revoked', { title: m['collab.stopped_revoked_title'], description: m['collab.stopped_revoked_description'] }],
+  ['unavailable', { title: m['collab.stopped_unavailable_title'], description: m['collab.stopped_unavailable_description'] }],
+  ['readonly', { title: m['collab.stopped_readonly_title'], description: m['collab.stopped_readonly_description'] }],
+]);
 
 function downloadText(text: string): void {
   if (typeof window === 'undefined') return;
@@ -98,6 +108,7 @@ export function CollabForceReloadDialog({
   onResolveRecovery,
   onDownload,
 }: CollabForceReloadDialogProps) {
+  const message = REASON_MESSAGES.get(reason ?? '') ?? CHANGED_MESSAGE;
   const [handled, setHandled] = useState(false);
   const [copied, setCopied] = useState(false);
   const memoryOnly = recovery != null && recovery.persisted === false;
@@ -139,8 +150,8 @@ export function CollabForceReloadDialog({
     <AlertDialog open={open}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>{m['collab.force_reload_title']()}</AlertDialogTitle>
-          <AlertDialogDescription>{m['collab.force_reload_description']({ reason: reason ?? '' })}</AlertDialogDescription>
+          <AlertDialogTitle>{message.title()}</AlertDialogTitle>
+          <AlertDialogDescription>{message.description()}</AlertDialogDescription>
         </AlertDialogHeader>
         {/* Every reason Reload is disabled is said here, with or without a copy on show. */}
         {memoryOnly || otherCopyUnpersisted ? (

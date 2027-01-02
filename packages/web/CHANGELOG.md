@@ -81,6 +81,17 @@
 - Updated dependencies [29ec2ba]
   - @crowi/api-contract@2.1.0-rc.0
 
+## 2.0.15
+
+### Patch Changes
+
+- 0035a8b: The buttons of the "Create page" dialog can be reached on a low screen, such as a phone held sideways.
+- 79990f9: Moving a page together with more than 4,096 pages below it now says that the limit was exceeded instead of blaming the destination path, and a move refused because of a page you may not move says so. The permission data list on the Access admin screen no longer shows an internal name, and "Redirected from" and the close button of dialogs follow the screen's language.
+- 7f9dbf7: Attaching a WAV file from Firefox or Safari, or a zip file from Windows, is no longer refused. A file declared under another name of an allowed type is stored under the usual name.
+- Updated dependencies [79990f9]
+- Updated dependencies [7f9dbf7]
+  - @crowi/api-contract@2.0.15
+
 ## 2.0.14
 
 ### Patch Changes

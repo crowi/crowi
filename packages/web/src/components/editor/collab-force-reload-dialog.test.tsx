@@ -35,12 +35,20 @@ describe('CollabForceReloadDialog', () => {
     expect(onReload).toHaveBeenCalledTimes(1);
   });
 
-  it('includes the reason text in the rendered description', () => {
-    render(<CollabForceReloadDialog open={true} reason="yjs-state-corrupted" />);
-    // The description renderer interpolates {reason}; we only assert
-    // the reason string is present so we don't lock in the surrounding
-    // i18n wording.
-    expect(screen.getByText(/yjs-state-corrupted/)).toBeDefined();
+  it.each([
+    ['page-body-replaced', 'collab.stopped_changed_title'],
+    ['epoch-changed', 'collab.stopped_changed_title'],
+    ['page-renamed', 'collab.stopped_renamed_title'],
+    ['page-deleted', 'collab.stopped_deleted_title'],
+    ['revoked', 'collab.stopped_revoked_title'],
+    ['unavailable', 'collab.stopped_unavailable_title'],
+    ['readonly', 'collab.stopped_readonly_title'],
+    ['yjs-state-corrupted', 'collab.stopped_changed_title'],
+  ] as const)('says what happened for %s without showing the code', (reason, title) => {
+    render(<CollabForceReloadDialog open={true} reason={reason} />);
+    const dialog = screen.getByRole('alertdialog');
+    expect(screen.getByText(m[title]())).toBeDefined();
+    expect(dialog.textContent).not.toContain(reason);
   });
 
   describe('D-8: copy/download/discard、storage不可では回収前reload抑止、権限喪失時自動restoreしない', () => {
