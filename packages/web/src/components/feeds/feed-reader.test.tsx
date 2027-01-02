@@ -566,6 +566,21 @@ describe('keys', () => {
     expect(openedPage()).toBe(hex(2));
   });
 
+  it.each(['audio', 'video'])('leaves Space to a focused %s player in the page', async (tag) => {
+    renderReader();
+    await loaded();
+    fireEvent.click(rows()[0]);
+    await bodyShown(1);
+    const scrollBy = vi.fn();
+    Object.defineProperties(pane(), { scrollBy: { value: scrollBy }, scrollHeight: { value: 1000 }, clientHeight: { value: 400 } });
+    const player = pane().appendChild(document.createElement(tag));
+
+    expect(key(' ', {}, player)).toBe(true);
+    expect(scrollBy).not.toHaveBeenCalled();
+    expect(openedPage()).toBe(hex(1));
+    player.remove();
+  });
+
   it('opens the next unread with Space over the cover, but not from a button', async () => {
     renderReader();
     await loaded();

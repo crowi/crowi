@@ -6,6 +6,7 @@ import * as m from '@paraglide/messages.js';
 import { AlertCircle, Check, Copy, Edit2, Link2, RefreshCw, X } from 'lucide-react';
 import Link from 'next/link';
 import { createContext, type RefObject, useContext, useEffect, useMemo, useRef } from 'react';
+import { ATTACHMENT_MEDIA_ELEMENT } from '@/components/editor/attachment-media-tag';
 import type { ChangeViewRenderer } from '@/components/editor/change-view-nodes';
 import { EMBEDDED_ARTIFACT_PARAGRAPH } from '@/components/editor/embedded-artifact-paragraph';
 import {
@@ -18,7 +19,8 @@ import {
 } from '@/components/editor/image-display';
 import { authorFigureClassTokens, classNameTokens, LI_CLASSNAME, mergeListClassName, OL_CLASSNAME, UL_CLASSNAME } from '@/components/editor/list-classnames';
 import { type RenderMdastResult, renderMdastToReactResult } from '@/components/editor/render-mdast';
-import { EmbeddedArtifactProvider, useEmbeddedArtifactParagraph } from '@/components/page-view/embedded-artifact-frame';
+import { AttachmentMediaEmbed, AttachmentMediaLink } from '@/components/page-view/attachment-media-embed';
+import { EmbeddedArtifactProvider, useEmbeddedArtifactParagraph, useEmbedsDisabled } from '@/components/page-view/embedded-artifact-frame';
 import { extractAttachmentId, InlineAttachmentLink, InlineAttachmentProvider } from '@/components/page-view/inline-attachment-link';
 import { MarkdownTableFullscreen } from '@/components/page-view/markdown-table-fullscreen';
 import { MentionLink } from '@/components/page-view/mention-link';
@@ -289,6 +291,12 @@ function Paragraph({ children, className, ...props }: ChildrenProps) {
 function ArtifactParagraph({ attachmentId, children, ...props }: ChildrenProps & { attachmentId: string }) {
   const embedded = useEmbeddedArtifactParagraph(attachmentId, children);
   return embedded ?? <Paragraph {...props}>{children}</Paragraph>;
+}
+
+function AttachmentMedia(props: React.ComponentProps<typeof AttachmentMediaEmbed>) {
+  if (useEmbedsDisabled()) return <AttachmentMediaLink {...props} />;
+  // Keyed because the body's own keys are positional: a body naming a different attachment must not keep this one's state.
+  return <AttachmentMediaEmbed key={props.attachmentId} {...props} />;
 }
 
 const PAGE_BODY_COMPONENTS = {
@@ -627,6 +635,7 @@ const PAGE_BODY_COMPONENTS = {
   hr: ({ className, ...props }: { className?: unknown }) => <hr className={mergeListClassName('my-10 border-foreground/10', className)} {...props} />,
   p: Paragraph,
   [EMBEDDED_ARTIFACT_PARAGRAPH]: ArtifactParagraph,
+  [ATTACHMENT_MEDIA_ELEMENT]: AttachmentMedia,
   strong: ({ children, className, ...props }: ChildrenProps) => (
     <strong className={mergeListClassName('font-semibold text-foreground', className)} {...props}>
       {children}

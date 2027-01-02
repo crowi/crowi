@@ -12,6 +12,7 @@ import type { Root as HastRoot } from 'hast';
 import { toJsxRuntime } from 'hast-util-to-jsx-runtime';
 import type { ReactNode } from 'react';
 import { Fragment, jsx, jsxs } from 'react/jsx-runtime';
+import { ATTACHMENT_MEDIA_ELEMENT, markAttachmentMediaTags } from './attachment-media-tag';
 import type { ChangeViewRenderer } from './change-view-nodes';
 import { CrowiAlert } from './crowi-alert';
 import { createArtifactKeeper, EMBEDDED_ARTIFACT_PARAGRAPH, markEmbeddedArtifactParagraphs } from './embedded-artifact-paragraph';
@@ -91,6 +92,7 @@ export function renderMdastToReactResult(renderedAst: unknown, options: RenderMd
   // Only for a caller that renders the name; otherwise it would end up in the DOM.
   const artifactComponent = (options.components as Record<string, unknown> | undefined)?.[EMBEDDED_ARTIFACT_PARAGRAPH];
   if (artifactComponent) markEmbeddedArtifactParagraphs(sanitized.tree);
+  if ((options.components as Record<string, unknown> | undefined)?.[ATTACHMENT_MEDIA_ELEMENT]) markAttachmentMediaTags(sanitized.tree);
   const keepArtifacts = createArtifactKeeper(artifactComponent);
 
   try {

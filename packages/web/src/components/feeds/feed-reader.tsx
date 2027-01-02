@@ -451,7 +451,7 @@ function ReaderBody({ feed, onRefetchFeed, onGone }: { feed: Feed; onRefetchFeed
       pageOpen: !!openPageId,
       shift: event.shiftKey,
       repeat: event.repeat,
-      onControl: !!target?.closest('button, a, [role="button"]'),
+      onControl: !!target?.closest('button, a, [role="button"], audio, video'),
     });
     if (!action) return;
     event.preventDefault();

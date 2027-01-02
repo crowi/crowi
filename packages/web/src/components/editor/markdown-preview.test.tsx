@@ -18,6 +18,8 @@ vi.mock('@/lib/use-html-sanitization-policy', () => ({
 
 // Only an embedded artifact frame reads these.
 const { mintEmbedded } = vi.hoisted(() => ({ mintEmbedded: vi.fn() }));
+const { useAttachment } = vi.hoisted(() => ({ useAttachment: vi.fn() }));
+vi.mock('@/lib/use-attachments', () => ({ useAttachment }));
 vi.mock('@/lib/use-app-info', () => ({
   useAppInfo: () => ({ data: { artifactDelivery: { enabled: true, origin: 'https://artifacts.example' } }, isError: false }),
 }));
@@ -868,5 +870,50 @@ describe('MarkdownPreview — embedded artifacts', () => {
     }
     expect(frameSources()).toHaveLength(8);
     expect(mintEmbedded).toHaveBeenCalledTimes(8);
+  });
+});
+
+describe('MarkdownPreview — audio and video embeds', () => {
+  const id = 'c'.repeat(24);
+  const ast = {
+    type: 'root',
+    children: [
+      {
+        type: 'paragraph',
+        data: { hProperties: { 'data-source-line': '3' } },
+        children: [
+          { type: 'text', value: '@' },
+          { type: 'link', url: `/api/attachments/${id}`, children: [{ type: 'text', value: 'audio' }] },
+        ],
+      },
+    ],
+  };
+
+  const renderPreview = async () => {
+    mutateAsync.mockResolvedValueOnce(ast);
+    const view = render(<MarkdownPreview source="@[audio](x)" />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+    });
+    return view;
+  };
+
+  it('shows the file name and the note, never a player, keeping the source line', async () => {
+    useAttachment.mockReturnValue({ data: { originalName: 'tone.wav', fileFormat: 'audio/wav' } });
+
+    const { container } = await renderPreview();
+
+    expect(screen.getByText('tone.wav')).toBeTruthy();
+    expect(screen.getByText(m['edit.attachment_media_preview_pending']())).toBeTruthy();
+    expect(container.querySelector('audio, video')).toBeNull();
+    expect(container.querySelector('p')?.getAttribute('data-source-line')).toBe('3');
+  });
+
+  it('names the kind while the attachment is not readable', async () => {
+    useAttachment.mockReturnValue({ data: undefined });
+
+    await renderPreview();
+
+    expect(screen.getByText(m['page.attachment_media_audio']())).toBeTruthy();
   });
 });

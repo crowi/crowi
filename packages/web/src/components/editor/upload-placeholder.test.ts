@@ -14,6 +14,7 @@ import {
   ownLinePadding,
   removePlaceholder,
   replacePlaceholder,
+  runUpload,
   uploadAttachment,
 } from './upload-placeholder';
 
@@ -494,5 +495,70 @@ describe('sendUpload — front-proxy 413 discrimination', () => {
 
     expect(err?.message).toContain('reverse proxy');
     expect(err?.message).not.toContain('untrusted proxy text');
+  });
+});
+
+describe('runUpload — playable audio and video', () => {
+  const URL = '/api/attachments/x';
+  let view: EditorView;
+
+  const respondWith = (status: number, mimeType: string) => {
+    vi.stubGlobal(
+      'XMLHttpRequest',
+      class {
+        status = status;
+        responseText = JSON.stringify(status === 200 ? { url: URL, filename: 'f', mimeType, sizeBytes: 4 } : { error: 'upload_failed', message: 'nope' });
+        upload = { onprogress: null };
+        onload: (() => void) | null = null;
+        open(): void {}
+        setRequestHeader(): void {}
+        send(): void {
+          this.onload?.();
+        }
+      },
+    );
+  };
+
+  beforeEach(() => {
+    localStorage.setItem('accessToken', 'existing-access');
+    view = new EditorView({ state: EditorState.create({ doc: 'hello world' }) });
+  });
+  afterEach(() => {
+    view.destroy();
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  const drop = async (type: string, name: string, responseMime: string, status = 200) => {
+    respondWith(status, responseMime);
+    await runUpload(view, new File([new Uint8Array(4)], name, { type }), name, 5, 'page-1');
+    return view.state.doc.toString();
+  };
+
+  it.each([
+    ['audio/mpeg', 'audio/mpeg', 'audio'],
+    ['audio/mp3', 'audio/mpeg', 'audio'],
+    ['audio/wav', 'audio/wav', 'audio'],
+    ['audio/x-wav', 'audio/wav', 'audio'],
+    ['video/mp4', 'video/mp4', 'video'],
+    ['video/webm', 'video/webm', 'video'],
+  ])('puts %s on its own line as the embed', async (type, responseMime, kind) => {
+    expect(await drop(type, 'clip', responseMime)).toBe(`hello\n@[${kind}](${URL})\n world`);
+  });
+
+  it('keeps images, PDF and MOV as they were', async () => {
+    expect(await drop('image/png', 'a.png', 'image/png')).toBe(`hello\n![a.png](${URL})\n world`);
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'hello world' } });
+    expect(await drop('application/pdf', 'a.pdf', 'application/pdf')).toBe(`hello[a.pdf](${URL}) world`);
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'hello world' } });
+    expect(await drop('video/quicktime', 'a.mov', 'video/quicktime')).toBe(`hello[a.mov](${URL}) world`);
+  });
+
+  it('follows the server type when the browser declares none, at the cursor', async () => {
+    expect(await drop('', 'clip.mp3', 'audio/mpeg')).toBe(`hello@[audio](${URL}) world`);
+  });
+
+  it('restores the document when the upload fails', async () => {
+    expect(await drop('audio/mpeg', 'clip.mp3', 'audio/mpeg', 500)).toBe('hello world');
   });
 });

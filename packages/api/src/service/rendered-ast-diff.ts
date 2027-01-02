@@ -7,7 +7,7 @@
  */
 import { createHash } from 'node:crypto';
 
-import { CHANGE_VIEW_DEL_NODE_TYPE, CHANGE_VIEW_INS_NODE_TYPE, isGeneratedHtmlOrigin } from '@crowi/api-contract';
+import { CHANGE_VIEW_DEL_NODE_TYPE, CHANGE_VIEW_INS_NODE_TYPE, isGeneratedHtmlOrigin, parseAttachmentMediaHref } from '@crowi/api-contract';
 import { isWrappableGeneratedHtml } from '@crowi/api-contract/html-sanitizer';
 
 export const CHANGE_VIEW_MAX_NODES = 20_000;
@@ -607,28 +607,59 @@ const REPLACE: Within = { kind: 'replace' };
 
 const marked = (node: AstNode): Within => ({ kind: 'marked', nodes: [node] });
 
+/** Exists only while two phrasing contents are compared. */
+const MEDIA_EMBED = 'crowiMediaEmbed';
+
+const isMediaLink = (node: AstNode): boolean => {
+  const [label, ...rest] = childrenOf(node);
+  if (node.type !== 'link' || rest.length > 0 || label?.type !== 'text') return false;
+  return (label.value === 'audio' || label.value === 'video') && parseAttachmentMediaHref(node.url ?? '') !== null;
+};
+
+/**
+ * Joins the `@` and the link of each `@[audio](url)` / `@[video](url)` into one node. A mark around only one of the two
+ * would keep the web from recognizing the embed.
+ */
+const groupMediaEmbeds = (nodes: AstNode[]): AstNode[] => {
+  const grouped: AstNode[] = [];
+  for (const node of nodes) {
+    const previous = grouped.at(-1);
+    if (previous?.type !== 'text' || previous.data || !previous.value?.endsWith('@') || !isMediaLink(node)) {
+      grouped.push(node);
+      continue;
+    }
+    grouped.pop();
+    const before = previous.value.slice(0, -1);
+    if (before) grouped.push(textNode(before));
+    grouped.push({ type: MEDIA_EMBED, children: [textNode('@'), node] });
+  }
+  return grouped;
+};
+
+const ungrouped = (node: AstNode): AstNode[] => (node.type === MEDIA_EMBED ? childrenOf(node) : [node]);
+
 const diffPhrasing = (a: AstNode, b: AstNode, ctx: Context): Within => {
-  const items = diffSequence(childrenOf(a), childrenOf(b), ctx, positionalGap);
+  const items = diffSequence(groupMediaEmbeds(childrenOf(a)), groupMediaEmbeds(childrenOf(b)), ctx, positionalGap);
   if (items === null) return REPLACE;
   const children: AstNode[] = [];
   for (const item of items) {
     if (item.op === 'same') {
-      children.push(item.b);
+      children.push(...ungrouped(item.b));
     } else if (item.op === 'del') {
       if (isUnwrappable(item.a, ctx)) return REPLACE;
-      children.push(wrap('del', [item.a]));
+      children.push(wrap('del', ungrouped(item.a)));
     } else if (item.op === 'add') {
       if (isUnwrappable(item.b, ctx)) return REPLACE;
-      children.push(wrap('ins', [item.b]));
+      children.push(wrap('ins', ungrouped(item.b)));
     } else {
       const within = diffWithin(item.a, item.b, ctx);
       if (within.kind === 'same') {
-        children.push(item.b);
+        children.push(...ungrouped(item.b));
       } else if (within.kind === 'marked') {
         for (const node of within.nodes) children.push(node);
       } else {
         if (isUnwrappable(item.a, ctx) || isUnwrappable(item.b, ctx)) return REPLACE;
-        children.push(wrap('del', [item.a]), wrap('ins', [item.b]));
+        children.push(wrap('del', ungrouped(item.a)), wrap('ins', ungrouped(item.b)));
       }
     }
   }

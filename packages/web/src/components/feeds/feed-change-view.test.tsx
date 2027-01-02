@@ -1,14 +1,18 @@
 import type { ChangeViewBlock, PageChangeViewResponse, PageWithRevision } from '@crowi/api-contract';
 import * as m from '@paraglide/messages.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createElement, createRef, type PropsWithChildren } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderMdastToReactResult } from '@/components/editor/render-mdast';
 import * as f from '@/lib/test-utils/change-fragments';
 import { FeedChangeView, focusNextChange, nextChangeIndex } from './feed-change-view';
 
-vi.mock('@/lib/api-client', () => ({ apiClient: { attachment: { getAttachmentMeta: vi.fn() } }, apiOrigin: () => '' }));
+const { getMeta } = vi.hoisted(() => ({ getMeta: vi.fn() }));
+vi.mock('@/lib/api-client', () => ({
+  apiClient: { attachment: { getAttachmentMeta: vi.fn() }, attachments: { ':id': { meta: { $get: getMeta } } } },
+  apiOrigin: () => '',
+}));
 vi.mock('@/lib/use-html-sanitization-policy', () => ({
   useHtmlSanitizationPolicy: () => ({ snapshot: { policy: 'strict' }, status: 'strict' }),
 }));
@@ -291,6 +295,24 @@ describe('FeedChangeView', () => {
     expect(screen.getAllByText(m['feeds.change.old_diagram']())).toHaveLength(3);
     expect(container.querySelector('td')?.closest('table')?.textContent).toContain(m['feeds.change.old_diagram']());
     expect(container.querySelector('img')).toBeNull();
+  });
+
+  it('plays current media and leaves removed media as links', async () => {
+    const url = (c: string) => `/api/attachments/${c.repeat(24)}`;
+    const meta = { fileFormat: 'audio/wav', originalName: 'tone.wav', fileName: 'tone.wav', originalUrl: `${url('d')}/original` };
+    getMeta.mockImplementation(async () => new Response(JSON.stringify(meta), { status: 200 }));
+    const embed = (c: string) => [f.text('@'), f.link(url(c), f.text('audio'))];
+    const { container } = renderView([
+      f.deleted(f.paragraph(...embed('a'))),
+      f.changed({ node: f.paragraph(...embed('d')), previous: f.paragraph(...embed('b')), marked: f.paragraph(f.del(...embed('b')), f.ins(...embed('d'))) }),
+    ]);
+    await waitFor(() => expect(container.querySelectorAll('ins audio')).toHaveLength(1));
+    expect(container.querySelectorAll('audio')).toHaveLength(1);
+    const removed = Array.from(container.querySelectorAll('del a'));
+    expect(removed.map((a) => a.getAttribute('href'))).toEqual([url('a'), url('b')]);
+    expect(removed.map((a) => a.textContent)).toEqual([m['page.attachment_media_audio'](), m['page.attachment_media_audio']()]);
+    expect(body(container).textContent).not.toContain('@');
+    expect(getMeta).toHaveBeenCalledTimes(1);
   });
 
   it('draws current diagrams, math and code as the page does', () => {

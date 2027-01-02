@@ -56,7 +56,7 @@ const KIND_LABEL = {
   deleted: () => m['feeds.change.kind_deleted'](),
 };
 
-/** Content that is no longer on the page: struck through, and its artifacts stay links. */
+/** Content that is no longer on the page: struck through, and its embeds stay links. */
 function Removed({ children }: { children: ReactNode }) {
   return (
     <EmbeddedArtifactsDisabled>

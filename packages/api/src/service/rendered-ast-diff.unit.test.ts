@@ -1,6 +1,5 @@
-import { createJiti } from 'jiti';
-
 import { sanitizeWebHast } from '@crowi/api-contract/html-sanitizer';
+import { createJiti } from 'jiti';
 
 import {
   blocksByteLength,
@@ -454,5 +453,32 @@ describe('rendered AST diff', () => {
     const blocks = diff(root(p('a')), root(p('é')));
     expect(blocksByteLength(blocks)).toBe(Buffer.byteLength(JSON.stringify(blocks), 'utf8'));
     expect(blocksByteLength(blocks, 1)).toBeGreaterThan(1);
+  });
+});
+
+describe('audio and video embeds', () => {
+  const link = (c: string, label = 'audio') => n('link', [text(label)], { url: `/api/attachments/${c.repeat(24)}`, title: null });
+
+  it.each<[string, N, N, string[]]>([
+    ['added to a paragraph', p('before'), p('before @', link('a')), ['ins: ', 'ins:@audio']],
+    ['removed from a paragraph', p('before @', link('a')), p('before'), ['del: ', 'del:@audio']],
+    ['pointed at another file', p('before @', link('a')), p('before @', link('b')), ['del:@audio', 'ins:@audio']],
+    ['left alone beside an edit', p('old words @', link('a')), p('new words @', link('a')), ['del:old', 'ins:new']],
+  ])('keeps the @ and the link together when one is %s', (_name, before, after, expected) => {
+    const marked = markedOf(one(before, after));
+    expect(marks(marked)).toEqual(expected);
+    walk(marked, (node) => {
+      expect(node.type).not.toBe('crowiMediaEmbed');
+      const children = node.children ?? [];
+      children.forEach((child, index) => {
+        if (child.type === 'link') expect(children[index - 1]?.value?.endsWith('@')).toBe(true);
+      });
+    });
+  });
+
+  it('compares an @ before any other link as text', () => {
+    const other = n('link', [text('site')], { url: 'https://example.com', title: null });
+    expect(marks(markedOf(one(p('a @', other), p('b @', other))))).toEqual(['del:a', 'ins:b']);
+    expect(marks(markedOf(one(p('mail'), p('mail @', other))))).toEqual(['ins: @', 'ins:site']);
   });
 });

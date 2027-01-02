@@ -11,7 +11,7 @@ export interface ReaderKeyState {
   pageOpen: boolean;
   shift: boolean;
   repeat: boolean;
-  /** The event target is in a button or a link, which Space activates itself. */
+  /** The event target is in a button, a link or a media player, which Space operates itself. */
   onControl: boolean;
 }
 
