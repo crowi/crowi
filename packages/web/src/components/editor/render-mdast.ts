@@ -15,6 +15,7 @@ import { toJsxRuntime } from 'hast-util-to-jsx-runtime';
 import type { Element as HastElement, Properties as HastProperties, Root as HastRoot } from 'hast';
 import type { ReactNode } from 'react';
 import { CrowiAlert, type CrowiAlertVariant, isCrowiAlertVariant } from './crowi-alert';
+import { ATTACHMENT_MEDIA_ELEMENT, markAttachmentMediaTags } from './attachment-media-tag';
 import { createArtifactKeeper, EMBEDDED_ARTIFACT_PARAGRAPH, markEmbeddedArtifactParagraphs } from './embedded-artifact-paragraph';
 
 export { escapeUnknownRawHtml } from '@crowi/api-contract/html-sanitizer';
@@ -361,6 +362,7 @@ export function renderMdastToReactResult(renderedAst: unknown, options: RenderMd
   // Only for a caller that renders the name; otherwise it would end up in the DOM.
   const artifactComponent = (options.components as Record<string, unknown> | undefined)?.[EMBEDDED_ARTIFACT_PARAGRAPH];
   if (artifactComponent) markEmbeddedArtifactParagraphs(sanitized.tree);
+  if ((options.components as Record<string, unknown> | undefined)?.[ATTACHMENT_MEDIA_ELEMENT]) markAttachmentMediaTags(sanitized.tree);
   const keepArtifacts = createArtifactKeeper(artifactComponent);
 
   try {
