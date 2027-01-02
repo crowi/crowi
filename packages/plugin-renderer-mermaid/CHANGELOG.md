@@ -7,6 +7,14 @@
 - Updated dependencies [669321c]
   - @crowi/plugin-api@2.1.0-rc.0
 
+## 0.1.2
+
+### Patch Changes
+
+- 44bf69c: Fix Mermaid diagrams that lost part of their look. Actor names in sequence diagrams are centred in their box, and a long note over several actors stays inside its box. Colors set with `style` and `classDef`, pie chart legends, journey section titles and C4 diagrams are drawn as written. Pages that already contain a diagram pick this up the next time they are saved.
+- Updated dependencies [f293180]
+  - @crowi/plugin-api@2.0.15
+
 ## 0.1.1
 
 ### Patch Changes

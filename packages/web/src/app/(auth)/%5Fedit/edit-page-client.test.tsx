@@ -59,8 +59,8 @@ const { collabDocs, sessionControl } = vi.hoisted(() => ({
   collabDocs: [] as import('yjs').Doc[],
   sessionControl: {
     swap: null as null | (() => 'swapped' | 'held'),
-    stop: null as null | (() => 'kept' | 'refused'),
-    syncTo: null as null | ((serverText: string) => void),
+    stop: null as null | ((reason?: string) => 'kept' | 'refused'),
+    syncTo: null as null | ((serverText: string, access?: { readonly: boolean }) => void),
   },
 }));
 vi.mock('@/components/editor/collaborative-markdown-editor', async () => {
@@ -122,6 +122,8 @@ vi.mock('@/components/editor/collaborative-markdown-editor', async () => {
       };
       const [doc, setDoc] = useState(create);
       const [synced, setSynced] = useState(false);
+      const [readonly, setReadonly] = useState(false);
+      const [status, setStatus] = useState('connecting');
       const [stopped, setStopped] = useState<string | null>(null);
       const [uncapturedText, setUncapturedText] = useState(false);
       const optionsRef = useRef(options);
@@ -149,16 +151,20 @@ vi.mock('@/components/editor/collaborative-markdown-editor', async () => {
           return captured;
         };
         doc.on('afterTransaction', onTransaction);
-        sessionControl.syncTo = (serverText: string) => {
+        sessionControl.syncTo = (serverText: string, access = { readonly: false }) => {
           // A remote update, as SyncStep2 applies it: not a local transaction.
           const server = new Y.Doc();
           server.getText('body').insert(0, serverText);
           Y.applyUpdate(doc, Y.encodeStateAsUpdate(server));
+          setReadonly(access.readonly);
+          setStatus('connected');
           setSynced(true);
         };
-        sessionControl.stop = () => {
-          setStopped('epoch-changed');
-          return capture('epoch-changed') ? 'kept' : 'refused';
+        sessionControl.stop = (reason = 'epoch-changed') => {
+          setStopped(reason);
+          setSynced(false);
+          setStatus('disconnected');
+          return capture(reason) ? 'kept' : 'refused';
         };
         sessionControl.swap = () => {
           if (unkept && optionsRef.current.holdExchange?.(pageId)) return 'held';
@@ -173,20 +179,21 @@ vi.mock('@/components/editor/collaborative-markdown-editor', async () => {
       }, [doc, pageId]);
       return useMemo(
         () => ({
-          status: 'connecting',
+          status,
           yText: pageId ? doc.getText('body') : null,
           yUndoManager: null,
           awareness: null,
           synced,
           hasEverSynced: synced,
           authRecoveryExhausted: false,
+          readonly: readonly || stopped !== null,
           stopped,
           uncapturedText,
           subscribeStateless: () => () => undefined,
           sendStateless: () => undefined,
           doc,
         }),
-        [doc, pageId, synced, stopped, uncapturedText],
+        [doc, pageId, status, synced, readonly, stopped, uncapturedText],
       );
     },
   };
@@ -1086,10 +1093,10 @@ describe('EditPageClient — unsynced text across two token swaps (RBAC-WEB-001)
     });
     return outcome;
   };
-  const stop = () => {
+  const stop = (reason?: string) => {
     let outcome: 'kept' | 'refused' | undefined;
     act(() => {
-      outcome = sessionControl.stop?.();
+      outcome = sessionControl.stop?.(reason);
     });
     return outcome;
   };
@@ -1236,5 +1243,118 @@ describe('EditPageClient — unsynced text across two token swaps (RBAC-WEB-001)
     expect(swap()).toBe('swapped');
     expect(JSON.parse(window.localStorage.getItem(KEY)!)).toMatchObject({ text: 'typed in the first document' });
     expect(window.localStorage.getItem(`${KEY}:next`)).toBeNull();
+  });
+
+  describe('a session that ends while typing offers the unsaved text', () => {
+    const keptText = () => (screen.queryByLabelText(m['collab.recovery_copy_label']()) as HTMLTextAreaElement | null)?.value;
+    const start = async (access?: { readonly: boolean }) => {
+      renderEditor();
+      await waitFor(() => expect(sessionControl.syncTo).not.toBeNull());
+      act(() => sessionControl.syncTo?.('saved', access));
+    };
+
+    it('access lowered to read: the text stays on offer although the readonly session syncs to that same text', async () => {
+      await start();
+      type('saved and typed');
+      stop('revoked');
+      expect(keptText()).toBe('saved and typed');
+      swap();
+      act(() => sessionControl.syncTo?.('saved and typed', { readonly: true }));
+      expect(screen.getByText(m['collab.stopped_revoked_title']())).toBeDefined();
+      expect(keptText()).toBe('saved and typed');
+      expect(recoveryPrompts()).toHaveLength(0);
+    });
+
+    describe('after a reconnect brought the typed text back from the server, with nothing typed since', () => {
+      const reconnect = async () => {
+        await start();
+        type('saved and typed');
+        swap();
+        act(() => sessionControl.syncTo?.('saved and typed'));
+        swap();
+        act(() => sessionControl.syncTo?.('saved and typed'));
+        expect(window.localStorage.getItem(KEY)).toBeNull();
+      };
+
+      it.each(['revoked', 'unavailable', 'epoch-changed', 'force-reload'])('%s: the text is offered', async (reason) => {
+        await reconnect();
+        stop(reason);
+        expect(JSON.parse(window.localStorage.getItem(KEY)!)).toMatchObject({ text: 'saved and typed', retention: 'until-resolved' });
+      });
+
+      it('a readonly reconnect: the text is offered', async () => {
+        await reconnect();
+        swap();
+        act(() => sessionControl.syncTo?.('saved and typed', { readonly: true }));
+        expect(keptText()).toBe('saved and typed');
+      });
+    });
+
+    it('access lowered while the connection was down: the reconnect is readonly, and the text is offered in the dialog', async () => {
+      await start();
+      type('saved and typed');
+      swap();
+      act(() => sessionControl.syncTo?.('saved', { readonly: true }));
+      expect(screen.getByText(m['collab.stopped_readonly_title']())).toBeDefined();
+      expect(keptText()).toBe('saved and typed');
+      expect(recoveryPrompts()).toHaveLength(0);
+    });
+
+    it.each([
+      ['epoch-changed', 'collab.stopped_changed_title'],
+      ['unavailable', 'collab.stopped_unavailable_title'],
+    ] as const)('%s: the text is offered', async (reason, title) => {
+      await start();
+      type('saved and typed');
+      stop(reason);
+      expect(screen.getByText(m[title]())).toBeDefined();
+      expect(keptText()).toBe('saved and typed');
+    });
+
+    it.each(['revoked', 'epoch-changed', 'unavailable'])('%s with nothing typed: the dialog offers no copy', async (reason) => {
+      await start();
+      stop(reason);
+      expect(screen.getByRole('alertdialog')).toBeDefined();
+      expect(keptText()).toBeUndefined();
+    });
+
+    it('the connection closed by a stop is not reported as offline: nothing will sync any more', async () => {
+      await start();
+      type('saved and typed');
+      stop('unavailable');
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+      expect(screen.queryByText(m['edit.connection_offline']())).toBeNull();
+    });
+
+    it('a readonly reconnect with nothing typed opens no dialog', async () => {
+      await start();
+      swap();
+      act(() => sessionControl.syncTo?.('saved', { readonly: true }));
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+    });
+
+    it('the readonly banner names a lost permission, and only an unknown reason lists the possible ones', async () => {
+      await start({ readonly: true });
+      fireEvent.click(screen.getAllByTestId('force-readonly')[0]);
+      expect(screen.getByText(m['edit.readonly_banner']())).toBeDefined();
+      stop('revoked');
+      expect(screen.getByText(m['edit.readonly_banner_revoked']())).toBeDefined();
+      swap();
+      act(() => sessionControl.syncTo?.('saved', { readonly: true }));
+      expect(screen.getByText(m['edit.readonly_banner_revoked']())).toBeDefined();
+      expect(screen.queryByText(m['edit.readonly_banner']())).toBeNull();
+    });
+  });
+
+  it('publishes the height of the bottom bar for the toasts while the editor is open, and takes it back after', async () => {
+    const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(61);
+    try {
+      const { unmount } = renderEditor();
+      await waitFor(() => expect(document.documentElement.style.getPropertyValue('--crowi-bottom-bar-height')).toBe('61px'));
+      unmount();
+      expect(document.documentElement.style.getPropertyValue('--crowi-bottom-bar-height')).toBe('');
+    } finally {
+      height.mockRestore();
+    }
   });
 });
