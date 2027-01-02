@@ -1,5 +1,12 @@
 # @crowi/admin-cli
 
+## 2.0.16
+
+### Patch Changes
+
+- Updated dependencies [87370d7]
+  - @crowi/api@2.0.16
+
 ## 2.0.15
 
 ### Patch Changes
