@@ -1,5 +1,21 @@
 # @crowi/collab
 
+## 0.1.3
+
+### Patch Changes
+
+- fce418a: An unexpected failure while handling an edit or a disconnecting editor no longer stops the server.
+- b822690: Fixed the server querying the database once a minute, until it was restarted, for every page whose text someone had deleted without saving.
+- 52652ca: Fixed a page's old text mixing into its new text on deployments with several servers. When a page was updated through the API or reverted while people had it open on different servers, the editor could show the old and the new body joined together, and that text was stored in the draft.
+- 424cd25: Fixed unsaved edits that could be lost although everyone saw them. An edit that reached a second server was not stored by it when the server it was typed on went down first. An edit typed within a second and a half after the page was updated from outside the editor could be missing from the stored draft as well, with a single server too.
+- 1a8e8a4: Fixed a closed page occasionally staying in the server's memory when its text was replaced from outside the editor just as its last edit was being stored.
+- ab4955a: Fixed saving on deployments with several servers: once someone connected to another server had saved the page, your own save was refused as an external change, and reloading right away did not help. The save now goes through and keeps what the other person saved.
+- ccc882f: Fixed a save that could leave the page's stored draft empty when someone else had deleted all of the text without saving, and a save that did not go through leaving an extra entry in the page history.
+- ccc882f: Fixed a page staying in the server's memory after everyone had closed it, when its text was replaced from outside the editor within a second of a close. This affected servers that use Redis.
+- Updated dependencies [79990f9]
+- Updated dependencies [7f9dbf7]
+  - @crowi/api-contract@2.0.15
+
 ## 0.1.2
 
 ### Patch Changes
