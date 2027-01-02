@@ -5,6 +5,7 @@ import { createClient } from 'redis';
 import type { FuzzPageState } from 'src/collab/realtime-fuzz-test-support';
 import { openSocket, type RealtimeHarness, spawnRealtimeHarness } from 'src/test/realtime-harness-client';
 import { type RedisTcpRelay, startRedisRelay } from 'src/test/redis-tcp-relay';
+import { INITIAL_API_CREDENTIAL_VERSION } from 'src/util/jwt';
 import type WsWebSocket from 'ws';
 import * as Y from 'yjs';
 import { Violation } from './model';
@@ -336,7 +337,17 @@ export class Store {
   async makeUser(): Promise<string> {
     const _id = new Types.ObjectId();
     const name = `fuzz${_id.toHexString()}`;
-    await this.db.collection('users').insertOne({ _id, name, username: name, email: `${name}@example.com`, status: 2, admin: false, createdAt: new Date() });
+    await this.db.collection('users').insertOne({
+      _id,
+      name,
+      username: name,
+      email: `${name}@example.com`,
+      status: 2,
+      admin: false,
+      // A server does not boot while a user has none.
+      apiCredentialVersion: INITIAL_API_CREDENTIAL_VERSION,
+      createdAt: new Date(),
+    });
     return _id.toHexString();
   }
 
@@ -406,11 +417,10 @@ export class Store {
     };
   }
 
-  async revision(id: string): Promise<{ body: string; sent: string | null; parent: string | null } | null> {
+  async revision(id: string): Promise<{ body: string; parent: string | null } | null> {
     const row = await this.revisions.findOne({ _id: new Types.ObjectId(id) });
     if (!row) return null;
-    const sent = typeof row.liveWriteBase === 'string' ? row.liveWriteBase : null;
-    return { body: row.body as string, sent, parent: row.parentRevisionId ? String(row.parentRevisionId) : null };
+    return { body: row.body as string, parent: row.parentRevisionId ? String(row.parentRevisionId) : null };
   }
 
   /** The page's saved Revisions, newest first. */

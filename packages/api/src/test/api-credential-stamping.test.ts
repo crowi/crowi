@@ -12,7 +12,7 @@ import ts from 'typescript';
  */
 
 const SRC = path.resolve(__dirname, '..');
-const EXCLUDED = new Set(['collab/realtime-test-harness.ts']);
+const EXCLUDED = new Set(['collab/realtime-test-harness.ts', 'collab/realtime-fuzz-test-support.ts']);
 const MODELS = new Set(['PersonalAccessToken', 'OAuthRefreshToken', 'OAuthAuthorizationCode']);
 const REALTIME_SIGNERS = new Set(['signWsToken', 'signPresenceToken', 'signNotificationsToken']);
 const GRANTS = 'record|active|consumed';
