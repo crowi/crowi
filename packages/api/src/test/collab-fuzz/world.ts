@@ -406,11 +406,10 @@ export class Store {
     };
   }
 
-  async revision(id: string): Promise<{ body: string; sent: string | null; parent: string | null } | null> {
+  async revision(id: string): Promise<{ body: string; parent: string | null } | null> {
     const row = await this.revisions.findOne({ _id: new Types.ObjectId(id) });
     if (!row) return null;
-    const sent = typeof row.liveWriteBase === 'string' ? row.liveWriteBase : null;
-    return { body: row.body as string, sent, parent: row.parentRevisionId ? String(row.parentRevisionId) : null };
+    return { body: row.body as string, parent: row.parentRevisionId ? String(row.parentRevisionId) : null };
   }
 
   /** The page's saved Revisions, newest first. */

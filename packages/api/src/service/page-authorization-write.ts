@@ -490,7 +490,8 @@ export interface CommittedContentPointerWrite {
  * arm the base's own Revisions are published first, the candidate is inserted staged, the Page is moved with the
  * base-pinned compare-and-set, and the candidate is published; with the arm off the candidate is saved committed
  * and the same compare-and-set runs. Every boundary that lost its answer is judged from the primary. A loser's
- * staged candidate stays invisible and is never deleted here; a stage-less candidate of a loser is kept as well.
+ * staged candidate stays invisible and is never deleted here. A stage-less one is history for every reader, so an
+ * update that is known not to have been applied takes its own back.
  */
 export async function commitContentPointerWrite(crowi: Crowi, input: ContentPointerWriteInput): Promise<CommittedContentPointerWrite> {
   const { context, revision } = input;
@@ -502,6 +503,17 @@ export async function commitContentPointerWrite(crowi: Crowi, input: ContentPoin
 
   const staging = getActivationSnapshot(crowi).arms['revision-staging'];
   const identity = stageIdentityOf(context.base, revision._id);
+  // A Revision sent again was saved by an earlier write, and may be the page's already.
+  const discardable = !staging && context.kind !== 'creation' && revision.isNew;
+  const discardCandidate = async (): Promise<void> => {
+    if (!discardable) return;
+    try {
+      await revision.deleteOne();
+      revision.isNew = true;
+    } catch {
+      // It stays as an entry of its own; the refusal is what the caller needs to hear.
+    }
+  };
 
   // 1. Persist the candidate.
   if (staging) {
@@ -554,6 +566,7 @@ export async function commitContentPointerWrite(crowi: Crowi, input: ContentPoin
             diagnoseRefusal: true,
           })
         : await revalidateMaintenancePageWrite(crowi, context.base);
+    if (validation.kind !== 'ok') await discardCandidate();
     if (validation.kind === 'denied') throw new ProtectedPageWriteDeniedError(validation.decision, validation.refusal);
     if (validation.kind === 'conflict') throw new ProtectedPageWriteConflictError({ code: 'page-write-conflict' });
     const fields = { revisionId: revision._id, contentType, ...(preserve ? {} : { actorId, updatedAt }) };
@@ -570,7 +583,10 @@ export async function commitContentPointerWrite(crowi: Crowi, input: ContentPoin
   try {
     await commit();
   } catch (err) {
-    if (!(err instanceof AuthorizationModelOperationalError)) throw err;
+    if (!(err instanceof AuthorizationModelOperationalError)) {
+      await discardCandidate();
+      throw err;
+    }
     // The compare-and-set lost its answer: judge it from the primary, never from the throw.
     const outcome = await classifyPageCasReadback(crowi, {
       pageId,

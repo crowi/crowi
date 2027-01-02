@@ -3352,8 +3352,8 @@ describe('Page', () => {
       changeRowBeforePointerWrite(() => rawCollection().deleteOne({ _id: created._id }));
       const failure = await pushRevisionForTest(stale, orphan, actor).catch((err: unknown) => err);
       expect(failure).toMatchObject({ name: 'PageWriteForTestError', kind: 'write-conflict' });
-      // With revision staging off the candidate was saved first and is kept: nothing deletes it.
-      expect(await Revision.countDocuments({ _id: orphan._id })).toBe(1);
+      // With revision staging off the candidate was saved first, and the refused write takes it back.
+      expect(await Revision.countDocuments({ _id: orphan._id })).toBe(0);
     });
 
     test('accepts matched count one with modified count zero without introducing a conflict status', async () => {
@@ -3371,7 +3371,7 @@ describe('Page', () => {
       expect(idOf((await Page.findById(created._id)).revision)).toBe(idOf(revision));
     });
 
-    test('keeps the conflict outcome and its error free of ids filters raw commands and causes while retaining the durable revision', async () => {
+    test('keeps the conflict outcome and its error free of ids filters raw commands and causes', async () => {
       const created = await Page.createPage('/pushrev/secret-path-name', 'v1', actor, { creation: creationFor(actor) });
       const stale = await Page.findById(created._id);
       const revision = await prepare(stale, 'v2');
@@ -3392,6 +3392,24 @@ describe('Page', () => {
       for (const secret of [String(created._id), String(actor._id), String(revision._id), 'secret-path-name', '_id', 'filter', '$set', 'revision']) {
         expect({ secret, leaked: rendered.includes(secret) }).toEqual({ secret, leaked: false });
       }
+      expect(await Revision.countDocuments({ _id: revision._id })).toBe(0);
+    });
+
+    test('saves a refused Revision again when the same document is sent once more, and never takes back one the page already has', async () => {
+      const created = await Page.createPage('/pushrev/resend', 'v1', actor, { creation: creationFor(actor) });
+      const doc = await Page.findById(created._id);
+      const revision = await prepare(doc, 'v2');
+      const refuse = async () => {
+        jest.spyOn(Page, 'updateOne').mockImplementationOnce((() => ({ exec: async () => ({ matchedCount: 0 }) })) as never);
+        await expect(pushRevisionForTest(doc, revision, actor)).rejects.toMatchObject({ kind: 'write-conflict' });
+      };
+
+      await refuse();
+      expect(await Revision.countDocuments({ _id: revision._id })).toBe(0);
+      await pushRevisionForTest(doc, revision, actor);
+      expect(idOf((await Page.findById(created._id)).revision)).toBe(idOf(revision));
+
+      await refuse();
       expect(await Revision.countDocuments({ _id: revision._id })).toBe(1);
     });
 
